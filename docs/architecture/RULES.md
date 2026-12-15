@@ -63,6 +63,10 @@ Rule set **`rs-1.0.0`**.
 - **PASS**: otherwise.
 
 ## Drift (across runs)
+_Implemented in `internal/drift` (`emctl demo --ledger`, `emctl drift`). Every run is appended to a
+hash-chained ledger; loading a ledger replays it and rejects any edited, removed, reordered or
+backfilled entry._
+
 A *finding signature* = `(rule ID, fixture set, item key or field path)`.
 - New signature vs previous run → **suspected drift**.
 - Same signature in `confirmations` consecutive runs (default 2) or on an immediate confirmation

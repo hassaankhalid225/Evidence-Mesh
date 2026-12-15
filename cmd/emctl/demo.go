@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/campaign"
 	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
@@ -87,15 +90,16 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	fs.SetOutput(stderr)
 	fixtures := fs.String("fixtures", "fixtures/sim", "directory of fixture sets")
 	out := fs.String("out", ".em/demo", "output directory (one evidence pack per fixture set)")
-	drift := fs.String("drift", "baseline", "provider behaviour after seeding; see `emctl profiles`")
+	driftName := fs.String("drift", "baseline", "provider behaviour after seeding; see `emctl profiles`")
 	keyPath := fs.String("key", "", "Ed25519 signing key (PEM). Default: <out>/keys/signing-key.pem, created if missing")
 	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: a local development TSA (not trusted by third parties)")
+	ledgerPath := fs.String("ledger", "", "append each run to this drift ledger (JSONL, hash-chained) and print drift transitions")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	profile, ok := sim.NamedProfiles()[*drift]
+	profile, ok := sim.NamedProfiles()[*driftName]
 	if !ok {
-		return fmt.Errorf("unknown --drift %q (have %s)", *drift, strings.Join(sim.ProfileNames(), ", "))
+		return fmt.Errorf("unknown --drift %q (have %s)", *driftName, strings.Join(sim.ProfileNames(), ", "))
 	}
 	sets, err := loadSets(*fixtures)
 	if err != nil {
@@ -142,11 +146,17 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		fmt.Fprintf(stdout, "seeded   %-18s %4d items\n", s.Metadata.Name, len(gt.Items))
 	}
 	env.srv.SetProfile(profile)
-	if *drift != "baseline" {
-		fmt.Fprintf(stdout, "provider behaviour changed after seeding: %s\n", *drift)
+	if *driftName != "baseline" {
+		fmt.Fprintf(stdout, "provider behaviour changed after seeding: %s\n", *driftName)
 	}
 
-	sum := demoSummary{Drift: *drift, KeyID: signer.KeyID(), TSA: tsa.Name(), Verdict: "PASS"}
+	var ledger *drift.Ledger
+	if *ledgerPath != "" {
+		if ledger, err = drift.LoadFile(*ledgerPath, drift.DefaultPolicy); err != nil {
+			return fmt.Errorf("ledger: %w", err)
+		}
+	}
+	sum := demoSummary{Drift: *driftName, KeyID: signer.KeyID(), TSA: tsa.Name(), Verdict: "PASS"}
 	rank := map[string]int{"PASS": 0, "WARN": 1, "INCONCLUSIVE": 2, "FAIL": 3}
 	for _, s := range sets {
 		name := s.Metadata.Name
@@ -174,6 +184,16 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		if !rep.OK {
 			return errors.New("freshly written pack failed verification:\n" + rep.Text())
 		}
+		if ledger != nil {
+			if err := recordRun(ledger, dir, o, rep, stdout); err != nil {
+				return err
+			}
+		}
+	}
+	if ledger != nil {
+		if err := ledger.SaveFile(*ledgerPath); err != nil {
+			return err
+		}
 	}
 	b, err := json.MarshalIndent(sum, "", "  ")
 	if err != nil {
@@ -186,6 +206,38 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	fmt.Fprintf(stdout, "verify a pack offline: emverify --key %s --tsa-root %s %s\n",
 		filepath.Join(*out, "keys", "signing-key.pub.pem"), filepath.Join(*out, "dev-tsa-root.pem"), sum.Packs[0].Dir)
 	return nil
+}
+
+// recordRun appends a verified run to the drift ledger. The observation time is the manifest's
+// RFC 3161 time, not the local clock.
+func recordRun(l *drift.Ledger, dir string, o *campaign.Outcome, rep *evidence.Report, stdout io.Writer) error {
+	mb, err := os.ReadFile(filepath.Join(dir, evidence.FileManifest))
+	if err != nil {
+		return err
+	}
+	m := o.Manifest
+	stream := strings.Join([]string{m.Provider, m.EvidenceType, m.Fixture.Name, m.Recipe.Name}, "/")
+	ob := drift.ObservationFromResult(stream, m.RunID, rep.ManifestTime.UTC().Format(time.RFC3339Nano), sha256Hex(mb), o.Result)
+	e, err := l.Append(ob)
+	if err != nil {
+		return err
+	}
+	for _, ev := range e.Events {
+		fmt.Fprintf(stdout, "drift    %-18s %-10s -> %-10s %s\n", m.Fixture.Name, orNew(ev.From), ev.To, ev.Signature)
+	}
+	return nil
+}
+
+func orNew(s drift.Status) string {
+	if s == drift.None {
+		return "new"
+	}
+	return string(s)
+}
+
+func sha256Hex(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }
 
 func demoSigner(path, defaultDir string) (*evidence.FileSigner, error) {

@@ -49,7 +49,20 @@ step "5. Provider drift after seeding: edit flag silently removed from the API"
 [[ "$(verdict_of "$WORK/drift")" == FAIL ]] || fail "drift was not detected"
 "$BIN/emverify" "$WORK/drift/sim-chat-core" | tail -1
 
-step "6. Seeded defect suite (detection rate and control false alarms)"
+step "6. Drift ledger: suspected -> confirmed -> resolved across runs"
+L="$WORK/ledger.jsonl"
+for profile in baseline edit-flag-removed edit-flag-removed baseline; do
+  echo "-- run with provider behaviour: $profile"
+  "$BIN/emctl" demo --out "$WORK/ledger-runs" --ledger "$L" --drift "$profile" | grep -E '^drift' || true
+done
+"$BIN/emctl" drift --ledger "$L"
+grep -q '"to":"confirmed"' "$L" || fail "drift was never confirmed"
+grep -q '"to":"resolved"' "$L" || fail "drift was never resolved"
+sed -i '0,/"verdict":"FAIL"/s//"verdict":"PASS"/' "$L"
+if "$BIN/emctl" drift --ledger "$L" >/dev/null 2>&1; then fail "edited ledger accepted"; fi
+echo "edited ledger rejected, as required"
+
+step "7. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger.\n'

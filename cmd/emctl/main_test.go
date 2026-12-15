@@ -81,3 +81,26 @@ func TestDemoDriftDetected(t *testing.T) {
 		}
 	}
 }
+
+func TestDriftLedgerAcrossRuns(t *testing.T) {
+	dir := t.TempDir()
+	ledger := filepath.Join(dir, "ledger.jsonl")
+	fx := filepath.Join("..", "..", "fixtures", "sim")
+	var outs []string
+	for _, p := range []string{"reactions-dropped", "reactions-dropped", "baseline"} {
+		code, out, e := runCLI("demo", "--fixtures", fx, "--out", filepath.Join(dir, "runs"), "--ledger", ledger, "--drift", p)
+		if code != 0 {
+			t.Fatalf("demo %s: %s", p, e)
+		}
+		outs = append(outs, out)
+	}
+	for i, want := range []string{"new        -> suspected", "suspected  -> confirmed", "confirmed  -> resolved"} {
+		if !strings.Contains(outs[i], want) || !strings.Contains(outs[i], "COMP-004") {
+			t.Errorf("run %d: want %q for COMP-004 in:\n%s", i+1, want, outs[i])
+		}
+	}
+	code, out, e := runCLI("drift", "--ledger", ledger)
+	if code != 0 || !strings.Contains(out, "no open drift issues") {
+		t.Errorf("drift: code %d out %q err %q", code, out, e)
+	}
+}
