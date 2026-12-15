@@ -1,0 +1,494 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"mime"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+)
+
+// The contract test treats internal/api/openapi.yaml as the source of truth:
+//   - every path+method in the document is routed by the server, and every route is in the document;
+//   - every operation is exercised against a real run store, and each response (status, media type
+//     and JSON body) must be declared for that operation and validate against its schema, with
+//     additionalProperties: false enforced, so undeclared fields fail as well as missing ones;
+//   - every example in the document validates against its schema.
+
+type spec struct {
+	root map[string]any
+}
+
+func loadSpec(t *testing.T) *spec {
+	t.Helper()
+	var root map[string]any
+	if err := yaml.Unmarshal(OpenAPI(), &root); err != nil {
+		t.Fatal(err)
+	}
+	if root["openapi"] != "3.1.0" {
+		t.Fatalf("openapi = %v", root["openapi"])
+	}
+	return &spec{root: normalize(t, root).(map[string]any)}
+}
+
+// normalize converts YAML-decoded values to what encoding/json would decode (json.Number for
+// numbers), so examples and responses are compared the same way.
+func normalize(t *testing.T, v any) any {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decodeJSON(t, b)
+}
+
+func decodeJSON(t *testing.T, b []byte) any {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var out any
+	if err := dec.Decode(&out); err != nil {
+		t.Fatalf("decode %s: %v", b, err)
+	}
+	return out
+}
+
+var httpMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+
+// operations returns "METHOD /path" → operation object.
+func (s *spec) operations() map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for p, item := range s.root["paths"].(map[string]any) {
+		for _, m := range httpMethods {
+			if op, ok := item.(map[string]any)[m]; ok {
+				out[strings.ToUpper(m)+" "+p] = op.(map[string]any)
+			}
+		}
+	}
+	return out
+}
+
+// resolve follows a local $ref ("#/components/...").
+func (s *spec) resolve(t *testing.T, v map[string]any) map[string]any {
+	t.Helper()
+	for {
+		ref, ok := v["$ref"].(string)
+		if !ok {
+			return v
+		}
+		cur := any(s.root)
+		for _, part := range strings.Split(strings.TrimPrefix(ref, "#/"), "/") {
+			m, ok := cur.(map[string]any)
+			if !ok {
+				t.Fatalf("bad $ref %s", ref)
+			}
+			if cur, ok = m[part]; !ok {
+				t.Fatalf("unresolved $ref %s", ref)
+			}
+		}
+		v = cur.(map[string]any)
+	}
+}
+
+// Keywords the validator understands. A schema using anything else fails the test, so the
+// contract can never be silently weaker than it reads.
+var schemaKeywords = map[string]bool{
+	"$ref": true, "type": true, "enum": true, "required": true, "properties": true, "additionalProperties": true,
+	"items": true, "oneOf": true, "pattern": true, "minimum": true, "maximum": true, "maxLength": true,
+	"format": true, "description": true, "example": true, "default": true,
+}
+
+// validate checks v against schema and returns every violation.
+func (s *spec) validate(t *testing.T, schema map[string]any, v any, at string) []string {
+	t.Helper()
+	schema = s.resolve(t, schema)
+	var errs []string
+	fail := func(f string, a ...any) { errs = append(errs, at+": "+fmt.Sprintf(f, a...)) }
+	for k := range schema {
+		if !schemaKeywords[k] {
+			fail("unsupported schema keyword %q", k)
+		}
+	}
+	if one, ok := schema["oneOf"].([]any); ok {
+		n := 0
+		for _, alt := range one {
+			if len(s.validate(t, alt.(map[string]any), v, at)) == 0 {
+				n++
+			}
+		}
+		if n != 1 {
+			fail("matches %d oneOf alternatives, want exactly 1 (value %v)", n, v)
+		}
+		return errs
+	}
+	if typ, ok := schema["type"]; ok {
+		types := []string{}
+		switch tt := typ.(type) {
+		case string:
+			types = append(types, tt)
+		case []any:
+			for _, x := range tt {
+				types = append(types, x.(string))
+			}
+		}
+		matched := false
+		for _, ty := range types {
+			matched = matched || jsonType(v, ty)
+		}
+		if !matched {
+			fail("type %T (%v) is not %v", v, v, types)
+			return errs
+		}
+	}
+	if enum, ok := schema["enum"].([]any); ok {
+		found := false
+		for _, e := range enum {
+			found = found || fmt.Sprint(e) == fmt.Sprint(v)
+		}
+		if !found {
+			fail("%v not in enum %v", v, enum)
+		}
+	}
+	switch x := v.(type) {
+	case string:
+		if p, ok := schema["pattern"].(string); ok && !regexp.MustCompile(p).MatchString(x) {
+			fail("%q does not match %s", x, p)
+		}
+		if n, ok := schema["maxLength"].(json.Number); ok {
+			if m, _ := n.Int64(); int64(len([]rune(x))) > m {
+				fail("longer than %d", m)
+			}
+		}
+		if schema["format"] == "date-time" {
+			if _, err := time.Parse(time.RFC3339Nano, x); err != nil {
+				fail("%q is not an RFC 3339 date-time", x)
+			}
+		}
+	case json.Number:
+		f, _ := x.Float64()
+		if n, ok := schema["minimum"].(json.Number); ok {
+			if m, _ := n.Float64(); f < m {
+				fail("%v below minimum %v", x, m)
+			}
+		}
+		if n, ok := schema["maximum"].(json.Number); ok {
+			if m, _ := n.Float64(); f > m {
+				fail("%v above maximum %v", x, m)
+			}
+		}
+	case []any:
+		if items, ok := schema["items"].(map[string]any); ok {
+			for i, e := range x {
+				errs = append(errs, s.validate(t, items, e, fmt.Sprintf("%s[%d]", at, i))...)
+			}
+		}
+	case map[string]any:
+		props, _ := schema["properties"].(map[string]any)
+		for _, r := range asStrings(schema["required"]) {
+			if _, ok := x[r]; !ok {
+				fail("required property %q missing", r)
+			}
+		}
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			ps, declared := props[k]
+			if !declared {
+				if schema["additionalProperties"] == false {
+					fail("property %q is not declared in the schema", k)
+				}
+				continue
+			}
+			errs = append(errs, s.validate(t, ps.(map[string]any), x[k], at+"."+k)...)
+		}
+	}
+	return errs
+}
+
+func asStrings(v any) []string {
+	l, _ := v.([]any)
+	out := make([]string, 0, len(l))
+	for _, x := range l {
+		out = append(out, x.(string))
+	}
+	return out
+}
+
+func jsonType(v any, ty string) bool {
+	switch ty {
+	case "null":
+		return v == nil
+	case "boolean":
+		_, ok := v.(bool)
+		return ok
+	case "string":
+		_, ok := v.(string)
+		return ok
+	case "integer":
+		n, ok := v.(json.Number)
+		if !ok {
+			return false
+		}
+		_, err := strconv.ParseInt(n.String(), 10, 64)
+		return err == nil
+	case "number":
+		_, ok := v.(json.Number)
+		return ok
+	case "array":
+		_, ok := v.([]any)
+		return ok
+	case "object":
+		_, ok := v.(map[string]any)
+		return ok
+	}
+	return false
+}
+
+// sample is one request the contract test sends.
+type sample struct {
+	server *Server
+	path   string // concrete URL path and query
+	status int
+}
+
+func TestContractRoutesMatchSpec(t *testing.T) {
+	sp := loadSpec(t)
+	s := newServer(t, t.TempDir(), Options{})
+	inSpec := map[string]bool{}
+	for k := range sp.operations() {
+		inSpec[k] = true
+	}
+	routed := map[string]bool{}
+	for _, r := range s.routes {
+		routed[r.Method+" "+r.Pattern] = true
+	}
+	for k := range inSpec {
+		if !routed[k] {
+			t.Errorf("%s is in openapi.yaml but not routed", k)
+		}
+	}
+	for k := range routed {
+		if !inSpec[k] {
+			t.Errorf("%s is routed but not in openapi.yaml", k)
+		}
+	}
+	// And the mux really dispatches each of them (not 404/405).
+	for k := range inSpec {
+		method, p, _ := strings.Cut(k, " ")
+		p = strings.ReplaceAll(p, "{runId}", "run_0123456789abcdef0123456789abcdef")
+		req, err := http.NewRequest(method, p, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, pattern := s.mux.Handler(req); pattern != k {
+			t.Errorf("%s dispatches to %q", k, pattern)
+		}
+	}
+}
+
+func TestContractSpecSelfConsistent(t *testing.T) {
+	sp := loadSpec(t)
+	ids := map[string]bool{}
+	for k, op := range sp.operations() {
+		id, _ := op["operationId"].(string)
+		if id == "" || ids[id] {
+			t.Errorf("%s: missing or duplicate operationId %q", k, id)
+		}
+		ids[id] = true
+		if _, ok := op["responses"].(map[string]any)["200"]; !ok {
+			t.Errorf("%s: no 200 response", k)
+		}
+	}
+	// Every required property is declared, and every example validates.
+	var walk func(v any, at string)
+	walk = func(v any, at string) {
+		switch x := v.(type) {
+		case map[string]any:
+			if props, ok := x["properties"].(map[string]any); ok {
+				for _, r := range asStrings(x["required"]) {
+					if _, ok := props[r]; !ok {
+						t.Errorf("%s: required %q is not a property", at, r)
+					}
+				}
+			}
+			if ex, ok := x["example"]; ok {
+				schema := x
+				if inner, ok := x["schema"].(map[string]any); ok { // a media type object
+					schema = inner
+				}
+				for _, e := range sp.validate(t, schema, ex, at+"(example)") {
+					t.Error(e)
+				}
+			}
+			for k, c := range x {
+				walk(c, at+"/"+k)
+			}
+		case []any:
+			for i, c := range x {
+				walk(c, fmt.Sprintf("%s[%d]", at, i))
+			}
+		}
+	}
+	walk(sp.root, "#")
+}
+
+func TestContractResponsesMatchSchemas(t *testing.T) {
+	sp := loadSpec(t)
+	ts := newTestStore(t)
+	good := newServer(t, ts.root, Options{})
+
+	badLedger := copyStore(t, ts.root)
+	flipByte(t, filepath.Join(badLedger, "ledger.jsonl"), `"verdict":"P`)
+	bad := newServer(t, badLedger, Options{})
+
+	badPack := copyStore(t, ts.root)
+	flipByte(t, filepath.Join(badPack, "runs", ts.chat[0], evidence.FileCollection), `"items":[{`)
+	tampered := newServer(t, badPack, Options{})
+
+	badTrust := copyStore(t, ts.root)
+	if err := os.WriteFile(filepath.Join(badTrust, DirStoreKeys, FileStoreRootKey), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noTrust := newServer(t, badTrust, Options{})
+
+	gappedRoot := copyStore(t, ts.root)
+	gapEnv := *ts.env
+	gapEnv.Store.Root = gappedRoot
+	gapEnv.Gap(t, ts.env.Clock.T.Add(time.Hour), drift.Gap{From: "2026-12-01T20:00:00Z", To: "2026-12-01T20:00:00Z", Slots: 1, Reason: drift.GapSkipped})
+	gapped := newServer(t, gappedRoot, Options{})
+
+	run, report := "/api/v1/runs/"+ts.chat[1], "/api/v1/runs/"+ts.chat[1]+"/report"
+	samples := map[string][]sample{
+		"GET /api/v1/health":       {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
+		"GET /api/v1/openapi.yaml": {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},
+		"GET /api/v1/streams":      {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}},
+		"GET /api/v1/runs": {{good, "/api/v1/runs", 200}, {good, "/api/v1/runs?limit=2", 200}, {good, "/api/v1/runs?verdict=FAIL&limit=1", 200},
+			{good, "/api/v1/runs?limit=999", 400}, {bad, "/api/v1/runs", 503}},
+		"GET /api/v1/runs/{runId}": {{good, run, 200}, {tampered, "/api/v1/runs/" + ts.chat[0], 200}, {good, "/api/v1/runs/run_x", 400},
+			{good, "/api/v1/runs/run_0123456789abcdef0123456789abcdef", 404}, {bad, run, 503}, {noTrust, run, 503}},
+		"GET /api/v1/runs/{runId}/report": {{good, report, 200}, {tampered, "/api/v1/runs/" + ts.chat[0] + "/report", 409},
+			{good, "/api/v1/runs/run_x/report", 400}, {good, "/api/v1/runs/run_0123456789abcdef0123456789abcdef/report", 404},
+			{bad, report, 503}, {noTrust, report, 503}},
+		"GET /api/v1/drift/events": {{good, "/api/v1/drift/events", 200}, {good, "/api/v1/drift/events?stream=x", 200},
+			{good, "/api/v1/drift/events?x=1", 400}, {bad, "/api/v1/drift/events", 503}},
+		"GET /api/v1/gaps": {{gapped, "/api/v1/gaps", 200}, {good, "/api/v1/gaps", 200},
+			{good, "/api/v1/gaps?x=1", 400}, {bad, "/api/v1/gaps", 503}},
+		"GET /api/v1/drift/issues": {{good, "/api/v1/drift/issues?status=all", 200}, {good, "/api/v1/drift/issues", 200},
+			{good, "/api/v1/drift/issues?status=x", 400}, {bad, "/api/v1/drift/issues", 503}},
+	}
+	ops := sp.operations()
+	for key := range ops {
+		if len(samples[key]) == 0 {
+			t.Errorf("no contract samples for %s", key)
+		}
+	}
+	check := func(op, label string, rec *httptest.ResponseRecorder, wantStatus int) {
+		t.Helper()
+		resp, body := rec.Result(), rec.Body.Bytes()
+		label = op + " " + label
+		if resp.StatusCode != wantStatus {
+			t.Errorf("%s: status %d, want %d: %s", label, resp.StatusCode, wantStatus, body)
+			return
+		}
+		responses := ops[op]["responses"].(map[string]any)
+		r, ok := responses[strconv.Itoa(resp.StatusCode)]
+		if !ok {
+			if r, ok = responses["default"]; !ok || resp.StatusCode < 400 {
+				t.Errorf("%s: status %d is not declared", label, resp.StatusCode)
+				return
+			}
+		}
+		content, _ := sp.resolve(t, r.(map[string]any))["content"].(map[string]any)
+		mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if err != nil {
+			t.Errorf("%s: Content-Type %q", label, resp.Header.Get("Content-Type"))
+			return
+		}
+		media, ok := content[mt].(map[string]any)
+		if !ok {
+			t.Errorf("%s %d: media type %s not declared", label, resp.StatusCode, mt)
+			return
+		}
+		if mt != mediaJSON && mt != "application/problem+json" {
+			return // the HTML report and the YAML document are string bodies
+		}
+		for _, e := range sp.validate(t, media["schema"].(map[string]any), decodeJSON(t, body), fmt.Sprintf("%s %d", label, resp.StatusCode)) {
+			t.Error(e)
+		}
+	}
+	for op, list := range samples {
+		if ops[op] == nil {
+			t.Errorf("samples for %s, which is not in the spec", op)
+			continue
+		}
+		for _, smp := range list {
+			check(op, "("+smp.path+")", get(t, smp.server, smp.path), smp.status)
+		}
+	}
+	// Errors outside the per-operation lists must match the operation's default response.
+	hostChecked := newServer(t, ts.root, Options{AllowedHosts: []string{"127.0.0.1:8080"}})
+	check("GET /api/v1/runs", "(POST)", do(t, good, http.MethodPost, "/api/v1/runs"), 405)
+	check("GET /api/v1/health", "(bad Host)", do(t, hostChecked, http.MethodGet, "/api/v1/health", "Host", "evil.example"), 403)
+}
+
+// The validator must reject what the contract forbids; otherwise the tests above prove nothing.
+func TestContractValidatorRejects(t *testing.T) {
+	sp := loadSpec(t)
+	ref := func(name string) map[string]any { return map[string]any{"$ref": "#/components/schemas/" + name} }
+	ok := `{"runId":"run_0123456789abcdef0123456789abcdef","at":"2026-12-01T09:00:00Z","verdict":"PASS"}`
+	if errs := sp.validate(t, ref("LastRun"), decodeJSON(t, []byte(ok)), "ok"); len(errs) != 0 {
+		t.Fatalf("valid value rejected: %v", errs)
+	}
+	for name, c := range map[string]struct {
+		schema string
+		body   string
+	}{
+		"missing required":  {"LastRun", `{"runId":"run_0123456789abcdef0123456789abcdef","at":"2026-12-01T09:00:00Z"}`},
+		"undeclared field":  {"LastRun", `{"runId":"run_0123456789abcdef0123456789abcdef","at":"2026-12-01T09:00:00Z","verdict":"PASS","x":1}`},
+		"enum":              {"LastRun", `{"runId":"run_0123456789abcdef0123456789abcdef","at":"2026-12-01T09:00:00Z","verdict":"OK"}`},
+		"pattern":           {"LastRun", `{"runId":"run_x","at":"2026-12-01T09:00:00Z","verdict":"PASS"}`},
+		"date-time":         {"LastRun", `{"runId":"run_0123456789abcdef0123456789abcdef","at":"yesterday","verdict":"PASS"}`},
+		"type":              {"RunSummary", `{"runId":"run_0123456789abcdef0123456789abcdef","seq":"0"}`},
+		"integer":           {"Problem", `{"type":"https://evidencemesh.io/problems/internal","title":"x","status":1.5,"detail":"x"}`},
+		"minimum":           {"RunSummary", `{"runId":"run_0123456789abcdef0123456789abcdef","seq":-1,"stream":"s","at":"2026-12-01T09:00:00Z","verdict":"PASS","manifestSha256":"` + strings.Repeat("0", 64) + `","driftSignatures":0,"driftEvents":0}`},
+		"oneOf none":        {"StreamSummary", `{"stream":"s","runs":0,"pass":0,"warn":0,"fail":0,"inconclusive":0,"firstRunAt":null,"lastRun":7,"openIssues":0}`},
+		"array items":       {"DriftIssueList", `{"ledger":{"verified":true,"entries":0,"headHash":"","sha256":"` + strings.Repeat("0", 64) + `","policy":{"confirmations":2,"flakyWindow":10,"flakyFlips":3}},"issues":[1]}`},
+		"verified is true":  {"LedgerState", `{"verified":false,"entries":0,"headHash":"","sha256":"` + strings.Repeat("0", 64) + `","policy":{"confirmations":2,"flakyWindow":10,"flakyFlips":3}}`},
+		"problem type enum": {"Problem", `{"type":"about:blank","title":"x","status":400,"detail":"x"}`},
+	} {
+		if errs := sp.validate(t, ref(c.schema), decodeJSON(t, []byte(c.body)), name); len(errs) == 0 {
+			t.Errorf("%s: accepted %s", name, c.body)
+		}
+	}
+	if errs := sp.validate(t, map[string]any{"anyOf": []any{}}, "x", "kw"); len(errs) == 0 {
+		t.Error("unsupported keyword accepted")
+	}
+	if errs := sp.validate(t, map[string]any{"type": "string", "maxLength": json.Number("2")}, "abc", "len"); len(errs) == 0 {
+		t.Error("maxLength not enforced")
+	}
+	if errs := sp.validate(t, map[string]any{"type": "integer", "maximum": json.Number("2")}, json.Number("3"), "max"); len(errs) == 0 {
+		t.Error("maximum not enforced")
+	}
+	for _, ty := range []string{"number", "boolean", "array", "object", "null", "bogus"} {
+		if jsonType("x", ty) {
+			t.Errorf("string accepted as %s", ty)
+		}
+	}
+}

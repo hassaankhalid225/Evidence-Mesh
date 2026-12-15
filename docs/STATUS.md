@@ -17,7 +17,7 @@ _Last updated: 2026-12-15 (session 1, later)_
   against a contract fake.
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
-Next: the KMS signer client, then the API and web app.
+Next: the KMS signer client, API authentication, then the web app.
 
 The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
@@ -89,6 +89,14 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   run still going, or run failed for good) is a hash-chained ledger entry. Period packs list
   them and the verifier checks none was left out (P05); the period report has a "slots without
   a run" figure and table. A missing day is shown, not hidden.
+- **HTTP API, first slice** (`internal/api`, `cmd/emserver`, `docs/architecture/API.md`):
+  read-only over one run store, with an OpenAPI 3.1 contract (`internal/api/openapi.yaml`) and a
+  contract test (every route is in the spec and every response is validated against its schema).
+  Endpoints: health, the spec itself, streams, runs (cursor pagination), run detail with the
+  verifier's checks, run report (HTML, strict CSP), drift events, drift issues, gaps. Ledger data
+  is served only from a ledger that verifies (503 otherwise); a failing pack is shown as data.
+  No authentication yet: it listens on loopback by default and checks the Host header against
+  DNS rebinding.
 - **Published ledger heads** (ADR-0009, NFR-REL-01): `emctl heads` signs and time-stamps the
   ledger's current head each day; `emverify --heads` (P11) fails a period pack whose ledger was
   rebuilt after a head was published, even for a customer who has no earlier pack. The demo
@@ -119,7 +127,8 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 3. Postgres queue and checkpointed campaign steps (ADR-0002), and M365 streams in `emctl schedule`
    once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
-5. API (OpenAPI) and web app (ADR-0005), alerts, change watcher. Pin GitHub Actions by SHA.
+5. API: authentication, period-pack and heads endpoints, write endpoints; web app (ADR-0005) on
+   the OpenAPI contract; alerts, change watcher. Pin GitHub Actions by SHA.
 
 ## Founder actions (things only you can do)
 1. **Buy test tenants** (about US$82.50/month in total; see `docs/research/00-SYNTHESIS.md`). Start
@@ -148,7 +157,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 | Control false alarms | **0 / 39** | 0 |
 | False alarms on clean repeat runs | **0 / 30** (10 per fixture set) | 0 / 10 |
 | Simulated provider regressions detected | **9 / 9** | all |
-| Test coverage | reconcile 98.0%, fixture 96.6%, queue 95.2%, scheduler 90.6%, report 89.3%, drift 87.3%, bundle 86.4%, m365 83.6%, evidence 74.0%, emctl 73.4% | — |
+| Test coverage | reconcile 98.0%, fixture 96.6%, api 95.0%, queue 95.2%, scheduler 91.1%, drift 89.1%, emserver 88.9%, report 88.7%, bundle 86.7%, m365 83.6%, evidence 75.3%, emctl 75.2%, emverify 68.5% | — |
 | M365 connector defect suite (against fake) | items **85 / 85**, transport **15 / 15** detected; 0 / 18 control false alarms | ≥95% |
 | Known verifier gaps open | 0 (3 found in review, 3 fixed) | 0 |
 | Providers covered (real) | 1 built and fake-tested (M365 mail), 0 run live | 3 |
@@ -162,7 +171,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 Needs Go 1.24+. No network or credentials.
 ```
 make check          # gofmt, vet, golangci-lint, race tests
-make build          # bin/emctl, bin/emverify
+make build          # bin/emctl, bin/emverify, bin/emserver
 make demo           # full offline demo (scripts/demo.sh)
 bin/emctl demo --out .em/demo --drift edit-flag-removed   # simulate a provider change
 bin/emverify --key .em/demo/keys/signing-key.pub.pem --tsa-root .em/demo/dev-tsa-root.pem .em/demo/sim-chat-core
@@ -182,4 +191,10 @@ bin/emctl keys rotate --dir .em/store/keys
 bin/emverify --key .em/store/keys/root-key.pub.pem --key-history .em/store/keys/history.jsonl …
 # scheduler: run the sample schedule once (simulated clock), state kept in the store
 bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store --once --now 2026-12-15T09:00:00Z
+# daily ledger head (publish heads.jsonl), and the period check against it (P11)
+bin/emctl heads --store .em/store
+bin/emverify --key … --tsa-root … --heads .em/store/heads.jsonl .em/period
+# read-only HTTP API over a run store (loopback; see docs/architecture/API.md)
+bin/emserver --store .em/store --addr 127.0.0.1:8080
+curl -s http://127.0.0.1:8080/api/v1/streams
 ```
