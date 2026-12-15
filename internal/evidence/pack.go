@@ -1,0 +1,303 @@
+package evidence
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/model"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
+)
+
+// Pack file names. The layout is documented in docs/methodology/VERIFYING_EVIDENCE.md.
+const (
+	FilePlan             = "plan.json"
+	FilePlanEnvelope     = "plan.dsse.json"
+	FilePlanTimestamp    = "plan.tsr"
+	FileManifest         = "manifest.json"
+	FileManifestEnvelope = "manifest.dsse.json"
+	FileManifestTS       = "manifest.tsr"
+	FileGroundTruth      = "ground-truth.json"
+	FileCollection       = "collection.json"
+	DirCaptures          = "captures"
+	DirKeys              = "keys"
+	FileTSARoot          = "tsa/tsa-root.pem"
+	FileVerifyGuide      = "VERIFY.md"
+)
+
+// NewID returns a random 128-bit identifier in hex.
+func NewID(prefix string) string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	return prefix + hex.EncodeToString(b[:])
+}
+
+// BuildPlan prepares the pre-registered plan for a run against existing ground truth.
+func BuildPlan(gt *provider.GroundTruth, r provider.Recipe, lims []reconcile.Limitation, engineVersion string, now time.Time) (*Plan, error) {
+	root, err := ItemsRoot(gt.Items)
+	if err != nil {
+		return nil, err
+	}
+	_, gtHash, err := CanonicalSHA256(gt)
+	if err != nil {
+		return nil, err
+	}
+	rch, err := RuleCatalogueHash()
+	if err != nil {
+		return nil, err
+	}
+	if lims == nil {
+		lims = []reconcile.Limitation{}
+	}
+	return &Plan{
+		Schema: PlanSchema, PlanID: NewID("plan_"), CreatedAt: model.FormatTime(now),
+		Provider: gt.Provider, EvidenceType: gt.FixtureSet.EvidenceType, Tenant: gt.Tenant,
+		Fixture:         FixtureRef{gt.FixtureSet.Name, gt.FixtureSet.Version, gt.SourceHash, gt.ExpectedHash},
+		GroundTruthRoot: root, GroundTruthItems: len(gt.Items), GroundTruthSHA256: gtHash,
+		Recipe: r, RuleSet: reconcile.RuleSetVersion, RuleCatalogueHash: rch, Limitations: lims,
+		EngineVersion: engineVersion, Acceptance: DefaultAcceptance,
+	}, nil
+}
+
+// Writer writes one evidence pack directory.
+type Writer struct {
+	Dir    string
+	Signer Signer
+	TSA    Timestamper
+	// TSARootPEM, if set, is copied into the pack (development TSAs only; real TSAs are trusted
+	// via roots the verifier supplies independently).
+	TSARootPEM []byte
+}
+
+func (w *Writer) write(rel string, b []byte) error {
+	p := filepath.Join(w.Dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+		return err
+	}
+	return os.WriteFile(p, b, 0o600)
+}
+
+// signAndStamp signs payload, timestamps the signature and writes the three files.
+func (w *Writer) signAndStamp(ctx context.Context, payloadType string, payload []byte, jsonName, envName, tsName string) error {
+	env, err := SignEnvelope(payloadType, payload, w.Signer)
+	if err != nil {
+		return err
+	}
+	sig, err := SignatureBytes(env)
+	if err != nil {
+		return err
+	}
+	tok, err := w.TSA.Timestamp(ctx, sha256Bytes(sig))
+	if err != nil {
+		return fmt.Errorf("evidence: timestamp: %w", err)
+	}
+	envJSON, err := MarshalEnvelope(env)
+	if err != nil {
+		return err
+	}
+	for name, b := range map[string][]byte{jsonName: payload, envName: envJSON, tsName: tok} {
+		if err := w.write(name, b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CommitPlan signs and timestamps the plan and writes it. It must be called before collection.
+// It returns the SHA-256 of the canonical plan payload, which the manifest references.
+func (w *Writer) CommitPlan(ctx context.Context, p *Plan) (string, error) {
+	payload, h, err := CanonicalSHA256(p)
+	if err != nil {
+		return "", err
+	}
+	if err := w.signAndStamp(ctx, PayloadTypePlan, payload, FilePlan, FilePlanEnvelope, FilePlanTimestamp); err != nil {
+		return "", err
+	}
+	return h, nil
+}
+
+// SealInput is everything needed to finish a pack after collection and reconciliation.
+type SealInput struct {
+	Plan              *Plan
+	PlanPayloadSHA256 string
+	GroundTruth       *provider.GroundTruth
+	Collection        *provider.Collection
+	Result            *reconcile.Result
+	Store             capture.Store
+	EngineVersion     string
+	CollectorVersion  string
+	TenantSettings    map[string]string
+	CollectionStarted time.Time
+	CollectionEnded   time.Time
+}
+
+// Seal writes ground truth, collection, captures and public key, then signs and timestamps the
+// manifest. It returns the manifest.
+func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
+	gtBytes, gtHash, err := CanonicalSHA256(in.GroundTruth)
+	if err != nil {
+		return nil, err
+	}
+	colBytes, colHash, err := CanonicalSHA256(in.Collection)
+	if err != nil {
+		return nil, err
+	}
+	if gtHash != in.Plan.GroundTruthSHA256 {
+		return nil, fmt.Errorf("evidence: ground truth changed after the plan was committed")
+	}
+	if err := w.write(FileGroundTruth, gtBytes); err != nil {
+		return nil, err
+	}
+	if err := w.write(FileCollection, colBytes); err != nil {
+		return nil, err
+	}
+
+	digests := referencedCaptures(in.GroundTruth, in.Collection)
+	for _, d := range digests {
+		b, err := in.Store.Get(d)
+		if err != nil {
+			return nil, fmt.Errorf("evidence: capture %s: %w", d, err)
+		}
+		got, err := (capture.Dir{Root: filepath.Join(w.Dir, DirCaptures)}).Put(b)
+		if err != nil {
+			return nil, err
+		}
+		if got != d {
+			return nil, fmt.Errorf("evidence: capture store returned %s for digest %s", got, d)
+		}
+	}
+	capRoot, err := CapturesRoot(digests)
+	if err != nil {
+		return nil, err
+	}
+	colRoot, err := ItemsRoot(in.Collection.Items)
+	if err != nil {
+		return nil, err
+	}
+	pubPEM, err := PublicKeyPEM(w.Signer.Public())
+	if err != nil {
+		return nil, err
+	}
+	if err := w.write(DirKeys+"/"+w.Signer.KeyID()+".pub.pem", pubPEM); err != nil {
+		return nil, err
+	}
+	if len(w.TSARootPEM) > 0 {
+		if err := w.write(FileTSARoot, w.TSARootPEM); err != nil {
+			return nil, err
+		}
+	}
+	rh, err := ResultHash(in.Result)
+	if err != nil {
+		return nil, err
+	}
+	normalizers := normalizersUsed(in.GroundTruth.Cat)
+	settings := in.TenantSettings
+	if settings == nil {
+		settings = map[string]string{}
+	}
+	m := &Manifest{
+		Schema: ManifestSchema, RunID: NewID("run_"), PlanPayloadSHA256: in.PlanPayloadSHA256,
+		Provider: in.Plan.Provider, EvidenceType: in.Plan.EvidenceType, Tenant: in.Plan.Tenant,
+		Fixture: in.Plan.Fixture, GroundTruthRoot: in.Plan.GroundTruthRoot, GroundTruthSHA256: gtHash,
+		Recipe: in.Collection.Recipe,
+		Versions: Versions{Engine: in.EngineVersion, RuleSet: in.Result.RuleSet, Collector: in.CollectorVersion,
+			Normalizers: normalizers, Go: runtime.Version()},
+		Configuration: Configuration{
+			APIMeta: nonNil(in.Collection.Telemetry.APIMeta), ProviderMeta: nonNil(in.GroundTruth.Meta),
+			TenantSettings: settings, Environment: map[string]string{"os": runtime.GOOS, "arch": runtime.GOARCH},
+		},
+		CollectionStarted: model.FormatTime(in.CollectionStarted), CollectionEnded: model.FormatTime(in.CollectionEnded),
+		Counts: Counts{ExpectedItems: in.Result.Stats.ExpectedItems, CollectedItems: len(in.Collection.Items),
+			MatchedItems: in.Result.Stats.MatchedItems, Requests: len(in.Collection.Telemetry.Requests), Captures: len(digests)},
+		Evidence: EvidenceRoots{CollectionRoot: colRoot, CollectionItems: len(in.Collection.Items), CollectionSHA256: colHash,
+			CapturesRoot: capRoot, CaptureCount: len(digests)},
+		Results: *in.Result, ResultHash: rh, TSA: w.TSA.Name(), Verification: VerificationText, Wording: WordingText,
+	}
+	payload, _, err := CanonicalSHA256(m)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.signAndStamp(ctx, PayloadTypeManifest, payload, FileManifest, FileManifestEnvelope, FileManifestTS); err != nil {
+		return nil, err
+	}
+	if err := w.write(FileVerifyGuide, []byte(verifyGuide(w.Signer.KeyID()))); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// referencedCaptures returns sorted unique capture digests referenced by seeding and collection.
+func referencedCaptures(gt *provider.GroundTruth, col *provider.Collection) []string {
+	set := map[string]bool{}
+	for _, l := range gt.Log {
+		if l.CaptureRef != "" {
+			set[l.CaptureRef] = true
+		}
+	}
+	for _, r := range col.Telemetry.Requests {
+		if r.CaptureRef != "" {
+			set[r.CaptureRef] = true
+		}
+	}
+	var walk func([]model.Item)
+	walk = func(items []model.Item) {
+		for _, it := range items {
+			if it.RawRef != "" {
+				set[it.RawRef] = true
+			}
+			walk(it.Children)
+		}
+	}
+	walk(col.Items)
+	out := make([]string, 0, len(set))
+	for d := range set {
+		out = append(out, d)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func normalizersUsed(cat model.Catalogue) []string {
+	set := map[string]bool{}
+	for _, k := range cat {
+		for _, f := range k.Fields {
+			if f.Normalizer != "" {
+				set[f.Normalizer] = true
+			}
+		}
+	}
+	out := []string{}
+	for n := range set {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func nonNil(m map[string]string) map[string]string {
+	if m == nil {
+		return map[string]string{}
+	}
+	return m
+}
+
+func verifyGuide(keyID string) string {
+	return "# Verifying this EvidenceMesh evidence pack\n\n" +
+		"This pack contains objective test results. It is not a statement that any method is valid and makes no claim about admissibility.\n\n" +
+		"1. Obtain the publisher's public key **independently** (not only from `keys/`). Its key ID (SHA-256 of the raw Ed25519 key) is:\n\n" +
+		"   `" + keyID + "`\n\n" +
+		"2. Run: `emverify . --key <publisher-key.pem> [--tsa-root <tsa-root.pem>]`\n" +
+		"3. Or follow docs/methodology/VERIFYING_EVIDENCE.md to re-implement every check with standard tools.\n\n" +
+		"Files: plan.* (pre-registered test plan, signed + RFC 3161 timestamped before collection), manifest.* (signed run record),\n" +
+		"ground-truth.json, collection.json, captures/ (raw provider responses named by SHA-256), keys/, tsa/.\n"
+}

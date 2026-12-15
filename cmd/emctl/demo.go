@@ -1,0 +1,275 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/campaign"
+	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
+)
+
+// simEnv is a simulated tenant served on a loopback port for the lifetime of a command.
+type simEnv struct {
+	srv  *sim.Server
+	prov *sim.Provider
+	stop func()
+}
+
+func startSim(tenant string, p sim.Profile) (*simEnv, error) {
+	srv := sim.NewServer(tenant, p, time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC))
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = hs.Serve(ln) }()
+	base := "http://" + ln.Addr().String()
+	return &simEnv{
+		srv:  srv,
+		prov: &sim.Provider{BaseURL: base, Client: &http.Client{Timeout: 30 * time.Second}, Tenant: tenant, MaxRetries: 3},
+		stop: func() { _ = hs.Close() },
+	}, nil
+}
+
+// simRecipe is the collection recipe used for simulated runs. EvidenceType comes from the fixture
+// metadata so the plan, manifest and recipe agree.
+func simRecipe(s *fixture.Set) provider.Recipe {
+	return provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: s.Metadata.EvidenceType, Method: "list",
+		PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true}
+}
+
+func loadSets(dir string) ([]*fixture.Set, error) {
+	sets, err := fixture.LoadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	if len(sets) == 0 {
+		return nil, fmt.Errorf("no fixture sets in %s", dir)
+	}
+	sort.Slice(sets, func(i, j int) bool { return sets[i].Metadata.Name < sets[j].Metadata.Name })
+	return sets, nil
+}
+
+// demoSummary is written to <out>/summary.json for scripts and CI.
+type demoSummary struct {
+	Drift   string           `json:"drift"`
+	KeyID   string           `json:"keyId"`
+	TSA     string           `json:"tsa"`
+	Packs   []demoPackResult `json:"packs"`
+	Verdict string           `json:"overallVerdict"`
+}
+
+type demoPackResult struct {
+	Set      string         `json:"set"`
+	Dir      string         `json:"dir"`
+	Verdict  string         `json:"verdict"`
+	Findings int            `json:"findings"`
+	ByRule   map[string]int `json:"findingsByRule"`
+	Items    int            `json:"expectedItems"`
+	Verified bool           `json:"verified"`
+}
+
+func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("demo", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fixtures := fs.String("fixtures", "fixtures/sim", "directory of fixture sets")
+	out := fs.String("out", ".em/demo", "output directory (one evidence pack per fixture set)")
+	driftName := fs.String("drift", "baseline", "provider behaviour after seeding; see `emctl profiles`")
+	keyPath := fs.String("key", "", "Ed25519 signing key (PEM). Default: <out>/keys/signing-key.pem, created if missing")
+	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: a local development TSA (not trusted by third parties)")
+	ledgerPath := fs.String("ledger", "", "append each run to this drift ledger (JSONL, hash-chained) and print drift transitions")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	profile, ok := sim.NamedProfiles()[*driftName]
+	if !ok {
+		return fmt.Errorf("unknown --drift %q (have %s)", *driftName, strings.Join(sim.ProfileNames(), ", "))
+	}
+	sets, err := loadSets(*fixtures)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(*out, 0o750); err != nil {
+		return err
+	}
+	signer, err := demoSigner(*keyPath, filepath.Join(*out, "keys"))
+	if err != nil {
+		return err
+	}
+	var tsa evidence.Timestamper
+	var tsaRoot []byte
+	if *tsaURL != "" {
+		tsa = &evidence.HTTPTSA{URL: *tsaURL, Client: &http.Client{Timeout: 30 * time.Second}}
+	} else {
+		lt, err := evidence.NewLocalTSA(nil)
+		if err != nil {
+			return err
+		}
+		tsa, tsaRoot = lt, lt.RootPEM
+		if err := os.WriteFile(filepath.Join(*out, "dev-tsa-root.pem"), lt.RootPEM, 0o600); err != nil {
+			return err
+		}
+	}
+
+	// Seed every set against a correctly behaving tenant, then (optionally) switch the provider's
+	// behaviour — the situation EvidenceMesh exists to detect: the collector is unchanged, the
+	// provider changed underneath it.
+	env, err := startSim("demo-tenant", sim.DefaultProfile())
+	if err != nil {
+		return err
+	}
+	defer env.stop()
+	store := capture.NewMemory()
+	gts := map[string]*provider.GroundTruth{}
+	for _, s := range sets {
+		_, gt, err := campaign.Seed(ctx, env.prov, s, store, time.Now)
+		if err != nil {
+			return fmt.Errorf("seed %s: %w", s.Metadata.Name, err)
+		}
+		gts[s.Metadata.Name] = gt
+		fmt.Fprintf(stdout, "seeded   %-18s %4d items\n", s.Metadata.Name, len(gt.Items))
+	}
+	env.srv.SetProfile(profile)
+	if *driftName != "baseline" {
+		fmt.Fprintf(stdout, "provider behaviour changed after seeding: %s\n", *driftName)
+	}
+
+	var ledger *drift.Ledger
+	if *ledgerPath != "" {
+		if ledger, err = drift.LoadFile(*ledgerPath, drift.DefaultPolicy); err != nil {
+			return fmt.Errorf("ledger: %w", err)
+		}
+	}
+	sum := demoSummary{Drift: *driftName, KeyID: signer.KeyID(), TSA: tsa.Name(), Verdict: "PASS"}
+	rank := map[string]int{"PASS": 0, "WARN": 1, "INCONCLUSIVE": 2, "FAIL": 3}
+	for _, s := range sets {
+		name := s.Metadata.Name
+		dir := filepath.Join(*out, name)
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+		o, err := campaign.Run(ctx, campaign.Config{
+			Provider: env.prov, GroundTruth: gts[name], Recipe: simRecipe(s), Store: store,
+			Signer: signer, TSA: tsa, TSARootPEM: tsaRoot, PackDir: dir,
+			TenantSettings: map[string]string{"retention": "none (simulated tenant)", "holds": "none"},
+		})
+		if err != nil {
+			return fmt.Errorf("run %s: %w", name, err)
+		}
+		rep := evidence.Verify(dir, evidence.VerifyOptions{})
+		v := string(o.Result.Verdict)
+		if rank[v] > rank[sum.Verdict] {
+			sum.Verdict = v
+		}
+		sum.Packs = append(sum.Packs, demoPackResult{Set: name, Dir: dir, Verdict: v, Findings: len(o.Result.Findings),
+			ByRule: o.Result.Stats.FindingsByRule, Items: o.Result.Stats.ExpectedItems, Verified: rep.OK})
+		fmt.Fprintf(stdout, "run      %-18s verdict %-12s findings %-4d pack %s (self-check: %s)\n",
+			name, v, len(o.Result.Findings), dir, okText(rep.OK))
+		if !rep.OK {
+			return errors.New("freshly written pack failed verification:\n" + rep.Text())
+		}
+		if ledger != nil {
+			if err := recordRun(ledger, dir, o, rep, stdout); err != nil {
+				return err
+			}
+		}
+	}
+	if ledger != nil {
+		if err := ledger.SaveFile(*ledgerPath); err != nil {
+			return err
+		}
+	}
+	b, err := json.MarshalIndent(sum, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(*out, "summary.json"), append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "\noverall test result: %s  (signing key %s, TSA %s)\n", sum.Verdict, short(sum.KeyID), sum.TSA)
+	fmt.Fprintf(stdout, "verify a pack offline: emverify --key %s --tsa-root %s %s\n",
+		filepath.Join(*out, "keys", "signing-key.pub.pem"), filepath.Join(*out, "dev-tsa-root.pem"), sum.Packs[0].Dir)
+	return nil
+}
+
+// recordRun appends a verified run to the drift ledger. The observation time is the manifest's
+// RFC 3161 time, not the local clock.
+func recordRun(l *drift.Ledger, dir string, o *campaign.Outcome, rep *evidence.Report, stdout io.Writer) error {
+	mb, err := os.ReadFile(filepath.Join(dir, evidence.FileManifest))
+	if err != nil {
+		return err
+	}
+	m := o.Manifest
+	stream := strings.Join([]string{m.Provider, m.EvidenceType, m.Fixture.Name, m.Recipe.Name}, "/")
+	ob := drift.ObservationFromResult(stream, m.RunID, rep.ManifestTime.UTC().Format(time.RFC3339Nano), sha256Hex(mb), o.Result)
+	e, err := l.Append(ob)
+	if err != nil {
+		return err
+	}
+	for _, ev := range e.Events {
+		fmt.Fprintf(stdout, "drift    %-18s %-10s -> %-10s %s\n", m.Fixture.Name, orNew(ev.From), ev.To, ev.Signature)
+	}
+	return nil
+}
+
+func orNew(s drift.Status) string {
+	if s == drift.None {
+		return "new"
+	}
+	return string(s)
+}
+
+func sha256Hex(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+func demoSigner(path, defaultDir string) (*evidence.FileSigner, error) {
+	if path != "" {
+		return evidence.LoadFileSigner(filepath.Clean(path))
+	}
+	p := filepath.Join(defaultDir, "signing-key.pem")
+	if _, err := os.Stat(p); err == nil {
+		return evidence.LoadFileSigner(p)
+	}
+	return evidence.GenerateKey(defaultDir)
+}
+
+func okText(ok bool) string {
+	if ok {
+		return "verified"
+	}
+	return "FAILED"
+}
+
+func short(s string) string {
+	if len(s) > 16 {
+		return s[:16]
+	}
+	return s
+}
+
+func transportOrDefault(rt http.RoundTripper) http.RoundTripper {
+	if rt == nil {
+		return http.DefaultTransport
+	}
+	return rt
+}

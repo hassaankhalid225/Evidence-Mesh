@@ -1,0 +1,568 @@
+package evidence_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/campaign"
+	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
+)
+
+var t0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+func fixedSigner(t *testing.T) *evidence.FileSigner {
+	t.Helper()
+	seed := sha256.Sum256([]byte("evidencemesh-test-signer"))
+	s, err := evidence.NewFileSignerFromSeed(seed[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// clock returns a monotonic fake clock that advances one second per call.
+func clock() func() time.Time {
+	n := 0
+	return func() time.Time { n++; return t0.Add(time.Duration(n) * time.Second) }
+}
+
+type built struct {
+	dir    string
+	signer *evidence.FileSigner
+	tsa    *evidence.LocalTSA
+	out    *campaign.Outcome
+}
+
+// buildPack seeds sim-chat-core into a sim server with the given profile and produces a pack.
+func buildPack(t *testing.T, p sim.Profile, baseline []string) built {
+	t.Helper()
+	_, file, _, _ := runtime.Caller(0)
+	set, err := fixture.LoadFile(filepath.Join(filepath.Dir(file), "..", "..", "fixtures", "sim", "sim-chat-core.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := sim.NewServer("tenant-ev", p, t0)
+	hs := httptest.NewServer(srv)
+	t.Cleanup(hs.Close)
+	prov := &sim.Provider{BaseURL: hs.URL, Client: hs.Client(), Tenant: "tenant-ev", MaxRetries: 3}
+	store := capture.NewMemory()
+	now := clock()
+	_, gt, err := campaign.Seed(context.Background(), prov, set, store, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsa, err := evidence.NewLocalTSA(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := built{dir: t.TempDir(), signer: fixedSigner(t), tsa: tsa}
+	b.out, err = campaign.Run(context.Background(), campaign.Config{
+		Provider: prov, GroundTruth: gt, Store: store, Signer: b.signer, TSA: tsa, TSARootPEM: tsa.RootPEM,
+		PackDir: b.dir, Now: now, BaselineSchema: baseline,
+		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: "sim-chat-core", Method: "list",
+			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func (b built) strict() evidence.VerifyOptions {
+	pool, err := evidence.PoolFromPEM(b.tsa.RootPEM)
+	if err != nil {
+		panic(err)
+	}
+	return evidence.VerifyOptions{TrustedKeys: []ed25519.PublicKey{b.signer.Public()}, TSARoots: pool}
+}
+
+func failed(r *evidence.Report) []string {
+	var out []string
+	for _, c := range r.Checks {
+		if !c.OK {
+			out = append(out, c.ID+" "+c.Title+": "+c.Detail)
+		}
+	}
+	return out
+}
+
+func TestPackVerifiesStrictly(t *testing.T) {
+	b := buildPack(t, sim.DefaultProfile(), nil)
+	if b.out.Result.Verdict != reconcile.Pass {
+		t.Fatalf("clean run verdict %s", b.out.Result.Verdict)
+	}
+	rep := evidence.Verify(b.dir, b.strict())
+	if !rep.OK {
+		t.Fatalf("strict verify failed:\n%s", strings.Join(failed(rep), "\n"))
+	}
+	for _, c := range rep.Checks {
+		if c.Warning {
+			t.Errorf("unexpected warning with independently supplied trust: %s", c.ID)
+		}
+	}
+	want := map[string]bool{}
+	for i := 1; i <= 15; i++ {
+		want[idOf(i)] = true
+	}
+	for _, c := range rep.Checks {
+		delete(want, c.ID)
+	}
+	if len(want) != 0 {
+		t.Errorf("checks not run: %v", want)
+	}
+	if !rep.PlanTime.Before(rep.ManifestTime) {
+		t.Errorf("plan time %v should be before manifest time %v", rep.PlanTime, rep.ManifestTime)
+	}
+	if rep.Manifest.Wording != evidence.WordingText {
+		t.Error("manifest wording statement missing")
+	}
+}
+
+func idOf(i int) string {
+	if i < 10 {
+		return "V0" + string(rune('0'+i))
+	}
+	return "V1" + string(rune('0'+i-10))
+}
+
+func TestPackVerifiesWithShippedTrustButWarns(t *testing.T) {
+	b := buildPack(t, sim.DefaultProfile(), nil)
+	rep := evidence.Verify(b.dir, evidence.VerifyOptions{})
+	if !rep.OK {
+		t.Fatalf("verify failed:\n%s", strings.Join(failed(rep), "\n"))
+	}
+	warned := map[string]bool{}
+	for _, c := range rep.Checks {
+		if c.Warning {
+			warned[c.ID] = true
+		}
+	}
+	if !warned["V01"] || !warned["V04"] {
+		t.Errorf("expected warnings on V01 (key) and V04 (TSA root), got %v", warned)
+	}
+	if !strings.Contains(rep.Text(), "V14") {
+		t.Error("text report should list checks")
+	}
+}
+
+// Every file in the pack (except the unsigned human guide) must be tamper-evident.
+func TestEveryPackFileIsTamperEvident(t *testing.T) {
+	b := buildPack(t, sim.DefaultProfile(), nil)
+	var files []string
+	err := filepath.WalkDir(b.dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(b.dir, p)
+			files = append(files, filepath.ToSlash(rel))
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, rel := range files {
+		if rel == evidence.FileVerifyGuide {
+			continue
+		}
+		// Only a sample of captures (they share one code path) to keep the test fast.
+		if strings.HasPrefix(rel, evidence.DirCaptures+"/") {
+			checked++
+			if checked > 5 {
+				continue
+			}
+		}
+		t.Run(rel, func(t *testing.T) {
+			dir := copyDir(t, b.dir)
+			p := filepath.Join(dir, filepath.FromSlash(rel))
+			data, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mut := flipOne(data)
+			if err := os.Chmod(p, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, mut, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if rep := evidence.Verify(dir, b.strict()); rep.OK {
+				t.Fatalf("tampering with %s was not detected (strict trust)", rel)
+			}
+			if rep := evidence.Verify(dir, evidence.VerifyOptions{}); rep.OK {
+				t.Fatalf("tampering with %s was not detected (shipped trust)", rel)
+			}
+		})
+	}
+}
+
+// flipOne changes one meaningful byte: inside JSON we change a digit or letter so the file stays
+// parseable where possible (the harder case for a verifier).
+func flipOne(b []byte) []byte {
+	out := append([]byte(nil), b...)
+	for i := len(out) / 2; i < len(out); i++ {
+		c := out[i]
+		switch {
+		case c >= '0' && c <= '8':
+			out[i] = c + 1
+			return out
+		case c >= 'a' && c <= 'y':
+			out[i] = c + 1
+			return out
+		}
+	}
+	out[len(out)/2] ^= 0x01
+	return out
+}
+
+func copyDir(t *testing.T, src string) string {
+	t.Helper()
+	dst := t.TempDir()
+	err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, b, 0o600)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dst
+}
+
+func TestRemovedOrAddedCaptureIsDetected(t *testing.T) {
+	b := buildPack(t, sim.DefaultProfile(), nil)
+	dir := copyDir(t, b.dir)
+	shards, _ := os.ReadDir(filepath.Join(dir, evidence.DirCaptures))
+	shard := filepath.Join(dir, evidence.DirCaptures, shards[0].Name())
+	files, _ := os.ReadDir(shard)
+	if err := os.Remove(filepath.Join(shard, files[0].Name())); err != nil {
+		t.Fatal(err)
+	}
+	if evidence.Verify(dir, b.strict()).OK {
+		t.Error("removed capture not detected")
+	}
+	dir2 := copyDir(t, b.dir)
+	extra := []byte(`{"injected":true}`)
+	sum := sha256.Sum256(extra)
+	h := hexOf(sum[:])
+	if err := os.MkdirAll(filepath.Join(dir2, evidence.DirCaptures, h[:2]), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(dir2, evidence.DirCaptures, h[:2], h)
+	if err := os.WriteFile(name, extra, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if evidence.Verify(dir2, b.strict()).OK {
+		t.Error("injected capture not detected")
+	}
+	dir3 := copyDir(t, b.dir)
+	if err := os.WriteFile(filepath.Join(dir3, "notes.txt"), []byte("unsigned claim"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if evidence.Verify(dir3, b.strict()).OK {
+		t.Error("unexpected extra file not detected")
+	}
+}
+
+func hexOf(b []byte) string {
+	const h = "0123456789abcdef"
+	out := make([]byte, 0, len(b)*2)
+	for _, c := range b {
+		out = append(out, h[c>>4], h[c&15])
+	}
+	return string(out)
+}
+
+func TestWrongKeyAndUntrustedTSARejected(t *testing.T) {
+	b := buildPack(t, sim.DefaultProfile(), nil)
+	other := sha256.Sum256([]byte("someone else"))
+	os2, _ := evidence.NewFileSignerFromSeed(other[:])
+	opts := b.strict()
+	opts.TrustedKeys = []ed25519.PublicKey{os2.Public()}
+	if evidence.Verify(b.dir, opts).OK {
+		t.Error("pack verified against the wrong publisher key")
+	}
+	otherTSA, err := evidence.NewLocalTSA(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, _ := evidence.PoolFromPEM(otherTSA.RootPEM)
+	opts = b.strict()
+	opts.TSARoots = pool
+	if evidence.Verify(b.dir, opts).OK {
+		t.Error("timestamps accepted under an unrelated TSA root")
+	}
+}
+
+// A re-signed manifest whose results were altered must still fail: the verifier recomputes the
+// results from ground truth and collection and does not trust the manifest's own claim.
+func TestResignedFalseResultIsCaught(t *testing.T) {
+	b := buildPack(t, sim.DefaultProfile(), nil)
+	dir := copyDir(t, b.dir)
+	raw, err := os.ReadFile(filepath.Join(dir, evidence.FileManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m evidence.Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Results.Verdict = reconcile.Fail
+	m.ResultHash, _ = evidence.ResultHash(&m.Results)
+	resign(t, dir, b, &m)
+	rep := evidence.Verify(dir, b.strict())
+	if rep.OK {
+		t.Fatal("altered-but-resigned result was accepted")
+	}
+	for _, f := range failed(rep) {
+		if strings.HasPrefix(f, "V14") {
+			return
+		}
+	}
+	t.Errorf("expected V14 recomputation failure, got %v", failed(rep))
+}
+
+// Re-signing the plan after the fact (to change the method) is caught by timestamp order and the
+// plan reference.
+func TestPlanSwappedAfterResultsIsCaught(t *testing.T) {
+	b := buildPack(t, sim.DefaultProfile(), nil)
+	dir := copyDir(t, b.dir)
+	raw, _ := os.ReadFile(filepath.Join(dir, evidence.FilePlan))
+	var p evidence.Plan
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	p.Recipe.PageSize = 50
+	w := &evidence.Writer{Dir: dir, Signer: b.signer, TSA: b.tsa}
+	if _, err := w.CommitPlan(context.Background(), &p); err != nil {
+		t.Fatal(err)
+	}
+	rep := evidence.Verify(dir, b.strict())
+	if rep.OK {
+		t.Fatal("swapped plan accepted")
+	}
+	ids := map[string]bool{}
+	for _, f := range failed(rep) {
+		ids[f[:3]] = true
+	}
+	if !ids["V07"] || !ids["V08"] {
+		t.Errorf("expected V07 (order) and V08 (reference) failures, got %v", failed(rep))
+	}
+}
+
+func resign(t *testing.T, dir string, b built, m *evidence.Manifest) {
+	t.Helper()
+	payload, _, err := evidence.CanonicalSHA256(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := evidence.SignEnvelope(evidence.PayloadTypeManifest, payload, b.signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, _ := evidence.SignatureBytes(env)
+	d := sha256.Sum256(sig)
+	tok, err := b.tsa.Timestamp(context.Background(), d[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	envJSON, _ := evidence.MarshalEnvelope(env)
+	for name, data := range map[string][]byte{evidence.FileManifest: payload, evidence.FileManifestEnvelope: envJSON, evidence.FileManifestTS: tok} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Provider drift is carried faithfully into the pack and the verifier reproduces the FAIL.
+func TestDriftRunProducesVerifiableFail(t *testing.T) {
+	p := sim.DefaultProfile()
+	p.ExposeEditFlag = false
+	b := buildPack(t, p, nil)
+	if b.out.Result.Verdict != reconcile.Fail {
+		t.Fatalf("verdict %s, want FAIL", b.out.Result.Verdict)
+	}
+	rep := evidence.Verify(b.dir, b.strict())
+	if !rep.OK {
+		t.Fatalf("verify failed:\n%s", strings.Join(failed(rep), "\n"))
+	}
+	if rep.Recomputed.Verdict != reconcile.Fail {
+		t.Errorf("recomputed verdict %s", rep.Recomputed.Verdict)
+	}
+}
+
+// A pre-registered schema baseline is honoured by both the run and the independent recomputation.
+func TestBaselineSchemaIsRecomputed(t *testing.T) {
+	first := buildPack(t, sim.DefaultProfile(), nil)
+	base := append([]string{"$.items[].fields.legacyField:string"}, first.out.Schema...)
+	b := buildPack(t, sim.DefaultProfile(), base)
+	found := false
+	for _, f := range b.out.Result.Findings {
+		if f.Rule == "STRUCT-001" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("removed field in baseline should raise STRUCT-001")
+	}
+	if rep := evidence.Verify(b.dir, b.strict()); !rep.OK {
+		t.Fatalf("verify failed:\n%s", strings.Join(failed(rep), "\n"))
+	}
+}
+
+func TestDSSERejectsTypeConfusion(t *testing.T) {
+	s := fixedSigner(t)
+	env, err := evidence.SignEnvelope(evidence.PayloadTypePlan, []byte(`{"a":1}`), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]ed25519.PublicKey{s.KeyID(): s.Public()}
+	if _, _, err := evidence.VerifyEnvelope(env, evidence.PayloadTypeManifest, keys); err == nil {
+		t.Error("a plan envelope must not verify as a manifest")
+	}
+	if _, _, err := evidence.VerifyEnvelope(env, evidence.PayloadTypePlan, keys); err != nil {
+		t.Errorf("valid envelope rejected: %v", err)
+	}
+	if !bytes.HasPrefix(evidence.PAE("t", []byte("x")), []byte("DSSEv1 1 t 1 x")) {
+		t.Errorf("PAE format: %q", evidence.PAE("t", []byte("x")))
+	}
+}
+
+func TestGenerateKeyRefusesOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	s, err := evidence.GenerateKey(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := evidence.GenerateKey(dir); err == nil {
+		t.Error("second GenerateKey in the same dir must refuse to overwrite")
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "*"))
+	for _, m := range matches {
+		fi, _ := os.Stat(m)
+		if strings.HasSuffix(m, "signing-key.pem") && fi.Mode().Perm()&0o077 != 0 {
+			t.Errorf("private key %s is group/world accessible: %v", m, fi.Mode())
+		}
+	}
+	_ = s
+}
+
+// Gap found in review: a re-signed manifest that changes only the displayed results (keeping the
+// recorded result hash) must not verify.
+func TestResignedDisplayedVerdictIsCaught(t *testing.T) {
+	p := sim.DefaultProfile()
+	p.ExposeEditFlag = false
+	b := buildPack(t, p, nil)
+	dir := copyDir(t, b.dir)
+	raw, _ := os.ReadFile(filepath.Join(dir, evidence.FileManifest))
+	var m evidence.Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Results.Verdict = reconcile.Pass
+	m.Results.Findings = nil
+	resign(t, dir, b, &m)
+	rep := evidence.Verify(dir, b.strict())
+	if rep.OK {
+		t.Fatal("manifest displaying PASS for a FAIL run was accepted")
+	}
+	if !strings.Contains(rep.Text(), "recomputed verdict is FAIL") {
+		t.Errorf("text should state the recomputed verdict:\n%s", rep.Text())
+	}
+}
+
+// Gap found in review: changing the ground-truth catalogue (what the provider is declared to
+// expose) after the plan, and re-signing the manifest, must not verify.
+func TestGroundTruthCatalogueChangedAfterPlanIsCaught(t *testing.T) {
+	p := sim.DefaultProfile()
+	p.ExposeEditFlag = false
+	b := buildPack(t, p, nil)
+	dir := copyDir(t, b.dir)
+	gtPath := filepath.Join(dir, evidence.FileGroundTruth)
+	raw, _ := os.ReadFile(gtPath)
+	var gt provider.GroundTruth
+	if err := json.Unmarshal(raw, &gt); err != nil {
+		t.Fatal(err)
+	}
+	for k, ks := range gt.Cat {
+		ks.Observability.EditFlag = false
+		ks.Observability.EditHistory = false
+		gt.Cat[k] = ks
+	}
+	gtBytes, gtHash, err := evidence.CanonicalSHA256(&gt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chmod(gtPath, 0o600)
+	if err := os.WriteFile(gtPath, gtBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mraw, _ := os.ReadFile(filepath.Join(dir, evidence.FileManifest))
+	var m evidence.Manifest
+	_ = json.Unmarshal(mraw, &m)
+	m.GroundTruthSHA256 = gtHash
+	var col provider.Collection
+	craw, _ := os.ReadFile(filepath.Join(dir, evidence.FileCollection))
+	_ = json.Unmarshal(craw, &col)
+	res := reconcile.Reconcile(&gt, &col, reconcile.Options{})
+	if res.Verdict != reconcile.Pass {
+		t.Fatalf("precondition: relaxed catalogue should PASS, got %s", res.Verdict)
+	}
+	m.Results = *res
+	m.ResultHash, _ = evidence.ResultHash(res)
+	resign(t, dir, b, &m)
+	rep := evidence.Verify(dir, b.strict())
+	if rep.OK {
+		t.Fatal("ground truth relaxed after the plan was accepted")
+	}
+	if !strings.Contains(strings.Join(failed(rep), "\n"), "V09") {
+		t.Errorf("expected V09 failure, got %v", failed(rep))
+	}
+}
+
+func TestSmuggledNonHexCaptureAndBadJSONAreCaught(t *testing.T) {
+	b := buildPack(t, sim.DefaultProfile(), nil)
+	dir := copyDir(t, b.dir)
+	name := strings.Repeat("z", 64)
+	if err := os.MkdirAll(filepath.Join(dir, evidence.DirCaptures, "zz"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, evidence.DirCaptures, "zz", name), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if evidence.Verify(dir, b.strict()).OK {
+		t.Error("non-hex capture file accepted")
+	}
+	dir2 := copyDir(t, b.dir)
+	if err := os.WriteFile(filepath.Join(dir2, evidence.FileCollection), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep := evidence.Verify(dir2, b.strict())
+	if rep.OK || !strings.Contains(strings.Join(failed(rep), "\n"), "V12 Collection integrity: collection.json is not valid JSON") {
+		t.Errorf("bad JSON not reported under V12: %v", failed(rep))
+	}
+}

@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Validation Evidence Report — {{.Manifest.Fixture.Name}} — {{.Manifest.RunID}}</title>
+<style>
+:root{--ink:#1b1f24;--muted:#5b6470;--line:#d8dde3;--bg:#fff;--soft:#f5f7f9;--pass:#1a7f37;--warn:#9a6700;--fail:#cf222e;--inc:#6e40c9}
+*{box-sizing:border-box}
+body{margin:0;background:var(--soft);color:var(--ink);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1040px;margin:24px auto;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:40px 48px}
+h1{font-size:26px;margin:0 0 4px} h2{font-size:18px;margin:36px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+h3{font-size:15px;margin:18px 0 6px}
+.sub{color:var(--muted);margin:0 0 20px}
+.notice{background:#f0f6ff;border:1px solid #b6d4fe;border-radius:8px;padding:12px 16px;margin:16px 0}
+.warnbox{background:#fff8e6;border:1px solid #f0d58a;border-radius:8px;padding:12px 16px;margin:16px 0}
+.verdict{display:inline-block;font-weight:700;letter-spacing:.04em;padding:6px 14px;border-radius:6px;color:#fff;font-size:18px}
+.v-pass{background:var(--pass)} .v-warn{background:var(--warn)} .v-fail{background:var(--fail)} .v-inconclusive{background:var(--inc)}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}
+.stat{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.stat b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+.stat span{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+table{width:100%;border-collapse:collapse;margin:8px 0 4px;font-size:13.5px}
+th,td{text-align:left;vertical-align:top;padding:6px 8px;border-bottom:1px solid var(--line)}
+th{background:var(--soft);font-weight:600}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;overflow-wrap:anywhere}
+td.rule{white-space:nowrap}
+.sec{display:grid;grid-template-columns:1fr 170px;gap:24px}
+.clauses{color:var(--muted);font-size:12px;border-left:2px solid var(--line);padding-left:10px;align-self:start;position:sticky;top:12px}
+.clauses b{display:block;color:var(--ink);font-size:11px;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
+.ok{color:var(--pass);font-weight:600} .bad{color:var(--fail);font-weight:600} .w{color:var(--warn);font-weight:600}
+.todo{border:1px dashed #9aa4af;border-radius:8px;padding:10px 14px;color:var(--muted);background:#fbfbfc}
+.sev-critical{color:var(--fail);font-weight:600} .sev-major{color:#bc4c00;font-weight:600}
+footer{color:var(--muted);font-size:12px;margin-top:40px;border-top:1px solid var(--line);padding-top:12px}
+@media print{body{background:#fff}main{border:0;margin:0;padding:0;max-width:none}.clauses{position:static}h2{break-after:avoid}tr{break-inside:avoid}}
+@media (max-width:760px){main{padding:20px}.sec{grid-template-columns:1fr}.grid{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<main>
+<h1>Validation Evidence Report</h1>
+<p class="sub">Known-answer test of a cloud evidence collection method · Run <code>{{.Manifest.RunID}}</code></p>
+
+<div class="notice"><strong>What this report is.</strong> {{.Manifest.Wording}}
+Any conclusion about fitness for purpose belongs to the recipient's own validation or verification process.</div>
+{{if .Warnings}}<div class="warnbox"><strong>Trust warnings from offline verification:</strong>
+<ul>{{range .Warnings}}<li>{{.}}</li>{{end}}</ul>
+Supply the publisher's key and a trusted TSA root to <code>emverify</code> to remove these warnings.</div>{{end}}
+
+<p>Recorded test result: <span class="verdict v-{{.VerdictClass}}">{{.Manifest.Results.Verdict}}</span></p>
+<div class="grid">
+ <div class="stat"><b>{{.Manifest.Results.Stats.MatchedItems}} / {{.Manifest.Results.Stats.ExpectedItems}}</b><span>items matched</span></div>
+ <div class="stat"><b>{{.Manifest.Results.Stats.MatchedChildren}} / {{.Manifest.Results.Stats.ExpectedChildren}}</b><span>child objects matched</span></div>
+ <div class="stat"><b>{{.Manifest.Results.Stats.FieldsCompared}}</b><span>fields compared</span></div>
+ <div class="stat"><b>{{len .Findings}}</b><span>findings{{if .Limited}} (+{{len .Limited}} documented){{end}}</span></div>
+</div>
+
+<h2>A. Identification and scope</h2>
+<div class="sec"><div>
+<table>
+<tr><th>Title</th><td>Known-answer test: {{.Manifest.Provider}} / {{.Manifest.EvidenceType}} / fixture {{.Manifest.Fixture.Name}}@{{.Manifest.Fixture.Version}}</td></tr>
+<tr><th>Unique identifier</th><td><code>{{.Manifest.RunID}}</code> (plan <code>{{.Plan.PlanID}}</code>)</td></tr>
+<tr><th>Date of testing</th><td>Plan time-stamped {{.PlanTime}}; results time-stamped {{.ManifestTime}} (RFC 3161, {{.Manifest.TSA}})</td></tr>
+<tr><th>Collection period</th><td>{{.Manifest.CollectionStarted}} → {{.Manifest.CollectionEnded}}</td></tr>
+<tr><th>Date of report</th><td>{{.GeneratedAt}}</td></tr>
+<tr><th>Test tenant</th><td>{{.Manifest.Tenant}} (synthetic data only)</td></tr>
+</table>
+<h3>This result applies to</h3><ul>{{range .ApplyTo}}<li>{{.}}</li>{{end}}</ul>
+<h3>This result does not cover</h3><ul>{{range .DoesNotApply}}<li>{{.}}</li>{{end}}</ul>
+</div><div class="clauses"><b>Clause map</b>FSR Code 24.12.2 a, m<br>FSR Code 24.5<br>FSR-G-218 8.1.1<br>SWGDE 18-Q-001 §6</div></div>
+
+<h2>B. Configuration under test</h2>
+<div class="sec"><div>
+<table>
+<tr><th>Engine</th><td>{{.Manifest.Versions.Engine}} ({{.Manifest.Versions.Go}})</td></tr>
+<tr><th>Collector</th><td>{{.Manifest.Versions.Collector}}</td></tr>
+<tr><th>Rule set</th><td>{{.Manifest.Versions.RuleSet}} (catalogue <code>{{short .Plan.RuleCatalogueHash}}</code>)</td></tr>
+<tr><th>Normalisers</th><td>{{join .Manifest.Versions.Normalizers ", "}}</td></tr>
+<tr><th>Recipe</th><td>{{.Manifest.Recipe.Name}} — method {{.Manifest.Recipe.Method}}, page size {{.Manifest.Recipe.PageSize}}, include deleted {{.Manifest.Recipe.IncludeDeleted}}, include history {{.Manifest.Recipe.IncludeHistory}}, download content {{.Manifest.Recipe.DownloadContent}}</td></tr>
+{{range $k, $v := .Manifest.Configuration.APIMeta}}<tr><th>API: {{$k}}</th><td><code>{{$v}}</code></td></tr>{{end}}
+{{range $k, $v := .Manifest.Configuration.TenantSettings}}<tr><th>Tenant: {{$k}}</th><td>{{$v}}</td></tr>{{end}}
+{{range $k, $v := .Manifest.Configuration.Environment}}<tr><th>Environment: {{$k}}</th><td>{{$v}}</td></tr>{{end}}
+</table>
+</div><div class="clauses"><b>Clause map</b>FSR Code 24.12.2 c<br>FSR Code 97.4.10<br>ISO/IEC 17025 6.4.13 a<br>SWGDE 18-Q-001 5.1.2.1</div></div>
+
+<h2>C. Acceptance criteria (pre-registered) and error categories</h2>
+<div class="sec"><div>
+<p>The criteria below were signed and time-stamped at <strong>{{.PlanTime}}</strong>, before any result existed. Offline check V07 confirms the order.</p>
+<ol>{{range .Plan.Acceptance}}<li>{{.}}</li>{{end}}</ol>
+<p>A 100% criterion is used because the dataset is purpose-built with known ground truth.</p>
+<h3>Error categories covered by the rules</h3>
+<table><tr><th>Category</th><th>Rules</th></tr>
+{{range .Categories}}<tr><td>{{.Category}}</td><td>{{join .Rules ", "}}</td></tr>{{end}}</table>
+<h3>Documented known limitations declared in the plan</h3>
+{{if .Plan.Limitations}}<table><tr><th>ID</th><th>Rule</th><th>Scope</th><th>Reason</th><th>Source</th></tr>
+{{range .Plan.Limitations}}<tr><td>{{.ID}}</td><td>{{.Rule}}</td><td>{{.Kind}} {{.Field}}</td><td>{{.Reason}}</td><td class="mono">{{.Source}}</td></tr>{{end}}</table>
+{{else}}<p>None declared.</p>{{end}}
+</div><div class="clauses"><b>Clause map</b>FSR Code 24.8.1–24.8.2<br>FSR Code 24.12.2 f, i<br>FSR-G-218 7.3.3<br>FSR-G-218 5.1.3</div></div>
+
+<h2>D. Test data, procedure and personnel</h2>
+<div class="sec"><div>
+<table>
+<tr><th>Fixture</th><td>{{.Plan.Fixture.Name}}@{{.Plan.Fixture.Version}}</td></tr>
+<tr><th>Fixture source hash</th><td><code>{{.Plan.Fixture.SourceHash}}</code></td></tr>
+<tr><th>Expected-results hash</th><td><code>{{.Plan.Fixture.ExpectedHash}}</code></td></tr>
+<tr><th>Ground-truth Merkle root</th><td><code>{{.Plan.GroundTruthRoot}}</code></td></tr>
+</table>
+<h3>Expected objects by kind</h3>
+<table><tr><th>Kind</th><th class="num">Count</th></tr>{{range .Kinds}}<tr><td>{{.Kind}}</td><td class="num">{{.Count}}</td></tr>{{end}}</table>
+<p>Procedure: EvidenceMesh methodology v1 (<code>docs/methodology/METHODOLOGY.md</code>), rule set {{.Plan.RuleSet}}.</p>
+<div class="todo"><strong>To be completed by the recipient:</strong> end-user requirements this test is used against; person(s) reviewing these results; independent review and sign-off. EvidenceMesh does not fill these in.</div>
+</div><div class="clauses"><b>Clause map</b>FSR Code 24.4.4–24.4.5<br>FSR Code 24.9.1, 24.9.5<br>FSR Code 24.12.2 b, d, e<br>ISO/IEC 17025 7.2.2.4 a<br>SWGDE 18-Q-001 §6</div></div>
+
+<h2>E. Results</h2>
+<div class="sec"><div>
+<table>
+<tr><th>Verdict</th><td><span class="verdict v-{{.VerdictClass}}" style="font-size:14px;padding:2px 10px">{{.Manifest.Results.Verdict}}</span></td></tr>
+<tr><th>Items expected / collected / matched</th><td>{{.Manifest.Results.Stats.ExpectedItems}} / {{.Manifest.Results.Stats.CollectedItems}} / {{.Manifest.Results.Stats.MatchedItems}}</td></tr>
+<tr><th>Child objects expected / matched</th><td>{{.Manifest.Results.Stats.ExpectedChildren}} / {{.Manifest.Results.Stats.MatchedChildren}}</td></tr>
+<tr><th>API requests</th><td>{{.Manifest.Counts.Requests}}</td></tr>
+</table>
+<h3>Findings</h3>
+{{if .Findings}}<table><tr><th>Rule</th><th>Severity</th><th>Category</th><th>Subject</th><th>Expected</th><th>Observed</th><th>Explanation</th></tr>
+{{range .Findings}}<tr><td class="rule">{{.Rule}}<br><small>{{(index $.Rules .Rule).Name}}</small></td><td class="sev-{{.Severity}}">{{.Severity}}</td><td>{{(index $.Rules .Rule).Category}}</td><td class="mono">{{subject .}}</td><td class="mono">{{.Expected}}</td><td class="mono">{{.Observed}}</td><td>{{.Explanation}}</td></tr>{{end}}
+</table>{{else}}<p>No findings: every expected item and child object was returned and matched under the declared comparison modes.</p>{{end}}
+<h3>Findings covered by documented limitations</h3>
+{{if .Limited}}<table><tr><th>Rule</th><th>Limitation</th><th>Subject</th><th>Explanation</th></tr>
+{{range .Limited}}<tr><td>{{.Rule}}</td><td>{{.Limitation}}</td><td class="mono">{{subject .}}</td><td>{{.Explanation}}</td></tr>{{end}}</table>
+{{else}}<p>None.</p>{{end}}
+</div><div class="clauses"><b>Clause map</b>FSR Code 24.12.2 g, i, j<br>ISO/IEC 17025 7.2.2.4 c<br>SWGDE 18-Q-001 §6</div></div>
+
+<h2>F. Raw data and integrity</h2>
+<div class="sec"><div>
+<p>The pack holds the ground truth, every collected record and every raw provider response ({{.Manifest.Counts.Captures}} files, each named by its SHA-256). It is available for inspection. The checks below were run offline when this report was generated. Anyone can repeat them with <code>emverify</code> or by following <code>docs/methodology/VERIFYING_EVIDENCE.md</code>.</p>
+<table><tr><th>Check</th><th>Outcome</th><th>Detail</th></tr>
+{{range .Verify.Checks}}<tr><td>{{.ID}} {{.Title}}</td><td>{{if not .OK}}<span class="bad">FAIL</span>{{else if .Warning}}<span class="w">PASS with warning</span>{{else}}<span class="ok">PASS</span>{{end}}</td><td class="mono">{{.Detail}}</td></tr>{{end}}
+</table>
+<table>
+<tr><th>Ground truth</th><td><code>{{.Manifest.GroundTruthSHA256}}</code></td></tr>
+<tr><th>Collection root</th><td><code>{{.Manifest.Evidence.CollectionRoot}}</code></td></tr>
+<tr><th>Raw captures root</th><td><code>{{.Manifest.Evidence.CapturesRoot}}</code></td></tr>
+<tr><th>Result hash</th><td><code>{{.Manifest.ResultHash}}</code></td></tr>
+</table>
+</div><div class="clauses"><b>Clause map</b>FSR Code 24.12.1<br>FSR Code 24.10<br>FSR Code 24.14.4</div></div>
+
+<footer>Generated by EvidenceMesh from a pack that passed offline verification. This report is a readable view of the signed pack. Where they differ, the signed pack is authoritative. {{.Manifest.Verification}}</footer>
+</main>
+</body>
+</html>

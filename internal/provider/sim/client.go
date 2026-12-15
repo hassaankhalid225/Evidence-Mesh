@@ -1,0 +1,420 @@
+package sim
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/model"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
+)
+
+// markerRE finds an EvidenceMesh marker embedded as " [EM1-xxxxxxxx-key]".
+var markerRE = regexp.MustCompile(`\[(EM1-[0-9a-f]{8}-[a-z0-9][a-z0-9-]*)\]`)
+
+// Provider is the simulated provider client (seeder + collector).
+type Provider struct {
+	BaseURL string
+	Client  *http.Client
+	Tenant  string
+	// Backoff returns how long to wait before retry n (1-based). Defaults to no wait (simulator).
+	Backoff func(n int) time.Duration
+	// MaxRetries for 429/5xx responses during collection.
+	MaxRetries int
+}
+
+var _ provider.Provider = (*Provider)(nil)
+
+// Name implements provider.Provider.
+func (p *Provider) Name() string { return "sim" }
+
+// Catalogue implements provider.Provider.
+func (p *Provider) Catalogue() model.Catalogue { return Catalogue() }
+
+func (p *Provider) client() *http.Client {
+	if p.Client != nil {
+		return p.Client
+	}
+	return http.DefaultClient
+}
+
+// call performs one JSON request and returns status, body. Raw bodies are captured when store != nil.
+func (p *Provider) call(ctx context.Context, method, path string, body any) (int, []byte, http.Header, error) {
+	var rdr io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		rdr = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, p.BaseURL+path, rdr)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := p.client().Do(req)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return resp.StatusCode, nil, resp.Header, err
+	}
+	return resp.StatusCode, b, resp.Header, nil
+}
+
+// Seed implements provider.Seeder: it executes the seeding plan step by step.
+func (p *Provider) Seed(ctx context.Context, exp *fixture.Expanded, store capture.Store) (*provider.GroundTruth, error) {
+	gt := &provider.GroundTruth{
+		Tenant: p.Tenant, Provider: p.Name(), FixtureSet: exp.Metadata,
+		SourceHash: exp.SourceHash, ExpectedHash: exp.ExpectedHash,
+		ContainerIDs: map[string]string{}, Cat: p.Catalogue(),
+	}
+	itemIDs := map[string]string{}             // item key → provider ID
+	childIDs := map[string]map[string]string{} // item key → child key → provider ID
+	last := map[string]wireItem{}              // item key → last server representation
+
+	record := func(step fixture.Step, status int, body []byte, id string) error {
+		ref := ""
+		if store != nil && len(body) > 0 {
+			d, err := store.Put(body)
+			if err != nil {
+				return err
+			}
+			ref = d
+		}
+		gt.Log = append(gt.Log, provider.SeedLogEntry{Seq: step.Seq, Action: step.Action, Key: firstNonEmpty(step.Key, step.Container), ProviderID: id, Status: status, CaptureRef: ref})
+		if status >= 300 {
+			return fmt.Errorf("sim seed: step %d %s %s: HTTP %d: %s", step.Seq, step.Action, step.Key, status, body)
+		}
+		return nil
+	}
+
+	for _, st := range exp.Steps {
+		var (
+			status int
+			body   []byte
+			err    error
+		)
+		switch st.Action {
+		case "createContainer":
+			status, body, _, err = p.call(ctx, http.MethodPost, "/api/containers", map[string]string{"name": st.Name, "kind": st.Kind})
+			if err == nil && status < 300 {
+				var r struct{ ID string }
+				if err = json.Unmarshal(body, &r); err == nil {
+					gt.ContainerIDs[st.Container] = r.ID
+				}
+			}
+			if err == nil {
+				err = record(st, status, body, gt.ContainerIDs[st.Container])
+			}
+		case "create":
+			fields, content := splitContent(st.Fields, exp.Blobs)
+			req := map[string]any{"kind": st.Kind, "fields": fields, "content": content}
+			if st.Parent != "" {
+				req["parentId"] = itemIDs[st.Parent]
+			}
+			var children []childReq
+			for _, c := range st.Children {
+				cf, cc := splitContent(c.Fields, exp.Blobs)
+				children = append(children, childReq{Kind: c.Kind, Fields: cf, Content: cc})
+			}
+			req["children"] = children
+			status, body, _, err = p.call(ctx, http.MethodPost, "/api/containers/"+gt.ContainerIDs[st.Container]+"/items", req)
+			if err == nil && status < 300 {
+				var w wireItem
+				if err = json.Unmarshal(body, &w); err == nil {
+					itemIDs[st.Key] = w.ID
+					last[st.Key] = w
+					childIDs[st.Key] = map[string]string{}
+					for i, c := range st.Children {
+						if i < len(w.Children) {
+							childIDs[st.Key][c.Key] = w.Children[i].ID
+						}
+					}
+				}
+			}
+			if err == nil {
+				err = record(st, status, body, itemIDs[st.Key])
+			}
+		default:
+			status, body, err = p.lifecycle(ctx, st, exp, gt, itemIDs, childIDs)
+			if err == nil && status < 300 {
+				var w wireItem
+				if err = json.Unmarshal(body, &w); err == nil {
+					last[st.Key] = w
+				}
+			}
+			if err == nil {
+				err = record(st, status, body, itemIDs[st.Key])
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// Build ground truth: expected items + provider IDs + values captured from the server.
+	cat := p.Catalogue()
+	for _, exp := range exp.Items {
+		it := exp
+		it.Fields = copyFields(exp.Fields)
+		it.ProviderID = itemIDs[exp.Key]
+		w := last[exp.Key]
+		spec := cat[it.Kind]
+		for _, fs := range spec.Fields {
+			if fs.Mode == model.Captured {
+				it.Fields[fs.Name] = w.Fields[fs.Name]
+			}
+		}
+		it.Children = make([]model.Item, len(exp.Children))
+		for i, c := range exp.Children {
+			c.Fields = copyFields(c.Fields)
+			c.ProviderID = childIDs[exp.Key][c.Key]
+			it.Children[i] = c
+		}
+		gt.Items = append(gt.Items, it)
+	}
+	model.SortItems(gt.Items)
+	gt.SeededAt = time.Unix(0, 0).UTC().Format(time.RFC3339) // overwritten by the campaign with real time
+	return gt, nil
+}
+
+func (p *Provider) lifecycle(ctx context.Context, st fixture.Step, exp *fixture.Expanded, gt *provider.GroundTruth,
+	itemIDs map[string]string, childIDs map[string]map[string]string,
+) (int, []byte, error) {
+	id := itemIDs[st.Key]
+	var (
+		status int
+		body   []byte
+		err    error
+	)
+	switch st.Action {
+	case "edit":
+		status, body, _, err = p.call(ctx, http.MethodPatch, "/api/items/"+id, map[string]any{"fields": st.Fields})
+	case "addVersion":
+		fields, content := splitContent(st.Fields, exp.Blobs)
+		status, body, _, err = p.call(ctx, http.MethodPatch, "/api/items/"+id, map[string]any{"fields": fields, "content": content, "version": true})
+		if err == nil && status < 300 {
+			var w wireItem
+			if json.Unmarshal(body, &w) == nil && len(w.Children) > 0 && len(st.Children) == 1 {
+				childIDs[st.Key][st.Children[0].Key] = w.Children[len(w.Children)-1].ID
+			}
+		}
+	case "delete":
+		status, body, _, err = p.call(ctx, http.MethodDelete, "/api/items/"+id, nil)
+	case "restore":
+		status, body, _, err = p.call(ctx, http.MethodPost, "/api/items/"+id+"/restore", nil)
+	case "move":
+		status, body, _, err = p.call(ctx, http.MethodPost, "/api/items/"+id+"/move", map[string]string{"containerId": gt.ContainerIDs[st.Container]})
+	case "react":
+		c := st.Children[0]
+		status, body, _, err = p.call(ctx, http.MethodPost, "/api/items/"+id+"/children", childReq{Kind: c.Kind, Fields: c.Fields})
+		if err == nil && status < 300 {
+			var w wireItem
+			if json.Unmarshal(body, &w) == nil && len(w.Children) > 0 {
+				childIDs[st.Key][c.Key] = w.Children[len(w.Children)-1].ID
+			}
+		}
+	case "unreact":
+		status, body, _, err = p.call(ctx, http.MethodDelete, "/api/items/"+id+"/children/"+childIDs[st.Key][st.ChildKey], nil)
+	default:
+		return 0, nil, fmt.Errorf("sim seed: unsupported action %q", st.Action)
+	}
+	return status, body, err
+}
+
+// splitContent turns sha256/size fields back into raw content for upload (the server recomputes
+// them). It returns nil content when the fields carry no content reference.
+func splitContent(fields map[string]string, blobs map[string]string) (map[string]string, *string) {
+	out := copyFields(fields)
+	sha, ok := out["sha256"]
+	if !ok {
+		return out, nil
+	}
+	content, ok := blobs[sha]
+	if !ok {
+		return out, nil
+	}
+	delete(out, "sha256")
+	delete(out, "size")
+	return out, &content
+}
+
+// Collect implements provider.Collector: page through every container and normalise.
+func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r provider.Recipe, store capture.Store) (*provider.Collection, error) {
+	if r.PageSize <= 0 {
+		return nil, fmt.Errorf("sim collect: recipe pageSize must be > 0")
+	}
+	keys := r.Containers
+	if len(keys) == 0 {
+		for k := range gt.ContainerIDs {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	col := &provider.Collection{Recipe: r, PageSize: r.PageSize, Telemetry: provider.Telemetry{ReportedTotals: map[string]int{}, APIMeta: map[string]string{}}}
+	seq, reportedPS := 0, 0
+	for _, ck := range keys {
+		cid, ok := gt.ContainerIDs[ck]
+		if !ok {
+			return nil, fmt.Errorf("sim collect: unknown container %q", ck)
+		}
+		cursor, page, pos := "", 0, 0
+		for {
+			q := url.Values{}
+			q.Set("limit", strconv.Itoa(r.PageSize))
+			if cursor != "" {
+				q.Set("cursor", cursor)
+			}
+			q.Set("includeDeleted", strconv.FormatBool(r.IncludeDeleted))
+			q.Set("includeHistory", strconv.FormatBool(r.IncludeHistory))
+			path := "/api/containers/" + cid + "/items?" + q.Encode()
+
+			var (
+				status int
+				body   []byte
+				hdr    http.Header
+				err    error
+			)
+			for attempt := 0; ; attempt++ {
+				started := time.Now()
+				status, body, hdr, err = p.call(ctx, http.MethodGet, path, nil)
+				elapsed := time.Since(started)
+				if err != nil {
+					return nil, fmt.Errorf("sim collect: %s: %w", path, err)
+				}
+				ref, perr := store.Put(body)
+				if perr != nil {
+					return nil, perr
+				}
+				rec := provider.RequestRecord{Seq: seq, Method: http.MethodGet, Endpoint: path, Status: status, Container: ck, Page: page, CaptureRef: ref, Retry: attempt > 0,
+					StartedAt: started.UTC().Format(time.RFC3339Nano), DurationMillis: elapsed.Milliseconds(), Headers: provider.SafeResponseHeaders(hdr)}
+				seq++
+				if status == http.StatusTooManyRequests {
+					col.Telemetry.Throttled++
+				} else if status >= 500 {
+					col.Telemetry.ServerErrors++
+				}
+				retryable := status == http.StatusTooManyRequests || status >= 500
+				if retryable && attempt < p.MaxRetries {
+					col.Telemetry.Requests = append(col.Telemetry.Requests, rec)
+					col.Telemetry.Retries++
+					if p.Backoff != nil {
+						select {
+						case <-time.After(p.Backoff(attempt + 1)):
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+					}
+					continue
+				}
+				if status != http.StatusOK {
+					col.Telemetry.Requests = append(col.Telemetry.Requests, rec)
+					return nil, fmt.Errorf("sim collect: %s: HTTP %d", path, status)
+				}
+				var lr listResp
+				if err := json.Unmarshal(body, &lr); err != nil {
+					col.Telemetry.Requests = append(col.Telemetry.Requests, rec)
+					return nil, fmt.Errorf("sim collect: decode page: %w", err)
+				}
+				rec.Items = len(lr.Items)
+				col.Telemetry.Requests = append(col.Telemetry.Requests, rec)
+				if v := hdr.Get("X-Sim-Api-Version"); v != "" {
+					col.Telemetry.APIMeta["X-Sim-Api-Version"] = v
+				}
+				if page == 0 {
+					col.Telemetry.ReportedTotals[ck] = lr.Total
+				}
+				// Record the page size the provider says it applied (it may cap the request);
+				// page-boundary analysis (COMP-005) must use the real page size.
+				if lr.PageSize > 0 {
+					if reportedPS != 0 && reportedPS != lr.PageSize {
+						col.Telemetry.APIMeta["pageSizeInconsistent"] = "true"
+					}
+					reportedPS, col.PageSize = lr.PageSize, lr.PageSize
+				}
+				for _, w := range lr.Items {
+					it, err := p.normalise(ctx, w, ck, ref, pos, r, store, col, &seq)
+					if err != nil {
+						return nil, err
+					}
+					col.Items = append(col.Items, it)
+					pos++
+				}
+				cursor = lr.NextCursor
+				break
+			}
+			page++
+			if cursor == "" {
+				break
+			}
+		}
+	}
+	return col, nil
+}
+
+// normalise maps the simulator's wire format onto the canonical model. For collected items,
+// Item.Parent holds the provider ID of the parent (the engine maps it to a key during matching).
+func (p *Provider) normalise(ctx context.Context, w wireItem, ck string, ref string, pos int,
+	r provider.Recipe, store capture.Store, col *provider.Collection, seq *int,
+) (model.Item, error) {
+	it := model.Item{
+		Kind: w.Kind, Container: ck, Parent: w.ParentID, ProviderID: w.ID,
+		Fields: copyFields(w.Fields), Deleted: w.IsDeleted, RawRef: ref, Position: pos,
+		History: w.History,
+	}
+	if w.IsEdited != nil {
+		it.Edited = *w.IsEdited
+	}
+	if mf := Catalogue()[w.Kind].MarkerField(); mf != "" {
+		if m := markerRE.FindStringSubmatch(it.Fields[mf]); m != nil {
+			it.Marker = m[1]
+		}
+	}
+	for i, c := range w.Children {
+		ci := model.Item{Kind: c.Kind, ProviderID: c.ID, Fields: copyFields(c.Fields), RawRef: ref, Position: i}
+		if r.DownloadContent && c.ContentURL != "" {
+			status, body, _, err := p.call(ctx, http.MethodGet, c.ContentURL, nil)
+			if err != nil {
+				return model.Item{}, fmt.Errorf("sim collect: download %s: %w", c.ContentURL, err)
+			}
+			d, err := store.Put(body)
+			if err != nil {
+				return model.Item{}, err
+			}
+			col.Telemetry.Requests = append(col.Telemetry.Requests, provider.RequestRecord{Seq: *seq, Method: http.MethodGet, Endpoint: c.ContentURL, Status: status, Container: ck, CaptureRef: d})
+			*seq++
+			if status == http.StatusOK {
+				// Hash what we actually received, not what the API claims.
+				ci.Fields["sha256"] = d
+				ci.Fields["size"] = strconv.Itoa(len(body))
+			} else {
+				delete(ci.Fields, "sha256")
+			}
+		}
+		it.Children = append(it.Children, ci)
+	}
+	return it, nil
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}

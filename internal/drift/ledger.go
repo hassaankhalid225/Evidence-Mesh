@@ -1,0 +1,190 @@
+package drift
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/canon"
+)
+
+// Entry is one append-only ledger record. Entries are hash-chained: Hash = SHA-256 of the
+// canonical JSON of the entry with Hash empty, and PrevHash is the previous entry's Hash. Each
+// observation also names the signed, RFC 3161 time-stamped manifest it came from, so history
+// cannot be backfilled without the time-stamps showing it.
+type Entry struct {
+	Seq         int         `json:"seq"`
+	PrevHash    string      `json:"prevHash"`
+	Policy      Policy      `json:"policy"`
+	Observation Observation `json:"observation"`
+	Events      []Event     `json:"events"`
+	Hash        string      `json:"hash"`
+}
+
+func (e Entry) computeHash() (string, error) {
+	e.Hash = ""
+	if e.Events == nil {
+		e.Events = []Event{}
+	}
+	b, err := canon.Marshal(e)
+	if err != nil {
+		return "", err
+	}
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:]), nil
+}
+
+// Ledger is an in-memory ledger plus the tracker state derived from it.
+type Ledger struct {
+	Entries []Entry
+	Tracker *Tracker
+}
+
+// NewLedger creates an empty ledger.
+func NewLedger(p Policy) (*Ledger, error) {
+	t, err := NewTracker(p)
+	if err != nil {
+		return nil, err
+	}
+	return &Ledger{Tracker: t}, nil
+}
+
+// ErrOutOfOrder is returned when an observation is older than the stream's latest one.
+var ErrOutOfOrder = errors.New("drift: observation is older than the latest recorded run of its stream (backfilling is not allowed)")
+
+// Append records an observation, applies it to the tracker and returns the new entry.
+func (l *Ledger) Append(o Observation) (Entry, error) {
+	at, err := time.Parse(time.RFC3339Nano, o.At)
+	if err != nil {
+		return Entry{}, fmt.Errorf("drift: observation time: %w", err)
+	}
+	for k := len(l.Entries) - 1; k >= 0; k-- {
+		prev := l.Entries[k].Observation
+		if prev.Stream != o.Stream {
+			continue
+		}
+		pt, _ := time.Parse(time.RFC3339Nano, prev.At)
+		if at.Before(pt) {
+			return Entry{}, ErrOutOfOrder
+		}
+		if prev.RunID == o.RunID {
+			return Entry{}, fmt.Errorf("drift: run %s already recorded", o.RunID)
+		}
+		break
+	}
+	if o.Signatures == nil {
+		o.Signatures = []string{}
+	}
+	if o.Rules == nil {
+		o.Rules = map[string]string{}
+	}
+	e := Entry{Seq: len(l.Entries), Policy: l.Tracker.Policy, Observation: o}
+	if n := len(l.Entries); n > 0 {
+		e.PrevHash = l.Entries[n-1].Hash
+	}
+	e.Events = l.Tracker.Observe(o)
+	if e.Events == nil {
+		e.Events = []Event{}
+	}
+	if e.Hash, err = e.computeHash(); err != nil {
+		return Entry{}, err
+	}
+	l.Entries = append(l.Entries, e)
+	return e, nil
+}
+
+// WriteJSONL writes the ledger as one canonical JSON entry per line.
+func (l *Ledger) WriteJSONL(w io.Writer) error {
+	for _, e := range l.Entries {
+		b, err := canon.Marshal(e)
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(append(b, '\n')); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ReadJSONL reads a ledger and verifies it completely: hash chain, sequence numbers, policy,
+// and that replaying the observations reproduces exactly the recorded events.
+func ReadJSONL(r io.Reader) (*Ledger, error) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
+	var l *Ledger
+	line := 0
+	for sc.Scan() {
+		line++
+		raw := bytes.TrimSpace(sc.Bytes())
+		if len(raw) == 0 {
+			continue
+		}
+		var e Entry
+		if err := json.Unmarshal(raw, &e); err != nil {
+			return nil, fmt.Errorf("drift: ledger line %d: %w", line, err)
+		}
+		if l == nil {
+			var err error
+			if l, err = NewLedger(e.Policy); err != nil {
+				return nil, err
+			}
+		}
+		if e.Policy != l.Tracker.Policy {
+			return nil, fmt.Errorf("drift: ledger line %d: policy changed mid-ledger", line)
+		}
+		// The entry as written must hash to its recorded Hash (detects edited events), and
+		// replaying its observation must reproduce it exactly (detects edited observations,
+		// removed or reordered entries, and events inconsistent with the policy).
+		if h, err := e.computeHash(); err != nil || h != e.Hash {
+			return nil, fmt.Errorf("drift: ledger line %d: entry content does not match its hash", line)
+		}
+		got, err := l.Append(e.Observation)
+		if err != nil {
+			return nil, fmt.Errorf("drift: ledger line %d: %w", line, err)
+		}
+		if got.Seq != e.Seq || got.PrevHash != e.PrevHash || got.Hash != e.Hash {
+			return nil, fmt.Errorf("drift: ledger line %d: hash chain broken (entry altered, removed or reordered)", line)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	if l == nil {
+		return NewLedger(DefaultPolicy)
+	}
+	return l, nil
+}
+
+// LoadFile reads a ledger file; a missing file is an empty ledger.
+func LoadFile(path string, p Policy) (*Ledger, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return NewLedger(p)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return ReadJSONL(f)
+}
+
+// SaveFile writes the ledger atomically.
+func (l *Ledger) SaveFile(path string) error {
+	var buf bytes.Buffer
+	if err := l.WriteJSONL(&buf); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, buf.Bytes(), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

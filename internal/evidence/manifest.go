@@ -1,0 +1,190 @@
+package evidence
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/canon"
+	"github.com/hassaankhalid225/evidence-mesh/internal/merkle"
+	"github.com/hassaankhalid225/evidence-mesh/internal/model"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
+)
+
+// Schema identifiers.
+const (
+	PlanSchema     = "https://evidencemesh.io/schemas/test-plan/v1"
+	ManifestSchema = "https://evidencemesh.io/schemas/run-manifest/v1"
+)
+
+// FixtureRef pins the fixture set a run used.
+type FixtureRef struct {
+	Name         string `json:"name"`
+	Version      string `json:"version"`
+	SourceHash   string `json:"sourceHash"`
+	ExpectedHash string `json:"expectedHash"`
+}
+
+// Plan is the pre-registered test plan. It is signed and timestamped BEFORE collection starts, so
+// expectations, acceptance criteria and method cannot be adjusted after results are seen
+// (FSR Code 24.8.1 "in advance"; 24.3.7).
+type Plan struct {
+	Schema            string                 `json:"schema"`
+	PlanID            string                 `json:"planId"`
+	CreatedAt         string                 `json:"createdAt"`
+	Provider          string                 `json:"provider"`
+	EvidenceType      string                 `json:"evidenceType"`
+	Tenant            string                 `json:"tenant"` // pseudonymous tenant label, never a customer name
+	Fixture           FixtureRef             `json:"fixture"`
+	GroundTruthRoot   string                 `json:"groundTruthRoot"`
+	GroundTruthItems  int                    `json:"groundTruthItems"`
+	GroundTruthSHA256 string                 `json:"groundTruthSha256"`
+	Recipe            provider.Recipe        `json:"recipe"`
+	RuleSet           string                 `json:"ruleSet"`
+	RuleCatalogueHash string                 `json:"ruleCatalogueHash"`
+	Limitations       []reconcile.Limitation `json:"limitations"`
+	EngineVersion     string                 `json:"engineVersion"`
+	Acceptance        []string               `json:"acceptanceCriteria"`
+	// BaselineSchema is the raw-response schema fingerprint from an earlier run, fixed before
+	// collection so STRUCT-001 compares against a pre-registered baseline. Empty = no check.
+	BaselineSchema []string `json:"baselineSchema,omitempty"`
+}
+
+// DefaultAcceptance is the verdict policy recorded in every plan (docs/architecture/RULES.md).
+var DefaultAcceptance = []string{
+	"FAIL if any completeness or meaning finding of severity >= major is not covered by a documented known limitation.",
+	"INCONCLUSIVE if FAIL conditions coincide with degraded transport (HTTP 429/5xx) during collection.",
+	"WARN if only structure/identity findings, minor completeness/meaning findings, or cosmetic findings of severity >= minor occur.",
+	"PASS otherwise. 100% agreement is required because the dataset is purpose-built with known ground truth.",
+}
+
+// Versions records software versions involved in a run.
+type Versions struct {
+	Engine      string   `json:"engine"`
+	RuleSet     string   `json:"ruleSet"`
+	Collector   string   `json:"collector"`
+	Normalizers []string `json:"normalizers"`
+	Go          string   `json:"go"`
+}
+
+// Configuration is the configuration fingerprint of the method under test (FSR Code 97.4.10:
+// methods are validated to a specific configuration).
+type Configuration struct {
+	APIMeta        map[string]string `json:"apiMeta"`
+	ProviderMeta   map[string]string `json:"providerMeta"`
+	TenantSettings map[string]string `json:"tenantSettings"` // retention, holds, licence SKU…
+	Environment    map[string]string `json:"environment"`
+}
+
+// Counts summarises the run.
+type Counts struct {
+	ExpectedItems  int `json:"expectedItems"`
+	CollectedItems int `json:"collectedItems"`
+	MatchedItems   int `json:"matchedItems"`
+	Requests       int `json:"requests"`
+	Captures       int `json:"captures"`
+}
+
+// EvidenceRoots commits to every artefact in the pack.
+type EvidenceRoots struct {
+	CollectionRoot   string `json:"collectionRoot"`
+	CollectionItems  int    `json:"collectionItems"`
+	CollectionSHA256 string `json:"collectionSha256"`
+	CapturesRoot     string `json:"capturesRoot"`
+	CaptureCount     int    `json:"captureCount"`
+}
+
+// Manifest is the signed record of one run.
+type Manifest struct {
+	Schema            string           `json:"schema"`
+	RunID             string           `json:"runId"`
+	PlanPayloadSHA256 string           `json:"planPayloadSha256"`
+	Provider          string           `json:"provider"`
+	EvidenceType      string           `json:"evidenceType"`
+	Tenant            string           `json:"tenant"`
+	Fixture           FixtureRef       `json:"fixture"`
+	GroundTruthRoot   string           `json:"groundTruthRoot"`
+	GroundTruthSHA256 string           `json:"groundTruthSha256"`
+	Recipe            provider.Recipe  `json:"recipe"`
+	Versions          Versions         `json:"versions"`
+	Configuration     Configuration    `json:"configuration"`
+	CollectionStarted string           `json:"collectionStarted"`
+	CollectionEnded   string           `json:"collectionEnded"`
+	Counts            Counts           `json:"counts"`
+	Evidence          EvidenceRoots    `json:"evidence"`
+	Results           reconcile.Result `json:"results"`
+	ResultHash        string           `json:"resultHash"`
+	TSA               string           `json:"tsa"`
+	Verification      string           `json:"verification"`
+	Wording           string           `json:"wording"`
+}
+
+// VerificationText is embedded in every manifest.
+const VerificationText = "Verify offline with `emverify <pack-dir> --key <publisher-public-key.pem> --tsa-root <tsa-root.pem>`, " +
+	"or re-implement the procedure in docs/methodology/VERIFYING_EVIDENCE.md (DSSE/Ed25519, RFC 8785, RFC 6962 Merkle, RFC 3161)."
+
+// WordingText states what the pack is and is not.
+const WordingText = "Objective test results for use in the recipient's own method validation or verification. " +
+	"This is not a statement that any method is valid, and it makes no claim about admissibility."
+
+// sha256Hex returns lowercase hex SHA-256.
+func sha256Hex(b []byte) string {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+
+// ItemsRoot returns the RFC 6962 Merkle root (hex) over the canonical JSON of each item, in order.
+func ItemsRoot(items []model.Item) (string, error) {
+	leaves := make([][]byte, len(items))
+	for i, it := range items {
+		b, err := canon.Marshal(it)
+		if err != nil {
+			return "", fmt.Errorf("evidence: canonicalise item %d: %w", i, err)
+		}
+		leaves[i] = b
+	}
+	r := merkle.Root(leaves)
+	return hex.EncodeToString(r[:]), nil
+}
+
+// CapturesRoot returns the Merkle root over sorted capture digests (leaf = 32 raw digest bytes).
+func CapturesRoot(sortedDigests []string) (string, error) {
+	leaves := make([][]byte, len(sortedDigests))
+	for i, d := range sortedDigests {
+		b, err := hex.DecodeString(d)
+		if err != nil || len(b) != sha256.Size {
+			return "", fmt.Errorf("evidence: bad capture digest %q", d)
+		}
+		leaves[i] = b
+	}
+	r := merkle.Root(leaves)
+	return hex.EncodeToString(r[:]), nil
+}
+
+// RuleCatalogueHash is SHA-256 of the canonical JSON of the rule catalogue.
+func RuleCatalogueHash() (string, error) {
+	b, err := canon.Marshal(reconcile.Rules())
+	if err != nil {
+		return "", err
+	}
+	return sha256Hex(b), nil
+}
+
+// ResultHash is SHA-256 of the canonical JSON of a reconciliation result.
+func ResultHash(r *reconcile.Result) (string, error) {
+	b, err := canon.Marshal(r)
+	if err != nil {
+		return "", err
+	}
+	return sha256Hex(b), nil
+}
+
+// CanonicalSHA256 returns the canonical bytes of v and their SHA-256.
+func CanonicalSHA256(v any) ([]byte, string, error) {
+	b, err := canon.Marshal(v)
+	if err != nil {
+		return nil, "", err
+	}
+	return b, sha256Hex(b), nil
+}

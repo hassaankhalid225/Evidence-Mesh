@@ -1,0 +1,231 @@
+# EvidenceMesh — Threat Model (STRIDE)
+
+_Status: v1 for GATE 2 · 2026-12-15 · Required by PRD NFR-SEC-01 before M3, review at M8._
+_Scope: the code in this repository today plus the planned service (ARCHITECTURE.md §8). Every
+"mitigation in code" cites a file or function; every planned mitigation is labelled **Planned**._
+
+## 1. What we protect
+
+| Asset | Why it matters |
+|---|---|
+| **Truth of published test results** | Customers file packs in validation records; a false PASS could hide evidence loss in real cases. This is the asset everything else serves. |
+| **Publisher signing key** (Ed25519) | Whoever holds it can sign plans and manifests in EvidenceMesh's name. |
+| **Provider tenant credentials** (planned) | Admin access to our test tenants; misuse could corrupt ground truth or breach provider terms. |
+| **Ground truth and raw captures** | Basis of every result; must be complete and unchanged. |
+| **Verifier integrity** (`emverify`) | Experts rely on it, or on re-implementing it, to decide whether a pack holds. |
+| **Drift history** (planned) | The dated record of provider changes cannot be back-filled; its integrity is a product moat. |
+| **Customer account data** (planned) | Names, emails, audit logs, subscriptions. No customer case data in v1. |
+
+## 2. Trust boundaries
+
+```mermaid
+flowchart LR
+  subgraph TB1["TB1 Operator workstation / worker host"]
+    CLI["emctl + engine"]
+    KEY[("signing-key.pem")]
+    STORE[("capture store")]
+  end
+  subgraph TB2["TB2 Provider clouds"]
+    TEN["Test tenants (sim today)"]
+  end
+  subgraph TB3["TB3 External TSA"]
+    TSA["RFC 3161 TSA"]
+  end
+  subgraph TB4["TB4 Distribution channel"]
+    PACK[("evidence pack")]
+  end
+  subgraph TB5["TB5 Verifier's machine (untrusted by us, trusted by the reader)"]
+    VER["emverify / re-implementation"]
+  end
+  subgraph TB6["TB6 Planned SaaS: API, web app, Postgres, KMS"]
+    API["emserver + web"]
+  end
+  subgraph TB7["TB7 Supply chain: GitHub, CI, Go modules"]
+    CI["GitHub Actions"]
+  end
+  CLI -- "HTTPS + tenant credentials" --> TEN
+  CLI -- "SHA-256 digest only" --> TSA
+  CLI --> PACK
+  PACK --> VER
+  API -.-> CLI
+  CI --> CLI
+  CI --> VER
+```
+
+Key point: **the verifier does not trust EvidenceMesh**. It trusts only (a) a publisher key the
+reader obtained independently, (b) TSA roots the reader chose, and (c) its own recomputation.
+
+---
+
+## 3. STRIDE by component
+
+Legend — **S**poofing, **T**ampering, **R**epudiation, **I**nformation disclosure, **D**enial of
+service, **E**levation of privilege. Impact: H/M/L.
+
+### 3.1 Operator CLI (`emctl`) and engine host — TB1
+
+| STRIDE | Threat | Impact | Mitigation in code | Planned |
+|---|---|---|---|---|
+| T | Fixture file crafted so an auditor reads something different from what is expanded (YAML anchors, merge keys, custom tags, multi-document tricks, silent timestamp coercion) | M | `fixture.Parse`: `checkPlainYAML` rejects anchors/aliases and non-`!!` tags; `KnownFields(true)` rejects unknown fields; second document rejected; `keepTimestampLiterals` stops yaml.v3 rewriting dates in string fields | JSON Schema in CI |
+| T | Non-deterministic expansion lets a re-run produce different expectations | M | `fixture.Expand` is pure; `detrand` seeded from set name/version/seed/generator key; items sorted; `expectedHash` and `sourceHash` committed in the plan | Golden hash per published fixture version in CI |
+| T | Ground truth altered between plan and seal by a bug or a second process | H | `Writer.Seal` refuses if `SHA-256(JCS(groundTruth)) != plan.groundTruthSha256` | — |
+| T | Evidence JSON with floats or duplicate keys gives two readings of "the same" data | M | `canon.Canonicalize` rejects floats, `-0`, out-of-range integers, duplicate keys, invalid UTF-8 and lone surrogates | — |
+| I | Credentials written to captures or request records | H | `RequestRecord.Endpoint` is path + query only (comment in `provider.go`); captures store response **bodies** only, never request headers (`sim.Provider.Collect`) | Redaction tests per real connector; secrets only from a secrets manager (NFR-SEC-02) |
+| I | Secrets committed to git | H | `.gitignore` excludes `*.pem`, `*.key`, `.env*`, `secrets/`, `/.em/`; gitleaks job in `.github/workflows/ci.yml` | Pre-commit hook |
+| D | Huge provider response exhausts memory | L | `sim` client reads at most 64 MiB per response (`io.LimitReader`); HTTP TSA response capped at 1 MiB | Per-connector limits, streaming captures |
+| E | Path traversal via capture digests | M | `capture.Dir.Get` rejects anything that is not 64 hex characters (`validDigest`) before building a path | — |
+| R | Operator denies having run or changed a run | M | Plan and manifest are signed and timestamped; `Writer` never rewrites a sealed plan | Append-only audit log of operator actions (FR-ADM-03) |
+
+### 3.2 Signing key
+
+| STRIDE | Threat | Impact | Mitigation in code | Planned |
+|---|---|---|---|---|
+| S | Attacker with the private key signs false packs in our name | H | Key generated with `crypto/rand`; written `0600` inside a `0700` directory; `GenerateKey` **refuses to overwrite** an existing key (`evidence/keys.go`, test `TestGenerateKeyRefusesOverwrite`, CLI test `TestKeygenRefusesOverwrite`) | Key in KMS/HSM, sign-only IAM (FR-EVD-10/11, ADR-0006); published key history with validity periods |
+| S | Reader trusts the key shipped inside the pack (attacker substitutes their own key + re-signs) | H | V01 **warns** when no independent key is supplied ("proves integrity, not authorship"); `VERIFY.md` tells readers to get the key independently; keys in `keys/` must be named by their key ID | Public key page, key transparency log, fingerprints in contracts |
+| S | Key ID collision / mismatch tricks | L | `VerifyEnvelope` requires `keyid == KeyID(trusted pub)`; key ID = SHA-256 of raw key | — |
+| T | Signature of a plan replayed as a manifest signature | M | DSSE PAE binds `payloadType` (`evidence.PAE`); test `TestDSSERejectsTypeConfusion` | — |
+| R | Publisher later denies signing | L | Ed25519 signatures + RFC 3161 tokens over the signature bytes | Key history with rotation records |
+| I | Private key read by another local user | H | File mode `0600`; demo keeps the private key outside the pack directory (`<out>/keys/`) | KMS (key never leaves) |
+
+### 3.3 Time-Stamp Authority — TB3
+
+| STRIDE | Threat | Impact | Mitigation in code | Planned |
+|---|---|---|---|---|
+| S | Forged token from a certificate that is in the token's bag but did not sign it | H | `VerifyToken` identifies the **actual CMS signer** with `pkcs7.GetOnlySigner` (exactly one signer) and chain-checks *that* certificate, not any certificate in the bag | — |
+| S | Token signed by a certificate not authorised for time-stamping | M | Requires the time-stamping EKU on the signer (`hasTimeStampingEKU`) and in chain verification (`KeyUsages`) | — |
+| T | Token for different data | H | Imprint must equal SHA-256 of the DSSE signature bytes; SHA-256 required; CMS signature verified by `timestamp.Parse` | — |
+| T | Replay of an old TSA response during issuance | L | `HTTPTSA.Timestamp` sends a random 64-bit nonce and checks nonce and imprint in the response | — |
+| S | Development TSA mistaken for a trusted one | M | `LocalTSA` subject says "DEVELOPMENT … (untrusted)"; manifest `tsa` = `local-development-tsa`; V04 warns when using a shipped root | Contract with a qualified/commercial TSA; root not shipped for real TSAs |
+| I | TSA learns content | L | Only a SHA-256 digest is sent | — |
+| D | TSA unavailable → no pack | M | 30 s client timeout; run fails closed (no unsigned pack) | Secondary TSA; queued retry |
+| T | TSA certificate or algorithm weakens over 30 years | M | — | Re-timestamping plan (NFR-LTV-02) |
+
+### 3.4 Provider APIs and tenant credentials — TB2 (planned connectors; sim today)
+
+| STRIDE | Threat | Impact | Mitigation in code | Planned |
+|---|---|---|---|---|
+| S | Collector talks to the wrong endpoint (DNS/proxy hijack) and receives fabricated data | H | Today: simulator on `127.0.0.1` only | TLS with system roots, pinned base URLs per connector, base URL in fingerprint |
+| T | Provider changes behaviour (the thing we test for) | — | Detected by design: rules `rs-1.0.0`; STRUCT-001 raw-schema fingerprint; profiles in `sim/profiles.go` prove detection | Change watcher |
+| T | Another actor edits seeded data in the tenant (insider at provider, compromised admin) → false drift | M | `captured` mode + CAPT-001/ID-001 make changes visible; findings never dropped | Tenant isolation, one identity per tenant per role, read-back verification (FR-SEED-02/05), retention settings captured |
+| T | Throttling/5xx cause apparent data loss | M | XPORT-001; verdict INCONCLUSIVE when failing findings coincide with degraded transport (`reconcile.verdict`) | Drift confirmation before alerting |
+| I | Tenant credentials leak (logs, packs, CI) | H | No real credentials exist yet; endpoints recorded without credentials | Secrets manager, least-privilege scopes (NFR-SEC-03), quarterly access review |
+| E | Over-broad API scopes let a compromised worker reach beyond the test tenant | H | — | Least-privilege app registrations; separate tenants per provider |
+| R | Provider ToS breach (production monitoring in dev sandboxes) | H | — | Paid tenants; `docs/legal/OPEN_QUESTIONS.md` resolved before production monitoring (NFR-LEG-01) |
+
+### 3.5 Capture store
+
+| STRIDE | Threat | Impact | Mitigation in code | Planned |
+|---|---|---|---|---|
+| T | Raw capture changed after collection | H | Content-addressed: `Get` re-hashes on every read and returns `ErrCorrupt` on mismatch (`capture.Memory`, `capture.Dir`); files written via temp file + rename and made read-only `0400`; pack root `capturesRoot` signed | Object-lock / write-once bucket policy |
+| T | Capture removed or extra capture added to a pack | H | V13: every referenced digest present, count and Merkle root match the manifest, files outside the layout rejected (`unexpectedFiles`); test `TestRemovedOrAddedCaptureIsDetected` | — |
+| T | File in `captures/xx/<64 non-hex chars>` smuggled into a pack | L | V13 requires 64 lowercase hex names under the matching shard (`isLowerHex64`; fixed 2026-12-15, `TestSmuggledNonHexCaptureAndBadJSONAreCaught`) | — |
+| I | Captures contain personal data | L | Synthetic data only (fixtures use `example.test` addresses) | Fixture validator for synthetic personas (FR-FIX-06) |
+
+### 3.6 Pack distribution — TB4
+
+| STRIDE | Threat | Impact | Mitigation in code | Planned |
+|---|---|---|---|---|
+| T | Any byte of a pack changed in transit or storage | H | Every file is covered: signatures (V02/V03), readable copies byte-equal to signed payloads (V15), file hashes and Merkle roots (V11–V13), timestamps (V05/V06); test `TestEveryPackFileIsTamperEvident`; demo step 4 | — |
+| T | Extra misleading file added (e.g. a fake "report.pdf") | M | `unexpectedFiles` rejects anything outside the documented layout (V13) | Reports as signed, listed artefacts |
+| S | Pack from someone else presented as ours | H | V01 with independently supplied key | Public key history |
+| T | `VERIFY.md` edited to mislead readers | L | Not signed (known). Text tells readers to get the key independently; the normative procedure is in this repository | Sign it or list it in the manifest |
+| I | Pack forwarded beyond intended audience | L | Content is synthetic test data | Pack-scoped auditor access (FR-ADM-05) |
+
+### 3.7 Verifier (`emverify`) — TB5
+
+| STRIDE | Threat | Impact | Mitigation in code | Planned |
+|---|---|---|---|---|
+| T | Verifier reports "verified" for a pack that should fail | H | 15 independent checks; never stops early; recomputes results (V14); exit code 1 on any failure; tests in `evidence_test.go` and `cmd/emverify/main_test.go` | Fix gaps below; second independent implementation from `VERIFYING_EVIDENCE.md` (FR-EVD-09) |
+| T | Re-signed manifest displays a different verdict than the evidence supports | H | V14 binds `manifest.results` to `resultHash` and requires the recomputed verdict to equal the shown one; the text report states any mismatch (fixed 2026-12-15, `TestResignedDisplayedVerdictIsCaught`) | — |
+| T | Ground-truth catalogue or seed log relaxed after the plan | H | V09 compares `plan.groundTruthSha256` with the manifest, and V11 with the file (fixed 2026-12-15, `TestGroundTruthCatalogueChangedAfterPlanIsCaught`) | — |
+| S | Trojaned verifier binary | H | Open, small Go code; `CGO_ENABLED=0 -trimpath` build | Signed releases, checksums, SBOM, reproducible builds (FR-CLI-02, NFR-SEC-04) |
+| D | Malicious pack exhausts verifier memory (huge files, deep JSON) | L | — | Size limits per file |
+| D | Old pack fails because verifier has a newer rule set (V10) | M | V10 states the reason clearly | Keep all released rule sets in the verifier |
+| I | Verifier leaks pack content | L | No network code in the verify path | — |
+
+### 3.8 Future web app and API — TB6 (all planned)
+
+| STRIDE | Threat | Impact | Planned mitigation |
+|---|---|---|---|
+| S | Account takeover | H | OIDC SSO, SAML, MFA for local accounts (FR-ADM-01) |
+| E | Cross-organisation access; role bypass | H | Server-side RBAC (FR-ADM-02), org isolation fuzz tests (FR-ADM-04) |
+| T | Failing runs hidden from a pack | H | Pack builder refuses to exclude FAIL/INCONCLUSIVE/flaky runs (FR-EVD-07) |
+| R | User denies an action | M | Tamper-evident append-only audit log (FR-ADM-03) |
+| T | Webhook spoofing / replay | M | HMAC-SHA256 with timestamp and replay window (FR-ALR-03) |
+| I | API keys leaked | M | Scoped, expiring, revocable, shown once (FR-API-04) |
+| D | Abuse of pack generation | L | Idempotency keys (FR-API-03), rate limits |
+| T | Back-filling drift history | H | `internal/drift` ledger: hash-chained entries, replay on load, observations older than the stream's latest run rejected (`ErrOutOfOrder`); each entry names a signed, RFC 3161 time-stamped manifest. Planned: publish daily ledger heads (NFR-REL-01) |
+
+### 3.9 Supply chain and CI — TB7
+
+| STRIDE | Threat | Impact | Mitigation in code / repo | Planned |
+|---|---|---|---|---|
+| T | Malicious or vulnerable dependency | H | Three direct dependencies only (`go.mod`: `digitorus/pkcs7`, `digitorus/timestamp`, `yaml.v3`); `go.sum` pins hashes; **govulncheck** in CI | Dependency review; licence scan |
+| I | Secret committed | H | **gitleaks** job on full history in CI | — |
+| T | Bad code merged | M | CI: gofmt, `go vet`, golangci-lint (incl. `gosec`, `errorlint`, `bodyclose`), `go test -race`, offline demo; workflow `permissions: contents: read` | Branch protection, required reviews |
+| T | Compromised third-party GitHub Action (tags are mutable) | M | — Actions are referenced by tag (`@v4`, `@v5`, `@v8`, `@v2`), not commit SHA | Pin to SHAs; Dependabot for actions |
+| T | `govulncheck@latest` changes under us | L | — | Pin the version |
+| S | Release binary not from our source | H | `-trimpath -buildvcs=false`, version via ldflags (`Makefile`) | Signed releases, SBOM, provenance attestation |
+
+---
+
+## 4. Insider threat: the publisher
+
+The most important honest statement in this document: **EvidenceMesh, as publisher, controls both
+the ground truth and the collection.** Signatures prove *who* signed and *that nothing changed
+since*; they cannot prove that what was signed is true.
+
+What the code does about a dishonest publisher today:
+
+| Attack by key holder | Mitigation | Code / test |
+|---|---|---|
+| Re-sign a manifest with a different verdict and matching `resultHash` | **V14** recomputes results from the shipped ground truth and collection with the verifier's own rules; a mismatched `resultHash` fails | `Verify` V14; `TestResignedFalseResultIsCaught` |
+| Change the method (e.g. page size) after seeing results and re-sign the plan | **V07** plan token must not be later than manifest token; **V08** manifest names the plan payload hash | `TestPlanSwappedAfterResultsIsCaught` |
+| Change the recipe, fixture or rule set between plan and manifest | **V09**, **V10** | `Verify` |
+| Hide failing evidence by dropping captures | **V13** | `TestRemovedOrAddedCaptureIsDetected` |
+
+What it does **not** stop (residual):
+
+1. **Fabricated collection.** A key holder can write a `collection.json` and matching `captures/`
+   that never came from a provider. Every hash and V14 will agree. Only external evidence can help:
+   public methodology, RFC 3161 times from an external TSA, a public key history, publishing run
+   hashes daily (so history cannot be rewritten later), and — planned — re-runs by customers or
+   third parties against their own tenants (customer-run worker, PRD §6.1 item 12).
+2. **Relabelled verdict** and 3. **Relaxed expectations after the plan**: both were verifier gaps
+   found on 2026-12-15 and fixed the same day (V14, V09). They are listed here so reviewers can see
+   they were considered.
+4. **Selective publication.** The publisher can run many times and publish only good runs. Planned:
+   per-plan run sequence numbers, daily signed run index, FR-EVD-07 completeness rule, gaps shown.
+5. **Plan registered after a private dry run.** Pre-registration proves order within one pack, not
+   that no earlier unpublished attempt existed. Planned: public, timestamped plan index.
+
+The honest summary for customers: the evidence is **tamper-evident and independently
+recomputable**, but its truth ultimately rests on the publisher's honesty, which is supported by
+a public methodology, an external TSA, a published key history, and the raw captures being open to
+inspection. That is the claim; no stronger claim may be made in sales or packs.
+
+---
+
+## 5. Residual risks
+
+| # | Risk | Likelihood | Impact | Owner | Treatment |
+|---|---|---|---|---|---|
+| R1 | Verifier prints an unverified `manifest.results` verdict | — | — | Engine | **Fixed 2026-12-15** (V14) |
+| R2 | Ground-truth catalogue/log changed after plan | — | — | Engine | **Fixed 2026-12-15** (V09) |
+| R3 | Non-hex file smuggled into `captures/` | — | — | Engine | **Fixed 2026-12-15** (V13) |
+| R4 | Publisher fabricates a whole consistent pack | Low | High | Founder | Accept with transparency: public methodology, external TSA, key history, daily run index; customer-run worker later |
+| R5 | Signing key on a workstation disk (file key) | Medium | High | Founder | Accept for demos only; KMS before first customer pack (M8) |
+| R6 | KMS Ed25519 4096-byte RAW limit vs large DSSE PAE | High (design) | Medium | Engine | ADR before M8 (ARCHITECTURE.md §8) |
+| R7 | Development TSA tokens mistaken for trusted time | Medium | Medium | Engine | Warnings exist; use an external TSA for every customer pack |
+| R8 | Old packs fail V10 after rule-set change | High (over time) | Medium | Engine | Multi-rule-set verifier before rule set 2 ships |
+| R9 | GitHub Actions referenced by mutable tags | Low | Medium | Founder | Pin SHAs |
+| R10 | Provider ToS issues with monitoring tenants | Medium | High | Founder | `OPEN_QUESTIONS.md`; paid tenants |
+| R11 | Tenant credentials compromised (once connectors exist) | Low | High | Founder | Secrets manager, least privilege, isolated tenants |
+| R12 | `VERIFY.md` not signed | Low | Low | Engine | Sign or list in manifest |
+| R13 | Missing `VERIFYING_EVIDENCE.md` blocks independent re-implementation | High (today) | Medium | Engine | Write before first pilot pack |
+| R14 | Algorithms/TSA certificates weaken over 30-year retention | Low (near term) | High | Engine | Re-timestamping ADR (NFR-LTV-02) |
+
+## 6. Review
+
+Re-run this model when: a real connector lands, the KMS signer lands, `emserver` gets its first
+endpoint, the pack format changes version, or before the M8 security review.

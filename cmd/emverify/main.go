@@ -1,0 +1,101 @@
+// Command emverify verifies an EvidenceMesh Validation Evidence Pack completely offline.
+//
+//	emverify [--key publisher.pub.pem]... [--tsa-root root.pem] [--json] <pack-dir>
+//
+// Exit status: 0 verified, 1 verification failed, 2 usage or I/O error.
+// It needs no network access and no EvidenceMesh account. The procedure is documented in
+// docs/methodology/VERIFYING_EVIDENCE.md so it can be re-implemented independently.
+package main
+
+import (
+	"crypto/x509"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/version"
+)
+
+type multi []string
+
+func (m *multi) String() string     { return strings.Join(*m, ",") }
+func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
+
+func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+
+func run(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("emverify", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var keys, roots multi
+	fs.Var(&keys, "key", "independently obtained publisher public key (PEM); repeatable")
+	fs.Var(&roots, "tsa-root", "trusted RFC 3161 TSA root certificate (PEM); repeatable")
+	asJSON := fs.Bool("json", false, "print the report as JSON")
+	showVersion := fs.Bool("version", false, "print version and exit")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: emverify [--key pub.pem]... [--tsa-root root.pem]... [--json] <pack-dir>")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *showVersion {
+		fmt.Fprintln(stdout, "emverify", version.Version)
+		return 0
+	}
+	if fs.NArg() != 1 {
+		fs.Usage()
+		return 2
+	}
+	opts := evidence.VerifyOptions{}
+	for _, k := range keys {
+		b, err := os.ReadFile(filepath.Clean(k))
+		if err != nil {
+			fmt.Fprintln(stderr, "emverify:", err)
+			return 2
+		}
+		pub, err := evidence.ParsePublicKeyPEM(b)
+		if err != nil {
+			fmt.Fprintf(stderr, "emverify: %s: %v\n", k, err)
+			return 2
+		}
+		opts.TrustedKeys = append(opts.TrustedKeys, pub)
+	}
+	if len(roots) > 0 {
+		opts.TSARoots = x509.NewCertPool()
+		for _, r := range roots {
+			b, err := os.ReadFile(filepath.Clean(r))
+			if err != nil {
+				fmt.Fprintln(stderr, "emverify:", err)
+				return 2
+			}
+			if !opts.TSARoots.AppendCertsFromPEM(b) {
+				fmt.Fprintf(stderr, "emverify: %s: no certificates\n", r)
+				return 2
+			}
+		}
+	}
+	dir := fs.Arg(0)
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		fmt.Fprintf(stderr, "emverify: %s is not a pack directory\n", dir)
+		return 2
+	}
+	rep := evidence.Verify(dir, opts)
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			return 2
+		}
+	} else {
+		fmt.Fprint(stdout, rep.Text())
+	}
+	if !rep.OK {
+		return 1
+	}
+	return 0
+}

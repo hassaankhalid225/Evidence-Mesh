@@ -1,0 +1,412 @@
+# EvidenceMesh — Architecture
+
+_Status: Phase 2 (GATE 2, delegated per ADR-0000) · 2026-12-15 · Owner: engine_
+_Related: ADR-0001…0006, `FIXTURE_LANGUAGE.md`, `RULES.md`, `EVIDENCE_PACK_SPEC.md`, `THREAT_MODEL.md`, PRD (`docs/product/02-PRD.md`)._
+
+## 0. Read this first: built now vs planned
+
+This document separates what **exists in the repository today** from what is **planned**. Every
+diagram marks planned parts. Nothing here should be read as a claim that a planned part works.
+
+| Area | Built now (in code, tested, runs offline in CI) | Planned (not built) |
+|---|---|---|
+| Fixtures | Fixture language v1 loader and expander (`internal/fixture`), deterministic generators, Unicode and DST corpora, page-edge generator | JSON Schema for editor support, `sizes` corpus |
+| Providers | Plugin interfaces (`internal/provider`); **simulated provider** over real HTTP (`internal/provider/sim`) with 10 behaviour profiles | Microsoft 365, Slack and Google Workspace connectors; seed read-back verification and settle window (FR-SEED-02) |
+| Capture store | Content-addressed SHA-256 store, memory and filesystem (`internal/capture`) | Object storage (S3-compatible) backend, retention enforcement |
+| Engine | Normalisers (`internal/normalize`), reconciliation rules `rs-1.0.0` (`internal/reconcile`), raw-schema fingerprint, defect injection suite (`internal/faults`), **drift state machine with a hash-chained ledger** (`internal/drift`) | Known-limitations registry with versions; drift ledger in Postgres; confirmation re-collection |
+| Evidence | Pre-registered signed plan, signed manifest, DSSE + Ed25519, RFC 3161 (HTTP TSA client + local development TSA), sealed pack, offline verifier V01–V15 (`internal/evidence`); HTML validation report with FSR/ISO/SWGDE clause map and wording lint (`internal/report`); verification procedure (`docs/methodology/VERIFYING_EVIDENCE.md`) | KMS-backed signer, public key history, per-item inclusion proofs in packs, PDF output, multi-run Validation Evidence Packs |
+| Orchestration | One run in-process: `campaign.Seed` + `campaign.Run` | Scheduler and Postgres job queue (ADR-0002), retries per tenant, gap recording |
+| Interfaces | `emctl` (version, keygen, fixtures validate, profiles, demo [--ledger], defects, drift, rules, report), `emverify`, `scripts/demo.sh` | `emserver` HTTP API (OpenAPI 3.1), web app (ADR-0005), alerts, drift feed, change watcher |
+| Deployment | Static Go binaries built with `CGO_ENABLED=0 -trimpath`; CI on GitHub Actions | Single binary + Postgres + object storage in a UK region with KMS (ADR-0006) |
+
+The engine is deliberately **offline-first**: every piece that decides a test result can run on a
+laptop with no network and no credentials. Real providers will plug into the same interfaces.
+
+---
+
+## 1. System context
+
+EvidenceMesh seeds **known synthetic data** into **its own isolated test tenants**, collects it back
+through the official APIs, compares what came back with what was seeded, and publishes signed test
+results. Customers receive evidence packs they check offline. EvidenceMesh never touches customer
+tenants or customer data in v1 (PRD NFR-PRIV-01).
+
+```mermaid
+flowchart LR
+  subgraph EM["EvidenceMesh"]
+    ENG["Engine + evidence service<br/>(built: CLI, offline)"]
+    SVC["emserver: API, scheduler, web app<br/>(PLANNED)"]
+  end
+  OP["Operator<br/>(founder today)"] -->|emctl| ENG
+  ENG -->|seed + collect via official APIs| PT["Provider test tenants<br/>M365 / Slack / Google<br/>(PLANNED; sim provider today)"]
+  ENG -->|SHA-256 of signature| TSA["RFC 3161 Time-Stamp Authority<br/>(external; local dev TSA today)"]
+  ENG -->|evidence packs| CUST["Customer: quality manager,<br/>eDiscovery lead (P1/P2)"]
+  CUST -->|hand pack to| EXP["Independent / opposing expert (P5)"]
+  EXP -->|emverify, offline| PACK[("Evidence pack")]
+  SVC -.->|alerts, drift feed| CUST
+  SVC -.->|vendor drift feed| VEND["Tool vendors (P4)"]
+  WATCH["Provider changelogs, OpenAPI /<br/>Discovery docs (PLANNED watcher)"] -.-> SVC
+```
+
+Actors:
+
+- **Operator** runs `emctl`. Today this is the founder on a workstation.
+- **Provider test tenants** are paid, isolated tenants owned by EvidenceMesh (founder action; not
+  yet bought). Today the **simulated provider** stands in for them.
+- **TSA** gives trusted time. In demos and tests a local development TSA is used; packs say so.
+- **Customer** files the pack in their own validation library. The judgement about fitness for
+  purpose is theirs, never ours (PRD wording rules; FSR-G-218 §8.2.1).
+- **Independent expert** verifies the pack with `emverify` or their own re-implementation, without
+  contacting EvidenceMesh.
+
+---
+
+## 2. Containers
+
+```mermaid
+flowchart TB
+  subgraph built["Built now"]
+    EMCTL["emctl (CLI)<br/>cmd/emctl"]
+    EMVERIFY["emverify (offline verifier)<br/>cmd/emverify"]
+    LIB["Engine library<br/>internal/*"]
+    SIM["Simulated provider<br/>HTTP server on 127.0.0.1"]
+    FS[("Pack directories +<br/>capture files on disk")]
+  end
+  subgraph planned["Planned"]
+    SRV["emserver (one Go binary;<br/>roles: api, scheduler, worker)"]
+    PG[("PostgreSQL:<br/>runs, job queue, drift ledger, audit log")]
+    OBJ[("S3-compatible object storage:<br/>captures, packs")]
+    KMS["Cloud KMS (signing key)"]
+    WEB["Web app (Vite + React SPA,<br/>embedded in emserver)"]
+    CONN["Provider connectors<br/>m365 / slack / google"]
+  end
+  EMCTL --> LIB
+  EMVERIFY --> LIB
+  LIB --> SIM
+  LIB --> FS
+  SRV -.-> LIB
+  SRV -.-> PG
+  SRV -.-> OBJ
+  SRV -.-> KMS
+  WEB -.-> SRV
+  LIB -.-> CONN
+```
+
+`emverify` links only the parts it needs (`evidence`, `canon`, `merkle`, `capture`, `reconcile`,
+`normalize`, `model`, `provider` types). It opens no sockets and needs no database.
+
+---
+
+## 3. Components (Go packages)
+
+| Package | Responsibility | Key entry points | Status |
+|---|---|---|---|
+| `internal/canon` | RFC 8785 canonical JSON, integer-only profile, duplicate keys and lone surrogates rejected | `Marshal`, `Canonicalize` | Built |
+| `internal/merkle` | RFC 6962 Merkle tree hash, inclusion proofs (RFC 9162 verification) | `Root`, `InclusionProof`, `VerifyInclusion` | Built |
+| `internal/detrand` | Deterministic PRNG: `block_i = SHA-256(seed ‖ uint64_be(i))` | `NewFromStrings`, `IntN`, `Pick` | Built |
+| `internal/model` | Provider-neutral evidence model: items, field types, expectation modes, observability, catalogue | `Item`, `KindSpec`, `SortItems`, `FormatTime`, `ParseTime` | Built |
+| `internal/fixture` | Fixture language v1: strict YAML loader, validation, expansion into expected state + seeding steps | `LoadFile`, `LoadDir`, `Parse`, `Expand` | Built |
+| `internal/provider` | Plugin interfaces and shared records | `Provider`, `Seeder`, `Collector`, `Recipe`, `GroundTruth`, `Collection` | Built |
+| `internal/provider/sim` | In-memory SaaS tenant with a REST API + seeder/collector client; behaviour profiles emulate provider changes | `NewServer`, `Provider`, `NamedProfiles` | Built |
+| `internal/capture` | Content-addressed raw response store | `Store`, `Memory`, `Dir` | Built |
+| `internal/normalize` | Named, versioned normalisers (`text/v1`, `html-text/v1`) | `Get` | Built |
+| `internal/reconcile` | Rule catalogue `rs-1.0.0`, matching, findings, verdict, raw-schema fingerprint | `Reconcile`, `Rules`, `Fingerprint` | Built |
+| `internal/faults` | Seeded defect suite (item-level and HTTP-transport-level) with controls | `ItemDefects`, `TransportDefects`, `RunItemSuite`, `Summarise` | Built |
+| `internal/evidence` | Plan, manifest, DSSE, keys, TSA, pack writer, verifier | `BuildPlan`, `Writer.CommitPlan`, `Writer.Seal`, `Verify` | Built |
+| `internal/campaign` | One run: plan → collect → reconcile → seal | `Seed`, `Run` | Built |
+| `internal/version` | Build version via `-ldflags` | `Version` | Built |
+| `internal/drift` | Drift state machine (§7) and hash-chained, replay-verified ledger | `Tracker.Observe`, `Ledger.Append`, `ReadJSONL` | Built |
+| `internal/queue`, `internal/store` | Postgres job queue and persistence (ADR-0002) | — | Planned |
+| `internal/api`, `cmd/emserver` | HTTP API, OpenAPI 3.1 | — | Planned |
+| `internal/watcher` | Provider change watcher | — | Planned |
+| `internal/report` | HTML validation report from a verified pack; forbidden-terms lint (FR-EVD-12) | `Build`, `RenderHTML`, `LintText` | Built (PDF planned) |
+| `internal/provider/{m365,slack,google}` | Real connectors (official APIs only) | — | Planned |
+
+Dependency rule (enforced by imports today): `reconcile` depends only on `model`, `normalize` and
+`provider` types — never on a concrete provider. `evidence` depends on `reconcile` (to recompute
+results during verification) but not on any provider implementation.
+
+```mermaid
+flowchart LR
+  emctl --> campaign
+  emctl --> faults
+  emctl --> sim["provider/sim"]
+  emverify --> evidence
+  campaign --> evidence
+  campaign --> reconcile
+  campaign --> fixture
+  campaign --> provider
+  evidence --> reconcile
+  evidence --> capture
+  evidence --> merkle
+  evidence --> canon
+  reconcile --> normalize
+  reconcile --> model
+  reconcile --> provider
+  sim --> provider
+  sim --> fixture
+  provider --> fixture
+  provider --> capture
+  fixture --> detrand
+  fixture --> canon
+  fixture --> model
+  faults --> detrand
+  faults --> reconcile
+```
+
+---
+
+## 4. Data flow of one run
+
+```
+fixture YAML ──Parse──▶ Set ──Expand──▶ Expanded (expected state, steps, sourceHash, expectedHash)
+        ──Seeder.Seed──▶ GroundTruth (+ provider IDs, captured server values, seed log, catalogue)
+        ──BuildPlan + CommitPlan──▶ plan.json / plan.dsse.json / plan.tsr   ← signed + timestamped
+        ──Collector.Collect──▶ Collection (canonical items + telemetry) + raw captures (SHA-256)
+        ──Fingerprint + Reconcile──▶ Result (findings, verdict)
+        ──Seal──▶ ground-truth.json, collection.json, captures/, keys/, manifest.* ← signed + timestamped
+        ──emverify (offline)──▶ V01–V15 report
+```
+
+Step by step (code references in brackets):
+
+1. **Fixture** — a versioned YAML file (`fixtures/sim/*.yaml`). Strict parsing rejects unknown
+   fields, anchors/aliases, custom tags and multiple documents [`fixture.Parse`].
+2. **Expand** — a pure function: validation, generators seeded by
+   `SHA-256(name ‖ 0x00 ‖ version ‖ 0x00 ‖ seed ‖ 0x00 ‖ generatorKey)`, lifecycle fold, markers
+   `EM1-<sourceHash[0:8]>-<key>`, items sorted by key, `expectedHash` [`fixture.Expand`].
+3. **Seed** — the seeder runs the steps in order against the tenant and records provider IDs,
+   server-assigned (`captured`) values and every response body in the capture store; the result is
+   the **ground truth**, sorted with `model.SortItems` [`sim.Provider.Seed`, `campaign.Seed`].
+   _Planned:_ independent read-back after a settle window before any run is scored (FR-SEED-02).
+4. **Pre-registered plan** — fixes fixture hashes, ground-truth root and hash, recipe, rule set and
+   rule catalogue hash, limitations, acceptance criteria and optional baseline schema; it is signed
+   (DSSE/Ed25519) and RFC 3161-timestamped **before collection starts** [`evidence.BuildPlan`,
+   `Writer.CommitPlan`]. Note: the PRD (FR-EVD-02) asks for the plan before **seeding**; the code
+   registers it after seeding because the plan commits to the seeded ground truth. See §10.
+5. **Collect** — the collector pages through every in-scope container with the recipe's page
+   size, stores **every raw response body** in the capture store, records each request (method,
+   endpoint without credentials, status, page, item count, capture digest, retry flag), counts
+   429/5xx and retries, and normalises items onto the canonical model keeping `rawRef` and
+   `position` [`sim.Provider.Collect`].
+6. **Reconcile** — matching by provider ID then marker; every rule in `rs-1.0.0` runs; documented
+   limitations reclassify (never drop) findings; verdict computed by fixed policy
+   [`reconcile.Reconcile`]. When the plan has a baseline schema, the raw-response fingerprint is
+   compared (STRUCT-001) [`reconcile.Fingerprint`].
+7. **Seal** — refuses to continue if the ground truth changed since the plan; writes ground truth,
+   collection, referenced captures, public key, optional development TSA root; computes roots and
+   `resultHash`; signs and timestamps the manifest; writes `VERIFY.md` [`Writer.Seal`].
+8. **Offline verify** — 15 checks: signatures, timestamps, plan-before-manifest order, plan ↔
+   manifest consistency, file and Merkle integrity, capture integrity, and **independent
+   recomputation of the result** [`evidence.Verify`, `emverify`].
+
+### 4.1 Sequence for one run (as built)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor Op as Operator (emctl demo)
+  participant C as campaign
+  participant F as fixture
+  participant P as Provider (sim over HTTP)
+  participant S as capture.Store
+  participant E as evidence.Writer
+  participant T as TSA
+  participant R as reconcile
+  participant V as emverify (later, offline)
+
+  Op->>C: Seed(set)
+  C->>F: Expand(set, catalogue)
+  F-->>C: Expanded (steps, expectedHash)
+  C->>P: Seed(expanded)
+  P->>S: Put(each response body)
+  P-->>C: GroundTruth
+  Note over Op,P: (demo --drift) provider behaviour changes here
+  Op->>C: Run(config)
+  C->>E: BuildPlan + CommitPlan(plan)
+  E->>E: JCS(plan), DSSE sign (Ed25519)
+  E->>T: Timestamp(SHA-256(signature))
+  T-->>E: token (plan.tsr)
+  C->>P: Collect(recipe)
+  P->>S: Put(each page / blob)
+  P-->>C: Collection (+ telemetry)
+  C->>R: Fingerprint + Reconcile(gt, col, plan options)
+  R-->>C: Result (findings, verdict)
+  C->>E: Seal(plan, gt, col, result, store)
+  E->>E: write files, roots, resultHash, DSSE sign manifest
+  E->>T: Timestamp(SHA-256(signature))
+  T-->>E: token (manifest.tsr)
+  Op->>V: emverify --key K --tsa-root R pack/
+  V->>V: V01..V15 (no network)
+```
+
+---
+
+## 5. Determinism guarantees
+
+Same inputs must give the same findings, verdict and `resultHash` on any machine (NFR-DET-01).
+How the code achieves this:
+
+| Guarantee | Mechanism | Where |
+|---|---|---|
+| One byte form per JSON value | RFC 8785 JCS, integer-only profile (±(2^53−1)), duplicate keys and lone surrogates rejected, UTF-16 key order | `internal/canon` |
+| No floats anywhere in evidence | Canon rejects them; field values are canonical strings (`model.FieldType`) | `canon`, `model` |
+| Stable ordering | Ground-truth items sorted by key/provider ID/marker (recursive); containers sorted; findings sorted by severity then signature; maps emitted via sorted keys; capture digests sorted | `model.SortItems`, `reconcile.result`, `evidence.CapturesRoot` |
+| No hidden randomness in expansion | `detrand`: SHA-256 counter-mode stream, rejection sampling, seeded per generator | `internal/detrand`, `fixture/generate.go` |
+| Defect suite reproducible | Randomness seeded per (defect, trial) via `detrand` | `internal/faults` |
+| Versioned rules | `RuleSetVersion = "rs-1.0.0"` and `RuleCatalogueHash` committed in the plan; V10 checks the verifier has the same catalogue | `reconcile/rules.go`, `evidence` |
+| Versioned normalisers | Named `text/v1`, `html-text/v1`; names recorded in the manifest | `internal/normalize` |
+| Result commitment | `resultHash = SHA-256(JCS(result))`; V14 recomputes it from shipped ground truth + collection | `evidence.ResultHash`, `Verify` |
+| Pure engine | `Reconcile` reads no clock, no environment, no network | `internal/reconcile` |
+| Byte-exact raw data | Response bodies stored unchanged, named by SHA-256 | `internal/capture` |
+
+What is **intentionally not deterministic** (and is not part of `resultHash`): `planId`, `runId`
+(CSPRNG), `createdAt`, `collectionStarted/Ended`, `seededAt`, TSA tokens, simulated provider IDs
+across processes, and the Go version / OS / arch recorded in the manifest.
+
+---
+
+## 6. Simulated provider and defect suite (how drift is exercised offline)
+
+The simulated provider is an in-memory tenant with a small REST API (`POST /api/containers`,
+`POST /api/containers/{cid}/items`, `PATCH/DELETE /api/items/{id}`, restore, move, children,
+paged `GET /api/containers/{cid}/items`, `GET /api/blobs/{sha256}`). A `Profile` controls behaviour.
+The named profiles (`emctl profiles`) emulate provider changes **after** seeding:
+`edit-flag-removed`, `edit-history-removed`, `reactions-dropped`, `deleted-hidden`,
+`page-off-by-one`, `body-truncated`, `timezone-shift`, `second-precision`, `page-size-capped`,
+plus `baseline`. `SettleOps` emulates eventual consistency. The simulator does not claim to imitate
+any real provider exactly.
+
+The defect suite (`internal/faults`, `emctl defects`) injects known defects into copies of a clean
+collection and into the HTTP transport, and runs **controls** (meaningless changes such as CRLF vs
+LF) to count false alarms. `scripts/demo.sh` runs in CI and checks: clean run PASS and verifies;
+one changed byte is detected; a provider change after seeding gives FAIL and the FAIL pack verifies;
+defect-suite metrics are printed.
+
+---
+
+## 7. Drift state machine (built — `internal/drift`, `RULES.md` "Drift")
+
+Each finding has a **signature** (`reconcile.Finding.Signature()` = `rule|container|key|childKey|field`).
+Signatures are tracked per **stream** = `provider/evidenceType/fixture/recipe`. Findings classed
+`expected` (documented limitations) or `transport` are not drift. The policy
+(`drift.DefaultPolicy`: confirm after 2 consecutive runs, flaky at ≥3 presence flips within 10
+runs) is recorded in every ledger entry.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Suspected: signature not in the previous conclusive run
+  Suspected --> Confirmed: present in 2 consecutive conclusive runs
+  Suspected --> Resolved: absent in the next conclusive run
+  Confirmed --> Resolved: absent in a conclusive run
+  Resolved --> Suspected: reappears
+  Suspected --> Flaky: ≥3 flips in last 10 runs
+  Confirmed --> Flaky: ≥3 flips in last 10 runs
+  Resolved --> Flaky: ≥3 flips in last 10 runs
+  Flaky --> Confirmed: flips fall below threshold, present ≥2 runs
+  Flaky --> Suspected: flips fall below threshold, present
+  Flaky --> Resolved: flips fall below threshold, absent
+  note right of Suspected
+    INCONCLUSIVE runs neither advance
+    nor reset anything.
+  end note
+```
+
+**Ledger.** Every run is appended as an entry containing the observation (stream, run ID, RFC 3161
+manifest time, manifest SHA-256, signatures) and the transitions it caused. Entries are
+hash-chained (`hash = SHA-256(canonical entry without hash)`, `prevHash` = previous entry). Loading
+a ledger checks each entry's hash as written and **replays** every observation through a fresh
+tracker. Any edited, removed, reordered or backfilled entry (an observation older than the stream's
+latest) is rejected. Planned: confirmation re-collection on first suspicion (FR-DRF-02), and
+attributing drift to our own configuration changes using the fingerprint diff (FR-DRF-06).
+
+---
+
+## 8. Planned service architecture
+
+All of this section is **planned** and follows accepted ADRs.
+
+- **`emserver`** (ADR-0003): one Go binary with roles selected by flag — `api`, `scheduler`,
+  `worker`. Serves the embedded web SPA (ADR-0005) and an OpenAPI 3.1 API (FR-API-01).
+- **Job queue** (ADR-0002): Postgres table with leases (`SELECT … FOR UPDATE SKIP LOCKED`),
+  per-tenant mutual exclusion (advisory lock on `lock_key`), deterministic backoff seeded by job ID,
+  idempotent checkpointed steps (seed → settle → collect → reconcile → sign). An in-memory queue
+  with the same interface keeps CLI and customer-run workers database-free.
+- **Persistence**: Postgres for runs, plans, drift ledger, subscriptions, audit log; S3-compatible
+  object storage for captures and packs (MinIO locally).
+- **Connectors**: `internal/provider/{m365,slack,google}` implementing `Seeder` and `Collector`
+  with raw HTTP clients we control (ADR-0001), so request/response bytes are captured exactly.
+- **Change watcher**: polls Graph changelog and metadata, Google Discovery documents and release
+  feeds, Slack changelog; diffs schema and description text; links change entries to drift events
+  by rule (an LLM may summarise but never links or decides; FR-WAT-04).
+- **Alerts and feed**: email and HMAC-signed webhooks on confirmed drift; RSS/JSON feed of
+  confirmed, provider-attributed events only.
+- **Signing**: `evidence.Signer` interface already exists; a KMS signer will implement it.
+  _Design issue found:_ AWS KMS `Sign` accepts at most 4096 bytes for `MessageType: RAW`, and pure
+  Ed25519 (`ED25519_SHA_512`) requires `RAW`
+  (https://docs.aws.amazon.com/kms/latest/APIReference/API_Sign.html, accessed 2026-12-15). The
+  DSSE PAE of a manifest with many findings is larger than 4096 bytes (a clean demo manifest is
+  ~2.4 KB). Options: sign a small fixed-size statement that contains the payload digest, use a KMS
+  that accepts larger messages, or a different algorithm. Must be decided by ADR before M8.
+
+### 8.1 Deployment view (planned — ADR-0006)
+
+```mermaid
+flowchart TB
+  subgraph region["Single UK cloud region (ADR-0006)"]
+    LB["HTTPS load balancer / TLS"]
+    subgraph app["Container or VM"]
+      SRVa["emserver --role=api"]
+      SRVs["emserver --role=scheduler"]
+      SRVw["emserver --role=worker (1..n)"]
+    end
+    PG[("Managed PostgreSQL")]
+    OBJ[("Object storage<br/>(captures, packs; versioned, write-once policy)")]
+    KMS["KMS: Ed25519 signing key<br/>(sign-only IAM for workers)"]
+    SEC["Secrets manager:<br/>provider tenant credentials"]
+  end
+  Users["Customers (browser / API)"] --> LB --> SRVa
+  SRVa --> PG
+  SRVs --> PG
+  SRVw --> PG
+  SRVw --> OBJ
+  SRVw --> KMS
+  SRVw --> SEC
+  SRVw -->|official APIs| Tenants["Provider test tenants"]
+  SRVw -->|RFC 3161| TSAx["External TSA"]
+  Packs["Public key history page + emverify releases"] -.-> Users
+```
+
+---
+
+## 9. Quality attributes
+
+| Attribute | How it is addressed now | Planned |
+|---|---|---|
+| Offline verifiability for decades | Standard algorithms only; pack self-contained; verifier needs no network | Key history, multi-rule-set verifier, re-timestamping plan (NFR-LTV-02) |
+| Tamper evidence | Every pack file covered by a signature, hash or Merkle root; unexpected files rejected | Fix verifier gaps listed in `EVIDENCE_PACK_SPEC.md` §9 |
+| No false alarms | Expectation modes (`captured`, `tolerance`, `normalized`, `presence`, `ignore`); control mutations in defect suite; clean-run e2e test | Drift confirmation, flakiness tracking |
+| Security | See `THREAT_MODEL.md` | KMS, SSO, RBAC, audit log |
+| Portability | `CGO_ENABLED=0`, `-trimpath`, Go 1.24 | Signed releases, SBOM, reproducible-build check |
+
+---
+
+## 10. Known inconsistencies between documents and code (updated 2026-12-15)
+
+Recorded here so nobody relies on the wrong source. Code is the source of truth for what exists.
+Resolved in this session: the RULES.md table is generated from code and checked by a test
+(`emctl rules --write`), `VERIFYING_EVIDENCE.md` exists, the FDL doc matches the loader, demo
+recipes use the fixture's `evidenceType`, and STATUS.md is current.
+
+1. PRD FR-EVD-02 says the plan is produced before seeding. The code registers it after seeding and
+   before collection, because the plan pins the seeded ground truth. V07 compares the plan time with
+   the manifest time, not with the start of collection (see `VERIFYING_EVIDENCE.md`, limitations).
+2. ADR-0004 / FR-EVD-11 mention a shipped key history; packs ship only `keys/<keyid>.pub.pem`.
+3. _(Resolved.)_ Each collection request now records `startedAt`, `durationMillis` and
+   allow-listed response headers (`provider.SafeResponseHeaders`: content metadata, request IDs,
+   API version, `Deprecation`/`Sunset`, rate-limit headers). Request headers are never stored.
+4. PRD manifest fields not yet present: fingerprint hash, build digests, auth scopes, region,
+   per-item inclusion proofs (FR-EVD-13).
+5. KMS signing: AWS KMS Ed25519 RAW signing limits messages to 4096 bytes (see ADR-0006). A
+   manifest PAE can exceed this, so the KMS signer needs a decision (for example, sign a
+   fixed-size statement that commits to the manifest hash) before M8.

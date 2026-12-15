@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Offline end-to-end demo and CI acceptance check:
+#   seed -> pre-registered signed plan -> collect -> reconcile -> signed, timestamped pack -> verify
+# then proves three things a reviewer cares about:
+#   1. a clean run PASSes and verifies with independently supplied trust,
+#   2. a single changed byte in a pack is detected,
+#   3. a provider behaviour change after seeding is detected (FAIL) and the FAIL pack verifies.
+# No network access and no credentials are needed.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+BIN=${BIN:-bin}
+if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]]; then
+  make build >/dev/null
+fi
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+step() { printf '\n== %s\n' "$*"; }
+fail() { printf 'DEMO FAILED: %s\n' "$*" >&2; exit 1; }
+verdict_of() { grep -o '"overallVerdict": *"[A-Z]*"' "$1/summary.json" | grep -o '[A-Z]*"$' | tr -d '"'; }
+
+step "1. Validate fixtures"
+"$BIN/emctl" fixtures validate fixtures/sim
+
+step "2. Clean run (provider behaves as at seeding time)"
+"$BIN/emctl" demo --out "$WORK/clean"
+[[ "$(verdict_of "$WORK/clean")" == PASS ]] || fail "clean run did not PASS"
+
+step "3. Verify offline with independently supplied key and TSA root"
+KEY="$WORK/clean/keys/signing-key.pub.pem"
+ROOT="$WORK/clean/dev-tsa-root.pem"
+for pack in "$WORK"/clean/sim-*; do
+  "$BIN/emverify" --key "$KEY" --tsa-root "$ROOT" "$pack" | tail -1
+done
+
+step "4. Tamper with one byte of a collected record: verification must fail"
+cp -r "$WORK/clean/sim-mail-core" "$WORK/tampered"
+chmod -R u+w "$WORK/tampered"
+sed -i '0,/"subject"/s/"subject"/"subjecT"/' "$WORK/tampered/collection.json"
+if "$BIN/emverify" --key "$KEY" --tsa-root "$ROOT" "$WORK/tampered" >"$WORK/tampered.txt"; then
+  fail "tampered pack verified"
+fi
+grep '^\[FAIL\]' "$WORK/tampered.txt" || true
+echo "tampering detected (exit status 1), as required"
+
+step "5. Provider drift after seeding: edit flag silently removed from the API"
+"$BIN/emctl" demo --out "$WORK/drift" --drift edit-flag-removed
+[[ "$(verdict_of "$WORK/drift")" == FAIL ]] || fail "drift was not detected"
+"$BIN/emverify" "$WORK/drift/sim-chat-core" | tail -1
+"$BIN/emctl" report --pack "$WORK/drift/sim-chat-core" --out "$WORK/drift-report.html" \
+  --key "$WORK/drift/keys/signing-key.pub.pem" --tsa-root "$WORK/drift/dev-tsa-root.pem"
+if "$BIN/emctl" report --pack "$WORK/tampered" --out "$WORK/x.html" >/dev/null 2>&1; then
+  fail "report produced for a tampered pack"
+fi
+echo "report refused for the tampered pack, as required"
+if [[ -n "${DEMO_KEEP:-}" ]]; then cp "$WORK/drift-report.html" "$DEMO_KEEP"; fi
+
+step "6. Drift ledger: suspected -> confirmed -> resolved across runs"
+L="$WORK/ledger.jsonl"
+for profile in baseline edit-flag-removed edit-flag-removed baseline; do
+  echo "-- run with provider behaviour: $profile"
+  "$BIN/emctl" demo --out "$WORK/ledger-runs" --ledger "$L" --drift "$profile" | grep -E '^drift' || true
+done
+"$BIN/emctl" drift --ledger "$L"
+grep -q '"to":"confirmed"' "$L" || fail "drift was never confirmed"
+grep -q '"to":"resolved"' "$L" || fail "drift was never resolved"
+sed -i '0,/"verdict":"FAIL"/s//"verdict":"PASS"/' "$L"
+if "$BIN/emctl" drift --ledger "$L" >/dev/null 2>&1; then fail "edited ledger accepted"; fi
+echo "edited ledger rejected, as required"
+
+step "7. Seeded defect suite (detection rate and control false alarms)"
+"$BIN/emctl" defects --out "$WORK/defects" | tail -2
+
+printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger.\n'

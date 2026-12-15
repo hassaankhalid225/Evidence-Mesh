@@ -1,0 +1,21 @@
+# build output
+/bin/
+/dist/
+/out/
+*.test
+coverage.out
+# local runtime data (never commit evidence keys or tenant credentials)
+/.em/
+*.key
+*.pem
+!**/testdata/**/*.pem
+.env
+.env.*
+secrets/
+# web
+node_modules/
+apps/web/dist/
+# editors / OS
+.idea/
+.vscode/
+.DS_Store

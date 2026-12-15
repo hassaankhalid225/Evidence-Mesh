@@ -1,0 +1,82 @@
+// Command emctl is the EvidenceMesh operator CLI.
+//
+//	emctl version
+//	emctl keygen   --out DIR
+//	emctl fixtures validate PATH...
+//	emctl demo     [--fixtures DIR] [--out DIR] [--drift PROFILE] [--key FILE] [--tsa-url URL] [--ledger FILE]
+//	emctl defects  [--fixtures DIR] [--out DIR] [--trials N] [--min-rate 0.95]
+//	emctl drift    [--ledger FILE]
+//	emctl profiles
+//	emctl report   --pack DIR [--out FILE] [--key PUB.pem] [--tsa-root ROOT.pem]
+//	emctl rules    [--write docs/architecture/RULES.md]
+//
+// Everything here runs offline against the built-in simulated provider unless --tsa-url is given.
+// Real provider connectors (Microsoft 365 first) plug into the same campaign pipeline.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+)
+
+type command struct {
+	name, summary string
+	run           func(ctx context.Context, args []string, stdout, stderr io.Writer) error
+}
+
+func commands() []command {
+	return []command{
+		{"version", "print version", cmdVersion},
+		{"keygen", "create an Ed25519 publisher signing key (refuses to overwrite)", cmdKeygen},
+		{"fixtures", "validate fixture files: emctl fixtures validate PATH...", cmdFixtures},
+		{"profiles", "list simulated provider behaviour profiles (for demo --drift)", cmdProfiles},
+		{"demo", "offline end-to-end run: seed -> plan -> collect -> reconcile -> signed pack", cmdDemo},
+		{"defects", "run the seeded defect suite and report detection metrics", cmdDefects},
+		{"drift", "verify a drift ledger and list open drift issues (--ledger FILE)", cmdDrift},
+		{"report", "render an HTML validation report from a verified pack (--pack DIR [--out FILE])", cmdReport},
+		{"rules", "print the reconciliation rule catalogue (--write FILE updates RULES.md)", cmdRules},
+	}
+}
+
+// errUsage marks errors that should exit with status 2.
+var errUsage = errors.New("usage")
+
+func main() { os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr)) }
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		usage(stderr)
+		return 2
+	}
+	for _, c := range commands() {
+		if c.name == args[0] {
+			err := c.run(ctx, args[1:], stdout, stderr)
+			switch {
+			case err == nil:
+				return 0
+			case errors.Is(err, flag.ErrHelp), errors.Is(err, errUsage):
+				return 2
+			default:
+				fmt.Fprintln(stderr, "emctl:", err)
+				return 1
+			}
+		}
+	}
+	fmt.Fprintf(stderr, "emctl: unknown command %q\n\n", args[0])
+	usage(stderr)
+	return 2
+}
+
+func usage(w io.Writer) {
+	var b strings.Builder
+	b.WriteString("usage: emctl <command> [flags]\n\ncommands:\n")
+	for _, c := range commands() {
+		fmt.Fprintf(&b, "  %-9s %s\n", c.name, c.summary)
+	}
+	fmt.Fprint(w, b.String())
+}

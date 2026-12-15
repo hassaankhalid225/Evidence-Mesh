@@ -1,0 +1,91 @@
+# Simulated mailbox: core behaviours for the offline engine tests and the demo.
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: sim-mail-core
+  version: 1.0.0
+  provider: sim
+  evidenceType: mail
+  description: Messages, attachments, deletions, moves, pagination edges, Unicode and DST timestamps.
+spec:
+  seed: 20261215
+  containers:
+    - { key: inbox, kind: mail.folder, name: Inbox }
+    - { key: archive, kind: mail.folder, name: Archive }
+  items:
+    - key: msg-plain
+      kind: mail.message
+      container: inbox
+      fields:
+        subject: Quarterly figures
+        body: "Please find the figures attached.\r\nRegards"
+        from: alice@example.test
+        to: [bob@example.test]
+        sentAt: "2026-03-29T00:59:59.250Z"
+      children:
+        - key: att-csv
+          kind: mail.attachment
+          fields: { name: figures.csv, contentType: text/csv, content: "q,rev\n1,100\n2,140\n" }
+        - key: att-txt
+          kind: mail.attachment
+          fields: { name: notes.txt, contentType: text/plain, content: "Draft notes — not final." }
+    - key: msg-multi-recipient
+      kind: mail.message
+      container: inbox
+      fields:
+        subject: Board pack
+        body: Pack attached for review.
+        from: carol@example.test
+        to: [alice@example.test, bob@example.test, dave@example.test]
+        sentAt: "2026-11-01T06:30:00Z"
+    - key: msg-deleted
+      kind: mail.message
+      container: inbox
+      fields: { subject: Delete me, body: This message is deleted after delivery., from: eve@example.test, to: [bob@example.test], sentAt: "2026-06-01T12:00:00Z" }
+      lifecycle:
+        - op: delete
+    - key: msg-restored
+      kind: mail.message
+      container: inbox
+      fields: { subject: Restore me, body: Deleted then restored., from: eve@example.test, to: [bob@example.test], sentAt: "2026-06-01T12:05:00Z" }
+      lifecycle:
+        - op: delete
+        - op: restore
+    - key: msg-moved
+      kind: mail.message
+      container: inbox
+      fields: { subject: Move me, body: Moved to Archive after arrival., from: frank@example.test, to: [bob@example.test], sentAt: "2026-06-02T08:00:00Z" }
+      lifecycle:
+        - op: move
+          to: archive
+    - key: msg-empty-body
+      kind: mail.message
+      container: archive
+      fields: { subject: "", body: "", from: grace@example.test, to: [bob@example.test], sentAt: "2026-06-03T00:00:00Z" }
+  generators:
+    - key: pe
+      kind: mail.message
+      containerKind: mail.folder
+      pageEdges: { pageSize: 10, offsets: [-1, 0, 1], manyPages: 3 }
+      baseTime: "2026-05-01T09:00:00Z"
+      stepSeconds: 61
+      template: { subject: "Page edge {{index}}", body: "{{sentence}}", from: pager@example.test, sentAt: "{{time}}" }
+    - key: bulk
+      kind: mail.message
+      container: archive
+      count: 120
+      baseTime: "2026-04-01T00:00:00.001Z"
+      stepSeconds: 3600
+      template: { subject: "Bulk {{index}} {{word}}", body: "{{sentence}}\n{{sentence}}", from: bulk@example.test, sentAt: "{{time}}" }
+    - key: uni
+      kind: mail.message
+      container: inbox
+      corpus: unicode
+      baseTime: "2026-07-01T00:00:00Z"
+      stepSeconds: 60
+      template: { subject: "Unicode {{index}}: {{unicode}}", body: "{{unicode}}", from: intl@example.test, sentAt: "{{time}}" }
+    - key: dst
+      kind: mail.message
+      container: inbox
+      corpus: dst
+      template: { subject: "Time edge {{index}}", body: "Sent at {{time}}", from: clock@example.test, sentAt: "{{time}}" }

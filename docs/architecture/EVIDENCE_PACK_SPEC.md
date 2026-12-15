@@ -1,0 +1,473 @@
+# Evidence Pack Specification — format version 1
+
+_Status: normative for format v1 · 2026-12-15 · Source of truth: `internal/evidence/` (`pack.go`,
+`manifest.go`, `dsse.go`, `tsa.go`, `verify.go`), `internal/canon`, `internal/merkle`,
+`internal/capture`, `internal/model`, `internal/provider`, `internal/reconcile`._
+
+This document describes **what the code writes and checks today**. Where this text and the code
+disagree, the code wins and this document has a bug. Requirements in the PRD (FR-EVD-01…13) that
+the code does not yet meet are listed in §11, not described as if they existed.
+
+The key words MUST, MUST NOT, SHOULD and MAY follow RFC 2119.
+
+An evidence pack holds **test results and the material needed to check them**. It is not a
+statement that any method is valid and makes no claim about admissibility (manifest field
+`wording`, §5.2).
+
+---
+
+## 1. Terms
+
+| Term | Meaning |
+|---|---|
+| **Pack** | One directory produced by one run (`evidence.Writer`). One plan, one manifest. |
+| **Plan** | The pre-registered test plan, signed and timestamped **before** collection (`evidence.Plan`). |
+| **Manifest** | The signed record of the run (`evidence.Manifest`). |
+| **JCS** | RFC 8785 JSON Canonicalization Scheme, restricted to the EvidenceMesh profile (§3). |
+| **hex** | Lowercase hexadecimal, no prefix. Every hash in a pack is SHA-256 rendered as 64 hex characters. |
+| **Publisher** | Whoever holds the Ed25519 signing key that signed the plan and manifest. |
+| **Key ID** | `hex(SHA-256(raw 32-byte Ed25519 public key))` (`evidence.KeyID`). |
+
+---
+
+## 2. Directory layout
+
+File names are the constants in `internal/evidence/pack.go`. A conforming pack contains **exactly**
+these files and nothing else (enforced by `unexpectedFiles` in `verify.go`, check V13).
+
+```
+<pack>/
+├── plan.json                 FilePlan             canonical plan payload (readable copy)
+├── plan.dsse.json            FilePlanEnvelope     DSSE envelope over the plan
+├── plan.tsr                  FilePlanTimestamp    RFC 3161 TimeStampToken (DER) for the plan signature
+├── manifest.json             FileManifest         canonical manifest payload (readable copy)
+├── manifest.dsse.json        FileManifestEnvelope DSSE envelope over the manifest
+├── manifest.tsr              FileManifestTS       RFC 3161 TimeStampToken (DER) for the manifest signature
+├── ground-truth.json         FileGroundTruth      JCS of provider.GroundTruth
+├── collection.json           FileCollection       JCS of provider.Collection
+├── captures/                 DirCaptures          raw provider responses, content-addressed
+│   └── <d[0:2]>/<d>          one file per SHA-256 digest d (64 hex chars)
+├── keys/                     DirKeys
+│   └── <keyid>.pub.pem       publisher Ed25519 public key(s), PKIX "PUBLIC KEY" PEM
+├── tsa/tsa-root.pem          FileTSARoot          OPTIONAL: development TSA root certificate (PEM)
+└── VERIFY.md                 FileVerifyGuide      human instructions (not signed; see §9)
+```
+
+Rules:
+
+- `plan.json` MUST be byte-identical to the payload inside `plan.dsse.json`; the same holds for
+  `manifest.json` and `manifest.dsse.json` (check V15).
+- Every file under `captures/` MUST be at `captures/<first two hex chars>/<64 hex chars>`, and its
+  SHA-256 MUST equal its file name (`capture.Dir`, check V13).
+- Every file under `keys/` MUST be named `<KeyID>.pub.pem` for the key it contains (check V01).
+- `tsa/tsa-root.pem` is written only when the run used a development TSA (`Writer.TSARootPEM`).
+  Real TSAs are trusted through roots the verifier supplies independently.
+- The writer creates files with mode `0600` and directories with `0750`; capture files are
+  made read-only (`0400`) by `capture.Dir.Put`. File modes are **not** part of the format and
+  are not checked by the verifier.
+
+---
+
+## 3. Canonical JSON (EvidenceMesh JCS profile)
+
+All signed and hashed JSON is produced by `canon.Marshal` / `canon.Canonicalize`
+(`internal/canon/canon.go`). The output is RFC 8785 canonical JSON with these extra restrictions:
+
+1. **Numbers are integers only**, in the range `[-(2^53-1), 2^53-1]`. Fractions, exponents
+   (`1e3`) and `-0` are rejected. Integers are written in shortest decimal form.
+2. **Duplicate object keys are rejected** (I-JSON, RFC 7493, as RFC 8785 §3.1 requires).
+3. **Input must be valid UTF-8.** `\u` escapes that encode an unpaired UTF-16 surrogate are rejected.
+4. Object members are sorted by **UTF-16 code units** of their keys (RFC 8785 §3.2.3), not by bytes.
+5. Strings escape only `"`, `\` and U+0000..U+001F (`\b \t \n \f \r` short forms; others as
+   lowercase `\u00xx`). Everything else, including `<`, `>`, `&` and non-ASCII, is raw UTF-8.
+6. No insignificant whitespace; no trailing data after the value.
+
+The verifier checks that the plan payload, manifest payload, `ground-truth.json` and
+`collection.json` are already canonical (`isCanonical`: canonicalising them again gives the same
+bytes). A pack whose signed payload is valid JSON but not canonical fails V02/V03.
+
+**Serialisation of Go structs.** The JSON shape of each object is defined by the Go struct tags
+listed in §5 and §6 (`encoding/json` then `canon.Canonicalize`). Fields tagged `omitempty` are
+absent when empty. A Go `nil` map or slice without `omitempty` is serialised as `null`.
+
+---
+
+## 4. Signatures: DSSE envelopes
+
+`plan.dsse.json` and `manifest.dsse.json` are DSSE envelopes (`internal/evidence/dsse.go`;
+spec: https://github.com/secure-systems-lab/dsse/blob/master/envelope.md):
+
+```json
+{
+  "payloadType": "<string>",
+  "payload":     "<standard base64 (RFC 4648 §4, with padding) of the payload bytes>",
+  "signatures":  [ { "keyid": "<KeyID hex>", "sig": "<standard base64 of the 64-byte Ed25519 signature>" } ]
+}
+```
+
+The envelope file itself is indented JSON and is **not** canonical; only the payload bytes inside it
+are signed.
+
+### 4.1 Payload types
+
+| Constant (`dsse.go`) | Value |
+|---|---|
+| `PayloadTypePlan` | `application/vnd.evidencemesh.test-plan+json; version=1` |
+| `PayloadTypeManifest` | `application/vnd.evidencemesh.run-manifest+json; version=1` |
+
+### 4.2 Pre-Authentication Encoding (PAE)
+
+The Ed25519 signature (RFC 8032, pure Ed25519, not Ed25519ph) is computed over:
+
+```
+PAE(type, body) = "DSSEv1" SP LEN(type) SP type SP LEN(body) SP body
+```
+
+where `SP` is one ASCII space (0x20) and `LEN` is the byte length written as ASCII decimal with no
+leading zeros. Because the type is signed, a plan signature can never be replayed as a manifest
+signature (test `TestDSSERejectsTypeConfusion`).
+
+### 4.3 Verification rule
+
+A verifier MUST (`VerifyEnvelope`):
+1. reject the envelope if `payloadType` is not the expected type for that file;
+2. base64-decode `payload`;
+3. accept the envelope if **at least one** signature has a `keyid` that is in the trusted key set,
+   equals `KeyID(pub)` of that trusted key, and verifies with Ed25519 over `PAE(payloadType, payload)`.
+
+Today the writer emits exactly one signature per envelope. The RFC 3161 timestamp covers the
+**first** signature (`SignatureBytes`, §7).
+
+---
+
+## 5. The Plan (`plan.json`)
+
+Go type `evidence.Plan`, schema identifier `https://evidencemesh.io/schemas/test-plan/v1`.
+Built by `evidence.BuildPlan` after seeding and committed by `Writer.CommitPlan` before collection.
+
+| JSON field | Type | Meaning |
+|---|---|---|
+| `schema` | string | Always `https://evidencemesh.io/schemas/test-plan/v1`. |
+| `planId` | string | `plan_` + 32 hex chars from a CSPRNG (`NewID`). Unique, not reproducible. |
+| `createdAt` | string | Wall-clock time the plan was built, RFC 3339 UTC with minimal fractional digits (`model.FormatTime`). Self-asserted; the trusted time is the RFC 3161 token. |
+| `provider` | string | Provider name from ground truth (e.g. `sim`). |
+| `evidenceType` | string | `metadata.evidenceType` of the fixture set (e.g. `mail`). |
+| `tenant` | string | Pseudonymous tenant label. Never a customer name. |
+| `fixture` | object `FixtureRef` | See below. |
+| `groundTruthRoot` | string (hex) | `ItemsRoot(groundTruth.items)` (§8.1). |
+| `groundTruthItems` | integer | Number of top-level ground-truth items. |
+| `groundTruthSha256` | string (hex) | SHA-256 of JCS(ground truth) at plan time. Covers items **and** catalogue, seed log and container IDs. |
+| `recipe` | object `Recipe` | The collection method under test. See below. |
+| `ruleSet` | string | Rule-set version, currently `rs-1.0.0` (`reconcile.RuleSetVersion`). |
+| `ruleCatalogueHash` | string (hex) | `RuleCatalogueHash()` (§8.3). |
+| `limitations` | array of `Limitation` | Documented provider limitations that reclassify findings to class `expected`. Always an array (empty `[]` when none). |
+| `engineVersion` | string | Build version of the engine (`internal/version.Version`; `dev` for unversioned builds). |
+| `acceptanceCriteria` | array of string | The verdict policy, verbatim `evidence.DefaultAcceptance` (4 sentences: FAIL, INCONCLUSIVE, WARN, PASS). |
+| `baselineSchema` | array of string, **optional** (`omitempty`) | Raw-response schema fingerprint (`"$.path:type"` strings, sorted) from an earlier run. When present, STRUCT-001 compares this run against it. |
+
+`FixtureRef`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | Fixture set name. |
+| `version` | string | Fixture set SemVer. |
+| `sourceHash` | string (hex) | SHA-256 of JCS(parsed fixture set) (`fixture.Expand`). |
+| `expectedHash` | string (hex) | SHA-256 of JCS(`{metadata, sourceHash, containers, items}`) of the expanded set, before seeding. |
+
+`Recipe` (`provider.Recipe`):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | Recipe name (demo: `sim-list-all`). |
+| `provider` | string | Provider name. |
+| `evidenceType` | string | Evidence type label of the recipe. (In the demo this is the fixture set name; see §11.) |
+| `method` | string | Provider-specific method, e.g. `list`, `delta`, `export`. |
+| `containers` | array of string, optional | Container keys in scope; absent = all containers. |
+| `pageSize` | integer | Requested page size. |
+| `includeDeleted` | boolean | Ask the provider for deleted items. |
+| `includeHistory` | boolean | Ask the provider for edit history / versions. |
+| `downloadContent` | boolean | Collector fetches child content and hashes it itself. |
+
+`Limitation` (`reconcile.Limitation`):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | Limitation identifier. |
+| `provider` | string | Applies only when equal to the ground-truth provider. |
+| `rule` | string | Rule ID it covers. |
+| `kind` | string, optional | Item kind; absent = any kind. |
+| `field` | string, optional | Field; absent = any field. |
+| `reason` | string | Why the behaviour is expected. |
+| `source` | string | URL of the provider documentation. |
+
+---
+
+## 6. The Manifest (`manifest.json`)
+
+Go type `evidence.Manifest`, schema identifier `https://evidencemesh.io/schemas/run-manifest/v1`.
+Written by `Writer.Seal` after collection and reconciliation.
+
+| JSON field | Type | Meaning |
+|---|---|---|
+| `schema` | string | Always `https://evidencemesh.io/schemas/run-manifest/v1`. |
+| `runId` | string | `run_` + 32 hex chars from a CSPRNG. |
+| `planPayloadSha256` | string (hex) | SHA-256 of the exact plan payload bytes (= SHA-256 of `plan.json`). Binds the manifest to one plan. |
+| `provider` | string | Copied from the plan. |
+| `evidenceType` | string | Copied from the plan. |
+| `tenant` | string | Copied from the plan. |
+| `fixture` | `FixtureRef` | Copied from the plan. |
+| `groundTruthRoot` | string (hex) | Copied from the plan. |
+| `groundTruthSha256` | string (hex) | SHA-256 of `ground-truth.json` as shipped. |
+| `recipe` | `Recipe` | The recipe recorded in the collection (`collection.recipe`). |
+| `versions` | object | See below. |
+| `configuration` | object | Configuration fingerprint. See below. |
+| `collectionStarted` | string | Wall-clock start of collection, RFC 3339 UTC (self-asserted). |
+| `collectionEnded` | string | Wall-clock end of collection, RFC 3339 UTC (self-asserted). |
+| `counts` | object | See below. |
+| `evidence` | object `EvidenceRoots` | Commitments to the shipped data. See below. |
+| `results` | object `Result` | Full reconciliation result (§6.1). |
+| `resultHash` | string (hex) | `ResultHash(results)` (§8.4). |
+| `tsa` | string | TSA name: its URL, or `local-development-tsa`. |
+| `verification` | string | `evidence.VerificationText`: how to verify. |
+| `wording` | string | `evidence.WordingText`: "Objective test results for use in the recipient's own method validation or verification. This is not a statement that any method is valid, and it makes no claim about admissibility." |
+
+`versions`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `engine` | string | Engine build version. |
+| `ruleSet` | string | Rule set that produced `results` (`results.ruleSet`). |
+| `collector` | string | `<provider name>/<engine version>` (e.g. `sim/dev`). |
+| `normalizers` | array of string | Sorted, de-duplicated normaliser names declared by the catalogue (e.g. `text/v1`, `html-text/v1`). |
+| `go` | string | Go toolchain version (`runtime.Version()`). |
+
+`configuration`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `apiMeta` | map string→string | API metadata seen during collection (sim: `X-Sim-Api-Version`). |
+| `providerMeta` | map string→string | Provider metadata from ground truth (`groundTruth.meta`); `{}` when none. |
+| `tenantSettings` | map string→string | Operator-supplied tenant settings (retention, holds, licence). Demo: `{"holds":"none","retention":"none (simulated tenant)"}`. |
+| `environment` | map string→string | `os` and `arch` of the machine that sealed the pack. |
+
+`counts`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `expectedItems` | integer | `results.stats.expectedItems`. |
+| `collectedItems` | integer | Top-level items in `collection.json`. |
+| `matchedItems` | integer | `results.stats.matchedItems`. |
+| `requests` | integer | Number of HTTP exchanges recorded in collection telemetry. |
+| `captures` | integer | Number of capture files in the pack. |
+
+`evidence` (`EvidenceRoots`):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `collectionRoot` | string (hex) | `ItemsRoot(collection.items)` (§8.1). |
+| `collectionItems` | integer | Number of top-level collected items. |
+| `collectionSha256` | string (hex) | SHA-256 of `collection.json`. |
+| `capturesRoot` | string (hex) | `CapturesRoot(sorted capture digests)` (§8.2). |
+| `captureCount` | integer | Number of capture files. |
+
+### 6.1 Results (`reconcile.Result`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `ruleSet` | string | `rs-1.0.0`. |
+| `verdict` | string | `PASS`, `WARN`, `FAIL` or `INCONCLUSIVE` (policy in `plan.acceptanceCriteria`; code `reconcile.verdict`). |
+| `stats` | object | `expectedItems`, `collectedItems`, `matchedItems`, `expectedChildren`, `matchedChildren`, `fieldsCompared` (integers) and `findingsByRule` (map rule ID → integer). |
+| `findings` | array of `Finding` | Sorted by severity rank (critical first), then by signature string. `[]` when none. |
+
+`Finding`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `rule` | string | Rule ID (e.g. `COMP-001`). Exactly one rule per finding. |
+| `class` | string | `completeness`, `meaning`, `structure`, `identity`, `cosmetic`, `transport` or `expected`. |
+| `severity` | string | `critical`, `major`, `minor` or `info`. |
+| `container`, `key`, `childKey`, `field`, `providerId` | string, optional | Subject of the finding. |
+| `expected`, `observed` | string, optional | Values compared (long values clipped to 512 bytes plus a length note). |
+| `rawRef` | string (hex), optional | Capture digest of the raw response that produced the observed item. |
+| `explanation` | string | Plain-English explanation. |
+| `annotations` | array of string, optional | Extra context, e.g. `known-limitation: <reason> (<source>)`. |
+| `limitation` | string, optional | Limitation ID when the finding was reclassified to `expected`. |
+
+The error-taxonomy category of a finding is not stored in the finding; it is the `category` of its
+rule in the rule catalogue (§8.3), which the plan commits to.
+
+---
+
+## 7. Trusted timestamps (`plan.tsr`, `manifest.tsr`)
+
+Each `.tsr` file is a DER-encoded RFC 3161 `TimeStampToken` (CMS SignedData), **not** a full
+`TimeStampResp`.
+
+- **Message imprint** = SHA-256 of the **raw signature bytes** of the first DSSE signature in the
+  corresponding envelope (base64-decoded `signatures[0].sig`). Hash algorithm MUST be SHA-256.
+- The token MUST embed the TSA certificate (requests set `certReq=true`; `HTTPTSA` also sends and
+  checks a 64-bit nonce and the imprint at issue time).
+- Verification (`VerifyToken`): parse and check the CMS signature; require SHA-256; compare the
+  imprint; identify the **actual CMS signer** (`pkcs7.GetOnlySigner`, exactly one signer); require
+  the time-stamping extended key usage on that signer; if trusted roots are supplied, chain that
+  signer certificate to them at the token's `genTime` with the time-stamping EKU.
+- A pack stamped by `LocalTSA` carries subject `EvidenceMesh DEVELOPMENT TSA (untrusted)`. Such
+  timestamps prove internal consistency only, not time to a third party.
+
+---
+
+## 8. Hashes and Merkle trees
+
+### 8.1 `ItemsRoot` (ground truth and collection)
+
+RFC 6962 §2.1 Merkle Tree Hash with SHA-256 (`internal/merkle`):
+
+```
+leaf_i    = canonical JSON bytes (§3) of items[i]          (one model.Item, children nested inside)
+LeafHash  = SHA-256(0x00 || leaf_i)
+NodeHash  = SHA-256(0x01 || left || right)
+MTH([])   = SHA-256("")                                     (empty tree)
+MTH([h])  = h
+MTH(D[n]) = NodeHash(MTH(D[0:k]), MTH(D[k:n]))  where k = largest power of two < n
+```
+
+Leaves are taken **in the order of the `items` array in the file**:
+
+- `ground-truth.json`: items are sorted by `model.SortItems` (key, then provider ID, then marker;
+  children sorted the same way, recursively).
+- `collection.json`: items are in **collection order** (containers in key order, then page order
+  as returned by the provider). This order is evidence (it feeds ORDER-001 and COMP-005) and is
+  deliberately not re-sorted.
+
+Only top-level items are leaves; children are inside their parent's leaf.
+
+`model.Item` JSON fields: `key`?, `kind`, `container`?, `parent`?, `providerId`?, `marker`?,
+`fields` (map string→string, canonical text forms), `expect`? (map field→mode), `deleted` (bool),
+`edited` (bool), `history`? (array of maps), `children`? (array of items), `rawRef`?, `position`
+(integer, −1 when unknown). `?` = omitted when empty.
+
+### 8.2 `CapturesRoot`
+
+```
+digests  = all capture digests, de-duplicated, sorted ascending as lowercase hex strings
+leaf_i   = the 32 raw bytes of digests[i]  (hex-decoded, NOT the file content)
+root     = MTH over those leaves (same tree as §8.1, leaf prefix 0x00 applied to the 32 bytes)
+```
+
+At seal time `digests` is the set of digests **referenced** by `ground-truth.json` (`log[].captureRef`),
+and by `collection.json` (`telemetry.requests[].captureRef` and every item's or child's `rawRef`).
+At verification time V13 recomputes the root over the digests **found in `captures/`** and also
+requires every referenced digest to be present, so the two sets must be equal.
+
+### 8.3 `RuleCatalogueHash`
+
+`hex(SHA-256(JCS(reconcile.Rules())))`, where `Rules()` is the array of rule objects
+`{id, name, class, severity, firesWhen, category}` in catalogue order. Any change to a rule's text,
+class, severity or category changes this hash.
+
+### 8.4 `ResultHash`
+
+`hex(SHA-256(JCS(results)))` over the `reconcile.Result` object (§6.1).
+
+### 8.5 Other hashes
+
+| Name | Definition |
+|---|---|
+| `planPayloadSha256` | SHA-256 of the plan payload bytes. |
+| `groundTruthSha256` | SHA-256 of `ground-truth.json` bytes (which are canonical). |
+| `collectionSha256` | SHA-256 of `collection.json` bytes (which are canonical). |
+| Capture file name | SHA-256 of the capture file bytes, exactly as received from the provider (response body only). |
+| `fixture.sourceHash` | SHA-256 of JCS of the parsed fixture set. |
+| `fixture.expectedHash` | SHA-256 of JCS of `{metadata, sourceHash, containers, items}` after expansion. |
+| Key ID | SHA-256 of the raw 32-byte Ed25519 public key. |
+
+---
+
+## 9. Verification procedure (`evidence.Verify`, CLI `emverify`)
+
+The verifier never stops at the first failure; it reports every check, sorted by ID. Exit status
+of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It needs no network.
+
+| ID | Check | Passes when |
+|---|---|---|
+| V00 | Read file | Emitted (as a failure) for any expected file that cannot be read. |
+| V01 | Publisher key | Shipped keys are well-formed and correctly named. With `--key`: uses only the supplied keys. Without: uses shipped keys and **warns** ("proves integrity, not authorship"). |
+| V02 | Plan signature | §4.3 succeeds for `plan.dsse.json` with type `…test-plan…` and the payload is canonical. |
+| V03 | Manifest signature | Same for `manifest.dsse.json` with type `…run-manifest…`. |
+| V04 | TSA trust | With `--tsa-root`: trusted. Else shipped `tsa/tsa-root.pem` is used with a **warning**. Else **warning**: tokens checked but not chained. A corrupt shipped root fails. |
+| V05 | Plan timestamp | §7 succeeds for `plan.tsr` against the plan signature. |
+| V06 | Manifest timestamp | §7 succeeds for `manifest.tsr` against the manifest signature. |
+| V07 | Plan registered before results | Plan token time is **not after** manifest token time (equal times pass). |
+| V08 | Manifest references this plan | `SHA-256(plan payload) == manifest.planPayloadSha256`. |
+| V09 | Method unchanged since plan | `plan.fixture == manifest.fixture`, `plan.groundTruthRoot == manifest.groundTruthRoot`, `plan.groundTruthSha256 == manifest.groundTruthSha256`, `plan.recipe` deep-equals `manifest.recipe`, `plan.ruleSet == manifest.versions.ruleSet`. |
+| V10 | Rule catalogue matches this verifier | `plan.ruleCatalogueHash` equals the verifier's own `RuleCatalogueHash()` **and** `plan.ruleSet` equals the verifier's `RuleSetVersion`. |
+| V11 | Ground truth integrity | File parses as JSON (else FAIL); `SHA-256(ground-truth.json) == manifest.groundTruthSha256`, `ItemsRoot == manifest.groundTruthRoot`, file is canonical. |
+| V12 | Collection integrity | File parses as JSON (else FAIL); `SHA-256(collection.json) == evidence.collectionSha256`, `ItemsRoot == evidence.collectionRoot`, file is canonical. |
+| V13 | Raw captures integrity | Every capture file is named by 64 lowercase hex characters under its two-character shard and hashes to its name; every referenced digest is present; no files outside the §2 layout; `CapturesRoot == evidence.capturesRoot`; file count `== evidence.captureCount`. |
+| V14 | Results recomputed independently | Running the verifier's own `reconcile.Reconcile(groundTruth, collection, {plan.limitations, plan.baselineSchema vs. fingerprint of shipped captures})` gives a result whose `ResultHash == manifest.resultHash`; also `ResultHash(manifest.results) == manifest.resultHash` and the recomputed verdict equals `manifest.results.verdict`. |
+| V15 | Readable copies match | `plan.json` and `manifest.json` are byte-identical to the signed payloads. |
+
+Re-implementers SHOULD follow the order above. The step-by-step guide is
+`docs/methodology/VERIFYING_EVIDENCE.md`.
+
+**Verifier gaps found while writing this spec — all fixed on 2026-12-15** (commit "fix(evidence):
+close three verifier gaps", regression tests in `internal/evidence/evidence_test.go`):
+
+1. The displayed `manifest.results` is now bound to `resultHash`, and the verdicts must agree (V14).
+   Before the fix, a key holder could make a FAIL pack display PASS.
+2. `plan.groundTruthSha256` is now compared (V09), so the catalogue and seed log cannot be relaxed
+   after the plan.
+3. Capture file names must be 64 lowercase hex characters (V13).
+4. Unparseable `ground-truth.json` / `collection.json` now fail V11 / V12 explicitly.
+
+Still by design: V07 allows equal timestamps; with one-second TSA resolution, plan and manifest often share a time.
+
+---
+
+## 10. Versioning and compatibility
+
+| Item | Current value | Changes when |
+|---|---|---|
+| Plan schema | `https://evidencemesh.io/schemas/test-plan/v1` | Any field added, removed or re-typed in `evidence.Plan`. |
+| Manifest schema | `https://evidencemesh.io/schemas/run-manifest/v1` | Any field added, removed or re-typed in `evidence.Manifest` or the types it embeds. |
+| DSSE payload types | `…; version=1` | Bumped together with the schema identifier of the same document. |
+| Rule set | `rs-1.0.0` (+ `ruleCatalogueHash`) | Any change in rule behaviour or catalogue text. |
+| Fixture language | `apiVersion: evidencemesh.io/v1` | Breaking change to the fixture format. |
+| Marker format | `EM1-<sourceHash[0:8]>-<key>` | Change of marker layout. |
+| Normalisers | named and versioned (`text/v1`, `html-text/v1`) | A new version gets a new name; old names never change meaning. |
+
+Rules:
+
+1. A published pack is **immutable**. Nothing in it is ever rewritten; corrections are new runs.
+2. Adding, removing or renaming a JSON field in a signed document is a **breaking change** for
+   byte-level verification, because canonical bytes change. It requires a new schema identifier
+   and payload-type version.
+3. A verifier MUST select its parsing rules by `schema` and `payloadType`, and MUST reject a type it
+   does not know rather than guessing.
+4. **Rule-set compatibility (current limitation).** V10 and V14 recompute results with the rule
+   code built into the verifier. A verifier built with a different rule set fails V10 for older
+   packs. To keep packs verifiable for decades (NFR-LTV-01), verifier releases MUST keep every
+   released rule set available and select it by `plan.ruleSet` + `plan.ruleCatalogueHash`. **This
+   is planned, not built**: today one verifier binary verifies exactly one rule set.
+5. Unknown fields: the Go verifier ignores unknown JSON fields when decoding (`encoding/json`), but
+   signatures and hashes are computed over exact bytes, so an unknown field cannot be added to a
+   signed payload without breaking V02/V03/V08.
+6. Algorithms are fixed for v1: SHA-256, Ed25519 (pure), RFC 8785 profile, RFC 6962 tree, RFC 3161
+   with SHA-256 imprint. Algorithm migration and re-timestamping are planned (NFR-LTV-02).
+
+---
+
+## 11. Differences from the PRD and ADR-0004 (not yet built)
+
+| Requirement | Status in code |
+|---|---|
+| FR-EVD-02: plan produced **before seeding**; plan token time < run start | Plan is built **after seeding** (it commits to the seeded ground truth) and before collection. V07 compares plan time with the manifest time, not with collection start. |
+| FR-EVD-01 #10 known-limitations **registry version** | Limitations are embedded in the plan; no registry version. |
+| FR-EVD-01 #16 retention/hold settings at **seed and collection** time | One operator-supplied `tenantSettings` map. |
+| FR-EVD-01 #17 drift-state transitions; #18 personnel/roles; #7 settle window; #8 counts per container | Not in the manifest. |
+| FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configuration` + `versions` + `tsa`; no fingerprint hash, no build digests, no scopes/SKU/region. |
+| FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Only `keys/<keyid>.pub.pem`; no key history file. |
+| FR-EVD-13 per-item inclusion proofs (`emverify --item`) | `merkle.InclusionProof` / `VerifyInclusion` exist and are tested; not wired into packs or CLI. |
+| ADR-0004 `result_hash` | Implemented as `resultHash` (camelCase). |
+| `docs/methodology/VERIFYING_EVIDENCE.md` (referenced by `manifest.verification`, `VERIFY.md`, code comments) | Missing. |
+| Demo recipe `evidenceType` | Set to the fixture set name (`sim-mail-core`) while `plan.evidenceType` is `mail`. |
