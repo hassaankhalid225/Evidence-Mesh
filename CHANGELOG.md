@@ -66,6 +66,7 @@ versioning: [SemVer](https://semver.org/).
 - Weekly Drift Report (FR-ALR-04): `emctl weekly` writes `weekly-<week>.json` and `.html` for an
   ISO week from the verified ledger and change log; `emctl schedule --weekly-out DIR` writes the
   last complete week's report once.
+- `GET /api/v1/weekly` and `GET /api/v1/weekly/report`: the Weekly Drift Report as JSON and HTML.
 - `GET /api/v1/heads`: published ledger heads, verified, with whether the served ledger still
   contains each (`consistent: false` reveals a rebuilt ledger).
 - `emserver` and the read-only HTTP API v1 (`internal/api`): OpenAPI 3.1 contract; streams, runs,

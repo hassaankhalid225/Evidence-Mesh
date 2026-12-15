@@ -132,7 +132,8 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   the issues open at week end, missed slots, and the provider changes flagged as drift candidates
   that week. Rebuilt by replaying the verified ledger, so the same ledger always gives the same
   JSON. `emctl weekly`, or `emctl schedule --weekly-out DIR` to write last week's report once
-  each Monday. PDF output and delivery are not built yet.
+  each Monday; `GET /api/v1/weekly` serves it as JSON or HTML. PDF output and delivery are not
+  built yet.
 - **Change watcher and drift feed** (M6, `internal/watch`, `docs/architecture/CHANGE_WATCHER.md`):
   `emctl watch poll` reads 8 published sources (Graph changelog and `$metadata` CSDL,
   Gmail/Drive/Vault Discovery documents, Gmail release notes, Workspace updates, Slack changelog) into a hash-chained change

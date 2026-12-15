@@ -64,7 +64,7 @@ type WeeklyIssue struct {
 	ConfirmedIn string `json:"confirmedIn,omitempty"`
 }
 
-// WeeklyGap is a ledger gap entry recorded in the week.
+// WeeklyGap is a ledger gap whose first missed slot is in the week.
 type WeeklyGap struct {
 	From   string `json:"from"`
 	To     string `json:"to"`

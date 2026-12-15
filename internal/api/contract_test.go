@@ -211,8 +211,13 @@ func (s *spec) validate(t *testing.T, schema map[string]any, v any, at string) [
 		for _, k := range keys {
 			ps, declared := props[k]
 			if !declared {
-				if schema["additionalProperties"] == false {
-					fail("property %q is not declared in the schema", k)
+				switch ap := schema["additionalProperties"].(type) {
+				case bool:
+					if !ap {
+						fail("property %q is not declared in the schema", k)
+					}
+				case map[string]any: // a map: every value must match the schema
+					errs = append(errs, s.validate(t, ap, x[k], at+"."+k)...)
 				}
 				continue
 			}
@@ -407,6 +412,11 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{watched, "/api/v1/changes?before=-1", 400}, {brokenWatch, "/api/v1/changes", 503}},
 		"GET /api/v1/feed.atom": {{watched, "/api/v1/feed.atom", 200}, {good, "/api/v1/feed.atom", 200}, {good, "/api/v1/feed.atom?x=1", 400},
 			{bad, "/api/v1/feed.atom", 503}, {brokenWatch, "/api/v1/feed.atom", 503}},
+		"GET /api/v1/weekly": {{watched, "/api/v1/weekly?week=2026-W49", 200}, {gapped, "/api/v1/weekly?week=2026-W49", 200},
+			{good, "/api/v1/weekly", 200}, {good, "/api/v1/weekly?week=2026-W60", 400}, {good, "/api/v1/weekly?x=1", 400},
+			{bad, "/api/v1/weekly", 503}, {brokenWatch, "/api/v1/weekly", 503}},
+		"GET /api/v1/weekly/report": {{watched, "/api/v1/weekly/report?week=2026-W49", 200}, {good, "/api/v1/weekly/report?week=W49", 400},
+			{bad, "/api/v1/weekly/report", 503}, {brokenWatch, "/api/v1/weekly/report", 503}},
 		"GET /api/v1/drift/issues": {{good, "/api/v1/drift/issues?status=all", 200}, {good, "/api/v1/drift/issues", 200},
 			{good, "/api/v1/drift/issues?status=x", 400}, {bad, "/api/v1/drift/issues", 503}},
 	}

@@ -8,7 +8,8 @@ The report contains **test results**. It is not a statement that any method or t
 purpose and not a statement about any provider's product quality; every report carries that note.
 
 Code: `internal/report/weekly.go`, `internal/report/templates/weekly.html.tmpl`;
-commands: `emctl weekly`, `emctl schedule --weekly-out DIR`.
+commands: `emctl weekly`, `emctl schedule --weekly-out DIR`; API: `GET /api/v1/weekly` (JSON) and
+`GET /api/v1/weekly/report` (HTML), computed on each request (`docs/architecture/API.md`).
 
 ## 1. What goes in
 
@@ -102,4 +103,3 @@ retried after the next job; they never stop test collection.
   for alerts (`ALERTS.md` §5).
 - **Per-subscription reports.** v1 has one run store per customer; per-subscription filtering
   (FR-ALR-04 "per subscription") comes with multi-tenant storage.
-- **API endpoint.** `emserver` does not serve weekly reports yet.
