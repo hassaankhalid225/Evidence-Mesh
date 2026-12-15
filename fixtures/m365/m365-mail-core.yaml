@@ -1,0 +1,69 @@
+# Microsoft 365 (Exchange Online via Microsoft Graph v1.0) mailbox: core behaviours.
+# Only operations Graph documents for mail are used: messages are created as drafts in dedicated
+# folders, edited while still drafts, deleted, or moved. Sent/received times cannot be set through
+# Graph, so they are captured at seed time (see docs/providers/m365-mail.md).
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: m365-mail-core
+  version: 1.0.0
+  provider: m365
+  evidenceType: mail
+  description: Drafts with attachments, multiple recipients, draft edits, deletion, folder move, empty body, pagination edges.
+spec:
+  seed: 20261215
+  containers:
+    - { key: evidence, kind: mail.folder, name: Evidence }
+    - { key: archive, kind: mail.folder, name: Archive }
+  items:
+    - key: msg-plain
+      kind: mail.message
+      container: evidence
+      fields:
+        subject: Quarterly figures
+        body: "Please find the figures attached.\r\nRegards"
+        to: [bob@example.test]
+      children:
+        - key: att-csv
+          kind: mail.attachment
+          fields: { name: figures.csv, contentType: text/csv, content: "q,rev\n1,100\n2,140\n" }
+        - key: att-txt
+          kind: mail.attachment
+          fields: { name: notes.txt, contentType: text/plain, content: "Draft notes — not final." }
+    - key: msg-multi-recipient
+      kind: mail.message
+      container: evidence
+      fields:
+        subject: Board pack
+        body: Pack attached for review.
+        to: [alice@example.test, bob@example.test, dave@example.test]
+    - key: msg-edited-draft
+      kind: mail.message
+      container: evidence
+      fields: { subject: Price draft, body: The price is 100 USD., to: [carol@example.test] }
+      lifecycle:
+        - op: edit
+          fields: { subject: Price draft (revised), body: The price is 150 USD. }
+    - key: msg-deleted
+      kind: mail.message
+      container: evidence
+      fields: { subject: Delete me, body: This draft is deleted after creation., to: [bob@example.test] }
+      lifecycle:
+        - op: delete
+    - key: msg-moved
+      kind: mail.message
+      container: evidence
+      fields: { subject: Move me, body: Moved to Archive after creation., to: [bob@example.test] }
+      lifecycle:
+        - op: move
+          to: archive
+    - key: msg-empty-body
+      kind: mail.message
+      container: archive
+      fields: { subject: "", body: "", to: [bob@example.test] }
+  generators:
+    - key: pe
+      kind: mail.message
+      containerKind: mail.folder
+      pageEdges: { pageSize: 3, offsets: [-1, 0, 1], manyPages: 2 }
+      template: { subject: "Page edge {{index}}", body: "{{sentence}}" }

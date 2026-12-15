@@ -1,0 +1,185 @@
+package m365
+
+import (
+	"github.com/hassaankhalid225/evidence-mesh/internal/model"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
+)
+
+// Documentation the provider is built on (all accessed 2026-12-15). Each constant is cited in
+// comments next to the behaviour it supports and in docs/providers/m365-mail.md.
+const (
+	DocCreateFolder     = "https://learn.microsoft.com/graph/api/user-post-mailfolders?view=graph-rest-1.0"
+	DocGetFolder        = "https://learn.microsoft.com/graph/api/mailfolder-get?view=graph-rest-1.0"
+	DocMailFolder       = "https://learn.microsoft.com/graph/api/resources/mailfolder?view=graph-rest-1.0"
+	DocCreateMessage    = "https://learn.microsoft.com/graph/api/mailfolder-post-messages?view=graph-rest-1.0"
+	DocListMessages     = "https://learn.microsoft.com/graph/api/mailfolder-list-messages?view=graph-rest-1.0"
+	DocListUserMessages = "https://learn.microsoft.com/graph/api/user-list-messages?view=graph-rest-1.0"
+	DocGetMessage       = "https://learn.microsoft.com/graph/api/message-get?view=graph-rest-1.0"
+	DocUpdateMessage    = "https://learn.microsoft.com/graph/api/message-update?view=graph-rest-1.0"
+	DocDeleteMessage    = "https://learn.microsoft.com/graph/api/message-delete?view=graph-rest-1.0"
+	DocMoveMessage      = "https://learn.microsoft.com/graph/api/message-move?view=graph-rest-1.0"
+	DocMessage          = "https://learn.microsoft.com/graph/api/resources/message?view=graph-rest-1.0"
+	DocAddAttachment    = "https://learn.microsoft.com/graph/api/message-post-attachments?view=graph-rest-1.0"
+	DocListAttachments  = "https://learn.microsoft.com/graph/api/message-list-attachments?view=graph-rest-1.0"
+	DocGetAttachment    = "https://learn.microsoft.com/graph/api/attachment-get?view=graph-rest-1.0"
+	DocFileAttachment   = "https://learn.microsoft.com/graph/api/resources/fileattachment?view=graph-rest-1.0"
+	DocImmutableID      = "https://learn.microsoft.com/graph/outlook-immutable-id"
+	DocBodyFormat       = "https://learn.microsoft.com/graph/outlook-create-send-messages"
+	DocPaging           = "https://learn.microsoft.com/graph/paging"
+	DocErrors           = "https://learn.microsoft.com/graph/errors"
+	DocThrottling       = "https://learn.microsoft.com/graph/throttling"
+	DocThrottlingLimits = "https://learn.microsoft.com/graph/throttling-limits"
+	DocAppRBAC          = "https://learn.microsoft.com/exchange/permissions-exo/application-rbac"
+)
+
+// Field names of the canonical mail.message kind.
+const (
+	fSubject    = "subject"
+	fBody       = "body"
+	fTo         = "to"
+	fFrom       = "from"
+	fSentAt     = "sentAt"
+	fReceivedAt = "receivedAt"
+	fMessageID  = "messageId"
+	fIsDraft    = "isDraft"
+)
+
+// Catalogue is the kind catalogue of the Microsoft Graph mail provider. It is derived from
+// documented Graph behaviour; see docs/providers/m365-mail.md for the reasoning behind every mode.
+func Catalogue() model.Catalogue {
+	return model.Catalogue{
+		// A mailFolder: only displayName (and isHidden) are writable on create (DocCreateFolder).
+		"mail.folder": {Kind: "mail.folder"},
+
+		"mail.message": {
+			Kind: "mail.message",
+			Fields: []model.FieldSpec{
+				// subject carries the EvidenceMesh marker; Graph returns it as stored (DocMessage).
+				{Name: fSubject, Type: model.String, Mode: model.Exact, Marker: true, Settable: true},
+				// body: seeded as text; list returns HTML unless Prefer: outlook.body-content-type
+				// is honoured (DocListUserMessages: "Currently, this operation returns message
+				// bodies in only HTML format"). html-text/v1 compares the text of either form.
+				{Name: fBody, Type: model.String, Mode: model.Normalized, Normalizer: "html-text/v1", Settable: true},
+				// to: toRecipients[].emailAddress.address, in order.
+				{Name: fTo, Type: model.StringList, Mode: model.Exact, Settable: true},
+				// from is set by the service for drafts ("Outlook sets the from and sender properties
+				// to the same signed-in user", DocBodyFormat); UNVERIFIED for app-only drafts, so it
+				// is captured at seed time (only compared when the service returned a value).
+				{Name: fFrom, Type: model.String, Mode: model.Captured},
+				// sentDateTime/receivedDateTime are server-assigned UTC ISO 8601 (DocMessage). Graph
+				// documents no way to set them when creating a message, so they are captured.
+				{Name: fSentAt, Type: model.Time, Mode: model.Captured},
+				{Name: fReceivedAt, Type: model.Time, Mode: model.Captured},
+				// internetMessageId (RFC 2822 Message-ID), captured when present.
+				{Name: fMessageID, Type: model.String, Mode: model.Captured},
+				// isDraft: seeded messages are drafts (UNVERIFIED for mailFolder create, see doc);
+				// captured so a later change of draft state is visible.
+				{Name: fIsDraft, Type: model.Bool, Mode: model.Captured},
+			},
+			ChildKinds: []string{"mail.attachment"},
+			// edit: PATCH; subject/body/toRecipients are "Updatable only if isDraft = true"
+			// (DocUpdateMessage). delete: DELETE (DocDeleteMessage). move: POST .../move
+			// (DocMoveMessage). There is no documented restore (undelete) operation.
+			Lifecycle: []string{"edit", "delete", "move"},
+			// Graph mail exposes no edit flag and no prior versions of a message (DocMessage lists
+			// none). A deleted message is not returned "flagged as deleted" by a folder listing: it
+			// leaves the folder for Deleted Items ("The folder items are moved to when they're
+			// deleted", DocMailFolder). So nothing here is observable as a lifecycle marker.
+			Observability: model.Observability{EditFlag: false, EditHistory: false, DeletedVisible: false},
+			// Default ordering of a folder listing is not documented, so order is not asserted.
+			Ordered: false,
+		},
+		"mail.attachment": {
+			Kind: "mail.attachment",
+			Fields: []model.FieldSpec{
+				{Name: "name", Type: model.String, Mode: model.Exact, Marker: true, Settable: true},
+				{Name: "contentType", Type: model.String, Mode: model.Exact, Settable: true},
+				// sha256 and size are computed by the collector from the bytes it received
+				// (attachment /$value), never taken from Graph's "size" property.
+				{Name: "sha256", Type: model.String, Mode: model.Exact, Settable: true},
+				{Name: "size", Type: model.Int, Mode: model.Exact, Settable: true},
+			},
+		},
+	}
+}
+
+// Limitations returns documented Graph behaviours that make a reconciliation rule fire although the
+// collection is behaving as documented. Matching findings are reclassified as "expected", never
+// dropped. Each entry cites the documentation it rests on.
+//
+// The list is deliberately short: a limitation that matches a whole rule for a kind can hide real
+// drift, so only behaviours that are documented and cannot be avoided by the recipe are listed.
+// Other documented caveats (non-message items counted in totalItemCount, delta and $search caps)
+// are recorded in docs/providers/m365-mail.md instead; see the note there on why they are not
+// limitations.
+func Limitations() []reconcile.Limitation {
+	return []reconcile.Limitation{
+		{
+			ID: "m365-mail-immutable-id-archive", Provider: Name, Rule: "ID-001", Kind: "mail.message",
+			Reason: "Immutable message IDs change when the item is moved to an archive mailbox or exported and re-imported; " +
+				"the item is still matched by its marker",
+			Source: DocImmutableID,
+		},
+	}
+}
+
+// selectMessage is the $select list used for message reads: only properties documented on the
+// message resource (DocMessage). Selecting keeps responses small (DocListUserMessages recommends
+// $select to avoid HTTP 504 on large pages).
+var selectMessage = []string{
+	"id", "subject", "body", "from", "toRecipients", "sentDateTime", "receivedDateTime",
+	"internetMessageId", "isDraft", "parentFolderId", "hasAttachments",
+}
+
+// Wire types: only documented property names (DocMessage, DocMailFolder, DocFileAttachment).
+type (
+	gEmailAddress struct {
+		Name    string `json:"name,omitempty"`
+		Address string `json:"address"`
+	}
+	gRecipient struct {
+		EmailAddress gEmailAddress `json:"emailAddress"`
+	}
+	gBody struct {
+		ContentType string `json:"contentType"`
+		Content     string `json:"content"`
+	}
+	gMessage struct {
+		ID                string       `json:"id"`
+		Subject           *string      `json:"subject"`
+		Body              *gBody       `json:"body"`
+		From              *gRecipient  `json:"from"`
+		ToRecipients      []gRecipient `json:"toRecipients"`
+		SentDateTime      *string      `json:"sentDateTime"`
+		ReceivedDateTime  *string      `json:"receivedDateTime"`
+		InternetMessageID *string      `json:"internetMessageId"`
+		IsDraft           *bool        `json:"isDraft"`
+		ParentFolderID    string       `json:"parentFolderId"`
+		HasAttachments    *bool        `json:"hasAttachments"`
+	}
+	gFolder struct {
+		ID             string `json:"id"`
+		DisplayName    string `json:"displayName"`
+		TotalItemCount *int   `json:"totalItemCount"`
+	}
+	gAttachment struct {
+		ODataType    string  `json:"@odata.type"`
+		ID           string  `json:"id"`
+		Name         string  `json:"name"`
+		ContentType  *string `json:"contentType"`
+		Size         *int    `json:"size"`
+		IsInline     bool    `json:"isInline"`
+		ContentBytes *string `json:"contentBytes"`
+	}
+	gMessagePage struct {
+		Value    []gMessage `json:"value"`
+		NextLink string     `json:"@odata.nextLink"`
+	}
+	gAttachmentPage struct {
+		Value    []gAttachment `json:"value"`
+		NextLink string        `json:"@odata.nextLink"`
+	}
+)
+
+// fileAttachmentType is the @odata.type of a file attachment (DocAddAttachment example 1).
+const fileAttachmentType = "#microsoft.graph.fileAttachment"

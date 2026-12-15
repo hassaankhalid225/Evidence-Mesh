@@ -121,7 +121,8 @@ flowchart TB
 | `internal/api`, `cmd/emserver` | HTTP API, OpenAPI 3.1 | — | Planned |
 | `internal/watcher` | Provider change watcher | — | Planned |
 | `internal/report` | HTML validation report from a verified pack; forbidden-terms lint (FR-EVD-12) | `Build`, `RenderHTML`, `LintText` | Built (PDF planned) |
-| `internal/provider/{m365,slack,google}` | Real connectors (official APIs only) | — | Planned |
+| `internal/provider/m365` | Microsoft Graph v1.0 mail connector: seeder (drafts in dedicated folders), collector ($top paging, nextLink verbatim, attachments hashed by us), injected `TokenSource`, https-only with same-origin check; tested against a contract fake only (`docs/providers/m365-mail.md`, 17 items UNVERIFIED until a live tenant exists) | `New`, `Seed`, `Collect`, `Catalogue` | Built (fake-tested) |
+| `internal/provider/{slack,google}` | Real connectors (official APIs only) | — | Planned |
 
 Dependency rule (enforced by imports today): `reconcile` depends only on `model`, `normalize` and
 `provider` types — never on a concrete provider. `evidence` depends on `reconcile` (to recompute
