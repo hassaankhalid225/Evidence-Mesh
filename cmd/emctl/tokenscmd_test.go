@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
 )
@@ -61,5 +62,41 @@ func TestTokensCommand(t *testing.T) {
 	}
 	if code, _, _ := runCLI("tokens", "new", "--name", "bad name", "--file", file); code != 1 {
 		t.Error("bad name accepted")
+	}
+}
+
+// New tokens expire after 90 days by default; --expires sets days, a duration or never, and
+// list shows the expiry.
+func TestTokensExpiry(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tokens.jsonl")
+	if code, _, e := runCLI("tokens", "new", "--name", "default", "--file", file); code != 0 || !strings.Contains(e, "expires 20") {
+		t.Fatalf("default: %d %q", code, e)
+	}
+	if code, _, e := runCLI("tokens", "new", "--name", "forever", "--file", file, "--expires", "never"); code != 0 || !strings.Contains(e, "never expires") {
+		t.Fatalf("never: %d %q", code, e)
+	}
+	if code, _, _ := runCLI("tokens", "new", "--name", "short", "--file", file, "--expires", "12h"); code != 0 {
+		t.Fatal("12h")
+	}
+	entries, err := apitoken.ReadFile(file)
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("%v %v", entries, err)
+	}
+	created, _ := time.Parse(time.RFC3339, entries[0].Created)
+	exp, _ := time.Parse(time.RFC3339, entries[0].Expires)
+	if d := exp.Sub(created); d != 90*24*time.Hour || entries[1].Expires != "" {
+		t.Errorf("default lifetime %v; never: %q", d, entries[1].Expires)
+	}
+	_, out, _ := runCLI("tokens", "list", "--file", file)
+	if !strings.Contains(out, "forever\tcreated ") || !strings.Contains(out, "\texpires never") {
+		t.Errorf("list: %q", out)
+	}
+	for _, bad := range []string{"0d", "-1h", "soon", "4000d", "d"} {
+		if code, _, _ := runCLI("tokens", "new", "--name", "x"+strings.Trim(bad, "-"), "--file", file, "--expires", bad); code != 2 {
+			t.Errorf("--expires %s: exit %d, want 2", bad, code)
+		}
+	}
+	if code, _, _ := runCLI("tokens", "list", "--file", file, "--expires", "1d"); code != 2 {
+		t.Error("--expires accepted on list")
 	}
 }

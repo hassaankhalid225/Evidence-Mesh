@@ -158,7 +158,7 @@ service, **E**levation of privilege. Impact: H/M/L.
 | T | Webhook spoofing / replay | M | **Built for alerts** (`internal/alert`): HMAC-SHA256 over `timestamp.body`, receiver-side tolerance window and constant-time compare (`alert.VerifySignature`), dedup by alert ID, https only, redirects not followed, secret only from an environment variable (FR-ALR-03) |
 | I | Chat webhook URL leaked (Slack and Teams URLs are bearer credentials) | M | **Built** (`alert.Chat`): the URL is read only from an environment variable, never a flag or file; errors and logs name the host only; https only; redirects not followed. Alert text holds synthetic test data only. Rotation is in the chat tool |
 | I/T | Alert email read or altered in transit; SMTP password leaked | M | **Built** (`alert.Email`): STARTTLS required (or implicit TLS), TLS 1.2+, certificates checked; plain text only to loopback; AUTH only over TLS; password only from an environment variable; plain addresses only and line breaks stripped from the subject (no header injection) |
-| I | API keys leaked | M | **Built:** shown once, stored as SHA-256 only, revocable without restart (`emctl tokens`, §3.8b). Planned: scopes and expiry (FR-API-04) |
+| I | API keys leaked | M | **Built:** shown once, stored as SHA-256 only, revocable without restart, expire after 90 days by default (`emctl tokens --expires`, §3.8b). Planned: scopes (FR-API-04) |
 | T/I | Script injection or framing of the web app | H | **Built:** the embedded app is served under `default-src 'self'` with no inline script or style, `frame-ancestors 'none'`, `form-action 'none'`; no `dangerouslySetInnerHTML`; external links only for http(s), with `noopener noreferrer`. The app's files are public (no data); every API call is authenticated (`docs/architecture/API.md`, "Web app") |
 | D | Abuse of pack generation | L | Idempotency keys (FR-API-03), rate limits |
 | T | Back-filling drift history | H | `internal/drift` ledger: hash-chained entries, replay on load, observations older than the stream's latest run rejected (`ErrOutOfOrder`); each entry names a signed, RFC 3161 time-stamped manifest; slots without a run are recorded as gap entries; daily signed ledger heads (ADR-0009, P11) |
@@ -271,7 +271,7 @@ inspection. That is the claim; no stronger claim may be made in sales or packs.
 | R12 | `VERIFY.md` not signed | Low | Low | Engine | Sign or list in manifest |
 | R13 | Missing `VERIFYING_EVIDENCE.md` blocks independent re-implementation | High (today) | Medium | Engine | Write before first pilot pack |
 | R14 | Algorithms/TSA certificates weaken over 30-year retention | Low (near term) | High | Engine | Re-timestamping ADR (NFR-LTV-02) |
-| R15 | API tokens never expire and are not scoped | Medium | Medium | Engine | Revoke on suspicion (`emctl tokens revoke`, immediate); scopes and expiry with write endpoints (FR-API-04) |
+| R15 | API tokens are not scoped (they expire after 90 days by default) | Low | Medium | Engine | Revoke on suspicion (`emctl tokens revoke`, immediate); short `--expires` for automation; scopes with write endpoints (FR-API-04) |
 | R16 | Compromised identity provider can sign in as any allowed subject | Low | High | Customer | Allow-list, audit log, 12 h session cap; use the IdP the customer already trusts (§3.8b) |
 
 ## 6. Review

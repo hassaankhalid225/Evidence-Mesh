@@ -35,7 +35,7 @@ the authentication flags below, `--no-web-app`, `--version`. SIGINT/SIGTERM shut
 | `--oidc-allow-email E` | Allow this email (exact, ASCII case-insensitive, needs `email_verified: true`). Repeatable. |
 | `--oidc-allow-domain D` | Allow emails whose domain (after the last `@`) is exactly `D` (needs `email_verified: true`; subdomains do not match). Repeatable. |
 | `--oidc-allow-subject S` | Allow this `sub` claim, exactly. Repeatable. Use this for Microsoft Entra ID, whose tokens normally carry no `email_verified`. |
-| `--api-tokens FILE` | Enable `Authorization: Bearer emt_…`. The file is JSON Lines `{"name","sha256","created"}` written by `emctl tokens`; it is re-read when it changes. |
+| `--api-tokens FILE` | Enable `Authorization: Bearer emt_…`. The file is JSON Lines `{"name","sha256","created","expires"}` written by `emctl tokens` (`expires` optional); it is re-read when it changes. |
 | `--no-auth-behind-proxy` | Allow a non-loopback `--addr` with no authentication because an authenticating reverse proxy is in front. |
 
 Rules checked at start (exit 2 on failure): OIDC needs a client ID, a redirect URL, a non-empty
@@ -164,7 +164,8 @@ with `verification.ok: false` and the failing checks. The verifier's result is d
     The ID token is validated per OpenID Connect Core §3.1.3.7 with RS256/ES256 only
     (`internal/oidc`, standard library only).
   - **API tokens for automation**: `Authorization: Bearer emt_…`; the server holds SHA-256 hashes
-    only; `emctl tokens new|list|revoke`; revocation takes effect on the next request.
+    only; `emctl tokens new|list|revoke`; tokens expire after 90 days by default
+    (`--expires 30d|12h|never`); revocation and expiry take effect on the next request.
   - **Authorization is an explicit allow-list** (email, domain or subject). There is no "any
     signed-in user" rule.
   - **Public without authentication:** `/api/v1/health`, `/api/v1/openapi.yaml`, `/auth/*`.

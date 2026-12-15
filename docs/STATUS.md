@@ -137,11 +137,11 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   RFC 9207 issuer check). The browser holds only an opaque HttpOnly session cookie, never a
   token. Access needs an explicit allow-list (email, domain or subject); there is no
   "anyone who can sign in" default. Automation uses API tokens (`emctl tokens new|list|revoke`)
-  stored only as SHA-256 hashes. `emserver` refuses a non-loopback address without
+  stored only as SHA-256 hashes, expiring after 90 days by default (`--expires`). `emserver` refuses a non-loopback address without
   authentication unless `--no-auth-behind-proxy` says a proxy authenticates. The ID token check
   is hand-written on the standard library (RS256/ES256 only, key type bound to alg) and tested
   against a fake identity provider, including alg-confusion and "none" attacks. Not built yet:
-  token expiry and scopes, roles, MFA checks beyond the identity provider's, a tamper-evident
+  token scopes, roles, MFA checks beyond the identity provider's, a tamper-evident
   audit log, sessions that survive a restart.
 - **Web app, first slice** (M7, ADR-0005, `web/README.md`): Vite + React + TypeScript (strict)
   single-page app over API v1, with types generated from `openapi.yaml` (CI fails on drift).
@@ -210,7 +210,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
 5. Alerts and the weekly report: per-stream routing, a PDF renderer, the weekly report by email;
    a first live Slack, Teams or email delivery. API: period-pack endpoints, write endpoints, token
-   scopes and expiry; more web app pages on the OpenAPI contract. Change watcher: an OpenAPI YAML
+   scopes; more web app pages on the OpenAPI contract. Change watcher: an OpenAPI YAML
    differ if ever needed.
 
 ## Founder actions (things only you can do)

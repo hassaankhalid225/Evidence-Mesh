@@ -173,3 +173,47 @@ func TestOpenErrors(t *testing.T) {
 		t.Error("add to a malformed file")
 	}
 }
+
+func TestExpiry(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tokens.jsonl")
+	created := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	tok, err := AddExpiring(file, "short", created, created.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	forever, err := Add(file, "forever", created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AddExpiring(file, "backwards", created, created.Add(-time.Hour)); err == nil {
+		t.Error("expiry before creation accepted")
+	}
+	set, err := Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := created.Add(59 * time.Minute)
+	set.now = func() time.Time { return now }
+	if e, err := set.Lookup(tok); err != nil || e.Expires != "2026-12-15T10:00:00Z" {
+		t.Fatalf("before expiry: %+v %v", e, err)
+	}
+	now = created.Add(time.Hour) // the expiry instant itself is refused
+	if _, err := set.Lookup(tok); !errors.Is(err, ErrExpired) || !errors.Is(err, ErrUnknown) {
+		t.Fatalf("at expiry: %v", err)
+	}
+	now = created.AddDate(10, 0, 0)
+	if _, err := set.Lookup(forever); err != nil {
+		t.Fatalf("no expiry: %v", err)
+	}
+	for _, line := range []string{
+		`{"name":"a","sha256":"` + strings.Repeat("a", 64) + `","created":"2026-12-15T09:00:00Z","expires":"tomorrow"}`,
+		`{"name":"a","sha256":"` + strings.Repeat("a", 64) + `","created":"2026-12-15T09:00:00Z","expires":"2026-12-15T09:00:00Z"}`,
+	} {
+		if _, err := Parse([]byte(line + "\n")); err == nil {
+			t.Errorf("accepted: %s", line)
+		}
+	}
+	if !(Entry{Expires: "garbage"}).Expired(now) {
+		t.Error("unparsable expiry must count as expired")
+	}
+}

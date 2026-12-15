@@ -272,6 +272,8 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*identity
 			switch {
 			case errors.Is(err, apitoken.ErrMalformed):
 				reason = "malformed token"
+			case errors.Is(err, apitoken.ErrExpired):
+				reason = "expired token"
 			case !errors.Is(err, apitoken.ErrUnknown):
 				reason = "token file unavailable"
 				s.log.Error("API token file cannot be used; refusing every token", "file", a.tokens.Path(), "err", err)

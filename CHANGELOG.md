@@ -63,6 +63,9 @@ versioning: [SemVer](https://semver.org/).
   `GET /api/v1/feed.atom` (`emserver --watch-dir`).
 - `emctl schedule --watch-sources FILE [--watch-dir DIR] [--watch-interval 24h]`: the scheduler
   also polls the change watcher after jobs (best effort, never stops collection).
+- API token expiry (FR-API-04, part): `emctl tokens new --expires 90d|12h|never` (default 90
+  days) stores `expires` in the token file; the server refuses an expired token from that instant
+  (log reason `expired token`); `emctl tokens list` shows expiry.
 - Email alert sink (`alert.Email`, `emctl alerts --email-to`, `emctl schedule --alert-email-to`):
   one plain-text message per alert over SMTP with STARTTLS or implicit TLS (plain text only to
   loopback), optional AUTH PLAIN with the password from an environment variable, and a
