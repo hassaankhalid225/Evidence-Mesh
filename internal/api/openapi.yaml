@@ -252,6 +252,32 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/heads:
+    get:
+      operationId: listPublishedHeads
+      tags: [drift]
+      summary: Published ledger heads, verified, and whether the served ledger contains each
+      description: |
+        Verifies `<store>/heads.jsonl` (ADR-0009): every line must carry a valid signature by a
+        trusted publisher key and an RFC 3161 time-stamp from a trusted TSA, with a signing key
+        valid at that time when a key history is known. Trust must be obtained independently of
+        the heads file (operator-supplied keys and roots, else the store's keys/ files); without a
+        publisher key and a TSA root the answer is 503 trust-unavailable. A head that verifies
+        but is not part of the served ledger is reported with `inLedger: false` and
+        `consistent: false`; that is what published heads exist to reveal.
+      responses:
+        "200":
+          description: The verified heads, oldest first (file order).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HeadList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "503":
+          description: The ledger or the heads file does not verify, or no independent trust is available.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
   /api/v1/changes:
     get:
       operationId: listChanges
@@ -391,6 +417,7 @@ components:
             - https://evidencemesh.io/problems/busy
             - https://evidencemesh.io/problems/internal
             - https://evidencemesh.io/problems/watch-log-unverified
+            - https://evidencemesh.io/problems/heads-unverified
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
@@ -704,6 +731,36 @@ components:
         slots: 2
         reason: missed
         detail: ""
+    PublishedHead:
+      type: object
+      additionalProperties: false
+      required: [line, entries, headHash, issuedAt, timestampedAt, keyId, inLedger, detail]
+      properties:
+        line: {type: integer, minimum: 1, description: "Line in heads.jsonl."}
+        entries: {type: integer, minimum: 1}
+        headHash: {type: string, pattern: "^[0-9a-f]{64}$"}
+        issuedAt: {type: string, description: "Publisher clock; informational."}
+        timestampedAt: {type: string, format: date-time, description: "RFC 3161 time (the trusted time)."}
+        keyId: {type: string}
+        inLedger: {type: boolean, description: "The served ledger has this many entries and this hash at that position."}
+        detail: {type: string, description: "Why the head is not in the ledger; empty when it is."}
+    HeadList:
+      type: object
+      additionalProperties: false
+      required: [ledger, published, consistent, heads]
+      properties:
+        ledger: {$ref: "#/components/schemas/LedgerState"}
+        published: {type: boolean, description: "False when the store has no heads file."}
+        consistent: {type: boolean, description: "Every published head is part of the served ledger."}
+        heads: {type: array, items: {$ref: "#/components/schemas/PublishedHead"}}
+        trust:
+          type: object
+          additionalProperties: false
+          required: [publisherKey, tsaRoot, keyHistory]
+          properties:
+            publisherKey: {$ref: "#/components/schemas/TrustSource"}
+            tsaRoot: {$ref: "#/components/schemas/TrustSource"}
+            keyHistory: {$ref: "#/components/schemas/TrustSource"}
     ChangeDiff:
       type: object
       additionalProperties: false

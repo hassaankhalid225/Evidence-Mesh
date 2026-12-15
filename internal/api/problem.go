@@ -30,6 +30,7 @@ const (
 	ProblemBusy             = problemBase + "busy"
 	ProblemInternal         = problemBase + "internal"
 	ProblemWatchUnverified  = problemBase + "watch-log-unverified"
+	ProblemHeadsUnverified  = problemBase + "heads-unverified"
 )
 
 func newProblem(status int, typ, detail string) *Problem {

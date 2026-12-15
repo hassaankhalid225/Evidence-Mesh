@@ -163,6 +163,10 @@ func VerifyHeads(data []byte, trust evidence.Trust) ([]VerifiedHead, error) {
 	return out, nil
 }
 
+// InLedger reports whether ledger l contains head h as a prefix: l has at least h.Entries entries
+// and entry h.Entries has hash h.HeadHash. When it does not, the reason says why.
+func (h Head) InLedger(l *drift.Ledger) (bool, string) { return extends(l, h) }
+
 // extends reports whether ledger l contains head h as a prefix.
 func extends(l *drift.Ledger, h Head) (bool, string) {
 	if h.Entries > len(l.Entries) {

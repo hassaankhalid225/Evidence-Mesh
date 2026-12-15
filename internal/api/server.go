@@ -150,6 +150,7 @@ func New(storeDir string, opts Options) (*Server, error) {
 		{http.MethodGet, "/api/v1/drift/events", s.handleDriftEvents},
 		{http.MethodGet, "/api/v1/drift/issues", s.handleDriftIssues},
 		{http.MethodGet, "/api/v1/gaps", s.handleGaps},
+		{http.MethodGet, "/api/v1/heads", s.handleHeads},
 		{http.MethodGet, "/api/v1/changes", s.handleChanges},
 		{http.MethodGet, "/api/v1/feed.atom", s.handleFeed},
 	}

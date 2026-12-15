@@ -380,6 +380,9 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	flipByte(t, filepath.Join(brokenWD, "changes.jsonl"), `"title":"`)
 	brokenWatch := newServer(t, ts.root, Options{WatchDir: brokenWD})
 
+	headsGood, headsRolledBack, headsTampered := headStores(t, ts)
+	withHeads, rolledBack, badHeads := newServer(t, headsGood, Options{}), newServer(t, headsRolledBack, Options{}), newServer(t, headsTampered, Options{})
+
 	run, report := "/api/v1/runs/"+ts.chat[1], "/api/v1/runs/"+ts.chat[1]+"/report"
 	samples := map[string][]sample{
 		"GET /api/v1/health":       {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
@@ -396,6 +399,8 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{good, "/api/v1/drift/events?x=1", 400}, {bad, "/api/v1/drift/events", 503}},
 		"GET /api/v1/gaps": {{gapped, "/api/v1/gaps", 200}, {good, "/api/v1/gaps", 200},
 			{good, "/api/v1/gaps?x=1", 400}, {bad, "/api/v1/gaps", 503}},
+		"GET /api/v1/heads": {{good, "/api/v1/heads", 200}, {withHeads, "/api/v1/heads", 200}, {rolledBack, "/api/v1/heads", 200},
+			{badHeads, "/api/v1/heads", 503}, {bad, "/api/v1/heads", 503}, {good, "/api/v1/heads?x=1", 400}},
 		"GET /api/v1/changes": {{watched, "/api/v1/changes", 200}, {watched, "/api/v1/changes?limit=1", 200},
 			{watched, "/api/v1/changes?candidates=true&source=example-spec", 200}, {watched, "/api/v1/changes?before=1", 200},
 			{good, "/api/v1/changes", 404}, {watched, "/api/v1/changes?limit=0", 400}, {watched, "/api/v1/changes?candidates=yes", 400},
