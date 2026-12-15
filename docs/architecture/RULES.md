@@ -58,7 +58,9 @@ Rule set **`rs-1.0.0`**.
 
 ## Verdict
 - **FAIL**: any `completeness` or `meaning` finding of severity ≥ major not covered by the known-limitations registry.
-- **INCONCLUSIVE**: FAIL conditions only coincide with XPORT-001 or with items still inside the settle window.
+- **INCONCLUSIVE**: FAIL conditions coincide with degraded transport (XPORT-001: throttling or
+  server errors during collection). _(Planned: also when missing items are still inside a
+  provider's documented settle window.)_
 - **WARN**: only `structure`/`identity` findings, minor completeness/meaning findings, or `cosmetic` findings of severity ≥ minor (e.g. precision loss).
 - **PASS**: otherwise.
 

@@ -157,9 +157,13 @@ func Verify(dir string, opts VerifyOptions) *Report {
 
 	// 4. Plan ↔ manifest consistency.
 	rep.add("V08", "Manifest references this plan", sha256Hex(planPayload) == man.PlanPayloadSHA256, "planPayloadSha256")
+	// The ground-truth file hash (not only the items root) is pinned by the plan: it also covers the
+	// catalogue (comparison modes, what the provider is declared to expose) and the seed log.
 	same := plan.Fixture == man.Fixture && plan.GroundTruthRoot == man.GroundTruthRoot &&
+		plan.GroundTruthSHA256 == man.GroundTruthSHA256 &&
 		reflect.DeepEqual(plan.Recipe, man.Recipe) && plan.RuleSet == man.Versions.RuleSet
-	rep.add("V09", "Method unchanged since plan", same, "fixture, ground-truth root, recipe and rule set match the pre-registered plan")
+	rep.add("V09", "Method unchanged since plan", same,
+		"fixture, ground truth (items root and full file hash incl. catalogue and seed log), recipe and rule set match the pre-registered plan")
 	if rch, err := RuleCatalogueHash(); err == nil {
 		rep.add("V10", "Rule catalogue matches this verifier", rch == plan.RuleCatalogueHash && plan.RuleSet == reconcile.RuleSetVersion,
 			fmt.Sprintf("plan %s (%s), verifier %s (%s)", short(plan.RuleCatalogueHash), plan.RuleSet, short(rch), reconcile.RuleSetVersion))
@@ -170,12 +174,16 @@ func Verify(dir string, opts VerifyOptions) *Report {
 	var col provider.Collection
 	gtBytes := read(FileGroundTruth)
 	colBytes := read(FileCollection)
-	if gtBytes != nil && json.Unmarshal(gtBytes, &gt) == nil {
+	if gtBytes != nil && json.Unmarshal(gtBytes, &gt) != nil {
+		rep.add("V11", "Ground truth integrity", false, "ground-truth.json is not valid JSON")
+	} else if gtBytes != nil {
 		root, _ := ItemsRoot(gt.Items)
 		rep.add("V11", "Ground truth integrity", sha256Hex(gtBytes) == man.GroundTruthSHA256 && root == man.GroundTruthRoot && isCanonical(gtBytes),
 			fmt.Sprintf("sha256 %s, merkle root %s, %d items", short(sha256Hex(gtBytes)), short(root), len(gt.Items)))
 	}
-	if colBytes != nil && json.Unmarshal(colBytes, &col) == nil {
+	if colBytes != nil && json.Unmarshal(colBytes, &col) != nil {
+		rep.add("V12", "Collection integrity", false, "collection.json is not valid JSON")
+	} else if colBytes != nil {
 		root, _ := ItemsRoot(col.Items)
 		rep.add("V12", "Collection integrity", sha256Hex(colBytes) == man.Evidence.CollectionSHA256 && root == man.Evidence.CollectionRoot && isCanonical(colBytes),
 			fmt.Sprintf("sha256 %s, merkle root %s, %d items", short(sha256Hex(colBytes)), short(root), len(col.Items)))
@@ -222,8 +230,12 @@ func Verify(dir string, opts VerifyOptions) *Report {
 	res := reconcile.Reconcile(&gt, &col, opt)
 	rep.Recomputed = res
 	rh, _ := ResultHash(res)
-	rep.add("V14", "Results recomputed independently", rh == man.ResultHash,
-		fmt.Sprintf("verdict %s, %d findings; recomputed hash %s vs manifest %s", res.Verdict, len(res.Findings), short(rh), short(man.ResultHash)))
+	// The results shown in the manifest must be the ones the result hash commits to; otherwise a
+	// re-signed manifest could display a different verdict than the one recomputed.
+	shown, _ := ResultHash(&man.Results)
+	rep.add("V14", "Results recomputed independently", rh == man.ResultHash && shown == man.ResultHash && res.Verdict == man.Results.Verdict,
+		fmt.Sprintf("recomputed verdict %s with %d findings; manifest shows %s; hashes recomputed %s, shown %s, recorded %s",
+			res.Verdict, len(res.Findings), man.Results.Verdict, short(rh), short(shown), short(man.ResultHash)))
 	rep.finish()
 	return rep
 }
@@ -249,13 +261,25 @@ func unexpectedFiles(dir string) []string {
 		switch {
 		case known[rel]:
 		case len(parts) == 2 && parts[0] == DirKeys && strings.HasSuffix(parts[1], ".pub.pem"):
-		case len(parts) == 3 && parts[0] == DirCaptures && len(parts[2]) == 64 && parts[1] == parts[2][:2]:
+		case len(parts) == 3 && parts[0] == DirCaptures && isLowerHex64(parts[2]) && parts[1] == parts[2][:2]:
 		default:
 			out = append(out, rel)
 		}
 		return nil
 	})
 	return out
+}
+
+func isLowerHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *Report) finish() {
@@ -338,6 +362,9 @@ func (r *Report) Text() string {
 		b.WriteString("\nRESULT: VERIFICATION FAILED. ")
 	}
 	if r.Manifest != nil {
+		if r.Recomputed != nil && r.Recomputed.Verdict != r.Manifest.Results.Verdict {
+			fmt.Fprintf(&b, "Manifest SHOWS verdict %s but the recomputed verdict is %s. ", r.Manifest.Results.Verdict, r.Recomputed.Verdict)
+		}
 		fmt.Fprintf(&b, "Recorded test verdict: %s (%d findings) for %s/%s fixture %s@%s.\n",
 			r.Manifest.Results.Verdict, len(r.Manifest.Results.Findings), r.Manifest.Provider, r.Manifest.EvidenceType,
 			r.Manifest.Fixture.Name, r.Manifest.Fixture.Version)

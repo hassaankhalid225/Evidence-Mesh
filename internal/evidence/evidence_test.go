@@ -470,3 +470,99 @@ func TestGenerateKeyRefusesOverwrite(t *testing.T) {
 	}
 	_ = s
 }
+
+// Gap found in review: a re-signed manifest that changes only the displayed results (keeping the
+// recorded result hash) must not verify.
+func TestResignedDisplayedVerdictIsCaught(t *testing.T) {
+	p := sim.DefaultProfile()
+	p.ExposeEditFlag = false
+	b := buildPack(t, p, nil)
+	dir := copyDir(t, b.dir)
+	raw, _ := os.ReadFile(filepath.Join(dir, evidence.FileManifest))
+	var m evidence.Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Results.Verdict = reconcile.Pass
+	m.Results.Findings = nil
+	resign(t, dir, b, &m)
+	rep := evidence.Verify(dir, b.strict())
+	if rep.OK {
+		t.Fatal("manifest displaying PASS for a FAIL run was accepted")
+	}
+	if !strings.Contains(rep.Text(), "recomputed verdict is FAIL") {
+		t.Errorf("text should state the recomputed verdict:\n%s", rep.Text())
+	}
+}
+
+// Gap found in review: changing the ground-truth catalogue (what the provider is declared to
+// expose) after the plan, and re-signing the manifest, must not verify.
+func TestGroundTruthCatalogueChangedAfterPlanIsCaught(t *testing.T) {
+	p := sim.DefaultProfile()
+	p.ExposeEditFlag = false
+	b := buildPack(t, p, nil)
+	dir := copyDir(t, b.dir)
+	gtPath := filepath.Join(dir, evidence.FileGroundTruth)
+	raw, _ := os.ReadFile(gtPath)
+	var gt provider.GroundTruth
+	if err := json.Unmarshal(raw, &gt); err != nil {
+		t.Fatal(err)
+	}
+	for k, ks := range gt.Cat {
+		ks.Observability.EditFlag = false
+		ks.Observability.EditHistory = false
+		gt.Cat[k] = ks
+	}
+	gtBytes, gtHash, err := evidence.CanonicalSHA256(&gt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chmod(gtPath, 0o600)
+	if err := os.WriteFile(gtPath, gtBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mraw, _ := os.ReadFile(filepath.Join(dir, evidence.FileManifest))
+	var m evidence.Manifest
+	_ = json.Unmarshal(mraw, &m)
+	m.GroundTruthSHA256 = gtHash
+	var col provider.Collection
+	craw, _ := os.ReadFile(filepath.Join(dir, evidence.FileCollection))
+	_ = json.Unmarshal(craw, &col)
+	res := reconcile.Reconcile(&gt, &col, reconcile.Options{})
+	if res.Verdict != reconcile.Pass {
+		t.Fatalf("precondition: relaxed catalogue should PASS, got %s", res.Verdict)
+	}
+	m.Results = *res
+	m.ResultHash, _ = evidence.ResultHash(res)
+	resign(t, dir, b, &m)
+	rep := evidence.Verify(dir, b.strict())
+	if rep.OK {
+		t.Fatal("ground truth relaxed after the plan was accepted")
+	}
+	if !strings.Contains(strings.Join(failed(rep), "\n"), "V09") {
+		t.Errorf("expected V09 failure, got %v", failed(rep))
+	}
+}
+
+func TestSmuggledNonHexCaptureAndBadJSONAreCaught(t *testing.T) {
+	b := buildPack(t, sim.DefaultProfile(), nil)
+	dir := copyDir(t, b.dir)
+	name := strings.Repeat("z", 64)
+	if err := os.MkdirAll(filepath.Join(dir, evidence.DirCaptures, "zz"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, evidence.DirCaptures, "zz", name), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if evidence.Verify(dir, b.strict()).OK {
+		t.Error("non-hex capture file accepted")
+	}
+	dir2 := copyDir(t, b.dir)
+	if err := os.WriteFile(filepath.Join(dir2, evidence.FileCollection), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep := evidence.Verify(dir2, b.strict())
+	if rep.OK || !strings.Contains(strings.Join(failed(rep), "\n"), "V12 Collection integrity: collection.json is not valid JSON") {
+		t.Errorf("bad JSON not reported under V12: %v", failed(rep))
+	}
+}

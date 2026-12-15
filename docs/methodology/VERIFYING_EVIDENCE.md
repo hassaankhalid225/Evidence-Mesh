@@ -75,12 +75,17 @@ parse. Using it is acceptable only with a recorded warning.
 - The signer certificate (the one identified by the SignerInfo, not just any certificate in the
   token) must carry the time-stamping extended key usage. It must also chain to a trusted root, checked at `genTime`.
 
-**V07 Order.** `genTime(plan) ≤ genTime(manifest)`.
+**V07 Order.** `genTime(plan) ≤ genTime(manifest)`. Equality is allowed because TSA times can
+have one-second resolution and a short run can finish within that second. The ordering this proves
+is "plan no later than results", not "plan before collection started". See the limitations below.
 
 **V08 Plan reference.** `manifest.planPayloadSha256` = hex SHA-256 of the plan payload bytes.
 
-**V09 Method unchanged.** In plan and manifest, `fixture`, `groundTruthRoot` and `recipe` must
-be equal, and `plan.ruleSet` must equal `manifest.versions.ruleSet`.
+**V09 Method unchanged.** In plan and manifest, `fixture`, `groundTruthRoot`,
+`groundTruthSha256` and `recipe` must be equal, and `plan.ruleSet` must equal
+`manifest.versions.ruleSet`. The full ground-truth file hash matters. Besides the items, it covers
+the comparison catalogue (what the provider is declared to expose) and the seeding log, and none of
+these may change after the plan.
 
 **V10 Rule catalogue.** `plan.ruleCatalogueHash` must equal SHA-256 of the canonical JSON of the
 rule catalogue of the rule set you use to recompute (V14). A re-implementer publishes the
@@ -94,8 +99,8 @@ in file order) must equal `manifest.groundTruthRoot`.
 **V12 Collection.** Same for `collection.json` against `manifest.evidence.collectionSha256` and
 `manifest.evidence.collectionRoot`.
 
-**V13 Raw captures.** Every file under `captures/` must sit at `captures/<d[0:2]>/<d>`, and its
-SHA-256 must equal `<d>`. The set of digests must include every `captureRef` in
+**V13 Raw captures.** Every file under `captures/` must sit at `captures/<d[0:2]>/<d>`, where
+`<d>` is 64 lowercase hex characters, and its SHA-256 must equal `<d>`. The set of digests must include every `captureRef` in
 `ground-truth.json` → `log`, every `captureRef` in `collection.json` → `telemetry.requests`, and
 every `rawRef` of collected items and their children. The RFC 6962 root over the sorted digests
 (leaf = the 32 raw digest bytes) must equal `manifest.evidence.capturesRoot`, and the count must
@@ -106,7 +111,9 @@ equal `captureCount`. **No other files may exist in the pack** except the docume
 the ground truth and collection, with `plan.limitations`. If `plan.baselineSchema` is present,
 first compute the current raw-response schema fingerprint from the JSON captures of successful
 requests, then pass both to the rules. Canonicalise the result. Its SHA-256 must equal
-`manifest.resultHash`. This is the check that catches a validly signed but **false** result.
+`manifest.resultHash`. The SHA-256 of the canonical `manifest.results` (the results a reader sees)
+must also equal `manifest.resultHash`, and the recomputed verdict must equal the shown verdict.
+This is the check that catches a validly signed but **false** result.
 
 **V15 Readable copies.** `plan.json` and `manifest.json` must be byte-identical to the signed
 payloads.
@@ -128,5 +135,8 @@ Exit status: `0` verified, `1` verification failed, `2` usage or I/O error.
 - Only the first envelope signature is time-stamped. v1 packs carry exactly one signature.
 - The development TSA (`local-development-tsa`) is for demos and tests. Production packs use an
   external RFC 3161 TSA (`emctl demo --tsa-url …`), whose root the verifier obtains independently.
+- V07 bounds the plan against the signed results, not against the start of collection. A plan
+  time-stamped during collection would pass V07. The manifest's `collectionStarted` is the
+  publisher's own clock, so it is not independent evidence.
 - Key rotation and revocation are not yet in the format. Publishers will list retired keys and
   their validity periods in a signed key history (planned).
