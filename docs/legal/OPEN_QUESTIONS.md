@@ -90,3 +90,35 @@ Source details are in `docs/research/02-provider-apis.md`. All sources were acce
     attachment bytes as captures, and ground truth records the test mailbox address. All of it is
     EvidenceMesh-authored synthetic data in a dedicated mailbox. Confirm with item 13 that this
     holds no personal data, and decide how long packs are kept.
+
+### Added 2026-12-15 with the Slack channel-message connector
+
+16. **Slack API Terms and Developer Policy for automated drift monitoring.** The connector seeds
+    a dedicated public channel with a test user's token. It then reads the channel back on a
+    schedule with a bot token (`docs/providers/slack-messages.md`). Two questions:
+    - Do the API Terms (updated 2025-05-29) or the Developer Policy restrict running this
+      continuously as a commercial service?
+    - Do they restrict publishing signed test results about how the Slack API behaves?
+
+    Not reviewed (UNVERIFIED). Nothing has been run against Slack yet.
+17. **Internal app versus distributed app for customers.** EvidenceMesh's own test workspace
+    uses an internal app, which keeps the normal rate tiers. A collector installed in a
+    customer's workspace would be a distributed app. Without a Marketplace listing, a
+    distributed app gets Tier 1 (one request a minute) and 15 items per history or replies page
+    (Slack changelog, 2025-05-29). Questions:
+    - Is a Marketplace listing required, or advisable?
+    - Can each customer instead create their own internal app from a manifest we supply?
+
+    This extends item 10.
+18. **Dedicated test user and seat.** Does a non-human "test user" member, whose user token is
+    used for seeding, comply with the workspace plan's seat licence and the Acceptable Use
+    Policy?
+19. **Message and file captures in evidence packs.** Packs hold raw Slack API responses,
+    including user IDs and file URLs, and the downloaded file bytes. All of this is synthetic
+    content written by EvidenceMesh in a dedicated workspace. Together with item 13:
+    - confirm that it holds no personal data;
+    - decide how long packs are kept, and whether they may be shared with customers.
+20. **Free-plan data deletion.** Free workspaces delete messages and files older than one year
+    (from 2024-08-26; `docs/research/02-provider-apis.md` [S13]).
+    Is it acceptable to keep ground truth and captures for content that Slack itself has deleted?
+    Or should test results from a Free workspace be marked as short-horizon only?

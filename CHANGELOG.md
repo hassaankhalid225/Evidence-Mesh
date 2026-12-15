@@ -21,6 +21,10 @@ versioning: [SemVer](https://semver.org/).
   (completeness: no run in the period can be left out) and P10 (`--previous`, continuity between
   packs). Persisted development TSA for run stores.
 - Microsoft 365 mail connector (Graph v1.0), tested against a contract fake.
+- Slack channel-message connector (`internal/provider/slack`): conversations.history/replies,
+  threads, edits, deletions, reactions, file upload and download with SHA-256, cursor paging,
+  429/Retry-After. Contract fake, fixture `slack-messages-core`, `docs/providers/slack-messages.md`.
+  Transport defects reach nested cursors (`faults.JSONShape.CursorPath`, `faults.SlackShape`).
 - Kind-scoped known limitations also cover container-level findings (`GroundTruth.ContainerKinds`).
 - Declared listing order per kind (`creation`, `creation-desc`, `unspecified`); COMP-005
   page-boundary analysis is skipped when the order is not documented (M365 messages).

@@ -14,7 +14,7 @@ _Last updated: 2026-12-15 (session 1, later)_
 - the **scheduler**: test streams run on a cadence, and a suspected drift is re-tested minutes
   later instead of a day later;
 - the first real connector, **Microsoft 365 mail (Graph)**, with its app-only sign-in, tested
-  against a contract fake;
+  against a contract fake, and **Slack channel messages**, also tested against a contract fake;
 - **alerts** (signed webhook) and the **change watcher** with a public drift feed.
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
@@ -67,6 +67,19 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   UNVERIFIED until a live tenant. Token injected and never recorded, https-only, same-origin
   check, nextLink followed verbatim, attachments hashed by us. Defect suite 85/85 detected
   against the fake.
+- **Slack channel-message connector** (M5, `internal/provider/slack`,
+  `docs/providers/slack-messages.md`), tested against a contract fake only:
+  - seeds through chat.postMessage/update/delete, reactions and file upload with a dedicated
+    test user's token, and collects through conversations.history/replies with a read-only bot
+    token;
+  - handles threads, edits, deletions and reactions; files are downloaded and SHA-256 hashed,
+    with a token sent only to an allow-listed Slack file host;
+  - pages with a cursor, and handles 429 with Retry-After.
+
+  Results: item defect suite 108/108 detected, transport suite 34/34, 0 control false alarms;
+  coverage 90.7 %. Fixture: `fixtures/slack/slack-messages-core.yaml`. 27 items are marked
+  UNVERIFIED until a live workspace exists (doc §9). The transport suite now reaches nested
+  cursors (`faults.JSONShape.CursorPath`, `faults.SlackShape`).
 - **Robustness fixes found by new tests**: the simulator and both collectors stop on a repeated
   pagination cursor instead of looping forever; oversize Graph responses are an error, never
   silently truncated; `emctl fixtures validate` uses each fixture's own provider catalogue.
@@ -154,12 +167,20 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 3. Record the Find a Tender notice IDs for the Met Police order (research item marked partially verified).
 4. Ask a patent attorney to look at US8510566B1 (time-stamping commitments; flagged medium–high in
    `docs/research/05-ip.md`) before public launch.
-5. Review the provider ToS questions in `docs/legal/OPEN_QUESTIONS.md` (items 14–15 are new: Graph
-   terms for automated monitoring, test-mailbox content inside packs).
+5. Review the provider ToS questions in `docs/legal/OPEN_QUESTIONS.md`. New in this session:
+   - items 14–15: Graph terms for automated monitoring, and test-mailbox content inside packs;
+   - items 16–20: Slack API terms, internal or distributed app, the test-user seat, captures
+     inside packs, and Free-plan deletion.
 6. For the first live Microsoft 365 run: one licensed test mailbox with no real data, two app
    registrations (seeder Mail.ReadWrite, collector Mail.Read) with certificate credentials kept in
    a secrets manager, and Exchange RBAC for Applications scoped to that mailbox
    (`docs/providers/m365-mail.md` §8).
+   For the first live Slack run, set up the following (`docs/providers/slack-messages.md` §8):
+   - a Free or Pro test workspace (not a developer sandbox; see item 8 of OPEN_QUESTIONS);
+   - one internal app;
+   - a dedicated test user, whose user token does the seeding;
+   - a bot token for collection, with the bot invited to one public test channel;
+   - both tokens kept in a secrets manager.
 7. Choose a licence before any public release (currently proprietary placeholder).
 8. Choose where to publish the daily ledger heads (`heads.jsonl`, ADR-0009), for example a public
    Git repository plus Internet Archive snapshots. Until they are public, P11 only protects
@@ -172,11 +193,12 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 | Control false alarms | **0 / 39** | 0 |
 | False alarms on clean repeat runs | **0 / 30** (10 per fixture set) | 0 / 10 |
 | Simulated provider regressions detected | **9 / 9** | all |
-| Test coverage | reconcile 98.0%, fixture 96.6%, api 95.0%, queue 95.2%, scheduler 91.1%, drift 89.1%, emserver 88.9%, report 88.7%, bundle 86.7%, m365 83.6%, evidence 75.3%, emctl 75.2%, emverify 68.5% | — |
+| Test coverage | reconcile 98.0%, fixture 96.6%, api 94.4%, watch 93.3%, alert 92.5%, slack 90.7%, queue 95.2%, scheduler 91.1%, drift 89.1%, emserver 88.9%, report 88.7%, bundle 86.7%, m365 83.6%, evidence 75.3%, emctl 75.2%, emverify 68.5% | — |
 | M365 connector defect suite (against fake) | items **85 / 85**, transport **15 / 15** detected; 0 / 18 control false alarms | ≥95% |
+| Slack connector defect suite (against fake) | items **108 / 108**, transport **34 / 34** detected; 0 / 13 control false alarms | ≥95% |
 | Known verifier gaps open | 0 (3 found in review, 3 fixed) | 0 |
-| Providers covered (real) | 1 built and fake-tested (M365 mail), 0 run live | 3 |
-| Evidence/artefact types with fixtures | 3 simulated sets + M365 mail (folder, message, attachment) | ~40 |
+| Providers covered (real) | 2 built and fake-tested (M365 mail, Slack messages), 0 run live | 3 |
+| Evidence/artefact types with fixtures | 3 simulated sets + M365 mail (folder, message, attachment) + Slack (channel, message, reaction, file) | ~40 |
 | Unattended run days | 0 | 30 |
 | Real drift events found | 0 | ≥1 |
 | Customer interviews | 0 | 20 by day 30 |

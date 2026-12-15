@@ -11,6 +11,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/m365"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider/slack"
 	"github.com/hassaankhalid225/evidence-mesh/internal/version"
 )
 
@@ -84,7 +85,16 @@ func expandFor(s *fixture.Set) (*fixture.Expanded, error) {
 			return nil, err
 		}
 		return x, nil
+	case slack.Name:
+		x, err := fixture.Expand(s, slack.Catalogue())
+		if err != nil {
+			return nil, err
+		}
+		if err := slack.Validate(x); err != nil {
+			return nil, err
+		}
+		return x, nil
 	default:
-		return nil, fmt.Errorf("unknown provider %q (have sim, %s)", s.Metadata.Provider, m365.Name)
+		return nil, fmt.Errorf("unknown provider %q (have sim, %s, %s)", s.Metadata.Provider, m365.Name, slack.Name)
 	}
 }
