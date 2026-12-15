@@ -160,7 +160,7 @@ service, **E**levation of privilege. Impact: H/M/L.
 
 | STRIDE | Threat | Impact | Mitigation |
 |---|---|---|---|
-| T | Hostile or malformed feed (XML entity expansion, huge body) | M | Feeds with a DTD refused; strict decoder; 64 MiB body cap; 2-minute timeout; https only (loopback http for tests); no credentials sent (`internal/watch`) |
+| T | Hostile or malformed feed (XML entity expansion, huge body) | M | Feeds and CSDL documents with a DTD refused; strict decoders; 64 MiB body cap; 2-minute timeout; https only (loopback http for tests); no credentials sent (`internal/watch`) |
 | T | Change log edited to hide or invent a provider change | M | Change and link logs are hash-chained and verified on every load (`watch.LoadChain`) |
 | R | A link "explains away" a drift event with no owner | M | Links are recorded only by a named person with a written reason; machine suggestions are marked as such; rules suggest, nobody but a person links (FR-WAT-04) |
 | I | Feed reveals customer data | L | The feed holds stream names, rule IDs and signatures only — no item content; suspected events are not published |

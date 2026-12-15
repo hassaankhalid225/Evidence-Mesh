@@ -166,6 +166,10 @@ func Candidates(diffs []Diff) []string {
 			add("deprecation", d.Path)
 		case strings.HasSuffix(d.Path, ".description") && d.Op == OpChanged && (limitRE.MatchString(d.Old) || limitRE.MatchString(d.New)):
 			add("description text about a limit changed", d.Path)
+		default:
+			if r := csdlCandidate(d); r != "" {
+				add(r, d.Path)
+			}
 		}
 	}
 	sort.Strings(out)

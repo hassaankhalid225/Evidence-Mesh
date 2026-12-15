@@ -96,8 +96,8 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   webhook (HMAC-SHA256 with timestamp, https only, no redirects, secret from an environment
   variable). `emctl alerts`, or `emctl schedule --alerts` to send them after every job.
 - **Change watcher and drift feed** (M6, `internal/watch`, `docs/architecture/CHANGE_WATCHER.md`):
-  `emctl watch poll` reads 7 published sources (Graph changelog, Gmail/Drive/Vault Discovery
-  documents, Gmail release notes, Workspace updates, Slack changelog) into a hash-chained change
+  `emctl watch poll` reads 8 published sources (Graph changelog and `$metadata` CSDL,
+  Gmail/Drive/Vault Discovery documents, Gmail release notes, Workspace updates, Slack changelog) into a hash-chained change
   log; fixed rules flag drift candidates; links to drift events are suggested by rule and
   recorded only by a named person with a reason; `emctl watch feed` writes a deterministic Atom
   drift feed. M6 exit: a live poll captured 60 entries, among them the 2026-12-01 Gmail release
@@ -142,7 +142,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
 5. Alerts: email and chat sinks, per-stream routing. API: authentication, period-pack and heads endpoints, write endpoints; web app (ADR-0005) on
-   the OpenAPI contract. Change watcher: diff Graph CSDL and OpenAPI YAML; run polls as a scheduler job. Pin GitHub Actions by SHA.
+   the OpenAPI contract. Change watcher: run polls as a scheduler job; OpenAPI YAML differ if ever needed. Pin GitHub Actions by SHA.
 
 ## Founder actions (things only you can do)
 1. **Buy test tenants** (about US$82.50/month in total; see `docs/research/00-SYNTHESIS.md`). Start

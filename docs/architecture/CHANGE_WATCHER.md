@@ -16,6 +16,7 @@ fetched and checked, and each entry carries the citation key of that document.
 | ID | Provider(s) | Kind | Citation |
 |---|---|---|---|
 | `graph-changelog` | m365 | RSS feed | [M29-RSS] |
+| `graph-metadata` | m365 | OData CSDL XML (`$metadata`, about 1.9 MB), with a focus on the mail types | [M31] |
 | `gmail-discovery` | gmail | Discovery JSON | [G1] |
 | `drive-discovery` | gdrive | Discovery JSON | [G2] |
 | `vault-discovery` | gmail, gdrive | Discovery JSON | [G3] |
@@ -23,12 +24,8 @@ fetched and checked, and each entry carries the citation key of that document.
 | `workspace-updates` | gmail, gdrive | Atom feed | [G12] |
 | `slack-changelog` | slack | Atom feed | [S6] |
 
-**Not covered yet:**
-- the Microsoft Graph `$metadata` CSDL document [M31];
-- the `msgraph-metadata` OpenAPI YAML [M30].
-
-Both need an XML/CSDL or YAML differ. Until one exists, Graph schema changes are seen only through
-the Graph changelog feed.
+**Not covered yet:** the `msgraph-metadata` OpenAPI YAML [M30], about 45 MB. The CSDL document
+above describes the same schema, so a YAML differ adds little for now.
 
 Source rules (enforced by `LoadSources` and `checkURL`):
 - unknown fields are refused;
@@ -60,13 +57,37 @@ Each new item becomes one entry in `changes.jsonl`. This file is a hash-chained 
 | Kind | When | ID |
 |---|---|---|
 | `feed-item` | An RSS/Atom item not seen before | `sha256(source, item key)[:12]`, where the item key is the guid/id, else `link\|title\|pubDate` |
-| `spec-change` | A Discovery document differs from the last stored copy | `sha256(source, old hash, new hash)[:12]` |
+| `spec-change` | A Discovery or CSDL document differs from the last stored copy | `sha256(source, old hash, new hash)[:12]` |
 
 Spec diffs flatten the JSON to paths:
 - arrays of scalars are compared as sets;
 - `revision` and `etag` are ignored, because they change on every publication.
 
 The entry lists each added, removed and changed path, up to 500 paths (`diffCount` has the total).
+
+**CSDL documents** (`kind: csdl`) are flattened to the same kind of leaf paths. Elements are named
+by identity, never by position, so reordering the document changes nothing:
+
+```
+Schema[microsoft.graph].EntityType[message].Property[subject].@Type   = Edm.String
+Schema[microsoft.graph].EnumType[importance].Member[high].@Value       = 2
+Schema[microsoft.graph].Action[updateAllMessagesReadState(graph.mailFolder,Edm.Boolean,Edm.Boolean)]…
+Schema[…].Annotations[microsoft.graph.message/…].Annotation[Org.OData.Core.V1.Revisions]…
+```
+
+- Attributes become `@Name` leaves and element text becomes `#text`.
+- Actions and functions are named with their parameter types, because OData overloads share a
+  name.
+- Elements without an identifying attribute (`Record`, `Collection`) use their tag. Repeated
+  siblings get `#2`, `#3`, and so on. This is the only part that depends on position.
+- The Graph v1.0 document gives about 34,000 leaves and flattens in under 0.1 s.
+- A document with a DTD is refused, as is any document whose root is not `edmx:Edmx`.
+
+**Focus.** A spec source may list `focus` strings. All diffs are still recorded, but the candidate
+rules run only on diffs whose path contains one of the strings, and those diffs are listed first.
+The title also says how many are in focus. For `graph-metadata`, the focus is the entity, complex
+and enum types the M365 mail connector reads, plus annotations on them. Without a focus, the many
+unrelated Graph areas (Intune, identity governance and others) would flag candidates every week.
 
 Feed parsing is strict:
 - a document with a DTD is refused (no entity expansion);
@@ -102,6 +123,17 @@ A change is flagged as a **drift candidate** by explicit rules only.
 | ID format changed | the `pattern`, `format` or `type` of a parameter or property whose name ends in `id`/`Id` was added or changed |
 | deprecation | a `deprecated` flag was added or changed |
 | description text about a limit changed | a changed `description` whose old or new text states a number with a limit word ("maximum", "at most", "up to", "page size", "per request", …) |
+
+**CSDL documents** (`csdlCandidate`, same function):
+
+| Rule | Matches |
+|---|---|
+| deprecation | an added value `Org.OData.Core.V1.RevisionKind/Deprecated`, which is how Graph marks a deprecation in a `Revisions` annotation |
+| enum value added | a new `Member` of an `EnumType` |
+| property type changed / property removed | the `@Type` of a `Property` or `NavigationProperty` changed, or was removed |
+| nullability changed | a `Nullable` attribute added or changed |
+| query capability changed | any change under an `Org.OData.Capabilities.V1.*` annotation |
+| description text about a limit changed | a `Description` or `LongDescription` annotation whose text states a number with a limit word |
 
 **Feed items** (`feedCandidates`) are flagged when the title or summary contains one of these words
 (case-insensitive, whole word): deprecat…, retire…, removed, removal, breaking, rate limit…,
@@ -163,6 +195,7 @@ Live poll of all seven sources on 2026-12-15:
 | Source | Result |
 |---|---|
 | graph-changelog | 13 new |
+| graph-metadata (added after this poll; its first live poll stored the baseline) | — |
 | gmail-discovery, drive-discovery, vault-discovery | baseline stored, 0 changes |
 | gmail-release-notes | 3 new, 1 candidate |
 | workspace-updates | 25 new |
@@ -203,7 +236,9 @@ Recorded summary, verbatim from the feed:
 
 - Feed candidates are keyword rules (see §4). They give false positives and miss changes worded
   in other ways.
-- Graph CSDL and OpenAPI YAML are not diffed (see §1).
+- The Graph OpenAPI YAML is not diffed (see §1).
+- Only the focus types of `graph-metadata` produce candidates. A change elsewhere in Graph is
+  recorded, but not flagged.
 - A provider can change behaviour without publishing anything. Such drift is linked as
   `undocumented`, which is the reason the product tests behaviour and does not only read
   changelogs.

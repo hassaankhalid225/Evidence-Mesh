@@ -33,6 +33,7 @@ import (
 const (
 	KindFeed     = "feed"      // RSS 2.0 or Atom 1.0
 	KindJSONSpec = "json-spec" // a JSON API description, e.g. a Google Discovery document
+	KindCSDL     = "csdl"      // an OData CSDL XML document, e.g. Microsoft Graph $metadata
 )
 
 // Source is one change publication to poll.
@@ -45,6 +46,10 @@ type Source struct {
 	URL       string   `yaml:"url" json:"url"`
 	// Citation is where the source was found and verified (research reference), shown in reports.
 	Citation string `yaml:"citation" json:"citation,omitempty"`
+	// Focus (spec sources only) limits the candidate rules to diffs whose path contains one of
+	// these strings, e.g. "Schema[microsoft.graph].EntityType[message]". Every diff is still
+	// recorded; focused ones are listed first. Empty: the whole document is in focus.
+	Focus []string `yaml:"focus" json:"focus,omitempty"`
 }
 
 // SourcesFile is the YAML list of sources.
@@ -83,7 +88,7 @@ func LoadSources(path string) ([]Source, error) {
 			return nil, fmt.Errorf("watch: source id %q is invalid or repeated", s.ID)
 		}
 		seen[s.ID] = true
-		if s.Kind != KindFeed && s.Kind != KindJSONSpec {
+		if s.Kind != KindFeed && s.Kind != KindJSONSpec && s.Kind != KindCSDL {
 			return nil, fmt.Errorf("watch: source %s: unknown kind %q", s.ID, s.Kind)
 		}
 		if err := checkURL(s.URL); err != nil {
@@ -91,6 +96,14 @@ func LoadSources(path string) ([]Source, error) {
 		}
 		if len(s.Providers) == 0 {
 			return nil, fmt.Errorf("watch: source %s names no provider", s.ID)
+		}
+		if len(s.Focus) > 0 && s.Kind == KindFeed {
+			return nil, fmt.Errorf("watch: source %s: focus applies to spec sources only", s.ID)
+		}
+		for _, f := range s.Focus {
+			if strings.TrimSpace(f) == "" {
+				return nil, fmt.Errorf("watch: source %s: empty focus entry", s.ID)
+			}
 		}
 	}
 	return f.Spec.Sources, nil
@@ -226,6 +239,7 @@ type sourceState struct {
 //	<dir>/changes.jsonl            hash-chained change log
 //	<dir>/sources/<id>/state.json  validators, seen feed keys, spec revision
 //	<dir>/sources/<id>/spec.json   last spec document (json-spec sources)
+//	<dir>/sources/<id>/spec.xml    last spec document (csdl sources)
 type Watcher struct {
 	Dir     string
 	Fetcher Fetcher
@@ -380,7 +394,7 @@ func (w *Watcher) pollOne(ctx context.Context, s Source, now time.Time, res *Sou
 	switch s.Kind {
 	case KindFeed:
 		changes, err = w.feedChanges(s, st, body, now, first)
-	case KindJSONSpec:
+	case KindJSONSpec, KindCSDL:
 		changes, commit, err = w.specChanges(s, st, body, now, first)
 	}
 	if err != nil {
@@ -449,29 +463,36 @@ func feedCandidates(it FeedItem) []string {
 }
 
 func (w *Watcher) specChanges(s Source, st *sourceState, body []byte, now time.Time, first bool) ([]Change, func() error, error) {
-	cur, rev, err := Flatten(body)
+	flat, specName := Flatten, "spec.json"
+	if s.Kind == KindCSDL {
+		flat, specName = flattenCSDLNoRev, "spec.xml"
+	}
+	cur, rev, err := flat(body)
 	if err != nil {
 		return nil, nil, err
 	}
 	sum := sha256.Sum256(body)
 	hash := hex.EncodeToString(sum[:])
-	specPath := filepath.Join(w.sourceDir(s.ID), "spec.json")
+	specPath := filepath.Join(w.sourceDir(s.ID), specName)
 	var out []Change
 	if !first && hash != st.SpecSHA256 {
 		old, err := os.ReadFile(specPath) // #nosec G304 -- our own state directory
 		if err != nil {
 			return nil, nil, fmt.Errorf("previous spec missing: %w", err)
 		}
-		oldFlat, _, err := Flatten(old)
+		oldFlat, _, err := flat(old)
 		if err != nil {
 			return nil, nil, fmt.Errorf("previous spec: %w", err)
 		}
-		diffs := DiffSpecs(oldFlat, cur)
+		diffs, inFocus := focusFirst(DiffSpecs(oldFlat, cur), s.Focus)
 		if len(diffs) > 0 || rev != st.Revision {
 			c := Change{ID: changeID(s.ID, ChangeSpecDiff, st.SpecSHA256, hash), Source: s.ID, Providers: s.Providers, Kind: ChangeSpecDiff,
 				Title: fmt.Sprintf("%s: %d change(s) in the API description", s.ID, len(diffs)), Link: s.URL,
 				Revision: rev, PrevRevision: st.Revision, SpecSHA256: hash, DiffCount: len(diffs),
-				Candidate: Candidates(diffs), ObservedAt: stamp(now)}
+				Candidate: Candidates(diffs[:inFocus]), ObservedAt: stamp(now)}
+			if len(s.Focus) > 0 {
+				c.Title += fmt.Sprintf(", %d in focus", inFocus)
+			}
 			if rev != st.Revision {
 				c.Title += fmt.Sprintf(" (revision %s → %s)", orDash(st.Revision), orDash(rev))
 			}
@@ -490,6 +511,35 @@ func (w *Watcher) specChanges(s Source, st *sourceState, body []byte, now time.T
 		return writeAtomic(specPath, body)
 	}
 	return out, commit, nil
+}
+
+func flattenCSDLNoRev(b []byte) (FlatSpec, string, error) {
+	f, err := FlattenCSDL(b)
+	return f, "", err
+}
+
+// focusFirst orders diffs in focus first (each group keeps path order) and returns how many are in
+// focus. With no focus every diff is.
+func focusFirst(diffs []Diff, focus []string) ([]Diff, int) {
+	if len(focus) == 0 {
+		return diffs, len(diffs)
+	}
+	var in, out []Diff
+	for _, d := range diffs {
+		hit := false
+		for _, f := range focus {
+			if strings.Contains(d.Path, f) {
+				hit = true
+				break
+			}
+		}
+		if hit {
+			in = append(in, d)
+		} else {
+			out = append(out, d)
+		}
+	}
+	return append(in, out...), len(in)
 }
 
 func orDash(s string) string {

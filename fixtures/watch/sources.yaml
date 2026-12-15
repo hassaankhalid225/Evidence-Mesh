@@ -1,8 +1,8 @@
 # Change publication sources polled by `emctl watch poll` (PRD FR-WAT-01).
 # Every URL comes from docs/research/02-provider-apis.md ("Change publication channels"), where it
 # was fetched and verified; the citation key points to that document's reference list.
-# Not yet covered (need an XML/CSDL or YAML differ): Graph $metadata [M31], msgraph-metadata
-# OpenAPI [M30]. See docs/architecture/CHANGE_WATCHER.md.
+# Not yet covered: the msgraph-metadata OpenAPI YAML [M30] (about 45 MB; the CSDL below carries
+# the same schema). See docs/architecture/CHANGE_WATCHER.md.
 apiVersion: evidencemesh.io/v1
 kind: WatchSources
 spec:
@@ -12,6 +12,35 @@ spec:
       kind: feed
       url: "https://developer.microsoft.com/en-us/graph/changelog/rss"
       citation: "02-provider-apis.md [M29-RSS]"
+    - id: graph-metadata
+      providers: [m365]
+      kind: csdl
+      url: "https://graph.microsoft.com/v1.0/$metadata"
+      citation: "02-provider-apis.md [M31]"
+      # Every diff is recorded; candidate rules run only on the types the M365 mail connector reads.
+      focus:
+        - "Schema[microsoft.graph].EntityType[message]"
+        - "Schema[microsoft.graph].EntityType[eventMessage]"
+        - "Schema[microsoft.graph].EntityType[outlookItem]"
+        - "Schema[microsoft.graph].EntityType[mailFolder]"
+        - "Schema[microsoft.graph].EntityType[attachment]"
+        - "Schema[microsoft.graph].EntityType[fileAttachment]"
+        - "Schema[microsoft.graph].EntityType[itemAttachment]"
+        - "Schema[microsoft.graph].EntityType[referenceAttachment]"
+        - "Schema[microsoft.graph].ComplexType[itemBody]"
+        - "Schema[microsoft.graph].ComplexType[recipient]"
+        - "Schema[microsoft.graph].ComplexType[emailAddress]"
+        - "Schema[microsoft.graph].ComplexType[internetMessageHeader]"
+        - "Schema[microsoft.graph].EnumType[importance]"
+        - "Schema[microsoft.graph].EnumType[bodyType]"
+        # annotations on these types and their properties (none exist on 2026-12-15 except
+        # mailFolder/operations; listed so a new deprecation annotation is caught)
+        - "Annotations[microsoft.graph.message]"
+        - "Annotations[microsoft.graph.message/"
+        - "Annotations[microsoft.graph.mailFolder]"
+        - "Annotations[microsoft.graph.mailFolder/"
+        - "Annotations[microsoft.graph.attachment]"
+        - "Annotations[microsoft.graph.attachment/"
     - id: gmail-discovery
       providers: [gmail]
       kind: json-spec
