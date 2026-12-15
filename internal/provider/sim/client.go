@@ -292,7 +292,9 @@ func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r prov
 				err    error
 			)
 			for attempt := 0; ; attempt++ {
+				started := time.Now()
 				status, body, hdr, err = p.call(ctx, http.MethodGet, path, nil)
+				elapsed := time.Since(started)
 				if err != nil {
 					return nil, fmt.Errorf("sim collect: %s: %w", path, err)
 				}
@@ -300,7 +302,8 @@ func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r prov
 				if perr != nil {
 					return nil, perr
 				}
-				rec := provider.RequestRecord{Seq: seq, Method: http.MethodGet, Endpoint: path, Status: status, Container: ck, Page: page, CaptureRef: ref, Retry: attempt > 0}
+				rec := provider.RequestRecord{Seq: seq, Method: http.MethodGet, Endpoint: path, Status: status, Container: ck, Page: page, CaptureRef: ref, Retry: attempt > 0,
+					StartedAt: started.UTC().Format(time.RFC3339Nano), DurationMillis: elapsed.Milliseconds(), Headers: provider.SafeResponseHeaders(hdr)}
 				seq++
 				if status == http.StatusTooManyRequests {
 					col.Telemetry.Throttled++

@@ -402,8 +402,9 @@ recipes use the fixture's `evidenceType`, and STATUS.md is current.
    before collection, because the plan pins the seeded ground truth. V07 compares the plan time with
    the manifest time, not with the start of collection (see `VERIFYING_EVIDENCE.md`, limitations).
 2. ADR-0004 / FR-EVD-11 mention a shipped key history; packs ship only `keys/<keyid>.pub.pem`.
-3. The capture store keeps response **bodies** only. Request headers and timing are not captured
-   (brief §6.1 item 4 asks for them). The API version is kept in `configuration.apiMeta`.
+3. _(Resolved.)_ Each collection request now records `startedAt`, `durationMillis` and
+   allow-listed response headers (`provider.SafeResponseHeaders`: content metadata, request IDs,
+   API version, `Deprecation`/`Sunset`, rate-limit headers). Request headers are never stored.
 4. PRD manifest fields not yet present: fingerprint hash, build digests, auth scopes, region,
    per-item inclusion proofs (FR-EVD-13).
 5. KMS signing: AWS KMS Ed25519 RAW signing limits messages to 4096 bytes (see ADR-0006). A

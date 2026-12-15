@@ -13,6 +13,7 @@ package provider
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
@@ -70,6 +71,47 @@ type RequestRecord struct {
 	Items      int    `json:"items"`
 	CaptureRef string `json:"captureRef,omitempty"`
 	Retry      bool   `json:"retry,omitempty"`
+	// StartedAt / DurationMillis record request timing (brief §6.1 item 4). They are evidence
+	// metadata only: no rule reads them, so results stay deterministic.
+	StartedAt      string `json:"startedAt,omitempty"`
+	DurationMillis int64  `json:"durationMillis"`
+	// Headers holds allow-listed response headers (SafeResponseHeaders). Request headers are
+	// never recorded, so credentials cannot leak into a pack.
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// safeHeaderPrefixes are response headers worth keeping as evidence: content metadata, request
+// correlation IDs, API version and deprecation signals, and throttling information.
+var safeHeaders = map[string]bool{
+	"content-type": true, "content-length": true, "content-encoding": true, "date": true, "etag": true,
+	"last-modified": true, "retry-after": true, "deprecation": true, "sunset": true, "warning": true,
+	"request-id": true, "client-request-id": true, "x-request-id": true, "x-ms-ags-diagnostic": true,
+	"x-slack-req-id": true, "x-sim-api-version": true, "api-version": true,
+}
+
+var safeHeaderPrefixes = []string{"x-ratelimit-", "ratelimit-", "x-ms-throttle-", "x-ms-resource-unit"}
+
+// SafeResponseHeaders returns the allow-listed response headers, lower-cased, multiple values
+// joined with ", ". Anything not on the allow list (cookies, auth challenges, unknown vendor
+// headers) is dropped.
+func SafeResponseHeaders(h http.Header) map[string]string {
+	out := map[string]string{}
+	for k, vs := range h {
+		lk := strings.ToLower(k)
+		ok := safeHeaders[lk]
+		for _, p := range safeHeaderPrefixes {
+			if strings.HasPrefix(lk, p) {
+				ok = true
+			}
+		}
+		if ok {
+			out[lk] = strings.Join(vs, ", ")
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // Telemetry summarises transport behaviour during a collection.
