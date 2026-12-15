@@ -124,16 +124,22 @@ func Verify(dir string, opts evidence.VerifyOptions) *Report {
 	rep.ledger = l
 
 	// P05 completeness and P06 derived content: recompute from the ledger, compare with the index.
-	runs, summary, events, open, streams, err := derive(l, from, to, idx.Streams)
+	d, err := derive(l, from, to, idx.Streams)
 	if err != nil {
-		rep.add("P05", "Every recorded run in the period is included", false, err.Error())
+		rep.add("P05", "Every recorded run and gap in the period is included", false, err.Error())
 		return rep
 	}
-	rep.add("P05", "Every recorded run in the period is included", reflect.DeepEqual(runs, idx.Runs) && reflect.DeepEqual(streams, idx.Streams),
-		fmt.Sprintf("ledger has %d runs for %d stream(s) in the period; index lists %d", len(runs), len(streams), len(idx.Runs)))
+	gapSlots := 0
+	for _, g := range d.Gaps {
+		gapSlots += g.Slots
+	}
+	rep.add("P05", "Every recorded run and gap in the period is included",
+		reflect.DeepEqual(d.Runs, idx.Runs) && reflect.DeepEqual(d.Streams, idx.Streams) && reflect.DeepEqual(d.Gaps, idx.Gaps),
+		fmt.Sprintf("ledger has %d runs and %d gap(s) (%d slot(s) without a run) for %d stream(s) in the period; index lists %d runs and %d gap(s)",
+			len(d.Runs), len(d.Gaps), gapSlots, len(d.Streams), len(idx.Runs), len(idx.Gaps)))
 	rep.add("P06", "Summary, drift events and open issues recomputed from the ledger",
-		reflect.DeepEqual(summary, idx.Summary) && reflect.DeepEqual(events, idx.DriftEvents) && reflect.DeepEqual(open, idx.OpenIssues),
-		fmt.Sprintf("%d drift events, %d open issues at period end", len(events), len(open)))
+		reflect.DeepEqual(d.Summary, idx.Summary) && reflect.DeepEqual(d.Events, idx.DriftEvents) && reflect.DeepEqual(d.Open, idx.OpenIssues),
+		fmt.Sprintf("%d drift events, %d open issues at period end", len(d.Events), len(d.Open)))
 	var last time.Time
 	for _, r := range idx.Runs {
 		if t, err := time.Parse(time.RFC3339Nano, r.At); err == nil && t.After(last) {

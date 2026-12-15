@@ -13,7 +13,10 @@
 //   - At most one active confirmation job per stream. Confirmation runs never trigger further
 //     confirmations, which bounds the load on a tenant whose behaviour flaps.
 //   - Runs of streams that share a lock key (one tenant) never overlap (queue lock keys).
-//   - Missed slots (the scheduler was down) are coalesced into one run, never replayed in a burst.
+//   - Missed slots (the scheduler was down) are never replayed in a burst: the latest due slot
+//     runs, and the earlier ones are recorded as a gap (FR-DRF-07, NFR-REL-01). A slot skipped
+//     because the stream's previous run had not finished, and a run that failed permanently, are
+//     recorded as gaps too. Gaps go to Config.Gaps (the drift ledger in emctl).
 //
 // The scheduler never reads the wall clock: every method takes the time or a Clock.
 package scheduler
@@ -63,6 +66,11 @@ func (o RunOutcome) Suspected() bool {
 // Runner executes one run of a stream. An error makes the queue retry the job with backoff.
 type Runner func(ctx context.Context, s StreamSpec) (RunOutcome, error)
 
+// GapRecorder records scheduled slots of a stream that got no run. It must be durable before it
+// returns (the gap is evidence) and should tolerate a gap it has already recorded (after a crash
+// the scheduler may report the same slots again).
+type GapRecorder func(ctx context.Context, s StreamSpec, g drift.Gap) error
+
 // JobQueue is the queue the scheduler needs: the ADR-0002 interface plus read access.
 type JobQueue interface {
 	queue.Queue
@@ -80,6 +88,8 @@ type Config struct {
 	LeaseTTL time.Duration
 	// Log receives one line per scheduling decision. Default: discarded.
 	Log io.Writer
+	// Gaps receives every gap (missed, skipped or failed slots). Nil: gaps are only logged.
+	Gaps GapRecorder
 }
 
 // StreamState is the persistent scheduling state of one stream.
@@ -212,17 +222,32 @@ func (s *Scheduler) tickStream(ctx context.Context, spec StreamSpec, now time.Ti
 	if now.Before(st.NextRun) {
 		return nil, nil
 	}
-	slot := st.NextRun
-	st.NextRun = nextSlot(slot, spec.Interval, now)
+	first := st.NextRun
+	missed := int(now.Sub(first) / spec.Interval) // slots before the latest due one
+	slot := first.Add(time.Duration(missed) * spec.Interval)
+	if missed > 0 {
+		g := drift.Gap{From: stamp(first), To: stamp(slot.Add(-spec.Interval)), Slots: missed, Reason: drift.GapMissed,
+			Detail: "the scheduler was not running at these slot times"}
+		if err := s.recordGap(ctx, spec, g); err != nil {
+			return nil, err
+		}
+	}
 	busy, err := s.active(ctx, st.ActiveRun)
 	if err != nil {
 		return nil, err
 	}
 	if busy {
+		g := drift.Gap{From: stamp(slot), To: stamp(slot), Slots: 1, Reason: drift.GapSkipped,
+			Detail: "the previous run (job " + st.ActiveRun + ") had not finished"}
+		if err := s.recordGap(ctx, spec, g); err != nil {
+			return nil, err
+		}
+		st.NextRun = slot.Add(spec.Interval)
 		st.Coalesced++
 		s.logf("skip     %-8s %-18s slot %s: job %s is still pending", KindRun, spec.Name, stamp(slot), st.ActiveRun)
 		return nil, nil
 	}
+	st.NextRun = slot.Add(spec.Interval)
 	j, err := s.enqueue(ctx, KindRun, spec, slot, slot, "")
 	if errors.Is(err, queue.ErrDuplicate) { // enqueued before a restart that lost the stream state
 		id := jobID(KindRun, spec.Name, slot)
@@ -239,11 +264,16 @@ func (s *Scheduler) tickStream(ctx context.Context, spec StreamSpec, now time.Ti
 	return &j, nil
 }
 
-// nextSlot returns the first slot after now on the grid slot + k·interval. Slots missed while
-// the scheduler was down are skipped, not replayed.
-func nextSlot(slot time.Time, interval time.Duration, now time.Time) time.Time {
-	missed := now.Sub(slot) / interval
-	return slot.Add((missed + 1) * interval)
+// recordGap logs a gap and hands it to the configured recorder.
+func (s *Scheduler) recordGap(ctx context.Context, spec StreamSpec, g drift.Gap) error {
+	s.logf("gap      %-8s %-18s %s %s..%s (%d slot(s)): %s", KindRun, spec.Name, g.Reason, g.From, g.To, g.Slots, g.Detail)
+	if s.cfg.Gaps == nil {
+		return nil
+	}
+	if err := s.cfg.Gaps(ctx, spec, g); err != nil {
+		return fmt.Errorf("scheduler: record gap for %s: %w", spec.Name, err)
+	}
+	return nil
 }
 
 func (s *Scheduler) enqueue(ctx context.Context, kind string, spec StreamSpec, runAt, slot time.Time, trigger string) (queue.Job, error) {
@@ -325,6 +355,19 @@ func (s *Scheduler) fail(ctx context.Context, clock Clock, j queue.Job, cause er
 			st.release(j.ID)
 		}
 		s.mu.Unlock()
+		// A scheduled run that failed for good leaves its slot without a run: a gap. (Failed
+		// confirmation runs are extra runs, not scheduled slots; they are only logged.)
+		var p payload
+		if j.Kind == KindRun && json.Unmarshal(j.Payload, &p) == nil {
+			if spec, ok := s.cfg.Spec.Stream(p.Stream); ok {
+				detail := cause.Error()
+				if r := []rune(detail); len(r) > 300 { // cut on a rune boundary: the ledger is UTF-8 JSON
+					detail = string(r[:300]) + "…"
+				}
+				return s.recordGap(ctx, spec, drift.Gap{From: stamp(p.Slot), To: stamp(p.Slot), Slots: 1, Reason: drift.GapFailed,
+					Detail: fmt.Sprintf("failed permanently after %d attempt(s): %s", after.Attempts, detail)})
+			}
+		}
 	} else {
 		s.logf("retry    %-8s job %s at %s: %v", j.Kind, j.ID, stamp(after.RunAt), cause)
 	}

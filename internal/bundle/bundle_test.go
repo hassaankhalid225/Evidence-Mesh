@@ -378,3 +378,33 @@ func TestBundleIndexViaDigestStatement(t *testing.T) {
 		t.Fatalf("edited bundle.json verified:\n%s", rep.Text())
 	}
 }
+
+// Recorded gaps are listed in the period pack and counted per stream; a publisher who re-signs an
+// index without them fails P05, because the gaps are recomputed from the hash-chained ledger.
+func TestGapsInPeriodPack(t *testing.T) {
+	e := bundletest.Standard(t)
+	e.Gap(t, bundletest.T0.Add(210*time.Minute), drift.Gap{From: "2026-12-02T09:00:00Z", To: "2026-12-03T09:00:00Z", Slots: 2, Reason: drift.GapMissed})
+	dir, idx := e.Build(t, bundletest.T0.Add(-time.Hour), bundletest.T0.Add(4*time.Hour))
+	if len(idx.Gaps) != 1 || idx.Gaps[0].Slots != 2 || idx.Summary[0].GapSlots != 2 || len(idx.Runs) != 4 {
+		t.Fatalf("gaps %+v summary %+v runs %d", idx.Gaps, idx.Summary, len(idx.Runs))
+	}
+	rep := bundle.Verify(dir, e.Strict())
+	if !rep.OK || !strings.Contains(rep.Text(), "1 gap(s) (2 slot(s) without a run)") {
+		t.Fatalf("pack with a gap:\n%s", rep.Text())
+	}
+	// The key holder re-signs an index that leaves the gap out.
+	d := copyDir(t, dir)
+	idx.Gaps = nil
+	idx.Summary[0].GapSlots = 0
+	payload, _, err := evidence.CanonicalSHA256(idx)
+	must(t, err)
+	envJSON, tok, err := evidence.SignAndStampFile(context.Background(), e.Signer, e.TSA, bundle.PayloadType, payload, bundle.FileIndex)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(d, bundle.FileIndex), payload, 0o600))
+	must(t, os.WriteFile(filepath.Join(d, bundle.FileIndexEnvelope), envJSON, 0o600))
+	must(t, os.WriteFile(filepath.Join(d, bundle.FileIndexTS), tok, 0o600))
+	rep = bundle.Verify(d, e.Strict())
+	if rep.OK || !contains(failedChecks(rep), "P05") || !contains(failedChecks(rep), "P06") {
+		t.Fatalf("index without its gap verified:\n%s", rep.Text())
+	}
+}

@@ -131,6 +131,22 @@ func (e *Env) Run(t *testing.T, at time.Time, p sim.Profile) {
 	e.Runs = append(e.Runs, out.Manifest.RunID)
 }
 
+// Gap records a gap for the env's stream (the stream of its last run) at time at.
+func (e *Env) Gap(t *testing.T, at time.Time, g drift.Gap) {
+	t.Helper()
+	l, err := drift.LoadFile(e.Store.LedgerPath(), drift.DefaultPolicy)
+	if err != nil || len(l.Entries) == 0 {
+		t.Fatalf("gap needs a ledger with a run first: %v", err)
+	}
+	stream := l.Entries[len(l.Entries)-1].Observation.Stream
+	if _, err := l.Append(drift.GapObservation(stream, at.UTC().Format(time.RFC3339Nano), g)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SaveFile(e.Store.LedgerPath()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Strict returns verify options with the signing key and TSA root supplied independently.
 func (e *Env) Strict() evidence.VerifyOptions {
 	pool, err := evidence.PoolFromPEM(e.TSA.RootPEM)

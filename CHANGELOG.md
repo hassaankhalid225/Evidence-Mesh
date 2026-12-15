@@ -38,6 +38,13 @@ versioning: [SemVer](https://semver.org/).
   small statement naming the payload file's type, SHA-256 and size; verifiers accept both forms.
 - Microsoft Entra client-credentials token source with a certificate credential (PS256 client
   assertion) for Graph.
+- Gap entries in the drift ledger (FR-DRF-07): the scheduler records every scheduled slot without
+  a run (`missed`, `skipped`, `failed`); period packs list them (`gaps`, `gapSlots`), P05 checks
+  them, and the period report shows them.
+
+### Changed
+- After downtime the scheduler runs the latest due slot (not the oldest) and records the slots
+  before it as one missed gap.
 
 ### Fixed
 - Fixture loader: malformed second YAML document accepted; date-like text rewritten as a

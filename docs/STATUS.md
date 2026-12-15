@@ -17,8 +17,7 @@ _Last updated: 2026-12-15 (session 1, later)_
   against a contract fake.
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
-Next: the transport defect suite for Graph-shaped responses, the KMS signer, published daily
-ledger heads, then the API and web app.
+Next: the KMS signer client, published daily ledger heads, then the API and web app.
 
 The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
@@ -83,9 +82,13 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   check, built only from a period pack that verifies.
 - **M4 scheduler** (`internal/queue`, `internal/scheduler`, `emctl schedule`,
   `docs/architecture/SCHEDULER.md`): an ADR-0002 job queue (in memory with an atomic state file).
-  Runs of one tenant never overlap, retries are deterministic, and missed slots are coalesced,
-  never replayed in a burst. A suspected drift enqueues one confirmation run `confirmDelay`
+  Runs of one tenant never overlap, retries are deterministic, and missed slots are never
+  replayed in a burst. A suspected drift enqueues one confirmation run `confirmDelay`
   later (demo: confirmed 15 minutes after first seen).
+- **Gaps are recorded** (FR-DRF-07): every scheduled slot without a run (scheduler down, previous
+  run still going, or run failed for good) is a hash-chained ledger entry. Period packs list
+  them and the verifier checks none was left out (P05); the period report has a "slots without
+  a run" figure and table. A missing day is shown, not hidden.
 - **Microsoft Entra sign-in for Graph** (`m365.ClientCredentials`): the client-credentials grant
   with a certificate (a PS256-signed client assertion), built from the Entra documentation (cited,
   accessed 2026-12-15). The key sits behind `crypto.Signer`, so a vault or HSM can hold it. Tokens

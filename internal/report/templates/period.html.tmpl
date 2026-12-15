@@ -29,12 +29,18 @@ Supply the publisher's root key, a trusted TSA root and the publisher's key hist
  <div class="stat"><b>{{.Totals.Pass}} / {{.Totals.Warn}} / {{.Totals.Fail}} / {{.Totals.Inconclusive}}</b><span>pass / warn / fail / inconclusive</span></div>
  <div class="stat"><b>{{len .Events}}</b><span>drift state changes</span></div>
  <div class="stat"><b>{{len .Open}}</b><span>drift issues open at period end</span></div>
+ <div class="stat"><b>{{if .Totals.GapSlots}}<span class="bad">{{.Totals.GapSlots}}</span>{{else}}0{{end}}</b><span>scheduled slots without a run</span></div>
 </div>
 
 <h2>A. Completeness of this record</h2>
 <div class="sec"><div>
 <p>This pack contains <strong>every run</strong> recorded in the publisher's hash-chained drift ledger between {{day .Index.PeriodFrom}} and {{day .Index.PeriodTo}} for the streams below, whatever its result. The offline verifier recomputed the run list, the per-stream counts, the drift history and the open issues from the ledger itself (checks P05 and P06). A run cannot be left out of this pack without verification failing.</p>
 <p>Streams that did not run during the period are listed with zero runs, so a test that stopped is visible rather than missing.</p>
+<h3>Scheduled slots without a run</h3>
+<p>The scheduler records in the same ledger every scheduled slot that got no run: slots missed while the scheduler was not running, slots skipped because the previous run had not finished, and slots whose run failed for good. These records are included and recomputed like the runs (P05), so a missing day is shown, not hidden.</p>
+{{if .Gaps}}<table><tr><th>Stream</th><th>Slots</th><th class="num">Count</th><th>Reason</th><th>Detail</th><th>Recorded</th></tr>
+{{range .Gaps}}<tr><td class="mono">{{.Stream}}</td><td class="mono">{{day .From}}{{if ne .From .To}} → {{day .To}}{{end}}</td><td class="num">{{.Slots}}</td><td>{{gapReason .Reason}}</td><td>{{.Detail}}</td><td class="mono">{{day .RecordedAt}}</td></tr>{{end}}
+</table>{{else}}<p>None: no scheduled slot without a run was recorded in this period.</p>{{end}}
 {{if .Continuity}}<p><span class="ok">Continuity checked (P10):</span> {{.Continuity}}.</p>
 {{else}}<p class="todo">Continuity with an earlier period pack was not checked. Verify with <code>emverify --previous &lt;earlier pack&gt;</code> to show that no run recorded in an earlier pack has disappeared.</p>{{end}}
 </div><div class="clauses"><b>Clause map</b>SWGDE 18-Q-001 5.1.2.4<br>Per-run clause maps: see each run's report</div></div>
@@ -42,10 +48,10 @@ Supply the publisher's root key, a trusted TSA root and the publisher's key hist
 <h2>B. Results by stream</h2>
 <div class="sec"><div>
 <p>A stream is one provider, evidence type, fixture set and collection recipe, tested repeatedly.</p>
-<table><tr><th>Stream</th><th class="num">Runs</th><th class="num">Pass</th><th class="num">Warn</th><th class="num">Fail</th><th class="num">Inconcl.</th><th>Distribution</th><th class="num">Open drift</th><th>First / last run</th></tr>
+<table><tr><th>Stream</th><th class="num">Runs</th><th class="num">Pass</th><th class="num">Warn</th><th class="num">Fail</th><th class="num">Inconcl.</th><th>Distribution</th><th class="num">Open drift</th><th class="num">Slots without a run</th><th>First / last run</th></tr>
 {{range .Streams}}<tr{{if .Quiet}} class="quiet"{{end}}><td class="mono">{{.Stream}}</td><td class="num">{{.Runs}}</td><td class="num">{{.Pass}}</td><td class="num">{{.Warn}}</td><td class="num">{{.Fail}}</td><td class="num">{{.Inconclusive}}</td>
 <td>{{if .Quiet}}no run in this period{{else}}<div class="bar" title="{{pct .Pass .Runs}} pass"><i class="b-pass" style="width:{{pct .Pass .Runs}}"></i><i class="b-warn" style="width:{{pct .Warn .Runs}}"></i><i class="b-fail" style="width:{{pct .Fail .Runs}}"></i><i class="b-inc" style="width:{{pct .Inconclusive .Runs}}"></i></div>{{end}}</td>
-<td class="num">{{if .OpenIssues}}<span class="bad">{{.OpenIssues}}</span>{{else}}0{{end}}</td><td class="mono">{{if .Quiet}}–{{else}}{{day .FirstRun}}<br>{{day .LastRun}}{{end}}</td></tr>{{end}}
+<td class="num">{{if .OpenIssues}}<span class="bad">{{.OpenIssues}}</span>{{else}}0{{end}}</td><td class="num">{{if .GapSlots}}<span class="bad">{{.GapSlots}}</span>{{else}}0{{end}}</td><td class="mono">{{if .Quiet}}–{{else}}{{day .FirstRun}}<br>{{day .LastRun}}{{end}}</td></tr>{{end}}
 </table>
 </div><div class="clauses"><b>Clause map</b>SWGDE 18-Q-001 5.1.2.4</div></div>
 

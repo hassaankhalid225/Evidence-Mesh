@@ -16,6 +16,7 @@ package drift
 import (
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
@@ -62,6 +63,52 @@ type Observation struct {
 	// When it differs from the stream's previous conclusive run, the run's events name the
 	// changed components so drift caused by our own changes is not blamed on the provider.
 	Config map[string]string `json:"config,omitempty"`
+	// Gap, when set, makes this entry a record of scheduled slots with no run instead of a run
+	// (FR-DRF-07, NFR-REL-01). A gap has no run ID, verdict, manifest or signatures, and changes
+	// no drift state; it is kept so that missing days are visible and cannot be removed later.
+	Gap *Gap `json:"gap,omitempty"`
+}
+
+// Gap reasons.
+const (
+	// GapMissed: the scheduler was not running at the slot time.
+	GapMissed = "missed"
+	// GapSkipped: the previous run of the stream had not finished when the slot came.
+	GapSkipped = "skipped"
+	// GapFailed: the slot's run failed permanently (its attempts were used up).
+	GapFailed = "failed"
+)
+
+// Gap is a contiguous range of scheduled slots of one stream for which no run happened.
+type Gap struct {
+	From   string `json:"from"`  // first missed slot, RFC 3339 UTC
+	To     string `json:"to"`    // last missed slot, RFC 3339 UTC (equal to From for one slot)
+	Slots  int    `json:"slots"` // number of scheduled slots in [From, To]
+	Reason string `json:"reason"`
+	// Detail is optional human-readable context (for example the last error of a failed run).
+	Detail string `json:"detail,omitempty"`
+}
+
+// GapObservation builds the ledger observation for a gap recorded at time at (RFC 3339 UTC).
+func GapObservation(stream, at string, g Gap) Observation {
+	return Observation{Stream: stream, At: at, Gap: &g, Signatures: []string{}, Rules: map[string]string{}}
+}
+
+// validGap checks a gap observation's own fields.
+func validGap(o Observation) error {
+	g := o.Gap
+	if o.RunID != "" || o.Verdict != "" || o.ManifestSHA256 != "" || len(o.Signatures) > 0 || len(o.Rules) > 0 || o.Config != nil {
+		return fmt.Errorf("drift: a gap entry carries run data")
+	}
+	if g.Reason != GapMissed && g.Reason != GapSkipped && g.Reason != GapFailed {
+		return fmt.Errorf("drift: unknown gap reason %q", g.Reason)
+	}
+	from, err1 := time.Parse(time.RFC3339, g.From)
+	to, err2 := time.Parse(time.RFC3339, g.To)
+	if err1 != nil || err2 != nil || to.Before(from) || g.Slots < 1 || (g.Slots == 1 && !to.Equal(from)) {
+		return fmt.Errorf("drift: malformed gap %+v", *g)
+	}
+	return nil
 }
 
 // ObservationFromResult extracts the drift-relevant signatures of a result.
@@ -140,7 +187,7 @@ func NewTracker(p Policy) (*Tracker, error) {
 
 // Observe applies one run and returns the resulting transitions in a stable order.
 func (t *Tracker) Observe(o Observation) []Event {
-	if o.Verdict == reconcile.Inconclusive {
+	if o.Gap != nil || o.Verdict == reconcile.Inconclusive {
 		return nil
 	}
 	t.Runs[o.Stream]++

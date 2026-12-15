@@ -65,6 +65,13 @@ func (l *Ledger) Append(o Observation) (Entry, error) {
 	if err != nil {
 		return Entry{}, fmt.Errorf("drift: observation time: %w", err)
 	}
+	if o.Gap != nil {
+		if err := validGap(o); err != nil {
+			return Entry{}, err
+		}
+	} else if o.RunID == "" {
+		return Entry{}, errors.New("drift: observation has no run ID")
+	}
 	for k := len(l.Entries) - 1; k >= 0; k-- {
 		prev := l.Entries[k].Observation
 		if prev.Stream != o.Stream {
@@ -74,10 +81,19 @@ func (l *Ledger) Append(o Observation) (Entry, error) {
 		if at.Before(pt) {
 			return Entry{}, ErrOutOfOrder
 		}
-		if prev.RunID == o.RunID {
+		if o.Gap == nil && prev.RunID == o.RunID {
 			return Entry{}, fmt.Errorf("drift: run %s already recorded", o.RunID)
 		}
 		break
+	}
+	if o.Gap != nil {
+		// A slot is recorded as missing at most once. Gaps need not arrive in slot order (a run
+		// can fail for good after the next slot was already skipped), so check them all.
+		for _, prev := range l.Gaps(o.Stream) {
+			if overlaps(*o.Gap, prev) {
+				return Entry{}, fmt.Errorf("drift: gap %s..%s overlaps the stream's gap %s..%s", o.Gap.From, o.Gap.To, prev.From, prev.To)
+			}
+		}
 	}
 	if o.Signatures == nil {
 		o.Signatures = []string{}
@@ -98,6 +114,26 @@ func (l *Ledger) Append(o Observation) (Entry, error) {
 	}
 	l.Entries = append(l.Entries, e)
 	return e, nil
+}
+
+// Gaps returns the gaps recorded for a stream, in ledger order.
+func (l *Ledger) Gaps(stream string) []Gap {
+	var out []Gap
+	for _, e := range l.Entries {
+		if e.Observation.Stream == stream && e.Observation.Gap != nil {
+			out = append(out, *e.Observation.Gap)
+		}
+	}
+	return out
+}
+
+// overlaps reports whether two well-formed gaps share a slot time.
+func overlaps(a, b Gap) bool {
+	af, _ := time.Parse(time.RFC3339, a.From)
+	at, _ := time.Parse(time.RFC3339, a.To)
+	bf, _ := time.Parse(time.RFC3339, b.From)
+	bt, _ := time.Parse(time.RFC3339, b.To)
+	return !af.After(bt) && !bf.After(at)
 }
 
 // WriteJSONL writes the ledger as one canonical JSON entry per line.

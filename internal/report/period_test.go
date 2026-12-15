@@ -10,6 +10,7 @@ import (
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle/bundletest"
+	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
 	"github.com/hassaankhalid225/evidence-mesh/internal/report"
 )
@@ -34,7 +35,8 @@ func TestPeriodReport(t *testing.T) {
 	s := string(html)
 	for _, want := range []string{
 		"Period Validation Evidence Report", "every run", "MEAN-002", "CONFIRMED", "Continuity with an earlier period pack was not checked",
-		"P05 Every recorded run in the period is included", d.Index.Ledger.HeadHash, "width:67%",
+		"P05 Every recorded run and gap in the period is included", d.Index.Ledger.HeadHash, "width:67%",
+		"None: no scheduled slot without a run was recorded in this period.",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("report lacks %q", want)
@@ -84,5 +86,34 @@ func TestPeriodReportRefusedForTamperedPack(t *testing.T) {
 	}
 	if _, err := report.BuildPeriod(dir, "", e.Strict(), bundletest.T0); !errors.Is(err, report.ErrPeriodNotVerified) {
 		t.Fatalf("err = %v, want ErrPeriodNotVerified", err)
+	}
+}
+
+func TestPeriodReportShowsGaps(t *testing.T) {
+	e := bundletest.New(t)
+	e.Run(t, bundletest.T0, sim.DefaultProfile())
+	e.Gap(t, bundletest.T0.Add(30*time.Minute), drift.Gap{From: "2026-12-02T09:00:00Z", To: "2026-12-04T09:00:00Z", Slots: 3,
+		Reason: drift.GapMissed, Detail: "the scheduler was not running at these slot times"})
+	e.Gap(t, bundletest.T0.Add(40*time.Minute), drift.Gap{From: "2026-12-05T09:00:00Z", To: "2026-12-05T09:00:00Z", Slots: 1,
+		Reason: drift.GapFailed, Detail: "failed permanently after 3 attempt(s): consent revoked"})
+	e.Run(t, bundletest.T0.Add(time.Hour), sim.DefaultProfile())
+	dir, _ := e.Build(t, bundletest.T0.Add(-time.Hour), bundletest.T0.Add(2*time.Hour))
+	d, err := report.BuildPeriod(dir, "", e.Strict(), bundletest.T0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Totals.Runs != 2 || d.Totals.GapSlots != 4 || len(d.Gaps) != 2 || len(d.Runs) != 2 {
+		t.Fatalf("totals %+v, %d gaps, %d runs", d.Totals, len(d.Gaps), len(d.Runs))
+	}
+	html, err := report.RenderPeriodHTML(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"scheduled slots without a run", "missed: the scheduler was not running",
+		"2026-12-02 09:00:00 UTC → 2026-12-04 09:00:00 UTC", "failed: the run failed after all its attempts", "consent revoked",
+		"4 slot(s) without a run"} {
+		if !strings.Contains(string(html), want) {
+			t.Errorf("report lacks %q", want)
+		}
 	}
 }

@@ -197,11 +197,16 @@ time falls inside the period for the covered streams, and the list of covered st
 equal the index exactly. This is the FR-EVD-07 rule: **a run the ledger records cannot be left
 out of the pack**, whatever its verdict. When the pack covers all streams, every stream the ledger
 knows by the period end is covered, including streams that did not run in the period; they are
-shown with zero runs, so a test that was quietly stopped stays visible.
+shown with zero runs, so a test that was quietly stopped stays visible. The same applies to **gap
+entries**: scheduled slots the publisher's scheduler recorded as having no run (missed while the
+scheduler was down, skipped because the previous run had not finished, or failed for good; format:
+EVIDENCE_PACK_SPEC §12.5). The list of gaps recorded in the period must equal the index's `gaps`,
+and the per-stream count of their slots its `gapSlots`.
 
 **P06 Derived content.** Recompute the per-stream summary (runs and verdict counts), the drift
 events in the period, and the open drift issues at the period end (by replaying the ledger up to
-the period end). All three must equal the index.
+the period end). All three must equal the index. Gap entries change no drift state: the runs on
+either side of a gap still count as consecutive.
 
 **P07 Order.** The index time-stamp is not earlier than the last run in the period.
 
@@ -211,12 +216,6 @@ manifest time equals the ledger time, and its run ID and verdict equal the ledge
 
 **P09 Nothing unlisted.** No file or run directory exists in the pack beyond those the format
 defines and the index lists.
-
-### What a period pack does and does not prove
-
-It proves that the pack is exactly what the key holder signed, that every run the publisher's
-ledger recorded in the period is included and independently verifiable, and that the summary and
-drift history are recomputed from that ledger rather than written by hand.
 
 **P10 Continuity (optional, `--previous`).** Given an earlier period pack from the same
 publisher, which must itself verify with the same key and TSA root, every entry of its ledger
@@ -238,6 +237,12 @@ pack you receive and verify each new one with `--previous`: P10 then fails if an
 an earlier pack has disappeared or changed. Runs recorded only *after* your last pack, and never
 shown to anyone, cannot be checked this way. Publishing ledger heads daily (NFR-REL-01) would
 narrow that window; it is **planned, not built**. See `docs/architecture/THREAT_MODEL.md` §4 item 4.
+
+Gap entries are written by the publisher's own scheduler. A recorded gap shows that a slot had no
+run; the absence of gap entries does **not** prove that every slot ran, because a publisher who
+never recorded gaps (or whose scheduler did not run at all) leaves none. Compare the runs with the
+schedule you were told about: a stream with fewer runs than its schedule implies and no gap entries
+for the difference is a question to ask the publisher.
 
 ## Using the reference tool
 

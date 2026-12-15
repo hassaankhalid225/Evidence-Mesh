@@ -44,6 +44,7 @@ type PeriodData struct {
 	Runs        []PeriodRun
 	Events      []drift.Event
 	Open        []drift.Issue
+	Gaps        []bundle.GapRef // scheduled slots without a run, as recorded in the ledger
 	Totals      bundle.StreamSummary
 	Continuity  string // P10 detail, empty when no earlier pack was checked
 	BundleTime  string
@@ -65,7 +66,7 @@ func BuildPeriod(dir, previous string, opts evidence.VerifyOptions, now time.Tim
 	}
 	idx := *rep.Index
 	d := &PeriodData{GeneratedAt: now.UTC().Format(time.RFC3339), Index: idx, Verify: rep,
-		Events: idx.DriftEvents, Open: idx.OpenIssues, BundleTime: rep.Time.UTC().Format(time.RFC3339)}
+		Events: idx.DriftEvents, Open: idx.OpenIssues, Gaps: idx.Gaps, BundleTime: rep.Time.UTC().Format(time.RFC3339)}
 	for _, c := range rep.Checks {
 		if c.Warning {
 			d.Warnings = append(d.Warnings, c.ID+" "+c.Title+": "+c.Detail)
@@ -86,6 +87,7 @@ func BuildPeriod(dir, previous string, opts evidence.VerifyOptions, now time.Tim
 		d.Totals.Warn += s.Warn
 		d.Totals.Fail += s.Fail
 		d.Totals.Inconclusive += s.Inconclusive
+		d.Totals.GapSlots += s.GapSlots
 	}
 	manifests := map[string]*evidence.Manifest{}
 	for _, rr := range rep.Runs {
@@ -140,10 +142,11 @@ func RenderPeriodHTML(d *PeriodData) ([]byte, error) {
 			}
 			return s
 		},
-		"join":  strings.Join,
-		"pct":   pct,
-		"day":   func(s string) string { return strings.Replace(strings.TrimSuffix(s, "Z"), "T", " ", 1) + " UTC" },
-		"label": func(s drift.Status) string { return strings.ToUpper(string(s)) },
+		"join":      strings.Join,
+		"pct":       pct,
+		"day":       func(s string) string { return strings.Replace(strings.TrimSuffix(s, "Z"), "T", " ", 1) + " UTC" },
+		"label":     func(s drift.Status) string { return strings.ToUpper(string(s)) },
+		"gapReason": gapReason,
 	}).ParseFS(templates, "templates/period.html.tmpl", "templates/style.tmpl")
 	if err != nil {
 		return nil, err
@@ -156,6 +159,19 @@ func RenderPeriodHTML(d *PeriodData) ([]byte, error) {
 		return nil, fmt.Errorf("report: forbidden wording in period report: %v", v)
 	}
 	return buf.Bytes(), nil
+}
+
+// gapReason explains a ledger gap reason in plain words.
+func gapReason(r string) string {
+	switch r {
+	case drift.GapMissed:
+		return "missed: the scheduler was not running"
+	case drift.GapSkipped:
+		return "skipped: the previous run had not finished"
+	case drift.GapFailed:
+		return "failed: the run failed after all its attempts"
+	}
+	return r
 }
 
 // pct formats part/whole as a whole percentage, or "–" when whole is 0.
