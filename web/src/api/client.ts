@@ -1,0 +1,182 @@
+// Typed client for the read-only EvidenceMesh API v1 (internal/api/openapi.yaml).
+// Same-origin, relative URLs only. No credentials, no caching of responses beyond TanStack Query's
+// in-memory cache. Errors are RFC 9457 problem documents and are surfaced as ApiError.
+import type { components, operations } from "./schema";
+
+export type Schemas = components["schemas"];
+export type Verdict = Schemas["Verdict"];
+export type DriftStatus = Schemas["DriftStatus"];
+export type LedgerState = Schemas["LedgerState"];
+export type StreamList = Schemas["StreamList"];
+export type StreamSummary = Schemas["StreamSummary"];
+export type RunList = Schemas["RunList"];
+export type RunSummary = Schemas["RunSummary"];
+export type RunDetail = Schemas["RunDetail"];
+export type Check = Schemas["Check"];
+export type TrustSource = Schemas["TrustSource"];
+export type DriftEventList = Schemas["DriftEventList"];
+export type DriftEvent = Schemas["DriftEvent"];
+export type DriftIssueList = Schemas["DriftIssueList"];
+export type DriftIssue = Schemas["DriftIssue"];
+export type GapList = Schemas["GapList"];
+export type Gap = Schemas["Gap"];
+export type ChangeList = Schemas["ChangeList"];
+export type Change = Schemas["Change"];
+export type HeadList = Schemas["HeadList"];
+export type PublishedHead = Schemas["PublishedHead"];
+export type Health = Schemas["Health"];
+/**
+ * GET /api/v1/me (emserver with authentication enabled). Hand-written: the operation is not in
+ * openapi.yaml yet. Replace with Schemas["Me"] (or similar) once it is.
+ */
+export interface Me {
+  method: "session" | "token";
+  subject: string;
+  email?: string;
+  name?: string;
+  tokenName?: string;
+  expiresAt?: string;
+}
+export type WeeklyReport = Schemas["WeeklyReport"];
+export type WeeklyStream = Schemas["WeeklyStream"];
+export type WeeklyStatus = Schemas["WeeklyStatus"];
+
+type QueryOf<Op extends keyof operations> = operations[Op] extends { parameters: { query?: infer Q } }
+  ? NonNullable<Q>
+  : never;
+export type RunsQuery = QueryOf<"listRuns">;
+export type DriftIssuesQuery = QueryOf<"listDriftIssues">;
+export type DriftEventsQuery = QueryOf<"listDriftEvents">;
+export type GapsQuery = QueryOf<"listGaps">;
+export type ChangesQuery = QueryOf<"listChanges">;
+export type WeeklyQuery = QueryOf<"getWeeklyReport">;
+
+export const API_BASE = "/api/v1";
+
+/** Problem types the API declares (Schemas["Problem"]["type"]). */
+export type ProblemType = Schemas["Problem"]["type"];
+export const PROBLEM_PREFIX = "https://evidencemesh.io/problems/";
+
+/**
+ * A problem document as received. `type` is kept as a plain string so a problem type added to the
+ * server later is still shown (with its own title and detail) instead of being dropped.
+ */
+export interface ProblemDetails {
+  type: string;
+  title: string;
+  status: number;
+  detail: string;
+}
+
+/** The short name of a problem type, e.g. "ledger-unverified"; "" when not one of ours. */
+export function problemName(p: ProblemDetails | null): string {
+  if (!p || !p.type.startsWith(PROBLEM_PREFIX)) return "";
+  return p.type.slice(PROBLEM_PREFIX.length);
+}
+
+export class ApiError extends Error {
+  /** HTTP status; 0 when the request did not complete (network error). */
+  readonly status: number;
+  /** The RFC 9457 document, when the server sent one. */
+  readonly problem: ProblemDetails | null;
+  /** The request path (relative). */
+  readonly path: string;
+
+  constructor(message: string, status: number, problem: ProblemDetails | null, path: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.problem = problem;
+    this.path = path;
+  }
+
+  get problemName(): string {
+    return problemName(this.problem);
+  }
+}
+
+function isProblem(v: unknown): v is ProblemDetails {
+  if (typeof v !== "object" || v === null) return false;
+  const o = v as Record<string, unknown>;
+  return (
+    typeof o["type"] === "string" &&
+    typeof o["title"] === "string" &&
+    typeof o["status"] === "number" &&
+    typeof o["detail"] === "string"
+  );
+}
+
+/** Builds a relative API URL; undefined, null and "" parameters are left out. */
+export function apiUrl(path: string, query?: Record<string, string | number | boolean | undefined | null>): string {
+  const params = new URLSearchParams();
+  if (query) {
+    for (const [k, v] of Object.entries(query)) {
+      if (v === undefined || v === null || v === "") continue;
+      params.set(k, String(v));
+    }
+  }
+  const qs = params.toString();
+  return API_BASE + path + (qs ? `?${qs}` : "");
+}
+
+/** GETs JSON from the API. Throws ApiError for anything but a 2xx JSON response. */
+export async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "GET",
+      headers: { Accept: "application/json, application/problem+json" },
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      ...(signal ? { signal } : {}),
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    throw new ApiError("The API could not be reached.", 0, null, url);
+  }
+  const contentType = res.headers.get("Content-Type") ?? "";
+  if (!res.ok) {
+    let problem: ProblemDetails | null = null;
+    if (contentType.includes("application/problem+json") || contentType.includes("application/json")) {
+      try {
+        const body: unknown = await res.json();
+        if (isProblem(body)) problem = body;
+      } catch {
+        // not a problem document; reported with the status only
+      }
+    }
+    throw new ApiError(problem?.detail ?? `HTTP ${res.status}`, res.status, problem, url);
+  }
+  if (!contentType.includes("application/json")) {
+    throw new ApiError(`Unexpected response type "${contentType}".`, res.status, null, url);
+  }
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new ApiError("The response is not valid JSON.", res.status, null, url);
+  }
+}
+
+export const api = {
+  health: (signal?: AbortSignal) => getJSON<Health>(apiUrl("/health"), signal),
+  me: (signal?: AbortSignal) => getJSON<Me>(apiUrl("/me"), signal),
+  streams: (signal?: AbortSignal) => getJSON<StreamList>(apiUrl("/streams"), signal),
+  runs: (q: RunsQuery, signal?: AbortSignal) => getJSON<RunList>(apiUrl("/runs", q), signal),
+  run: (runId: string, signal?: AbortSignal) =>
+    getJSON<RunDetail>(apiUrl(`/runs/${encodeURIComponent(runId)}`), signal),
+  driftIssues: (q: DriftIssuesQuery, signal?: AbortSignal) =>
+    getJSON<DriftIssueList>(apiUrl("/drift/issues", q), signal),
+  driftEvents: (q: DriftEventsQuery, signal?: AbortSignal) =>
+    getJSON<DriftEventList>(apiUrl("/drift/events", q), signal),
+  gaps: (q: GapsQuery, signal?: AbortSignal) => getJSON<GapList>(apiUrl("/gaps", q), signal),
+  heads: (signal?: AbortSignal) => getJSON<HeadList>(apiUrl("/heads"), signal),
+  changes: (q: ChangesQuery, signal?: AbortSignal) => getJSON<ChangeList>(apiUrl("/changes", q), signal),
+  weekly: (q: WeeklyQuery, signal?: AbortSignal) => getJSON<WeeklyReport>(apiUrl("/weekly", q), signal),
+};
+
+/** Links the app opens in a new tab or offers for subscription (never fetched by the app). */
+export const reportUrl = (runId: string) => `${API_BASE}/runs/${encodeURIComponent(runId)}/report`;
+export const weeklyReportUrl = (week: string) => apiUrl("/weekly/report", { week });
+export const FEED_URL = `${API_BASE}/feed.atom`;
+export const OPENAPI_URL = `${API_BASE}/openapi.yaml`;

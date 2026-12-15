@@ -1,0 +1,118 @@
+import { createRootRoute, createRoute, createRouter, type RouterHistory } from "@tanstack/react-router";
+import { Layout } from "./components/Layout";
+import { NotFoundPage } from "./routes/NotFound";
+import { OverviewPage } from "./routes/Overview";
+import { RunsPage } from "./routes/Runs";
+import { RunPage } from "./routes/Run";
+import { DriftPage } from "./routes/Drift";
+import { GapsPage } from "./routes/Gaps";
+import { ChangesPage } from "./routes/Changes";
+import { WeeklyPage } from "./routes/Weekly";
+import { ISO_WEEK_RE } from "./lib/isoweek";
+import { nonNegInt, oneOf, parseSearch, str, stringifySearch } from "./lib/search";
+
+export const VERDICTS = ["PASS", "WARN", "FAIL", "INCONCLUSIVE"] as const;
+export const ISSUE_STATUSES = ["open", "all", "suspected", "confirmed", "flaky", "resolved"] as const;
+
+export interface RunsSearch {
+  stream?: string | undefined;
+  verdict?: (typeof VERDICTS)[number] | undefined;
+  cursor?: string | undefined;
+}
+export interface DriftSearch {
+  status?: (typeof ISSUE_STATUSES)[number] | undefined;
+  stream?: string | undefined;
+}
+export interface StreamSearch {
+  stream?: string | undefined;
+}
+export interface ChangesSearch {
+  candidates?: "true" | undefined;
+  source?: string | undefined;
+  before?: number | undefined;
+}
+
+export interface WeeklySearch {
+  week?: string | undefined;
+}
+
+const rootRoute = createRootRoute({ component: Layout, notFoundComponent: NotFoundPage });
+
+const overviewRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: OverviewPage });
+
+const runsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/runs",
+  validateSearch: (s: Record<string, unknown>): RunsSearch => ({
+    stream: str(s["stream"]),
+    verdict: oneOf(s["verdict"], VERDICTS),
+    cursor: str(s["cursor"]),
+  }),
+  component: RunsPage,
+});
+
+const runRoute = createRoute({ getParentRoute: () => rootRoute, path: "/runs/$runId", component: RunPage });
+
+const driftRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/drift",
+  validateSearch: (s: Record<string, unknown>): DriftSearch => ({
+    status: oneOf(s["status"], ISSUE_STATUSES),
+    stream: str(s["stream"]),
+  }),
+  component: DriftPage,
+});
+
+const gapsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/gaps",
+  validateSearch: (s: Record<string, unknown>): StreamSearch => ({ stream: str(s["stream"]) }),
+  component: GapsPage,
+});
+
+const changesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/changes",
+  validateSearch: (s: Record<string, unknown>): ChangesSearch => ({
+    candidates: oneOf(s["candidates"], ["true"] as const),
+    source: str(s["source"]),
+    before: nonNegInt(s["before"]),
+  }),
+  component: ChangesPage,
+});
+
+const weeklyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/weekly",
+  validateSearch: (s: Record<string, unknown>): WeeklySearch => {
+    const week = str(s["week"], 8);
+    return { week: week && ISO_WEEK_RE.test(week) ? week : undefined };
+  },
+  component: WeeklyPage,
+});
+
+const routeTree = rootRoute.addChildren([
+  overviewRoute,
+  runsRoute,
+  runRoute,
+  driftRoute,
+  gapsRoute,
+  weeklyRoute,
+  changesRoute,
+]);
+
+export function createAppRouter(history?: RouterHistory) {
+  return createRouter({
+    routeTree,
+    parseSearch,
+    stringifySearch,
+    defaultPreload: false,
+    ...(history ? { history } : {}),
+  });
+}
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: ReturnType<typeof createAppRouter>;
+  }
+}

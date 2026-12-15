@@ -1,0 +1,175 @@
+// Shows an API error (RFC 9457 problem document) clearly. Every error replaces the page's data:
+// nothing from an earlier response is shown next to it.
+import type { ReactNode } from "react";
+import { ApiError } from "../api/client";
+import { loginUrl } from "../lib/auth";
+import { FailIcon, InfoIcon, ShieldOffIcon, WarnIcon } from "./icons";
+
+interface Explanation {
+  heading: string;
+  body: ReactNode;
+  tone: "fail" | "warn" | "info";
+  /** Integrity failures are announced immediately (role="alert") and shown prominently. */
+  integrity?: boolean;
+}
+
+function explain(err: ApiError): Explanation {
+  switch (err.problemName) {
+    case "ledger-unverified":
+      return {
+        heading: "The drift ledger does not verify. No data is shown.",
+        tone: "fail",
+        integrity: true,
+        body: (
+          <>
+            <p>
+              The server checks the whole ledger (hash chain, sequence, policy and replay) on every request. It failed,
+              so the server serves <strong>no ledger data at all</strong>, and this app shows none either: no earlier or
+              cached results are displayed.
+            </p>
+            <p>
+              Ask the operator to compare the store&apos;s <code className="font-mono">ledger.jsonl</code> with a
+              published ledger head or a backup, and to run <code className="font-mono">emctl drift --ledger</code> for
+              the full error.
+            </p>
+          </>
+        ),
+      };
+    case "watch-log-unverified":
+      return {
+        heading: "The provider change log does not verify. No entries are shown.",
+        tone: "fail",
+        integrity: true,
+        body: (
+          <p>
+            The change watcher&apos;s hash-chained log failed verification on this request, so the server serves no
+            change entries, and none are shown here.
+          </p>
+        ),
+      };
+    case "heads-unverified":
+      return {
+        heading: "The published ledger heads do not verify.",
+        tone: "fail",
+        integrity: true,
+        body: (
+          <p>
+            A line of the store&apos;s heads file has an invalid signature or time-stamp, so no heads are shown and the
+            ledger cannot be compared with what was published.
+          </p>
+        ),
+      };
+    case "trust-unavailable":
+      return {
+        heading: "Trust material is unavailable.",
+        tone: "fail",
+        integrity: true,
+        body: (
+          <p>
+            A trust file (publisher key, TSA root or key history) is missing, unreadable or invalid. The server does not
+            fall back silently to less independent trust, so this result is not served.
+          </p>
+        ),
+      };
+    case "pack-not-verified":
+      return {
+        heading: "The run pack does not verify.",
+        tone: "fail",
+        integrity: true,
+        body: <p>The pack is missing, does not match the manifest hash in the ledger, or fails verification.</p>,
+      };
+    case "unauthenticated":
+      return {
+        heading: "Sign-in required.",
+        tone: "info",
+        body: (
+          <p>
+            This server requires you to sign in. If you were not taken to the sign-in page,{" "}
+            <a href={loginUrl()}>sign in here</a>.
+          </p>
+        ),
+      };
+    case "not-found":
+      return { heading: "Not found.", tone: "info", body: <p>The API has no such resource.</p> };
+    case "bad-request":
+      return { heading: "The request was refused.", tone: "warn", body: <p>A filter or parameter is not valid.</p> };
+    case "busy":
+      return { heading: "The server is busy.", tone: "warn", body: <p>Try again in a moment.</p> };
+    case "host-not-allowed":
+      return {
+        heading: "The server refused this host name.",
+        tone: "warn",
+        body: <p>Open the app with a host name the server allows (see emserver --allowed-host).</p>,
+      };
+    default:
+      if (err.status === 0) {
+        return {
+          heading: "The API could not be reached.",
+          tone: "warn",
+          body: <p>Check that emserver is running and reachable from this page.</p>,
+        };
+      }
+      return { heading: "The API answered with an error.", tone: "warn", body: null };
+  }
+}
+
+const toneClass = {
+  fail: "border-fail-border bg-fail-bg text-fail-fg",
+  warn: "border-warn-border bg-warn-bg text-warn-fg",
+  info: "border-info-border bg-info-bg text-info-fg",
+};
+
+export function ProblemAlert({ error, title }: { error: unknown; title?: string }) {
+  const err =
+    error instanceof ApiError
+      ? error
+      : new ApiError(error instanceof Error ? error.message : "Unknown error", 0, null, "");
+  const ex = explain(err);
+  const Icon = ex.integrity ? ShieldOffIcon : ex.tone === "info" ? InfoIcon : ex.tone === "fail" ? FailIcon : WarnIcon;
+  return (
+    <section
+      role={ex.integrity ? "alert" : "status"}
+      aria-labelledby={undefined}
+      className={`rounded-md border-2 p-4 ${toneClass[ex.tone]} ${ex.integrity ? "border-l-8" : ""}`}
+      data-problem={err.problemName || `http-${err.status}`}
+    >
+      <div className="flex items-start gap-3">
+        <Icon className={ex.integrity ? "mt-0.5 h-7 w-7" : "mt-0.5 h-5 w-5"} />
+        <div className="min-w-0 space-y-2">
+          {title ? <p className="text-sm font-medium">{title}</p> : null}
+          <h2 className={ex.integrity ? "text-xl font-bold" : "text-base font-semibold"}>{ex.heading}</h2>
+          <div className="space-y-2 text-sm">{ex.body}</div>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+            <dt className="font-semibold">HTTP status</dt>
+            <dd>{err.status === 0 ? "no response" : err.status}</dd>
+            {err.problem ? (
+              <>
+                <dt className="font-semibold">Problem type</dt>
+                <dd>
+                  <code className="font-mono break-all">{err.problem.type}</code>
+                </dd>
+                <dt className="font-semibold">Title</dt>
+                <dd>{err.problem.title}</dd>
+                <dt className="font-semibold">Detail (from the server)</dt>
+                <dd className="break-words">{err.problem.detail}</dd>
+              </>
+            ) : (
+              <>
+                <dt className="font-semibold">Detail</dt>
+                <dd className="break-words">{err.message}</dd>
+              </>
+            )}
+            {err.path ? (
+              <>
+                <dt className="font-semibold">Request</dt>
+                <dd>
+                  <code className="font-mono break-all">GET {err.path}</code>
+                </dd>
+              </>
+            ) : null}
+          </dl>
+        </div>
+      </div>
+    </section>
+  );
+}
