@@ -3,7 +3,7 @@
 _Last updated: 2026-12-15 (session 1, later)_
 
 ## Current phase
-**M1–M4 done offline.** Done so far:
+**M1–M4 and M6 done offline.** Done so far:
 - the offline engine: fixture language, simulated provider, reconciliation, defect suite;
 - signed evidence packs, the offline verifier and the HTML reports (one run, or a whole period);
 - drift tracking across runs in a tamper-evident ledger, with configuration fingerprints that
@@ -14,7 +14,8 @@ _Last updated: 2026-12-15 (session 1, later)_
 - the **scheduler**: test streams run on a cadence, and a suspected drift is re-tested minutes
   later instead of a day later;
 - the first real connector, **Microsoft 365 mail (Graph)**, with its app-only sign-in, tested
-  against a contract fake.
+  against a contract fake;
+- **alerts** (signed webhook) and the **change watcher** with a public drift feed.
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
 Next: the KMS signer client, API authentication, then the web app.
@@ -89,6 +90,20 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   run still going, or run failed for good) is a hash-chained ledger entry. Period packs list
   them and the verifier checks none was left out (P05); the period report has a "slots without
   a run" figure and table. A missing day is shown, not hidden.
+- **Alerts** (M4, `internal/alert`, `docs/architecture/ALERTS.md`): every drift transition and
+  every gap becomes an alert with a fixed severity, derived from the ledger (the ledger is the
+  outbox, so nothing is lost when a receiver is down). Sinks: text, JSON lines, and a signed
+  webhook (HMAC-SHA256 with timestamp, https only, no redirects, secret from an environment
+  variable). `emctl alerts`, or `emctl schedule --alerts` to send them after every job.
+- **Change watcher and drift feed** (M6, `internal/watch`, `docs/architecture/CHANGE_WATCHER.md`):
+  `emctl watch poll` reads 8 published sources (Graph changelog and `$metadata` CSDL,
+  Gmail/Drive/Vault Discovery documents, Gmail release notes, Workspace updates, Slack changelog) into a hash-chained change
+  log; fixed rules flag drift candidates; links to drift events are suggested by rule and
+  recorded only by a named person with a reason; `emctl watch feed` writes a deterministic Atom
+  drift feed. M6 exit: a live poll captured 60 entries, among them the 2026-12-01 Gmail release
+  note that the Gmail MCP server no longer returns RAW for messages with attachments (§8 of the
+  doc explains it without guessing impact). `emserver --watch-dir` serves the change log
+  (`/api/v1/changes`) and the feed (`/api/v1/feed.atom`).
 - **HTTP API, first slice** (`internal/api`, `cmd/emserver`, `docs/architecture/API.md`):
   read-only over one run store, with an OpenAPI 3.1 contract (`internal/api/openapi.yaml`) and a
   contract test (every route is in the spec and every response is validated against its schema).
@@ -127,8 +142,8 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 3. Postgres queue and checkpointed campaign steps (ADR-0002), and M365 streams in `emctl schedule`
    once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
-5. API: authentication, period-pack and heads endpoints, write endpoints; web app (ADR-0005) on
-   the OpenAPI contract; alerts, change watcher. Pin GitHub Actions by SHA.
+5. Alerts: email and chat sinks, per-stream routing. API: authentication, period-pack and heads endpoints, write endpoints; web app (ADR-0005) on
+   the OpenAPI contract. Change watcher: run polls as a scheduler job; OpenAPI YAML differ if ever needed. Pin GitHub Actions by SHA.
 
 ## Founder actions (things only you can do)
 1. **Buy test tenants** (about US$82.50/month in total; see `docs/research/00-SYNTHESIS.md`). Start
@@ -193,6 +208,13 @@ bin/emverify --key .em/store/keys/root-key.pub.pem --key-history .em/store/keys/
 bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store --once --now 2026-12-15T09:00:00Z
 # daily ledger head (publish heads.jsonl), and the period check against it (P11)
 bin/emctl heads --store .em/store
+# alerts for drift transitions and gaps since the last delivery (text; add --webhook URL with
+# the secret in EVIDENCEMESH_ALERT_SECRET for a signed webhook)
+bin/emctl alerts --store .em/store
+# provider change watcher (network; public documentation only) and the Atom drift feed
+bin/emctl watch poll --dir .em/watch
+bin/emctl watch list --dir .em/watch --candidates
+bin/emctl watch feed --dir .em/watch --ledger .em/store/ledger.jsonl --out .em/feed.xml
 bin/emverify --key … --tsa-root … --heads .em/store/heads.jsonl .em/period
 # read-only HTTP API over a run store (loopback; see docs/architecture/API.md)
 bin/emserver --store .em/store --addr 127.0.0.1:8080

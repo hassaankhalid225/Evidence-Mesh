@@ -32,11 +32,13 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	once := fs.Bool("once", false, "run one tick, run every job that is due, then exit")
 	until := fs.Duration("until", 0, "keep scheduling for this long (e.g. 72h), then exit")
 	nowFlag := fs.String("now", "", "start the scheduler clock at this RFC 3339 time; time is then simulated (for tests and demos)")
+	alerts := fs.Bool("alerts", false, "after every job, send alerts for new drift transitions and gaps (see emctl alerts)")
+	alertCfg := addAlertFlags(fs, "alert-")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *specPath == "" || *storeDir == "" || fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339]")
+		fmt.Fprintln(stderr, "usage: emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339] [--alerts] [--alert-webhook URL]")
 		return errUsage
 	}
 	if *once && *until != 0 {
@@ -69,7 +71,25 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
-	persist := func() error { return scheduler.SaveState(statePath, s, q) }
+	var al *alerter
+	if *alerts || *alertCfg.webhook != "" {
+		if al, err = newAlerter(*storeDir, alertCfg, stdout); err != nil {
+			return err
+		}
+	}
+	persist := func() error {
+		if err := scheduler.SaveState(statePath, s, q); err != nil {
+			return err
+		}
+		if al != nil {
+			// Alerts are best effort here: evidence collection never stops because a receiver is
+			// down. Undelivered alerts stay behind the cursor and go out on the next attempt.
+			if _, err := al.dispatch(ctx); err != nil {
+				fmt.Fprintf(stdout, "alerts   not delivered (will retry): %v\n", err)
+			}
+		}
+		return nil
+	}
 	opts := scheduler.LoopOptions{Persist: persist}
 	fmt.Fprintf(stdout, "schedule %s: %d stream(s), clock %s, state %s\n", spec.Name, len(spec.Streams), clockName(clock), statePath)
 	switch {

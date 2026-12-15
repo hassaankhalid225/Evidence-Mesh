@@ -374,6 +374,12 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	gapEnv.Gap(t, ts.env.Clock.T.Add(time.Hour), drift.Gap{From: "2026-12-01T20:00:00Z", To: "2026-12-01T20:00:00Z", Slots: 1, Reason: drift.GapSkipped})
 	gapped := newServer(t, gappedRoot, Options{})
 
+	wd := newWatchDir(t)
+	watched := newServer(t, ts.root, Options{WatchDir: wd})
+	brokenWD := newWatchDir(t)
+	flipByte(t, filepath.Join(brokenWD, "changes.jsonl"), `"title":"`)
+	brokenWatch := newServer(t, ts.root, Options{WatchDir: brokenWD})
+
 	run, report := "/api/v1/runs/"+ts.chat[1], "/api/v1/runs/"+ts.chat[1]+"/report"
 	samples := map[string][]sample{
 		"GET /api/v1/health":       {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
@@ -390,6 +396,12 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{good, "/api/v1/drift/events?x=1", 400}, {bad, "/api/v1/drift/events", 503}},
 		"GET /api/v1/gaps": {{gapped, "/api/v1/gaps", 200}, {good, "/api/v1/gaps", 200},
 			{good, "/api/v1/gaps?x=1", 400}, {bad, "/api/v1/gaps", 503}},
+		"GET /api/v1/changes": {{watched, "/api/v1/changes", 200}, {watched, "/api/v1/changes?limit=1", 200},
+			{watched, "/api/v1/changes?candidates=true&source=example-spec", 200}, {watched, "/api/v1/changes?before=1", 200},
+			{good, "/api/v1/changes", 404}, {watched, "/api/v1/changes?limit=0", 400}, {watched, "/api/v1/changes?candidates=yes", 400},
+			{watched, "/api/v1/changes?before=-1", 400}, {brokenWatch, "/api/v1/changes", 503}},
+		"GET /api/v1/feed.atom": {{watched, "/api/v1/feed.atom", 200}, {good, "/api/v1/feed.atom", 200}, {good, "/api/v1/feed.atom?x=1", 400},
+			{bad, "/api/v1/feed.atom", 503}, {brokenWatch, "/api/v1/feed.atom", 503}},
 		"GET /api/v1/drift/issues": {{good, "/api/v1/drift/issues?status=all", 200}, {good, "/api/v1/drift/issues", 200},
 			{good, "/api/v1/drift/issues?status=x", 400}, {bad, "/api/v1/drift/issues", 503}},
 	}

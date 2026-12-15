@@ -1,0 +1,73 @@
+# Change publication sources polled by `emctl watch poll` (PRD FR-WAT-01).
+# Every URL comes from docs/research/02-provider-apis.md ("Change publication channels"), where it
+# was fetched and verified; the citation key points to that document's reference list.
+# Not yet covered: the msgraph-metadata OpenAPI YAML [M30] (about 45 MB; the CSDL below carries
+# the same schema). See docs/architecture/CHANGE_WATCHER.md.
+apiVersion: evidencemesh.io/v1
+kind: WatchSources
+spec:
+  sources:
+    - id: graph-changelog
+      providers: [m365]
+      kind: feed
+      url: "https://developer.microsoft.com/en-us/graph/changelog/rss"
+      citation: "02-provider-apis.md [M29-RSS]"
+    - id: graph-metadata
+      providers: [m365]
+      kind: csdl
+      url: "https://graph.microsoft.com/v1.0/$metadata"
+      citation: "02-provider-apis.md [M31]"
+      # Every diff is recorded; candidate rules run only on the types the M365 mail connector reads.
+      focus:
+        - "Schema[microsoft.graph].EntityType[message]"
+        - "Schema[microsoft.graph].EntityType[eventMessage]"
+        - "Schema[microsoft.graph].EntityType[outlookItem]"
+        - "Schema[microsoft.graph].EntityType[mailFolder]"
+        - "Schema[microsoft.graph].EntityType[attachment]"
+        - "Schema[microsoft.graph].EntityType[fileAttachment]"
+        - "Schema[microsoft.graph].EntityType[itemAttachment]"
+        - "Schema[microsoft.graph].EntityType[referenceAttachment]"
+        - "Schema[microsoft.graph].ComplexType[itemBody]"
+        - "Schema[microsoft.graph].ComplexType[recipient]"
+        - "Schema[microsoft.graph].ComplexType[emailAddress]"
+        - "Schema[microsoft.graph].ComplexType[internetMessageHeader]"
+        - "Schema[microsoft.graph].EnumType[importance]"
+        - "Schema[microsoft.graph].EnumType[bodyType]"
+        # annotations on these types and their properties (none exist on 2026-12-15 except
+        # mailFolder/operations; listed so a new deprecation annotation is caught)
+        - "Annotations[microsoft.graph.message]"
+        - "Annotations[microsoft.graph.message/"
+        - "Annotations[microsoft.graph.mailFolder]"
+        - "Annotations[microsoft.graph.mailFolder/"
+        - "Annotations[microsoft.graph.attachment]"
+        - "Annotations[microsoft.graph.attachment/"
+    - id: gmail-discovery
+      providers: [gmail]
+      kind: json-spec
+      url: "https://www.googleapis.com/discovery/v1/apis/gmail/v1/rest"
+      citation: "02-provider-apis.md [G1]"
+    - id: drive-discovery
+      providers: [gdrive]
+      kind: json-spec
+      url: "https://www.googleapis.com/discovery/v1/apis/drive/v3/rest"
+      citation: "02-provider-apis.md [G2]"
+    - id: vault-discovery
+      providers: [gmail, gdrive]
+      kind: json-spec
+      url: "https://vault.googleapis.com/$discovery/rest?version=v1"
+      citation: "02-provider-apis.md [G3]"
+    - id: gmail-release-notes
+      providers: [gmail]
+      kind: feed
+      url: "https://developers.google.com/feeds/gmail-release-notes.xml"
+      citation: "02-provider-apis.md [G6]"
+    - id: workspace-updates
+      providers: [gmail, gdrive]
+      kind: feed
+      url: "https://workspaceupdates.googleblog.com/feeds/posts/default"
+      citation: "02-provider-apis.md [G12]"
+    - id: slack-changelog
+      providers: [slack]
+      kind: feed
+      url: "https://docs.slack.dev/changelog/atom.xml"
+      citation: "02-provider-apis.md [S6]"

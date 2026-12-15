@@ -38,6 +38,7 @@ tags:
   - name: meta
   - name: runs
   - name: drift
+  - name: watch
 paths:
   /api/v1/health:
     get:
@@ -251,6 +252,71 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/changes:
+    get:
+      operationId: listChanges
+      tags: [watch]
+      summary: Provider change log recorded by the change watcher, newest first
+      description: |
+        Entries of the change watcher's hash-chained log (`emctl watch poll`): provider changelog
+        items and API description diffs, each with the fixed rules that flagged it as a drift
+        candidate, if any. A candidate is something for a person to read, not a finding. The log
+        is verified on every request; a broken chain gives 503. Answers 404 when the server was
+        started without `--watch-dir`.
+      parameters:
+        - name: source
+          in: query
+          description: Only entries of this source ID (exact match).
+          schema: {type: string, maxLength: 512}
+        - name: candidates
+          in: query
+          description: "true: only drift candidates."
+          schema: {type: string, enum: ["true", "false"]}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+        - name: before
+          in: query
+          description: Only entries with seq below this value (paging; use nextBefore).
+          schema: {type: integer, minimum: 0}
+      responses:
+        "200":
+          description: One page of change entries.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ChangeList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503":
+          description: The change log does not verify; no entries are served.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/feed.atom:
+    get:
+      operationId: getDriftFeed
+      tags: [watch]
+      summary: Atom drift feed
+      description: |
+        Atom 1.0 feed of drift events that reached confirmed, flaky or resolved (suspected events
+        are not published), with the links people recorded and a note when EvidenceMesh's own
+        configuration changed between the runs; plus provider changes flagged as drift
+        candidates when a change watcher is configured. Deterministic: the same ledger and logs
+        give the same bytes. Items are test results, not statements about any provider.
+      responses:
+        "200":
+          description: The feed.
+          content:
+            application/atom+xml:
+              schema: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "503":
+          description: The ledger or the change watcher's logs do not verify.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
 components:
   parameters:
     RunId:
@@ -324,6 +390,7 @@ components:
             - https://evidencemesh.io/problems/pack-not-verified
             - https://evidencemesh.io/problems/busy
             - https://evidencemesh.io/problems/internal
+            - https://evidencemesh.io/problems/watch-log-unverified
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
@@ -637,6 +704,69 @@ components:
         slots: 2
         reason: missed
         detail: ""
+    ChangeDiff:
+      type: object
+      additionalProperties: false
+      required: [path, op]
+      properties:
+        path: {type: string, description: "Flattened leaf path, e.g. Schema[microsoft.graph].EntityType[message].Property[subject].@Type"}
+        op: {type: string, enum: [added, removed, changed]}
+        old: {type: string}
+        new: {type: string}
+    Change:
+      type: object
+      additionalProperties: false
+      required: [seq, id, source, providers, kind, title, candidate, observedAt]
+      properties:
+        seq: {type: integer, minimum: 0, description: "Change log entry number."}
+        id: {type: string, pattern: "^[0-9a-f]{24}$"}
+        source: {type: string}
+        providers: {type: array, items: {type: string}}
+        kind: {type: string, enum: [feed-item, spec-diff]}
+        title: {type: string}
+        link: {type: string}
+        published: {type: string, format: date-time}
+        summary: {type: string}
+        categories: {type: array, items: {type: string}}
+        revision: {type: string}
+        prevRevision: {type: string}
+        specSha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+        diffCount: {type: integer, minimum: 0, description: "Total diffs; at most 500 are listed."}
+        diffs: {type: array, items: {$ref: "#/components/schemas/ChangeDiff"}}
+        candidate:
+          type: array
+          items: {type: string}
+          description: The fixed rules that flagged the entry as a drift candidate; empty when none did.
+        observedAt: {type: string, format: date-time}
+      example:
+        seq: 15
+        id: a8d4cc7921b91feb6b8924a0
+        source: gmail-release-notes
+        providers: [gmail]
+        kind: feed-item
+        title: "December 01, 2026"
+        link: "https://developers.google.com/workspace/gmail/docs/release-notes#December_01_2026"
+        published: "2026-12-01T08:00:00Z"
+        summary: "Breaking The Gmail Model Context Protocol (MCP) server no longer supports the RAW messageFormat …"
+        candidate: ['mentions "breaking"', 'mentions "no longer"']
+        observedAt: "2026-12-15T22:30:57Z"
+    ChangeList:
+      type: object
+      additionalProperties: false
+      required: [log, changes]
+      properties:
+        log:
+          type: object
+          additionalProperties: false
+          required: [verified, entries, headHash]
+          properties:
+            verified: {type: boolean, enum: [true]}
+            entries: {type: integer, minimum: 0}
+            headHash: {type: string, description: "Hash of the last entry; empty for an empty log."}
+        changes:
+          type: array
+          items: {$ref: "#/components/schemas/Change"}
+        nextBefore: {type: integer, minimum: 0, description: "Present when older entries match; pass as before=."}
     GapList:
       type: object
       additionalProperties: false

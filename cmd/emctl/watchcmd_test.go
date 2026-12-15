@@ -1,0 +1,91 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestWatchCommands(t *testing.T) {
+	recent := time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339)
+	feed := `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>t</title><id>urn:t</id><updated>` + recent + `</updated>
+<entry><id>urn:t:1</id><title>Chat reactions endpoint deprecated</title><link href="https://example.test/1"/><updated>` + recent + `</updated><summary>The endpoint is deprecated.</summary></entry></feed>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/down" {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = w.Write([]byte(feed))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	sources := filepath.Join(dir, "sources.yaml")
+	body := "apiVersion: evidencemesh.io/v1\nkind: WatchSources\nspec:\n  sources:\n" +
+		"    - {id: sim-notes, providers: [sim], kind: feed, url: \"" + srv.URL + "/feed\"}\n"
+	if err := os.WriteFile(sources, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wdir := filepath.Join(dir, "watch")
+	code, out, e := runCLI("watch", "poll", "--sources", sources, "--dir", wdir)
+	if code != 0 || !strings.Contains(out, "sim-notes              1 new, 1 drift candidate(s) (first poll: baseline)") {
+		t.Fatalf("poll: %d %q %q", code, out, e)
+	}
+	code, out, _ = runCLI("watch", "list", "--dir", wdir, "--candidates")
+	if code != 0 || !strings.Contains(out, "Chat reactions endpoint deprecated") || !strings.Contains(out, `candidate: mentions "deprecated"`) {
+		t.Fatalf("list: %d %q", code, out)
+	}
+	id := strings.Fields(strings.Split(out, "\n")[1])[0]
+
+	// A store with a confirmed drift on the sim provider.
+	store := filepath.Join(dir, "store")
+	spec := writeSpec(t, dir, "drifted", chatDrifted)
+	for _, now := range []string{"2026-12-15T09:00:00Z", "2026-12-15T09:15:00Z"} {
+		if code, _, e := runCLI("schedule", "--spec", spec, "--store", store, "--once", "--now", now); code != 0 {
+			t.Fatal(e)
+		}
+	}
+	ledger := filepath.Join(store, "ledger.jsonl")
+	code, out, _ = runCLI("watch", "suggest", "--dir", wdir, "--ledger", ledger, "--window", "8760h")
+	if code != 0 || !strings.Contains(out, "machine suggestion(s)") || !strings.Contains(out, id) {
+		t.Fatalf("suggest: %d %q", code, out)
+	}
+	stream := "sim/chat/sim-chat-core/sim-list-all"
+	sig := strings.TrimSpace(strings.Fields(strings.Split(out, "\n")[1])[2])
+	code, out, e = runCLI("watch", "link", "--dir", wdir, "--change", id, "--stream", stream, "--signature", sig, "--type", "candidate",
+		"--linker", "Test Analyst", "--rationale", "Same provider, same week; not yet established.", "--from-suggestion")
+	if code != 0 || !strings.Contains(out, "link recorded") {
+		t.Fatalf("link: %d %q %q", code, out, e)
+	}
+	if code, _, _ := runCLI("watch", "link", "--dir", wdir, "--change", id, "--stream", stream, "--signature", sig, "--type", "candidate", "--linker", "x", "--rationale", "no"); code != 1 {
+		t.Error("link without a rationale accepted")
+	}
+	atom := filepath.Join(dir, "feed.xml")
+	code, out, _ = runCLI("watch", "feed", "--dir", wdir, "--ledger", ledger, "--out", atom, "--name", "test")
+	b, _ := os.ReadFile(atom) // #nosec G304 -- test temp dir
+	if code != 0 || !strings.Contains(string(b), "Drift confirmed") || !strings.Contains(string(b), "Linked (candidate)") || !strings.Contains(string(b), "drift candidate") {
+		t.Fatalf("feed: %d %q\n%s", code, out, b)
+	}
+
+	// A failing source: reported, exit 1, other sources unaffected.
+	body += "    - {id: down, providers: [sim], kind: feed, url: \"" + srv.URL + "/down\"}\n"
+	if err := os.WriteFile(sources, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, e := runCLI("watch", "poll", "--sources", sources, "--dir", wdir); code != 1 || !strings.Contains(out, "down                   FAILED  fetch: HTTP 502") || !strings.Contains(e, "1 source(s)") {
+		t.Errorf("failing source: %d %q %q", code, out, e)
+	}
+	for _, args := range [][]string{{"watch"}, {"watch", "bogus"}, {"watch", "list", "extra"}, {"watch", "feed", "--ledger", ledger}} {
+		if code, _, _ := runCLI(args...); code != 2 {
+			t.Errorf("%v: code %d, want 2", args, code)
+		}
+	}
+	for _, args := range [][]string{{"watch", "suggest", "--dir", wdir}, {"watch", "poll", "--sources", filepath.Join(dir, "nope.yaml")}} {
+		if code, _, _ := runCLI(args...); code != 1 {
+			t.Errorf("%v: code %d, want 1", args, code)
+		}
+	}
+}

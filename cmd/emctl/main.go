@@ -9,6 +9,8 @@
 //	emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339]
 //	emctl bundle   --store DIR --out DIR [--from T] [--to T] [--streams a,b]
 //	emctl heads    [--store DIR] [--out FILE] [--key FILE] [--tsa-url URL]
+//	emctl alerts   [--store DIR] [--webhook URL] [--secret-env NAME] [--min-severity low]
+//	emctl watch    poll|list|suggest|link|feed [...]
 //	emctl drift    [--ledger FILE]
 //	emctl profiles
 //	emctl report   --pack DIR | --period DIR [--previous DIR] [--heads FILE] [--out FILE] [--key PUB.pem] [--tsa-root ROOT.pem] [--key-history FILE]
@@ -45,6 +47,8 @@ func commands() []command {
 		{"schedule", "run test streams on a cadence into a run store, with confirmation re-collection", cmdSchedule},
 		{"bundle", "build a signed period Validation Evidence Pack from a run store (every run in the period)", cmdBundle},
 		{"heads", "sign and append the run store's current ledger head to its heads file (publish it daily)", cmdHeads},
+		{"alerts", "send alerts for drift transitions and gaps recorded since the last delivery (text, signed webhook)", cmdAlerts},
+		{"watch", "change watcher: poll provider changelogs and API descriptions, suggest and record links to drift, write the drift feed", cmdWatch},
 		{"drift", "verify a drift ledger and list open drift issues (--ledger FILE)", cmdDrift},
 		{"report", "render an HTML validation report from a verified run pack (--pack) or period pack (--period)", cmdReport},
 		{"rules", "print the reconciliation rule catalogue (--write FILE updates RULES.md)", cmdRules},

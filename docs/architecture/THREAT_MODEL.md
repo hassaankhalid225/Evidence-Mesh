@@ -151,10 +151,19 @@ service, **E**levation of privilege. Impact: H/M/L.
 | E | Cross-organisation access; role bypass | H | Server-side RBAC (FR-ADM-02), org isolation fuzz tests (FR-ADM-04) |
 | T | Failing runs hidden from a pack | H | **Built for the CLI path:** period pack (`internal/bundle`) includes every run the ledger records in the period, whatever its verdict; the verifier recomputes the run list from the hash-chained ledger and fails P05/P08 if any run is missing; streams that stopped running are listed with zero runs. Planned for the web app: the same builder behind the API |
 | R | User denies an action | M | Tamper-evident append-only audit log (FR-ADM-03) |
-| T | Webhook spoofing / replay | M | HMAC-SHA256 with timestamp and replay window (FR-ALR-03) |
+| T | Webhook spoofing / replay | M | **Built for alerts** (`internal/alert`): HMAC-SHA256 over `timestamp.body`, receiver-side tolerance window and constant-time compare (`alert.VerifySignature`), dedup by alert ID, https only, redirects not followed, secret only from an environment variable (FR-ALR-03) |
 | I | API keys leaked | M | Scoped, expiring, revocable, shown once (FR-API-04) |
 | D | Abuse of pack generation | L | Idempotency keys (FR-API-03), rate limits |
 | T | Back-filling drift history | H | `internal/drift` ledger: hash-chained entries, replay on load, observations older than the stream's latest run rejected (`ErrOutOfOrder`); each entry names a signed, RFC 3161 time-stamped manifest; slots without a run are recorded as gap entries; daily signed ledger heads (ADR-0009, P11) |
+
+### 3.8a Change watcher — fetches public provider documentation (built)
+
+| STRIDE | Threat | Impact | Mitigation |
+|---|---|---|---|
+| T | Hostile or malformed feed (XML entity expansion, huge body) | M | Feeds and CSDL documents with a DTD refused; strict decoders; 64 MiB body cap; 2-minute timeout; https only (loopback http for tests); no credentials sent (`internal/watch`) |
+| T | Change log edited to hide or invent a provider change | M | Change and link logs are hash-chained and verified on every load (`watch.LoadChain`) |
+| R | A link "explains away" a drift event with no owner | M | Links are recorded only by a named person with a written reason; machine suggestions are marked as such; rules suggest, nobody but a person links (FR-WAT-04) |
+| I | Feed reveals customer data | L | The feed holds stream names, rule IDs and signatures only — no item content; suspected events are not published |
 
 ### 3.9 Supply chain and CI — TB7
 
