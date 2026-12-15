@@ -43,30 +43,46 @@ type Webhook struct {
 // sent only to the configured endpoint. client may be nil (a 10-second timeout is used); now may
 // be nil (time.Now).
 func NewWebhook(endpoint string, secret []byte, client *http.Client, now func() time.Time) (*Webhook, error) {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Host == "" {
-		return nil, errors.New("alert: webhook URL is not an absolute URL")
-	}
-	loopback := u.Scheme == "http" && isLoopback(u.Hostname())
-	if u.Scheme != "https" && !loopback {
-		return nil, errors.New("alert: webhook URL must use https (plain http only to a loopback host)")
-	}
-	if u.User != nil || u.Fragment != "" {
-		return nil, errors.New("alert: webhook URL must not carry user info or a fragment")
+	u, err := checkEndpoint(endpoint, "webhook")
+	if err != nil {
+		return nil, err
 	}
 	if len(secret) < MinSecretBytes {
 		return nil, fmt.Errorf("alert: webhook secret must be at least %d bytes", MinSecretBytes)
 	}
+	if now == nil {
+		now = time.Now
+	}
+	return &Webhook{url: u.String(), secret: append([]byte(nil), secret...), client: noRedirectClient(client), now: now}, nil
+}
+
+// checkEndpoint accepts an absolute https URL, or plain http to a loopback host (local receivers
+// and tests), without user info or a fragment. Errors never repeat the URL.
+func checkEndpoint(endpoint, what string) (*url.URL, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Host == "" {
+		return nil, fmt.Errorf("alert: %s URL is not an absolute URL", what)
+	}
+	loopback := u.Scheme == "http" && isLoopback(u.Hostname())
+	if u.Scheme != "https" && !loopback {
+		return nil, fmt.Errorf("alert: %s URL must use https (plain http only to a loopback host)", what)
+	}
+	if u.User != nil || u.Fragment != "" {
+		return nil, fmt.Errorf("alert: %s URL must not carry user info or a fragment", what)
+	}
+	return u, nil
+}
+
+// noRedirectClient copies client (nil: a 10-second timeout) and stops it following redirects: an
+// alert is sent only to the configured endpoint.
+func noRedirectClient(client *http.Client) *http.Client {
 	c := &http.Client{Timeout: 10 * time.Second}
 	if client != nil {
 		cc := *client
 		c = &cc
 	}
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if now == nil {
-		now = time.Now
-	}
-	return &Webhook{url: u.String(), secret: append([]byte(nil), secret...), client: c, now: now}, nil
+	return c
 }
 
 func isLoopback(host string) bool {
@@ -115,16 +131,27 @@ func (w *Webhook) Send(ctx context.Context, a Alert) error {
 		return err
 	}
 	ts := strconv.FormatInt(w.now().Unix(), 10)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.url, bytes.NewReader(body))
+	return postJSON(ctx, w.client, w.url, body, map[string]string{
+		HeaderID:        a.ID,
+		HeaderTimestamp: ts,
+		HeaderSignature: Sign(w.secret, ts, body),
+	})
+}
+
+// postJSON POSTs body as application/json and treats any 2xx status as success. Errors never
+// repeat the URL (it may carry a token in its path or query) and quote at most 200 printable
+// bytes of the receiver's answer.
+func postJSON(ctx context.Context, client *http.Client, endpoint string, body []byte, headers map[string]string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return errors.New("delivery failed: cannot build the request")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "EvidenceMesh-alert/1")
-	req.Header.Set(HeaderID, a.ID)
-	req.Header.Set(HeaderTimestamp, ts)
-	req.Header.Set(HeaderSignature, Sign(w.secret, ts, body))
-	resp, err := w.client.Do(req)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {

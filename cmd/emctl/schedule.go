@@ -42,7 +42,7 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		return err
 	}
 	if *specPath == "" || *storeDir == "" || fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339] [--alerts] [--alert-webhook URL]")
+		fmt.Fprintln(stderr, "usage: emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339] [--alerts] [--alert-webhook URL] [--alert-chat slack|teams]")
 		return errUsage
 	}
 	if *once && *until != 0 {
@@ -85,7 +85,7 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		}
 	}
 	var al *alerter
-	if *alerts || *alertCfg.webhook != "" {
+	if *alerts || alertCfg.enabled() {
 		if al, err = newAlerter(*storeDir, alertCfg, stdout); err != nil {
 			return err
 		}

@@ -4,7 +4,7 @@ EvidenceMesh tells an operator when the drift state of a test stream changes or 
 slot got no run. Alerts are **test results**, not verdicts about any case or any tool's fitness:
 every alert carries that statement (`note`).
 
-Code: `internal/alert`; commands: `emctl alerts`, `emctl schedule --alerts | --alert-webhook URL`.
+Code: `internal/alert`; commands: `emctl alerts`, `emctl schedule --alerts | --alert-webhook URL | --alert-chat slack|teams`.
 
 ## 1. Source: the ledger is the outbox
 
@@ -51,6 +51,52 @@ stops evidence collection; undelivered alerts stay behind the cursor.
   token). The shared secret comes only from an environment variable (default
   `EVIDENCEMESH_ALERT_SECRET`, at least 32 bytes), never from a flag or a file in the repository.
 
+- **Chat** (`--chat slack|teams` / `--alert-chat slack|teams`, `alert.Chat`): one readable message
+  per alert in Slack or Microsoft Teams. The webhook URL is read only from an environment variable
+  (default `EVIDENCEMESH_ALERT_CHAT_URL`), because these URLs carry their own secret. The same
+  rules as the signed webhook apply: https only, no redirects, errors name the host and never the
+  URL. Chat messages are not signed (the chat tool authenticates the sender by its URL), and chat
+  tools do not deduplicate: after a retry an alert can appear twice, with the same alert ID.
+
+### Chat formats (sources read 2026-12-15)
+
+| | Slack incoming webhook | Microsoft Teams Workflows webhook |
+|---|---|---|
+| Body | `{"text": "..."}` in mrkdwn; `&`, `<`, `>` escaped as `&amp;`, `&lt;`, `&gt;` | `{"type":"message","attachments":[{"contentType":"application/vnd.microsoft.card.adaptive","contentUrl":null,"content":<Adaptive Card 1.2>}]}` |
+| Content | title (severity, kind), stream, summary, facts (rule, signature, change, config changed or gap, alert ID, ledger entry, time), the scope note | the same, as TextBlocks and a FactSet; title colour `attention` for high, `warning` for medium |
+| Rate | 1 message per second (short bursts allowed); we send at most 1 per second | throttled above 4 requests per second; we wait 300 ms between messages |
+| Size | each text field capped at 1,000 characters | 28 KB message limit; each field capped at 1,000 characters, larger bodies refused |
+| Success | HTTP 200 `ok` "in most cases"; we accept any 2xx | success status not documented (`UNVERIFIED`); we accept any 2xx |
+| Errors | HTTP 400/403/404 with an error name; 429 with `Retry-After` when rate limited | not documented beyond throttling |
+
+A refused or throttled message is an error: the cursor stays and the next dispatch retries
+(`Retry-After` is not honoured within one dispatch; the scheduler's next job is minutes later).
+Microsoft retired the Office 365 connector webhooks in Teams in May 2026; only Workflows
+webhooks ("When a Teams webhook request is received") are supported. Adaptive Card text supports
+a subset of Markdown, and alert text is not escaped for it: alert text is built by EvidenceMesh
+from rule IDs and synthetic fixture signatures, so the worst case is odd formatting.
+
+Sources:
+- Slack, "Sending messages using incoming webhooks",
+  https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks (accessed 2026-12-15).
+- Slack, "Rate limits", https://docs.slack.dev/apis/web-api/rate-limits ("Incoming webhooks | 1
+  per second"; HTTP 429 with `Retry-After`) (accessed 2026-12-15).
+- Slack, "Formatting message text", https://docs.slack.dev/messaging/formatting-message-text
+  (escaping of `&`, `<`, `>`) (accessed 2026-12-15).
+- Microsoft, "Create an Incoming Webhook",
+  https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook
+  (retired in May 2026; "The message size limit is 28 KB"; throttling above four requests per
+  second) (accessed 2026-12-15).
+- Microsoft, Teams connector reference, https://learn.microsoft.com/en-us/connectors/teams/
+  ("When a Teams webhook request is received", POST only, Adaptive Card body schema with
+  `contentUrl` null) (accessed 2026-12-15).
+- Microsoft 365 Developer Blog, "Retirement of Office 365 connectors within Microsoft Teams",
+  https://devblogs.microsoft.com/microsoft365dev/retirement-of-office-365-connectors-within-microsoft-teams/
+  (rollout May 18–22, 2026) (accessed 2026-12-15).
+
+Neither format has been tried against a live Slack workspace or Teams tenant yet (`UNVERIFIED`
+in practice); tests use local receivers that check the documented shape.
+
 ### Webhook headers and verification
 
 | Header | Value |
@@ -89,6 +135,6 @@ never customer data (there is none in v1) and never credentials.
 
 ## 5. Not built yet
 
-Email and chat-tool sinks, per-stream routing, alert digests, and an alerts page in the web app
+An email sink, per-stream routing, alert digests, and an alerts page in the web app
 (M7). The weekly summary of the same ledger is the Weekly Drift Report (`WEEKLY_REPORT.md`); it is
 written to files, not sent. Delivery from `emserver` (when the scheduler role moves there) will use the same cursor.

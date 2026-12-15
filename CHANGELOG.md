@@ -63,6 +63,10 @@ versioning: [SemVer](https://semver.org/).
   `GET /api/v1/feed.atom` (`emserver --watch-dir`).
 - `emctl schedule --watch-sources FILE [--watch-dir DIR] [--watch-interval 24h]`: the scheduler
   also polls the change watcher after jobs (best effort, never stops collection).
+- Chat alert sinks (`alert.Chat`, `emctl alerts --chat slack|teams`, `emctl schedule
+  --alert-chat`): Slack incoming webhooks (escaped mrkdwn text) and Microsoft Teams Workflows
+  webhooks (Adaptive Card 1.2), paced to each tool's documented rate limit; the webhook URL comes
+  only from an environment variable and never appears in errors.
 - API authentication (ADR-0010): OpenID Connect sign-in for people (authorization code flow
   with PKCE S256, state and nonce; ID tokens validated per OpenID Connect Core §3.1.3.7 with
   RS256/ES256 only; standard library only, `internal/oidc`) with server-side sessions and an
