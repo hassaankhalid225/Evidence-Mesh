@@ -16,7 +16,7 @@ _Last updated: 2026-12-15 (session 1, later)_
 - the first real connector, **Microsoft 365 mail (Graph)**, with its app-only sign-in, tested
   against a contract fake, plus **Slack channel messages** and **Gmail**, both also tested
   against contract fakes;
-- **alerts** (signed webhook, Slack or Teams) and the **change watcher** with a public drift feed;
+- **alerts** (signed webhook, Slack, Teams or email) and the **change watcher** with a public drift feed;
 - the **Weekly Drift Report** (JSON + print-ready HTML), written by hand or by the scheduler;
 - the **web app** (`web/`): a read-only dashboard over the API (overview, runs, run detail with
   the verifier's checks, drift, gaps, weekly report, provider changes).
@@ -128,8 +128,9 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   every gap becomes an alert with a fixed severity, derived from the ledger (the ledger is the
   outbox, so nothing is lost when a receiver is down). Sinks: text, JSON lines, and a signed
   webhook (HMAC-SHA256 with timestamp, https only, no redirects, secret from an environment
-  variable), and Slack or Microsoft Teams messages (`--chat slack|teams`, webhook URL from an
-  environment variable, paced to each tool's documented rate limit). `emctl alerts`, or
+  variable), Slack or Microsoft Teams messages (`--chat slack|teams`, webhook URL from an
+  environment variable, paced to each tool's documented rate limit), and email over SMTP with
+  STARTTLS or implicit TLS (`--email-to`). `emctl alerts`, or
   `emctl schedule --alerts` to send them after every job.
 - **API authentication** (ADR-0010, `docs/architecture/API.md`): people sign in with OpenID
   Connect through the server (authorization code + PKCE, state bound to the browser, nonce,
@@ -207,9 +208,10 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 3. Postgres queue and checkpointed campaign steps (ADR-0002), and M365 streams in `emctl schedule`
    once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
-5. Alerts and the weekly report: an email sink, per-stream routing, a PDF renderer; a first live
-   Slack or Teams delivery. API: period-pack and heads endpoints, write endpoints, token scopes and
-   expiry; more web app pages on the OpenAPI contract. Change watcher: OpenAPI YAML differ if ever needed.
+5. Alerts and the weekly report: per-stream routing, a PDF renderer, the weekly report by email;
+   a first live Slack, Teams or email delivery. API: period-pack endpoints, write endpoints, token
+   scopes and expiry; more web app pages on the OpenAPI contract. Change watcher: an OpenAPI YAML
+   differ if ever needed.
 
 ## Founder actions (things only you can do)
 1. **Buy test tenants** (about US$82.50/month in total; see `docs/research/00-SYNTHESIS.md`). Start
@@ -297,7 +299,8 @@ bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store --
 bin/emctl heads --store .em/store
 # alerts for drift transitions and gaps since the last delivery (text; add --webhook URL with
 # the secret in EVIDENCEMESH_ALERT_SECRET for a signed webhook, or --chat slack|teams with the
-# chat webhook URL in EVIDENCEMESH_ALERT_CHAT_URL)
+# chat webhook URL in EVIDENCEMESH_ALERT_CHAT_URL, or --email-to ADDRS --email-from ADDR
+# --smtp-addr HOST:PORT for email)
 bin/emctl alerts --store .em/store
 # provider change watcher (network; public documentation only) and the Atom drift feed
 bin/emctl watch poll --dir .em/watch
