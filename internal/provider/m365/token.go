@@ -212,11 +212,7 @@ func (c *ClientCredentials) fetch(ctx context.Context) (string, time.Time, error
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	client := c.Client
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
+	resp, err := noRedirects(c.Client).Do(req)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("m365 auth: token request: %w", redactURLError(err))
 	}

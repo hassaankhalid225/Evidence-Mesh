@@ -670,3 +670,25 @@ func TestTransportDefectSuite(t *testing.T) {
 		t.Errorf("sleeps %v: the 429s without Retry-After did not back off", r.sleeps)
 	}
 }
+
+// A redirect is never followed: the bearer token must not reach the redirect target.
+func TestRedirectNotFollowed(t *testing.T) {
+	var leaked bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked = r.Header.Get("Authorization") != ""
+		_, _ = w.Write([]byte(`{"value":[]}`))
+	}))
+	defer target.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer origin.Close()
+	p := New(origin.URL+"/v1.0", testMailbox, TokenFunc(func(context.Context) (string, error) { return testToken, nil }))
+	ex, err := p.send(context.Background(), http.MethodGet, origin.URL+"/v1.0/users/x/messages", nil)
+	if err == nil && ex.status != http.StatusFound {
+		t.Fatalf("redirect followed: status %d", ex.status)
+	}
+	if leaked {
+		t.Fatal("token sent to the redirect target")
+	}
+}

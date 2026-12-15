@@ -149,6 +149,14 @@ Output: one line per scheduling decision (`enqueue`, `skip`, `start`, `done`, `r
 `lease`), the runner's usual `seeded` / `run` / `drift` lines, and a final table of each stream's
 next run, run count, confirmation count, last verdict and pending confirmation.
 
+Two optional side tasks run when the scheduler saves its state after a job. Both are best effort:
+a failure is printed and retried later, and never stops test collection.
+- `--alerts` / `--alert-webhook URL` sends new drift and gap alerts (`ALERTS.md`).
+- `--watch-sources FILE` polls the provider change watcher, at most every `--watch-interval`
+  (default 24h), into `--watch-dir` (default `<store>/watch`). The output line is
+  `watch    N source(s): … new change(s), … drift candidate(s), … failed`
+  (`CHANGE_WATCHER.md` §7).
+
 ## 7. What is not built yet
 
 - **Postgres queue.** ADR-0002's production queue (`SELECT … FOR UPDATE SKIP LOCKED`, advisory

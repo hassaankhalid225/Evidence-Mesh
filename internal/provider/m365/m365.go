@@ -99,11 +99,18 @@ func (p *Provider) Name() string { return Name }
 // Catalogue implements provider.Provider.
 func (p *Provider) Catalogue() model.Catalogue { return Catalogue() }
 
-func (p *Provider) client() *http.Client {
-	if p.Client != nil {
-		return p.Client
+func (p *Provider) client() *http.Client { return noRedirects(p.Client) }
+
+// noRedirects returns a copy of c (nil: http.DefaultClient) that never follows a redirect, so a
+// bearer token or a client assertion is only ever sent to the origin it was checked against
+// (nextLink is followed only after the same-origin check). A 3xx is an unexpected status.
+func noRedirects(c *http.Client) *http.Client {
+	if c == nil {
+		c = http.DefaultClient
 	}
-	return http.DefaultClient
+	cp := *c
+	cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &cp
 }
 
 // userPath returns "/users/{mailbox}" followed by escaped segments. Graph IDs are opaque and may

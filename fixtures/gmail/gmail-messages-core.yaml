@@ -1,0 +1,96 @@
+# Google Workspace Gmail (Gmail API v1) test mailbox: core behaviours.
+# Only documented Gmail API methods are used: one user label per container (labels.create),
+# messages inserted as RFC 2822 with users.messages.insert (internalDateSource=receivedTime),
+# trash / untrash for delete / restore, messages.modify (label swap) for move. Messages cannot be
+# edited in Gmail. The EvidenceMesh marker travels in the Message-ID header (field messageId), so
+# subjects stay free and a reply can join its parent's thread ("The Subject headers must match").
+# See docs/providers/gmail-messages.md.
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: gmail-messages-core
+  version: 1.0.0
+  provider: gmail
+  evidenceType: mail
+  description: Labels, attachments, a threaded reply, multiple recipients, Unicode subject, trash, trash-then-restore, label move, empty subject and body, pagination edges.
+spec:
+  seed: 20261215
+  containers:
+    - { key: evidence, kind: mail.label, name: Evidence }
+    - { key: archive, kind: mail.label, name: Archive }
+  items:
+    - key: msg-plain
+      kind: mail.message
+      container: evidence
+      fields:
+        subject: Quarterly figures
+        body: "Please find the figures attached.\r\nRegards"
+        from: alice@example.test
+        to: [bob@example.test]
+        sentAt: "2026-03-29T00:59:59Z"
+      children:
+        - key: att-csv
+          kind: mail.attachment
+          fields: { name: figures.csv, contentType: text/csv, content: "q,rev\n1,100\n2,140\n" }
+        - key: att-txt
+          kind: mail.attachment
+          fields: { name: notes.txt, contentType: text/plain, content: "Draft notes — not final." }
+    - key: msg-reply
+      kind: mail.message
+      parent: msg-plain
+      fields:
+        subject: Quarterly figures
+        body: Thanks, received.
+        from: bob@example.test
+        to: [alice@example.test]
+        sentAt: "2026-03-29T08:15:00Z"
+    - key: msg-multi-recipient
+      kind: mail.message
+      container: evidence
+      fields:
+        subject: Board pack
+        body: Pack attached for review.
+        from: carol@example.test
+        to: [alice@example.test, bob@example.test, dave@example.test]
+        sentAt: "2026-11-01T06:30:00Z"
+    - key: msg-unicode-subject
+      kind: mail.message
+      container: evidence
+      fields:
+        subject: "Vertrag Ünïcödé — 合同 ✅ שלום  (two spaces)"
+        body: "Grüße aus Zürich.\nمرحبا"
+        from: erin@example.test
+        to: [bob@example.test]
+        sentAt: "2026-10-25T00:59:59Z"
+    - key: msg-deleted
+      kind: mail.message
+      container: evidence
+      fields: { subject: Delete me, body: This message is moved to Trash after insertion., from: eve@example.test, to: [bob@example.test], sentAt: "2026-06-01T12:00:00Z" }
+      lifecycle:
+        - op: delete
+    - key: msg-restored
+      kind: mail.message
+      container: evidence
+      fields: { subject: Restore me, body: Trashed then restored., from: eve@example.test, to: [bob@example.test], sentAt: "2026-06-01T12:05:00Z" }
+      lifecycle:
+        - op: delete
+        - op: restore
+    - key: msg-moved
+      kind: mail.message
+      container: evidence
+      fields: { subject: Move me, body: Relabelled to Archive after insertion., from: frank@example.test, to: [bob@example.test], sentAt: "2026-06-02T08:00:00Z" }
+      lifecycle:
+        - op: move
+          to: archive
+    - key: msg-empty-body
+      kind: mail.message
+      container: archive
+      fields: { subject: "", body: "", from: grace@example.test, to: [bob@example.test], sentAt: "2026-06-03T00:00:00Z" }
+  generators:
+    - key: pe
+      kind: mail.message
+      containerKind: mail.label
+      pageEdges: { pageSize: 3, offsets: [-1, 0, 1], manyPages: 2 }
+      baseTime: "2026-05-01T09:00:00Z"
+      stepSeconds: 61
+      template: { subject: "Page edge {{index}}", body: "{{sentence}}", from: pager@example.test, sentAt: "{{time}}" }

@@ -168,6 +168,14 @@ func TestFixturesValidateUsesProviderCatalogue(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "m365-mail-core") {
 		t.Fatalf("m365 fixtures: code %d out %q err %q", code, out, e)
 	}
+	code, out, e = runCLI("fixtures", "validate", filepath.Join("..", "..", "fixtures", "slack"))
+	if code != 0 || !strings.Contains(out, "slack-messages-core") {
+		t.Fatalf("slack fixtures: code %d out %q err %q", code, out, e)
+	}
+	code, out, e = runCLI("fixtures", "validate", filepath.Join("..", "..", "fixtures", "gmail"))
+	if code != 0 || !strings.Contains(out, "gmail-messages-core") {
+		t.Fatalf("gmail fixtures: code %d out %q err %q", code, out, e)
+	}
 	dir := t.TempDir()
 	src, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "sim", "sim-mail-core.yaml"))
 	if err != nil {

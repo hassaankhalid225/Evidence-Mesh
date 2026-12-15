@@ -15,13 +15,73 @@ import (
 // JSONShape describes a provider's item-list responses, so one defect catalogue can corrupt any
 // provider's transport: the keys of the items array and of the next-page cursor, and which
 // requests are item-list calls (sim: "items"/"nextCursor"; Microsoft Graph: "value"/
-// "@odata.nextLink"; Slack would be "messages"/"response_metadata.next_cursor").
+// "@odata.nextLink"; Slack: "messages"/response_metadata.next_cursor).
 type JSONShape struct {
-	ItemsKey  string
+	ItemsKey string
+	// CursorKey is the top-level key of the next-page cursor. Used when CursorPath is empty.
 	CursorKey string
+	// CursorPath is the cursor's location in nested objects (e.g. ["response_metadata",
+	// "next_cursor"]). It takes precedence over CursorKey; a path is used rather than a dotted
+	// string because Graph's key "@odata.nextLink" contains a dot.
+	CursorPath []string
 	// IsList reports whether a request lists the items under test. Nil means the simulator's
 	// "GET …/items".
 	IsList func(*http.Request) bool
+	// Container names the container a list request reads, for defects that keep per-container
+	// state. Nil means the request path (one path per container, as in the simulator and Graph).
+	Container func(*http.Request) string
+}
+
+func (s JSONShape) path() []string {
+	if len(s.CursorPath) > 0 {
+		return s.CursorPath
+	}
+	return []string{s.CursorKey}
+}
+
+// parent returns the object holding the cursor, creating it when create is set.
+func (s JSONShape) parent(doc map[string]any, create bool) (map[string]any, string) {
+	p := s.path()
+	m := doc
+	for _, k := range p[:len(p)-1] {
+		n, ok := m[k].(map[string]any)
+		if !ok {
+			if !create {
+				return nil, ""
+			}
+			n = map[string]any{}
+			m[k] = n
+		}
+		m = n
+	}
+	return m, p[len(p)-1]
+}
+
+func (s JSONShape) cursor(doc map[string]any) (any, bool) {
+	m, k := s.parent(doc, false)
+	if m == nil {
+		return nil, false
+	}
+	v, ok := m[k]
+	return v, ok
+}
+
+func (s JSONShape) setCursor(doc map[string]any, v any) {
+	m, k := s.parent(doc, true)
+	m[k] = v
+}
+
+func (s JSONShape) deleteCursor(doc map[string]any) {
+	if m, k := s.parent(doc, false); m != nil {
+		delete(m, k)
+	}
+}
+
+func (s JSONShape) container(r *http.Request) string {
+	if s.Container != nil {
+		return s.Container(r)
+	}
+	return r.URL.Path
 }
 
 func (s JSONShape) isList(r *http.Request) bool {
@@ -41,6 +101,25 @@ var GraphShape = JSONShape{ItemsKey: "value", CursorKey: "@odata.nextLink",
 	IsList: func(r *http.Request) bool {
 		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/messages")
 	}}
+
+// GmailShape is the Gmail API v1 users.messages.list shape: items in "messages", the next page in
+// "nextPageToken" (https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list,
+// accessed 2026-12-15). Message gets end in /messages/{id}, so only the list matches. The label
+// is a query parameter, so it names the container.
+var GmailShape = JSONShape{ItemsKey: "messages", CursorKey: "nextPageToken",
+	IsList: func(r *http.Request) bool {
+		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/messages")
+	},
+	Container: func(r *http.Request) string { return r.URL.Path + "?labelIds=" + r.URL.Query().Get("labelIds") }}
+
+// SlackShape is Slack's conversations.history shape: items in "messages", the cursor in
+// response_metadata.next_cursor (https://docs.slack.dev/apis/web-api/pagination, accessed
+// 2026-12-15). Every channel shares one path, so the container is the channel parameter.
+var SlackShape = JSONShape{ItemsKey: "messages", CursorPath: []string{"response_metadata", "next_cursor"},
+	IsList: func(r *http.Request) bool {
+		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/conversations.history")
+	},
+	Container: func(r *http.Request) string { return r.URL.Path + "?channel=" + r.URL.Query().Get("channel") }}
 
 // TransportDefect corrupts HTTP responses on their way to the collector.
 type TransportDefect struct {
@@ -95,7 +174,7 @@ func TransportDefects() []TransportDefect {
 		{ID: "x-truncate-pagination", Description: "Pagination cursor dropped: only the first page of each container is returned",
 			ExpectRules: []string{"COMP-001", "COMP-006"},
 			Wrap: func(s JSONShape) provider.TransportWrapper {
-				return mutateList(s, func(_ *http.Request, doc map[string]any) { delete(doc, s.CursorKey) })
+				return mutateList(s, func(_ *http.Request, doc map[string]any) { s.deleteCursor(doc) })
 			}},
 		{ID: "x-drop-first-of-page", Description: "First item of every page silently dropped",
 			ExpectRules: []string{"COMP-001", "COMP-006"},
@@ -125,10 +204,11 @@ func TransportDefects() []TransportDefect {
 				return mutateList(s, func(r *http.Request, doc map[string]any) {
 					mu.Lock()
 					defer mu.Unlock()
-					if c, ok := first[r.URL.Path]; ok {
-						doc[s.CursorKey] = c
-					} else if c, ok := doc[s.CursorKey]; ok && c != nil && c != "" {
-						first[r.URL.Path] = c
+					key := s.container(r)
+					if c, ok := first[key]; ok {
+						s.setCursor(doc, c)
+					} else if c, ok := s.cursor(doc); ok && c != nil && c != "" {
+						first[key] = c
 					}
 				})
 			}},

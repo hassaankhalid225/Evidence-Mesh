@@ -90,3 +90,63 @@ Source details are in `docs/research/02-provider-apis.md`. All sources were acce
     attachment bytes as captures, and ground truth records the test mailbox address. All of it is
     EvidenceMesh-authored synthetic data in a dedicated mailbox. Confirm with item 13 that this
     holds no personal data, and decide how long packs are kept.
+
+### Added 2026-12-15 with the Slack channel-message connector
+
+16. **Slack API Terms and Developer Policy for automated drift monitoring.** The connector seeds
+    a dedicated public channel with a test user's token. It then reads the channel back on a
+    schedule with a bot token (`docs/providers/slack-messages.md`). Two questions:
+    - Do the API Terms (updated 2025-05-29) or the Developer Policy restrict running this
+      continuously as a commercial service?
+    - Do they restrict publishing signed test results about how the Slack API behaves?
+
+    Not reviewed (UNVERIFIED). Nothing has been run against Slack yet.
+17. **Internal app versus distributed app for customers.** EvidenceMesh's own test workspace
+    uses an internal app, which keeps the normal rate tiers. A collector installed in a
+    customer's workspace would be a distributed app. Without a Marketplace listing, a
+    distributed app gets Tier 1 (one request a minute) and 15 items per history or replies page
+    (Slack changelog, 2025-05-29). Questions:
+    - Is a Marketplace listing required, or advisable?
+    - Can each customer instead create their own internal app from a manifest we supply?
+
+    This extends item 10.
+18. **Dedicated test user and seat.** Does a non-human "test user" member, whose user token is
+    used for seeding, comply with the workspace plan's seat licence and the Acceptable Use
+    Policy?
+19. **Message and file captures in evidence packs.** Packs hold raw Slack API responses,
+    including user IDs and file URLs, and the downloaded file bytes. All of this is synthetic
+    content written by EvidenceMesh in a dedicated workspace. Together with item 13:
+    - confirm that it holds no personal data;
+    - decide how long packs are kept, and whether they may be shared with customers.
+20. **Free-plan data deletion.** Free workspaces delete messages and files older than one year
+    (from 2024-08-26; `docs/research/02-provider-apis.md` [S13]).
+    Is it acceptable to keep ground truth and captures for content that Slack itself has deleted?
+    Or should test results from a Free workspace be marked as short-horizon only?
+
+### Added 2026-12-15 with the Gmail connector
+
+21. **Restricted scopes.** Two questions about the Google API Services User Data Policy and its
+    restricted-scope verification and security assessment:
+    - Does an internal service account with domain-wide delegation, authorised by an admin and
+      using `gmail.modify` and `gmail.readonly` (both restricted) on our own test tenant, fall
+      under them?
+    - Does selling the monitoring service change the answer?
+
+    See `docs/providers/gmail-messages.md`.
+22. **Customer-run deployments.** When a customer runs EvidenceMesh with domain-wide delegation
+    in their own tenant, is the app "ours", which would need verification, or theirs?
+23. **Workspace terms.** Do the Google Workspace Terms or the Acceptable Use Policy allow
+    automated, synthetic test traffic, and test mailboxes, in a paid tenant used only for
+    monitoring?
+24. **Developer policies.** Do the Google APIs Terms of Service or the developer policies restrict
+    either of these:
+    - automated use;
+    - benchmarking that compares how provider APIs behave?
+
+    Does any upcoming policy for automated or AI agents (item 5) apply to a deterministic
+    collector?
+25. **Key-based or keyless delegation.** Google discourages service-account keys, and an org
+    policy can block them. Is keyless signing (IAM Credentials signJwt) required or advisable, and
+    does it change any terms? The connector signs through `crypto.Signer`, so either works.
+26. **Quota and billing.** Does sustained monitoring stay within the default quotas (6,000 units a
+    minute per user)? If not, which paid or scaled tiers are needed, and under which terms?

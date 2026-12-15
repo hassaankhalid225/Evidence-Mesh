@@ -21,6 +21,14 @@ versioning: [SemVer](https://semver.org/).
   (completeness: no run in the period can be left out) and P10 (`--previous`, continuity between
   packs). Persisted development TSA for run stores.
 - Microsoft 365 mail connector (Graph v1.0), tested against a contract fake.
+- Slack channel-message connector (`internal/provider/slack`): conversations.history/replies,
+  threads, edits, deletions, reactions, file upload and download with SHA-256, cursor paging,
+  429/Retry-After. Contract fake, fixture `slack-messages-core`, `docs/providers/slack-messages.md`.
+  Transport defects reach nested cursors (`faults.JSONShape.CursorPath`, `faults.SlackShape`).
+- Gmail connector (`internal/provider/gmail`): labels, attachments, threads, trash/restore,
+  label moves, nextPageToken paging, rate-limit retries, optional history evidence; service
+  account with domain-wide delegation (RS256 via `crypto.Signer`); fixture `gmail-messages-core`;
+  `docs/providers/gmail-messages.md`; `faults.GmailShape`.
 - Kind-scoped known limitations also cover container-level findings (`GroundTruth.ContainerKinds`).
 - Declared listing order per kind (`creation`, `creation-desc`, `unspecified`); COMP-005
   page-boundary analysis is skipped when the order is not documented (M365 messages).
@@ -53,6 +61,10 @@ versioning: [SemVer](https://semver.org/).
   logs, rule-based drift candidates (FR-WAT-03), rule-based link suggestions and person-recorded
   links (FR-WAT-04), deterministic Atom drift feed. API: `GET /api/v1/changes` and
   `GET /api/v1/feed.atom` (`emserver --watch-dir`).
+- `emctl schedule --watch-sources FILE [--watch-dir DIR] [--watch-interval 24h]`: the scheduler
+  also polls the change watcher after jobs (best effort, never stops collection).
+- `GET /api/v1/heads`: published ledger heads, verified, with whether the served ledger still
+  contains each (`consistent: false` reveals a rebuilt ledger).
 - `emserver` and the read-only HTTP API v1 (`internal/api`): OpenAPI 3.1 contract; streams, runs,
   run detail with verification checks, HTML report, drift events and issues, gaps; RFC 9457
   errors; 503 when the ledger does not verify; security headers, Host allow-list, no CORS,
@@ -61,6 +73,11 @@ versioning: [SemVer](https://semver.org/).
 ### Changed
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots
   before it as one missed gap.
+
+### Security
+- The M365, Slack and Gmail HTTP clients never follow redirects, so credentials go only to the
+  origin they were checked against.
+- CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.
 
 ### Fixed
 - Fixture loader: malformed second YAML document accepted; date-like text rewritten as a

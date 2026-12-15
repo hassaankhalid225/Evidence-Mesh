@@ -36,6 +36,7 @@ SIGINT/SIGTERM shut the server down gracefully (in-flight requests get up to 30 
 | `GET /api/v1/drift/events?stream=` | Drift status transitions in ledger order, each with its ledger entry number. |
 | `GET /api/v1/drift/issues?status=&stream=` | Tracked issues; `status` is `open` (default: suspected, confirmed or flaky), `all`, `suspected`, `confirmed`, `flaky` or `resolved`. |
 | `GET /api/v1/gaps?stream=` | Ledger gap entries (scheduled slots with no run: `missed`, `skipped`, `failed`), in ledger order. Gaps are never listed as runs. |
+| `GET /api/v1/heads` | Published ledger heads (ADR-0009) from `<store>/heads.jsonl`, each verified (signature, RFC 3161 time, key valid at that time). Trust is the operator's keys and TSA roots, else the store's `keys/` files; without both, 503 `trust-unavailable`. For each head, `inLedger` says whether the served ledger contains it. `consistent: false` means the ledger was rebuilt or truncated after a head was published. |
 | `GET /api/v1/changes?source=&candidates=&limit=&before=` | The change watcher's log (`emserver --watch-dir`; `docs/architecture/CHANGE_WATCHER.md`), newest first. `candidates=true` lists drift candidates only. `limit` 1–200, default 50; `nextBefore` pages to older entries. The hash chain is verified on every request. Without `--watch-dir` the answer is 404. |
 | `GET /api/v1/feed.atom` | The Atom drift feed (`application/atom+xml`): confirmed, flaky and resolved drift events from the verified ledger, with recorded links, plus provider drift candidates when `--watch-dir` is set. Deterministic: the same bytes for the same inputs. |
 
@@ -61,6 +62,7 @@ under `https://evidencemesh.io/problems/` (the same convention as the schema IDs
 | 409 | `pack-not-verified` | Report requested for a pack that is missing, does not match the ledger's manifest hash, or does not verify. |
 | 503 | `ledger-unverified` | The ledger does not verify, is over the size limit (256 MiB), or is missing while runs exist. No ledger data is served. |
 | 503 | `trust-unavailable` | A store trust file (`keys/root-key.pub.pem`, `dev-tsa-root.pem`, `history.jsonl`) is present but unreadable or invalid. There is no silent fallback. |
+| 503 | `heads-unverified` | A line of `<store>/heads.jsonl` does not verify. A head that verifies but is missing from the ledger is not an error; it is reported as data. |
 | 503 | `watch-log-unverified` | The change watcher's change or link log does not verify. No entries are served. |
 | 503 | `busy` | The client went away while waiting for a verification slot. |
 | 500 | `internal` | Unexpected error (details only in the server log). |
@@ -142,8 +144,8 @@ with `verification.ok: false` and the failing checks. The verifier's result is d
    auth, CSRF protection for browser sessions, and an audit log first.
 3. **Web app** (ADR-0005): the Vite SPA embedded into `emserver`, with TypeScript types generated
    from `openapi.yaml`.
-4. Period packs and their report over the API (`bundle.Verify`, `report.BuildPeriod`), key
-   history, and published ledger heads.
+4. Period packs and their report over the API (`bundle.Verify`, `report.BuildPeriod`), and the
+   key history. (Published ledger heads: built, `GET /api/v1/heads`.)
 5. Pagination for drift events, issues and gaps (they are returned whole today); rate limiting;
    `ETag` on the ledger SHA-256; streaming of large ledgers; caching of per-pack verification
    keyed on pack content.

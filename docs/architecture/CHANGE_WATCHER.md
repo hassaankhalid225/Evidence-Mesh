@@ -186,7 +186,15 @@ emctl watch list    [--dir D] [--candidates]
 emctl watch suggest --ledger L [--dir D] [--window 168h]
 emctl watch link    --change ID --stream S --signature SIG --type T --linker NAME --rationale TEXT [--from-suggestion]
 emctl watch feed    --ledger L --out FILE [--name N]
+
+# or, as part of the scheduler: poll after jobs, at most every --watch-interval
+emctl schedule --spec S --store DIR --watch-sources fixtures/watch/sources.yaml [--watch-dir DIR/watch] [--watch-interval 24h]
 ```
+
+Run from the scheduler, the watcher keeps the time of its last poll in `<watch-dir>/poll.json`.
+A failing source or poll is printed and retried at the next opportunity. Like alerts, it never
+stops test collection. The poll runs when the scheduler persists its state after a job, so with
+daily streams the watcher polls at most once a day.
 
 ## 8. M6 exit evidence: a real change, captured and explained
 
@@ -242,5 +250,6 @@ Recorded summary, verbatim from the feed:
 - A provider can change behaviour without publishing anything. Such drift is linked as
   `undocumented`, which is the reason the product tests behaviour and does not only read
   changelogs.
-- Polling is pull-only, run by `emctl watch poll` (by cron, or by a person). It is not yet a job
-  in the scheduler.
+- Polling is pull-only. It runs either through `emctl watch poll` (from cron, or by a person) or
+  from `emctl schedule --watch-sources` after jobs. It is not a queued job, so it has no retries
+  of its own beyond the next opportunity.
