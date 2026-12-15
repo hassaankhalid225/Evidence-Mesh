@@ -50,3 +50,30 @@ web app. Prices beyond the pilot stay marked ASSUMPTION until interviews.
 ASSUMPTION prices; buy the M365 tenant at M2 so the ledger starts early.
 
 **How to reverse:** B reuses the same engine and packs; only deployment and onboarding change.
+
+---
+
+## GATE 2 — Architecture · 2026-12-15
+
+**Summary:** `docs/architecture/ARCHITECTURE.md` (built vs planned, data flow, determinism),
+`THREAT_MODEL.md` (STRIDE per trust boundary, residual risks), `EVIDENCE_PACK_SPEC.md` (normative
+pack format), ADR-0001…0006. Writing the spec surfaced three verifier gaps, two of them high
+severity (a key holder could make a FAIL pack display PASS, or relax expectations after the plan).
+All three were fixed the same day with regression tests, before any pack left the repository.
+
+**Options**
+| Option | Pros | Cons |
+|---|---|---|
+| A. Offline-first engine in one Go binary; Postgres queue later; DSSE/Ed25519 + RFC 3161 + RFC 6962 packs; UK region | Verifiable for decades with standard tools; one deployable; no customer data in v1 | Single-founder ops; KMS Ed25519 message-size limit needs a signing design before M8 |
+| B. Sigstore/Rekor transparency log instead of own ledger | Public, third-party log | Online dependency; data residency questions; less control over wording |
+| C. Microservices + message broker | Scales teams | Unneeded complexity for one founder |
+
+**Decision taken:** **A**. Revisit B as an *addition* (publish daily ledger heads to a public log)
+before the first customer pack.
+
+**Founder should re-check:** ADR-0006 hosting region (UK London, EU fallback); the residual risk
+that the publisher controls both ground truth and collection (THREAT_MODEL §4). The planned
+mitigations are an external TSA, a public key history and published ledger heads.
+
+**How to reverse:** the pack format is versioned (`run-manifest/v1`); signer and timestamper are
+interfaces, so a KMS or transparency-log backend can be added without changing packs.
