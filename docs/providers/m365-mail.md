@@ -298,3 +298,10 @@ GOTOOLCHAIN=local go test -race ./internal/provider/m365/...
 
 No network access, tenant or credentials are needed: the tests run against `fakegraph_test.go`
 on `127.0.0.1`.
+
+`TestTransportDefectSuite` runs the shared transport defect suite (`internal/faults`,
+`faults.GraphShape`) through this collector with Graph-shaped responses. It covers four cases:
+`@odata.nextLink` removed, the first message of every page dropped, a nextLink that loops back
+(the collector must stop with an error), and throttling with and without `Retry-After` (controls:
+only XPORT-001 may fire, and the backoff is used when no `Retry-After` is sent). Against the
+fake: 15/15 injected instances detected, 0/3 control false alarms.

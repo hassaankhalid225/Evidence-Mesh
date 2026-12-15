@@ -90,6 +90,10 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   with a certificate (a PS256-signed client assertion), built from the Entra documentation (cited,
   accessed 2026-12-15). The key sits behind `crypto.Signer`, so a vault or HSM can hold it. Tokens
   are cached and never logged.
+- **Transport defect suite for any provider shape** (`faults.JSONShape`, `faults.GraphShape`):
+  dropped cursors, dropped items, a pagination loop the collector must refuse, and throttling
+  with or without `Retry-After`. It runs through the simulator (`emctl defects`) and through the
+  Graph collector (15/15 detected, 0/3 control false alarms).
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).
@@ -98,9 +102,10 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   procedure (`docs/methodology/VERIFYING_EVIDENCE.md`).
 
 ## Next steps
-1. A transport defect suite that drives Graph-shaped responses through the M365 collector
-   (throttling, truncated pages, nextLink faults), and requested vs observed page size in the
-   collection record.
+1. Requested vs observed page size: the M365 collector records the item counts of non-final
+   pages as evidence. It deliberately still uses the requested size for page-boundary analysis,
+   because a service cap of P−1 cannot be told apart from one item lost per page (see
+   `docs/providers/m365-mail.md` §6). Revisit once a live tenant shows Graph's paging behaviour.
 2. KMS signer (ADR-0006) within the AWS KMS Ed25519 message limit (UNVERIFIED, re-check), and
    daily published ledger and key-history heads (NFR-REL-01).
 3. Postgres queue and checkpointed campaign steps (ADR-0002), and M365 streams in `emctl schedule`
@@ -128,12 +133,12 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 ## Metrics
 | Metric | Value | Target |
 |---|---|---|
-| Defect-suite detection rate | **100.00%** (670/670 instances) | ≥95% |
-| Control false alarms | **0 / 36** | 0 |
+| Defect-suite detection rate | **100.00%** (672/672 instances) | ≥95% |
+| Control false alarms | **0 / 39** | 0 |
 | False alarms on clean repeat runs | **0 / 30** (10 per fixture set) | 0 / 10 |
 | Simulated provider regressions detected | **9 / 9** | all |
 | Test coverage | reconcile 98.0%, fixture 96.6%, queue 95.2%, scheduler 90.6%, report 89.3%, drift 87.3%, bundle 86.4%, m365 83.6%, evidence 74.0%, emctl 73.4% | — |
-| M365 connector defect suite (against fake) | **85 / 85** detected, 0 / 15 control false alarms | ≥95% |
+| M365 connector defect suite (against fake) | items **85 / 85**, transport **15 / 15** detected; 0 / 18 control false alarms | ≥95% |
 | Known verifier gaps open | 0 (3 found in review, 3 fixed) | 0 |
 | Providers covered (real) | 1 built and fake-tested (M365 mail), 0 run live | 3 |
 | Evidence/artefact types with fixtures | 3 simulated sets + M365 mail (folder, message, attachment) | ~40 |

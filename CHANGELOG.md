@@ -31,6 +31,9 @@ versioning: [SemVer](https://semver.org/).
   from a period pack that verifies.
 - M4 job queue (ADR-0002, in memory with a state file) and scheduler: `emctl schedule` runs
   streams on a cadence and re-collects a suspected drift after `confirmDelay`.
+- Transport defect suite for any provider's list shape (`faults.GraphShape`), with a pagination
+  loop defect the collector must refuse and a throttling control without `Retry-After`; run
+  through the Graph collector.
 - Microsoft Entra client-credentials token source with a certificate credential (PS256 client
   assertion) for Graph.
 

@@ -93,9 +93,10 @@ using two suites that run on every code change:
 - **Seeded defect suite** (`emctl defects`). It applies 21 item-level defects (dropped items,
   truncated bodies, flattened edit history, lost attachments, shifted timestamps, wrong deletion
   state, broken threads, changed IDs, duplicated items, …) and transport-level defects (truncated
-  pagination, the first item of each page dropped). Each defect is applied repeatedly, with
+  pagination, the first item of each page dropped, a pagination loop that the collector must
+  refuse with an error rather than loop or double-count). Each defect is applied repeatedly, with
   deterministic random choices, to correct collections. It also applies **control** changes that
-  must *not* raise findings (line-ending changes in normalised text, re-ordering of unordered items, an unrelated new field, throttling bursts, a transient server error).
+  must *not* raise findings (line-ending changes in normalised text, re-ordering of unordered items, an unrelated new field, throttling bursts with and without a `Retry-After` header, a transient server error).
 - **Provider-change suite.** The simulated provider is switched, after seeding, to behaviours a
   real provider might ship: the edit flag removed, edit history removed, reactions dropped, deleted
   items hidden, an off-by-one error at page boundaries, truncated bodies, a time-zone offset bug,
@@ -105,8 +106,8 @@ Current results (rule set rs-1.0.0, simulated provider, 3 fixture sets, 279 top-
 
 | Measure | Result |
 |---|---|
-| Injected defect instances detected | **670 / 670 (100.00%)** |
-| Control false alarms | **0 / 36** |
+| Injected defect instances detected | **672 / 672 (100.00%)** |
+| Control false alarms | **0 / 39** |
 | Clean repeated runs with any finding | **0 / 30** |
 | Provider behaviour changes detected with the expected rule and verdict | **9 / 9** (page-size cap correctly PASSes) |
 
