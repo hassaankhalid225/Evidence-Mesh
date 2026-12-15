@@ -31,6 +31,9 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
   secrets:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # gitleaks-action lists the PR's commits
     steps:
       - uses: actions/checkout@v4
         with:
