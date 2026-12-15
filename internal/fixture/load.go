@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -63,16 +64,36 @@ func Parse(b []byte) (*Set, error) {
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
-	var s Set
-	if err := dec.Decode(&s); err != nil {
+	var strict Set // decoded only to reject unknown fields
+	if err := dec.Decode(&strict); err != nil {
 		return nil, fmt.Errorf("yaml: %w", err)
 	}
 	var extra yaml.Node
 	if err := dec.Decode(&extra); err == nil {
 		return nil, errors.New("yaml: multiple documents in one fixture file are not allowed")
+	} else if !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("yaml: later document: %w", err)
+	}
+	// Decode values from the node tree with implicit (untagged) timestamps kept as the literal
+	// text written in the file. Otherwise yaml.v3 turns an unquoted value such as 2026-01-01 into a
+	// time.Time and a string field would be silently rewritten to "2026-01-01T00:00:00Z".
+	// Time-typed fields are still parsed and canonicalised from that text by Expand.
+	keepTimestampLiterals(&root)
+	var s Set
+	if err := root.Decode(&s); err != nil {
+		return nil, fmt.Errorf("yaml: %w", err)
 	}
 	normaliseValues(&s)
 	return &s, nil
+}
+
+func keepTimestampLiterals(n *yaml.Node) {
+	if n.Kind == yaml.ScalarNode && n.Tag == "!!timestamp" && n.Style&yaml.TaggedStyle == 0 {
+		n.Tag = "!!str"
+	}
+	for _, c := range n.Content {
+		keepTimestampLiterals(c)
+	}
 }
 
 func checkPlainYAML(n *yaml.Node) error {

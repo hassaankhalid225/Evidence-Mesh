@@ -217,7 +217,7 @@ func (x *expander) addItem(def ItemDef) {
 	}
 
 	item := &model.Item{Key: def.Key, Kind: def.Kind, Container: container, Parent: def.Parent, Marker: x.marker(def.Key), Position: -1}
-	fields, ok := x.canonFields(where, spec, def.Fields, true)
+	fields, ok := x.canonFields(where, spec, def.Fields)
 	if !ok {
 		return
 	}
@@ -281,7 +281,7 @@ func (x *expander) child(where string, parent model.KindSpec, cd ItemDef) (model
 		x.fail("%s: unknown kind %q", cw, cd.Kind)
 		return model.Item{}, false
 	}
-	f, ok := x.canonFields(cw, cs, cd.Fields, true)
+	f, ok := x.canonFields(cw, cs, cd.Fields)
 	if !ok {
 		return model.Item{}, false
 	}
@@ -319,7 +319,7 @@ func (x *expander) applyOp(where string, spec model.KindSpec, item *model.Item, 
 	step := Step{Seq: len(x.steps), Action: op.Op, Container: item.Container, Key: item.Key, Kind: item.Kind}
 	switch op.Op {
 	case "edit":
-		f, ok := x.canonFields(where, spec, op.Fields, false)
+		f, ok := x.canonFields(where, spec, op.Fields)
 		if !ok {
 			return
 		}
@@ -366,7 +366,7 @@ func (x *expander) applyOp(where string, spec model.KindSpec, item *model.Item, 
 			return
 		}
 		if op.Op == "addVersion" {
-			f, ok := x.canonFields(where, spec, op.Fields, false)
+			f, ok := x.canonFields(where, spec, op.Fields)
 			if !ok {
 				return
 			}
@@ -423,7 +423,7 @@ func (x *expander) applyMarker(spec model.KindSpec, fields map[string]string, ma
 
 // canonFields converts YAML values to canonical strings according to the kind's field types.
 // The pseudo-field "content" is turned into sha256 + size when the kind declares those fields.
-func (x *expander) canonFields(where string, spec model.KindSpec, in map[string]any, requireSettable bool) (map[string]string, bool) {
+func (x *expander) canonFields(where string, spec model.KindSpec, in map[string]any) (map[string]string, bool) {
 	out := map[string]string{}
 	ok := true
 	keys := make([]string, 0, len(in))
@@ -456,7 +456,7 @@ func (x *expander) canonFields(where string, spec model.KindSpec, in map[string]
 			ok = false
 			continue
 		}
-		if requireSettable && !fs.Settable {
+		if !fs.Settable {
 			x.fail("%s: field %q is server-assigned and cannot be set by a fixture", where, name)
 			ok = false
 			continue
