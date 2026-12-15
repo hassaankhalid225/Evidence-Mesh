@@ -48,6 +48,13 @@ step "5. Provider drift after seeding: edit flag silently removed from the API"
 "$BIN/emctl" demo --out "$WORK/drift" --drift edit-flag-removed
 [[ "$(verdict_of "$WORK/drift")" == FAIL ]] || fail "drift was not detected"
 "$BIN/emverify" "$WORK/drift/sim-chat-core" | tail -1
+"$BIN/emctl" report --pack "$WORK/drift/sim-chat-core" --out "$WORK/drift-report.html" \
+  --key "$WORK/drift/keys/signing-key.pub.pem" --tsa-root "$WORK/drift/dev-tsa-root.pem"
+if "$BIN/emctl" report --pack "$WORK/tampered" --out "$WORK/x.html" >/dev/null 2>&1; then
+  fail "report produced for a tampered pack"
+fi
+echo "report refused for the tampered pack, as required"
+if [[ -n "${DEMO_KEEP:-}" ]]; then cp "$WORK/drift-report.html" "$DEMO_KEEP"; fi
 
 step "6. Drift ledger: suspected -> confirmed -> resolved across runs"
 L="$WORK/ledger.jsonl"

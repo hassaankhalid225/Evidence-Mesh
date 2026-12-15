@@ -1,0 +1,179 @@
+package report
+
+import (
+	"bytes"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
+)
+
+//go:embed templates/report.html.tmpl
+var templates embed.FS
+
+// KindCount is the number of expected items of one kind.
+type KindCount struct {
+	Kind  string
+	Count int
+}
+
+// CategoryRow lists the rules covering one error category.
+type CategoryRow struct {
+	Category string
+	Rules    []string
+}
+
+// Data is everything the report template shows. It is built only from a pack that verified.
+type Data struct {
+	GeneratedAt   string
+	Plan          evidence.Plan
+	Manifest      evidence.Manifest
+	Verify        *evidence.Report
+	Kinds         []KindCount
+	Children      int
+	Categories    []CategoryRow
+	Findings      []reconcile.Finding
+	Limited       []reconcile.Finding // findings reclassified as documented limitations
+	Rules         map[string]reconcile.Rule
+	Warnings      []string
+	ApplyTo       []string
+	DoesNotApply  []string
+	PlanTime      string
+	ManifestTime  string
+	VerdictClass  string
+	FailedChecks  int
+	RuleSetPinned bool
+}
+
+// ErrNotVerified is returned when a report is requested for a pack that does not verify.
+var ErrNotVerified = errors.New("report: the pack does not verify; a report is only produced for a verified pack")
+
+// Build verifies the pack and assembles report data.
+func Build(packDir string, opts evidence.VerifyOptions, now time.Time) (*Data, error) {
+	rep := evidence.Verify(packDir, opts)
+	if !rep.OK || rep.Manifest == nil {
+		return nil, fmt.Errorf("%w:\n%s", ErrNotVerified, rep.Text())
+	}
+	var plan evidence.Plan
+	if err := readJSON(filepath.Join(packDir, evidence.FilePlan), &plan); err != nil {
+		return nil, err
+	}
+	var gt provider.GroundTruth
+	if err := readJSON(filepath.Join(packDir, evidence.FileGroundTruth), &gt); err != nil {
+		return nil, err
+	}
+	d := &Data{
+		GeneratedAt: now.UTC().Format(time.RFC3339), Plan: plan, Manifest: *rep.Manifest, Verify: rep,
+		PlanTime: rep.PlanTime.UTC().Format(time.RFC3339), ManifestTime: rep.ManifestTime.UTC().Format(time.RFC3339),
+		Rules: map[string]reconcile.Rule{}, RuleSetPinned: plan.RuleSet == reconcile.RuleSetVersion,
+	}
+	kinds := map[string]int{}
+	for _, it := range gt.Items {
+		kinds[it.Kind]++
+		d.Children += len(it.Children)
+		for _, c := range it.Children {
+			kinds[c.Kind]++
+		}
+	}
+	for k, n := range kinds {
+		d.Kinds = append(d.Kinds, KindCount{k, n})
+	}
+	sort.Slice(d.Kinds, func(i, j int) bool { return d.Kinds[i].Kind < d.Kinds[j].Kind })
+	cats := map[string][]string{}
+	for _, r := range reconcile.Rules() {
+		d.Rules[r.ID] = r
+		if r.Category != reconcile.NotAnError {
+			cats[string(r.Category)] = append(cats[string(r.Category)], r.ID)
+		}
+	}
+	for c, ids := range cats {
+		d.Categories = append(d.Categories, CategoryRow{c, ids})
+	}
+	sort.Slice(d.Categories, func(i, j int) bool { return d.Categories[i].Category < d.Categories[j].Category })
+	for _, f := range rep.Manifest.Results.Findings {
+		if f.Class == reconcile.Expected {
+			d.Limited = append(d.Limited, f)
+		} else {
+			d.Findings = append(d.Findings, f)
+		}
+	}
+	for _, c := range rep.Checks {
+		if c.Warning {
+			d.Warnings = append(d.Warnings, c.ID+" "+c.Title+": "+c.Detail)
+		}
+	}
+	d.VerdictClass = strings.ToLower(string(rep.Manifest.Results.Verdict))
+	d.ApplyTo = []string{
+		fmt.Sprintf("Provider %q, evidence type %q, collected with recipe %q (method %q, page size %d).",
+			plan.Provider, plan.EvidenceType, plan.Recipe.Name, plan.Recipe.Method, plan.Recipe.PageSize),
+		"The configuration recorded in section B, during the period between the two RFC 3161 time-stamps.",
+		fmt.Sprintf("The %s and %s of fixture %s@%s, compared field by field as declared in the fixture.",
+			plural(len(gt.Items), "expected item"), plural(d.Children, "child object"), plan.Fixture.Name, plan.Fixture.Version),
+	}
+	d.DoesNotApply = []string{
+		"Evidence types, fields or lifecycle events that the fixture does not declare.",
+		"Other configurations (API version, licence tier, tenant policy, collector version) or other dates.",
+		"Data volumes, data ages or tenant-specific settings beyond those of the synthetic test tenant.",
+		"Any judgement that a method is fit for a particular case. That judgement belongs to the recipient's own validation or verification.",
+	}
+	return d, nil
+}
+
+func plural(n int, noun string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, noun)
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+func readJSON(path string, v any) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}
+
+// RenderHTML renders the report and refuses output that breaks the wording rules.
+func RenderHTML(d *Data) ([]byte, error) {
+	t, err := template.New("report.html.tmpl").Funcs(template.FuncMap{
+		"join":  strings.Join,
+		"lower": strings.ToLower,
+		"short": func(s string) string {
+			if len(s) > 16 {
+				return s[:16] + "…"
+			}
+			return s
+		},
+		"subject": func(f reconcile.Finding) string {
+			parts := []string{}
+			for _, p := range []string{f.Container, f.Key, f.ChildKey, f.Field} {
+				if p != "" {
+					parts = append(parts, p)
+				}
+			}
+			return strings.Join(parts, " / ")
+		},
+	}).ParseFS(templates, "templates/report.html.tmpl")
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := t.Execute(&buf, d); err != nil {
+		return nil, err
+	}
+	if v := LintHTML(buf.String()); len(v) > 0 {
+		return nil, fmt.Errorf("report: wording rules violated (FR-EVD-12): %q in %q", v[0].Term, v[0].Sentence)
+	}
+	return buf.Bytes(), nil
+}

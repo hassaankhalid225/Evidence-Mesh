@@ -44,7 +44,7 @@ func cmdDefects(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		if err != nil {
 			return fmt.Errorf("seed %s: %w", name, err)
 		}
-		clean, err := env.prov.Collect(ctx, gt, simRecipe(name), store)
+		clean, err := env.prov.Collect(ctx, gt, simRecipe(s), store)
 		if err != nil {
 			return err
 		}
@@ -54,7 +54,7 @@ func cmdDefects(ctx context.Context, args []string, stdout, stderr io.Writer) er
 			c := *env.prov.Client
 			c.Transport = w(transportOrDefault(c.Transport))
 			p.Client = &c
-			return p.Collect(ctx, gt, simRecipe(name), store)
+			return p.Collect(ctx, gt, simRecipe(s), store)
 		})
 		if err != nil {
 			return err

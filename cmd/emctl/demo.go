@@ -49,8 +49,10 @@ func startSim(tenant string, p sim.Profile) (*simEnv, error) {
 	}, nil
 }
 
-func simRecipe(set string) provider.Recipe {
-	return provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: set, Method: "list",
+// simRecipe is the collection recipe used for simulated runs. EvidenceType comes from the fixture
+// metadata so the plan, manifest and recipe agree.
+func simRecipe(s *fixture.Set) provider.Recipe {
+	return provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: s.Metadata.EvidenceType, Method: "list",
 		PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true}
 }
 
@@ -165,7 +167,7 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 			return err
 		}
 		o, err := campaign.Run(ctx, campaign.Config{
-			Provider: env.prov, GroundTruth: gts[name], Recipe: simRecipe(name), Store: store,
+			Provider: env.prov, GroundTruth: gts[name], Recipe: simRecipe(s), Store: store,
 			Signer: signer, TSA: tsa, TSARootPEM: tsaRoot, PackDir: dir,
 			TenantSettings: map[string]string{"retention": "none (simulated tenant)", "holds": "none"},
 		})

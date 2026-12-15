@@ -20,8 +20,10 @@ Design goals:
 
 ## 1. File format
 
-YAML (a JSON-compatible subset; anchors and custom tags are rejected) validated against
-`fixtures/schema/fixtureset.v1.schema.json`.
+YAML (a JSON-compatible subset; anchors, aliases, custom tags and multiple documents are
+rejected). Validation is strict and done in code (`internal/fixture`: unknown keys are errors, and
+every problem is reported at once). `emctl fixtures validate PATH` runs it. A JSON Schema
+for editor support is planned.
 
 ```yaml
 apiVersion: evidencemesh.io/v1
@@ -80,8 +82,8 @@ spec:
 | **container** | Mailbox folder, channel, drive folder… items live in exactly one container at the end of their lifecycle. |
 | **fields** | Canonical field values. Types: string, integer, boolean, RFC 3339 UTC timestamp, list of strings. No floats. |
 | **children** | `attachments`, `versions`, `reactions`, `replies` — each with their own keys. |
-| **lifecycle** | Ordered operations applied after creation: `edit`, `delete`, `restore`, `move`, `react`, `unreact`, `reply`, `addVersion`. Final expected state = fold(lifecycle). |
-| **generators** | Deterministic producers of many items (bulk, page edges, Unicode corpus, size classes, DST/time-zone corpus). |
+| **lifecycle** | Ordered operations applied after creation: `edit`, `delete`, `restore`, `move`, `react`, `unreact`, `addVersion`. Replies are ordinary items with a `parent` key. Final expected state = fold(lifecycle). |
+| **generators** | Deterministic producers of many items (`count` for bulk, `pageEdges`, the `unicode` corpus and the `dst` time-zone corpus; size classes are planned). |
 
 ## 3. Field expectation modes
 
@@ -110,8 +112,9 @@ changes by design is compared exactly, and every relaxation is written down and 
 5. Sort items by key; canonicalise (RFC 8785); hash → `expectedHash`.
 
 After seeding, the seeder emits the **ground-truth manifest**: `expectedHash`, every item's captured
-fields (provider IDs, server times), content hashes, and the seeding log. `groundTruthHash` is the
-Merkle root over items' canonical leaves. Re-expanding the same set version must reproduce
+fields (provider IDs, server times), content hashes, and the seeding log. In evidence packs,
+`groundTruthRoot` is the RFC 6962 Merkle root over the items' canonical JSON leaves, and
+`groundTruthSha256` is the hash of the whole ground-truth file (`docs/architecture/EVIDENCE_PACK_SPEC.md`). Re-expanding the same set version must reproduce
 `expectedHash` exactly (CI test).
 
 ## 5. Pagination edge generators
@@ -126,8 +129,8 @@ Merkle root over items' canonical leaves. Re-expanding the same set version must
 |---|---|
 | `unicode` | NFC vs NFD forms, RTL text, emoji ZWJ sequences, combining marks, CJK, null-like chars |
 | `dst` | Timestamps on EU/US DST transitions, leap day, year boundary, ±14h offsets |
-| `sizes` | Bodies/attachments at size thresholds declared per provider kind (e.g. inline vs upload-session limits) |
-| `bulk` | Many items for throttling and paging behaviour |
+| `count` | Many items from a template, for throttling and paging behaviour |
+| `sizes` _(planned)_ | Bodies/attachments at size thresholds declared per provider kind (e.g. inline vs upload-session limits) |
 
 ## 7. Versioning rules
 - Any change to items, generators or expectations → bump `metadata.version`.
