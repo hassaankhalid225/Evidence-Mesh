@@ -63,6 +63,12 @@ versioning: [SemVer](https://semver.org/).
   `GET /api/v1/feed.atom` (`emserver --watch-dir`).
 - `emctl schedule --watch-sources FILE [--watch-dir DIR] [--watch-interval 24h]`: the scheduler
   also polls the change watcher after jobs (best effort, never stops collection).
+- Reproducible release builds (FR-CLI-02): `make release VERSION=…` / `scripts/release.sh` builds
+  emverify, emctl and emserver for linux, darwin and windows (amd64, arm64) from the committed
+  tree, with `SHA256SUMS` and a CycloneDX 1.6 SBOM per binary (`tools/sbom`, from the binary's
+  embedded build information, deterministic). CI job `reproducible` (`make release-check`)
+  builds every binary twice from two paths and fails unless they are byte-identical.
+  `docs/RELEASING.md` explains how to check a release; signing is a founder decision.
 - API token expiry (FR-API-04, part): `emctl tokens new --expires 90d|12h|never` (default 90
   days) stores `expires` in the token file; the server refuses an expired token from that instant
   (log reason `expired token`); `emctl tokens list` shows expiry.
