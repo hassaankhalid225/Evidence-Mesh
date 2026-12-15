@@ -1,0 +1,211 @@
+# Change watcher and drift feed (M6)
+
+Status: built (`internal/watch`, `emctl watch`). PRD: FR-WAT-01 … FR-WAT-04, FR-DRF-07.
+
+The change watcher records what providers **publish** about their APIs, so that a person reading a
+drift event can see which published changes came out around the same time. It never decides
+whether a drift event was caused by a change. Verdicts come only from the reconciliation rules
+(ground rule 5). The watcher adds context next to them.
+
+## 1. Sources (FR-WAT-01)
+
+Sources are listed in `fixtures/watch/sources.yaml` (`apiVersion: evidencemesh.io/v1`,
+`kind: WatchSources`). Every URL comes from `docs/research/02-provider-apis.md`, where it was
+fetched and checked, and each entry carries the citation key of that document.
+
+| ID | Provider(s) | Kind | Citation |
+|---|---|---|---|
+| `graph-changelog` | m365 | RSS feed | [M29-RSS] |
+| `gmail-discovery` | gmail | Discovery JSON | [G1] |
+| `drive-discovery` | gdrive | Discovery JSON | [G2] |
+| `vault-discovery` | gmail, gdrive | Discovery JSON | [G3] |
+| `gmail-release-notes` | gmail | RSS feed | [G6] |
+| `workspace-updates` | gmail, gdrive | Atom feed | [G12] |
+| `slack-changelog` | slack | Atom feed | [S6] |
+
+**Not covered yet:**
+- the Microsoft Graph `$metadata` CSDL document [M31];
+- the `msgraph-metadata` OpenAPI YAML [M30].
+
+Both need an XML/CSDL or YAML differ. Until one exists, Graph schema changes are seen only through
+the Graph changelog feed.
+
+Source rules (enforced by `LoadSources` and `checkURL`):
+- unknown fields are refused;
+- IDs are unique;
+- URLs must be `https`, with no user info (credentials) in them. The only exception is `http` on
+  loopback, which tests use.
+
+## 2. Fetching
+
+`HTTPFetcher` sends a conditional GET (`If-None-Match`, `If-Modified-Since`) with the user agent
+`EvidenceMesh-watch/1`. A `304 Not Modified` response means nothing changed.
+
+Limits:
+- a body over 64 MiB is refused;
+- redirects are followed by Go's default client (at most 10);
+- a failing source records `lastError` in its state and does not stop the other sources.
+  `emctl watch poll` then exits 1.
+
+All sources are public documentation pages. No credentials are used, and no tenant data is
+touched.
+
+## 3. What is recorded (FR-WAT-02)
+
+Each new item becomes one entry in `changes.jsonl`. This file is a hash-chained log:
+- each record has `seq`, `prevHash`, `body` and `hash`;
+- `hash = sha256(JCS(seq, prevHash, body))`;
+- the chain is verified every time it is loaded, so an edited or reordered entry is refused.
+
+| Kind | When | ID |
+|---|---|---|
+| `feed-item` | An RSS/Atom item not seen before | `sha256(source, item key)[:12]`, where the item key is the guid/id, else `link\|title\|pubDate` |
+| `spec-change` | A Discovery document differs from the last stored copy | `sha256(source, old hash, new hash)[:12]` |
+
+Spec diffs flatten the JSON to paths:
+- arrays of scalars are compared as sets;
+- `revision` and `etag` are ignored, because they change on every publication.
+
+The entry lists each added, removed and changed path, up to 500 paths (`diffCount` has the total).
+
+Feed parsing is strict:
+- a document with a DTD is refused (no entity expansion);
+- HTML is stripped from summaries, and a summary is cut at 1000 characters;
+- RFC 822 dates with a literal `Z` zone are accepted, because the Graph changelog uses them.
+
+### Baseline
+
+The first poll of a feed records only items published within `--backfill` before now (default
+30 days). Older items are remembered as seen but not recorded. The first poll of a spec stores it
+as the baseline without recording a change.
+
+### Crash-safe order
+
+For each source the steps run in this order:
+1. append the new entries to the change log;
+2. commit the new spec copy;
+3. save the source state (validators, seen keys).
+
+Entries are de-duplicated by ID against the log. So a crash between steps records nothing twice,
+and an entry is never lost: the next poll fetches again and skips IDs already in the log.
+
+## 4. Drift candidates (FR-WAT-03)
+
+A change is flagged as a **drift candidate** by explicit rules only.
+
+**Spec changes** (`Candidates`):
+
+| Rule | Matches |
+|---|---|
+| enum value added | a new value under an `enum` |
+| paging introduced or extended | a new `pageToken`, `nextPageToken`, `cursor`, `next_cursor`, `$skiptoken` or `skipToken` parameter or property |
+| ID format changed | the `pattern`, `format` or `type` of a parameter or property whose name ends in `id`/`Id` was added or changed |
+| deprecation | a `deprecated` flag was added or changed |
+| description text about a limit changed | a changed `description` whose old or new text states a number with a limit word ("maximum", "at most", "up to", "page size", "per request", …) |
+
+**Feed items** (`feedCandidates`) are flagged when the title or summary contains one of these words
+(case-insensitive, whole word): deprecat…, retire…, removed, removal, breaking, rate limit…,
+pagination, paging, page size, cursor, no longer.
+
+The verb "remove" is left out on purpose. The live poll on 2026-12-15 flagged a Slack entry about
+bookmark folders only because users "can remove" bookmarks.
+
+Keyword rules give false positives and miss changes that use other words. One such false positive
+is the Slack "PR tabs (breaking changes)" entry: it is a product feature, not an API change. A
+candidate is something for a person to read, not a finding.
+
+## 5. Links between changes and drift events (FR-WAT-04)
+
+- **Suggestions are made by a rule only.** The rule is `rule:same-provider-within-window`. For each
+  drift event, it lists the changes that name the same provider and are dated within `--window`
+  of the event (default 7 days), nearest first. An LLM may summarise a changelog, but it never
+  creates or accepts a link.
+- **A link is recorded by a person.** Run `emctl watch link` with `--linker` and a `--rationale`
+  of at least 10 characters. The type is one of:
+  - `documented`: the change explains the drift;
+  - `undocumented`: no published change explains it;
+  - `candidate`: possibly related, not established.
+
+  The change must exist in the log. The link log `links.jsonl` is hash-chained like the change
+  log, so every link says who made it, when, why, and whether it confirmed a machine suggestion.
+
+## 6. Drift feed (FR-DRF-07)
+
+`emctl watch feed --ledger L --out feed.xml` writes an Atom feed.
+
+**Included:**
+- drift events that reached `confirmed`, `flaky` or `resolved`. Suspected events are left out,
+  because they are not yet confirmed by a second run;
+- the links recorded for each event;
+- a note when EvidenceMesh's own configuration changed between the runs, so drift we caused is
+  not presented as a provider change;
+- provider changes flagged as drift candidates.
+
+The feed is deterministic. The same inputs give the same bytes: items are sorted by time, then by
+ID, and the feed's `updated` value is the newest item's time, not the clock. Every summary starts
+with the fixed note "Test results from EvidenceMesh known-answer testing of evidence collection."
+
+
+## 7. CLI
+
+```
+emctl watch poll    [--sources fixtures/watch/sources.yaml] [--dir .em/watch] [--backfill 720h]
+emctl watch list    [--dir D] [--candidates]
+emctl watch suggest --ledger L [--dir D] [--window 168h]
+emctl watch link    --change ID --stream S --signature SIG --type T --linker NAME --rationale TEXT [--from-suggestion]
+emctl watch feed    --ledger L --out FILE [--name N]
+```
+
+## 8. M6 exit evidence: a real change, captured and explained
+
+Live poll of all seven sources on 2026-12-15:
+
+| Source | Result |
+|---|---|
+| graph-changelog | 13 new |
+| gmail-discovery, drive-discovery, vault-discovery | baseline stored, 0 changes |
+| gmail-release-notes | 3 new, 1 candidate |
+| workspace-updates | 25 new |
+| slack-changelog | 19 new, 2 candidates |
+
+That is 60 entries in total, with the chain verified.
+
+**Captured entry** `a8d4cc7921b91feb6b8924a0`:
+
+| Field | Value |
+|---|---|
+| Source | `gmail-release-notes` |
+| Title | "December 01, 2026" |
+| Published | 2026-12-01T08:00:00Z |
+| Link | https://developers.google.com/workspace/gmail/docs/release-notes#December_01_2026 |
+| Flagged by | the words "breaking" and "no longer" |
+
+Recorded summary, verbatim from the feed:
+
+> Breaking The Gmail Model Context Protocol (MCP) server no longer supports the RAW messageFormat
+> in get_message and get_draft for messages or drafts with attachments or non-body parts. Those
+> requests now return an error. You can still use RAW for body-only messages and drafts. Use
+> PLAIN_TEXT or FULL_CONTENT to read the message or draft body, and use the Gmail API
+> users.messages.attachments.get method to get message attachments.
+
+**What it means, as far as the published text says:**
+- The change is about the Gmail **MCP server**: its `get_message` and `get_draft` tools.
+- It is not a change to the Gmail REST API's `users.messages.get` with `format=RAW`. The text does
+  not say that method changed.
+- An eDiscovery tool that collected messages with attachments through the MCP server in RAW form
+  would now get an error for those messages. That is a loss of exactly the kind EvidenceMesh
+  exists to catch.
+- EvidenceMesh's own Gmail connector uses the REST API, so this change is not expected to affect
+  it. Whether a given customer's tool is affected is for a person to judge. Nothing here was
+  tested against the MCP server.
+
+## 9. Limits
+
+- Feed candidates are keyword rules (see §4). They give false positives and miss changes worded
+  in other ways.
+- Graph CSDL and OpenAPI YAML are not diffed (see §1).
+- A provider can change behaviour without publishing anything. Such drift is linked as
+  `undocumented`, which is the reason the product tests behaviour and does not only read
+  changelogs.
+- Polling is pull-only, run by `emctl watch poll` (by cron, or by a person). It is not yet a job
+  in the scheduler.

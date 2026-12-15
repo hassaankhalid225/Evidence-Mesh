@@ -156,6 +156,15 @@ service, **E**levation of privilege. Impact: H/M/L.
 | D | Abuse of pack generation | L | Idempotency keys (FR-API-03), rate limits |
 | T | Back-filling drift history | H | `internal/drift` ledger: hash-chained entries, replay on load, observations older than the stream's latest run rejected (`ErrOutOfOrder`); each entry names a signed, RFC 3161 time-stamped manifest; slots without a run are recorded as gap entries; daily signed ledger heads (ADR-0009, P11) |
 
+### 3.8a Change watcher — fetches public provider documentation (built)
+
+| STRIDE | Threat | Impact | Mitigation |
+|---|---|---|---|
+| T | Hostile or malformed feed (XML entity expansion, huge body) | M | Feeds with a DTD refused; strict decoder; 64 MiB body cap; 2-minute timeout; https only (loopback http for tests); no credentials sent (`internal/watch`) |
+| T | Change log edited to hide or invent a provider change | M | Change and link logs are hash-chained and verified on every load (`watch.LoadChain`) |
+| R | A link "explains away" a drift event with no owner | M | Links are recorded only by a named person with a written reason; machine suggestions are marked as such; rules suggest, nobody but a person links (FR-WAT-04) |
+| I | Feed reveals customer data | L | The feed holds stream names, rule IDs and signatures only — no item content; suspected events are not published |
+
 ### 3.9 Supply chain and CI — TB7
 
 | STRIDE | Threat | Impact | Mitigation in code / repo | Planned |

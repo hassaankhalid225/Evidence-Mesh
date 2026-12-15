@@ -16,7 +16,7 @@ diagram marks planned parts. Nothing here should be read as a claim that a plann
 | Engine | Normalisers (`internal/normalize`), reconciliation rules `rs-1.0.0` (`internal/reconcile`), raw-schema fingerprint, defect injection suite (`internal/faults`), **drift state machine with a hash-chained ledger** (`internal/drift`) | Known-limitations registry with versions; drift ledger in Postgres |
 | Evidence | Pre-registered signed plan, signed manifest, DSSE + Ed25519, RFC 3161 (HTTP TSA client + local development TSA), sealed pack, offline verifier V01–V17 with a **signed publisher key history** (`internal/evidence`, ADR-0007); HTML validation reports for one run and for a period with FSR/ISO/SWGDE clause map and wording lint (`internal/report`); verification procedure (`docs/methodology/VERIFYING_EVIDENCE.md`); **period Validation Evidence Pack** over every run in a period with completeness check, gap entries and **signed daily ledger heads** (P11, ADR-0009) (`internal/bundle`) | KMS-backed signer, published key-history heads, per-item inclusion proofs in packs, PDF output |
 | Orchestration | One run in-process: `campaign.Seed` + `campaign.Run`; **job queue** (ADR-0002, in memory with a state file, `internal/queue`) and **scheduler** with per-tenant exclusion, deterministic retries and confirmation re-collection (`internal/scheduler`, `docs/architecture/SCHEDULER.md`) | Postgres queue, checkpointed campaign steps, several workers per store, gap recording |
-| Interfaces | `emctl` (version, keygen, keys, fixtures validate, profiles, demo [--ledger \| --store], defects, schedule, bundle, heads, alerts, drift, rules, report [--pack \| --period]), `emverify`, `scripts/demo.sh`; `emserver` read-only HTTP API v1 (OpenAPI 3.1, `docs/architecture/API.md`); alerts with a signed webhook (`internal/alert`, `docs/architecture/ALERTS.md`) | API authentication and write endpoints, web app (ADR-0005), email/chat alert sinks, drift feed, change watcher |
+| Interfaces | `emctl` (version, keygen, keys, fixtures validate, profiles, demo [--ledger \| --store], defects, schedule, bundle, heads, alerts, watch, drift, rules, report [--pack \| --period]), `emverify`, `scripts/demo.sh`; `emserver` read-only HTTP API v1 (OpenAPI 3.1, `docs/architecture/API.md`); alerts with a signed webhook (`internal/alert`, `docs/architecture/ALERTS.md`) | API authentication and write endpoints, web app (ADR-0005), email/chat alert sinks, CSDL/OpenAPI-YAML change diff |
 | Deployment | Static Go binaries built with `CGO_ENABLED=0 -trimpath`; CI on GitHub Actions | Single binary + Postgres + object storage in a UK region with KMS (ADR-0006) |
 
 The engine is deliberately **offline-first**: every piece that decides a test result can run on a
@@ -45,7 +45,7 @@ flowchart LR
   EXP -->|emverify, offline| PACK[("Evidence pack")]
   SVC -.->|alerts, drift feed| CUST
   SVC -.->|vendor drift feed| VEND["Tool vendors (P4)"]
-  WATCH["Provider changelogs, OpenAPI /<br/>Discovery docs (PLANNED watcher)"] -.-> SVC
+  WATCH["Provider changelogs,<br/>Discovery docs (watcher)"] -.-> SVC
 ```
 
 Actors:
@@ -119,7 +119,7 @@ flowchart TB
 | `internal/bundle` | Period Validation Evidence Pack (FR-EVD-05/07): run store, signed index over every run in a period plus the drift ledger, verifier P01–P09, cross-pack continuity P10 | `Build`, `Verify`, `VerifyAfter`, `Store`, `Observation` | Built |
 | `internal/queue`, `internal/store` | Postgres job queue and persistence (ADR-0002) | — | Planned |
 | `internal/api`, `cmd/emserver` | Read-only HTTP API v1 over one run store, OpenAPI 3.1 | `Server`, `Options`, `New`, `Handler`, `HTTPServer`, `OpenAPI` | Built (read-only; auth planned) |
-| `internal/watcher` | Provider change watcher | — | Planned |
+| `internal/watch` | Provider change watcher (FR-WAT-01…04) and Atom drift feed; hash-chained change and link logs (`docs/architecture/CHANGE_WATCHER.md`) | `LoadSources`, `Watcher.Poll`, `Suggest`, `RecordLink`, `RenderDriftFeed` | Built (CSDL/YAML diff planned) |
 | `internal/report` | HTML validation report from a verified pack; forbidden-terms lint (FR-EVD-12) | `Build`, `RenderHTML`, `LintText` | Built (PDF planned) |
 | `internal/provider/m365` | Microsoft Graph v1.0 mail connector: seeder (drafts in dedicated folders), collector ($top paging, nextLink verbatim, attachments hashed by us), injected `TokenSource`, https-only with same-origin check; tested against a contract fake only (`docs/providers/m365-mail.md`, 17 items UNVERIFIED until a live tenant exists) | `New`, `Seed`, `Collect`, `Catalogue` | Built (fake-tested) |
 | `internal/provider/{slack,google}` | Real connectors (official APIs only) | — | Planned |
@@ -341,8 +341,9 @@ All of this section is **planned** and follows accepted ADRs.
 - **Change watcher**: polls Graph changelog and metadata, Google Discovery documents and release
   feeds, Slack changelog; diffs schema and description text; links change entries to drift events
   by rule (an LLM may summarise but never links or decides; FR-WAT-04).
-- **Alerts and feed**: email and HMAC-signed webhooks on confirmed drift; RSS/JSON feed of
-  confirmed, provider-attributed events only.
+- **Alerts and feed**: HMAC-signed webhooks for drift transitions and gaps (email planned); an
+  Atom feed of confirmed, flaky and resolved drift events and of provider drift candidates. Each
+  event says when our own configuration changed between the runs (`docs/architecture/CHANGE_WATCHER.md`).
 - **Signing**: `evidence.Signer` interface already exists; a KMS signer will implement it.
   _Design issue found:_ AWS KMS `Sign` accepts at most 4096 bytes for `MessageType: RAW`, and pure
   Ed25519 (`ED25519_SHA_512`) requires `RAW`

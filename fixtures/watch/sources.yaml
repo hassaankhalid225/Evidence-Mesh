@@ -1,0 +1,44 @@
+# Change publication sources polled by `emctl watch poll` (PRD FR-WAT-01).
+# Every URL comes from docs/research/02-provider-apis.md ("Change publication channels"), where it
+# was fetched and verified; the citation key points to that document's reference list.
+# Not yet covered (need an XML/CSDL or YAML differ): Graph $metadata [M31], msgraph-metadata
+# OpenAPI [M30]. See docs/architecture/CHANGE_WATCHER.md.
+apiVersion: evidencemesh.io/v1
+kind: WatchSources
+spec:
+  sources:
+    - id: graph-changelog
+      providers: [m365]
+      kind: feed
+      url: "https://developer.microsoft.com/en-us/graph/changelog/rss"
+      citation: "02-provider-apis.md [M29-RSS]"
+    - id: gmail-discovery
+      providers: [gmail]
+      kind: json-spec
+      url: "https://www.googleapis.com/discovery/v1/apis/gmail/v1/rest"
+      citation: "02-provider-apis.md [G1]"
+    - id: drive-discovery
+      providers: [gdrive]
+      kind: json-spec
+      url: "https://www.googleapis.com/discovery/v1/apis/drive/v3/rest"
+      citation: "02-provider-apis.md [G2]"
+    - id: vault-discovery
+      providers: [gmail, gdrive]
+      kind: json-spec
+      url: "https://vault.googleapis.com/$discovery/rest?version=v1"
+      citation: "02-provider-apis.md [G3]"
+    - id: gmail-release-notes
+      providers: [gmail]
+      kind: feed
+      url: "https://developers.google.com/feeds/gmail-release-notes.xml"
+      citation: "02-provider-apis.md [G6]"
+    - id: workspace-updates
+      providers: [gmail, gdrive]
+      kind: feed
+      url: "https://workspaceupdates.googleblog.com/feeds/posts/default"
+      citation: "02-provider-apis.md [G12]"
+    - id: slack-changelog
+      providers: [slack]
+      kind: feed
+      url: "https://docs.slack.dev/changelog/atom.xml"
+      citation: "02-provider-apis.md [S6]"
