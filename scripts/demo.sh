@@ -4,14 +4,15 @@
 # then proves three things a reviewer cares about:
 #   1. a clean run PASSes and verifies with independently supplied trust,
 #   2. a single changed byte in a pack is detected,
-#   3. a provider behaviour change after seeding is detected (FAIL) and the FAIL pack verifies.
+#   3. a provider behaviour change after seeding is detected (FAIL) and the FAIL pack verifies,
+#   4. the scheduler re-tests a suspected drift soon after, instead of a whole interval later.
 # No network access and no credentials are needed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BIN=${BIN:-bin}
-if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]]; then
-  make build >/dev/null
+if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  schedule '; then
+  make build >/dev/null # missing, or built before the schedule command existed
 fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -90,7 +91,34 @@ echo "-- next period: one more run, a second pack, and continuity with the first
 "$BIN/emverify" --key "$STORE/keys/signing-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" \
   --previous "$WORK/period" "$WORK/period2" | grep -E '^\[.*P10|RESULT' || fail "second period pack does not continue the first"
 
-step "8. Seeded defect suite (detection rate and control false alarms)"
+step "8. Scheduler: a suspected drift is re-collected 10 minutes later, not a day later (simulated clock)"
+SSTORE="$WORK/sched-store"
+cat >"$WORK/schedule.yaml" <<EOF
+apiVersion: evidencemesh.io/v1
+kind: Schedule
+metadata:
+  name: demo-drift
+spec:
+  confirmDelay: 10m
+  streams:
+    - name: chat
+      fixture: "$PWD/fixtures/sim/sim-chat-core.yaml"
+      provider: sim
+      profile: edit-flag-removed
+      interval: 24h
+      lockKey: sim-tenant
+EOF
+echo "-- first pass at 09:00: the daily run suspects drift and schedules a confirmation run"
+"$BIN/emctl" schedule --spec "$WORK/schedule.yaml" --store "$SSTORE" --once --now 2026-12-15T09:00:00Z \
+  | grep -E '^(enqueue|done|drift)'
+echo "-- second pass at 09:15: only the confirmation run is due"
+"$BIN/emctl" schedule --spec "$WORK/schedule.yaml" --store "$SSTORE" --once --now 2026-12-15T09:15:00Z \
+  | grep -E '^(start|done|drift)'
+grep -q '"to":"confirmed"' "$SSTORE/ledger.jsonl" || fail "the confirmation run did not confirm the drift"
+[[ $(find "$SSTORE/runs" -mindepth 1 -maxdepth 1 | wc -l) -eq 2 ]] || fail "expected exactly 2 scheduled runs"
+echo "drift confirmed by a scheduled confirmation run, 15 minutes after it was first suspected"
+
+step "9. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, and continuity between period packs proven.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, continuity between period packs proven, and a suspected drift confirmed by a scheduled re-collection.\n'

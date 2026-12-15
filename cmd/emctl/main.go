@@ -5,6 +5,7 @@
 //	emctl fixtures validate PATH...
 //	emctl demo     [--fixtures DIR] [--out DIR] [--drift PROFILE] [--key FILE] [--tsa-url URL] [--ledger FILE | --store DIR]
 //	emctl defects  [--fixtures DIR] [--out DIR] [--trials N] [--min-rate 0.95]
+//	emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339]
 //	emctl bundle   --store DIR --out DIR [--from T] [--to T] [--streams a,b]
 //	emctl drift    [--ledger FILE]
 //	emctl profiles
@@ -38,6 +39,7 @@ func commands() []command {
 		{"profiles", "list simulated provider behaviour profiles (for demo --drift)", cmdProfiles},
 		{"demo", "offline end-to-end run: seed -> plan -> collect -> reconcile -> signed pack", cmdDemo},
 		{"defects", "run the seeded defect suite and report detection metrics", cmdDefects},
+		{"schedule", "run test streams on a cadence into a run store, with confirmation re-collection", cmdSchedule},
 		{"bundle", "build a signed period Validation Evidence Pack from a run store (every run in the period)", cmdBundle},
 		{"drift", "verify a drift ledger and list open drift issues (--ledger FILE)", cmdDrift},
 		{"report", "render an HTML validation report from a verified pack (--pack DIR [--out FILE])", cmdReport},
