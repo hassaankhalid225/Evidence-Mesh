@@ -48,7 +48,7 @@ mitigations are a public methodology, independent time-stamping and the raw seed
 ## Procedure
 
 Run every check. Do not stop at the first failure, and report each check's outcome. The check IDs
-match `emverify` output.
+match `emverify` output (V01–V16).
 
 **V01 Publisher key.** Each file `keys/<id>.pub.pem` must be a PEM `PUBLIC KEY` (PKIX) holding
 an Ed25519 key, and `<id>` must equal the lowercase hex SHA-256 of the raw 32-byte public key. If
@@ -117,6 +117,9 @@ This is the check that catches a validly signed but **false** result.
 
 **V15 Readable copies.** `plan.json` and `manifest.json` must be byte-identical to the signed
 payloads.
+
+**V16 Configuration fingerprint.** Recompute `configurationFingerprint` from the manifest fields as
+defined in `docs/architecture/EVIDENCE_PACK_SPEC.md`. It must equal the recorded value exactly.
 
 The pack **verifies** if and only if no check failed. Warnings (V01, V04) must be shown to the
 reader.

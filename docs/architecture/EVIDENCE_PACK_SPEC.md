@@ -220,7 +220,8 @@ Written by `Writer.Seal` after collection and reconciliation.
 | `groundTruthSha256` | string (hex) | SHA-256 of `ground-truth.json` as shipped. |
 | `recipe` | `Recipe` | The recipe recorded in the collection (`collection.recipe`). |
 | `versions` | object | See below. |
-| `configuration` | object | Configuration fingerprint. See below. |
+| `configuration` | object | Configuration details. See below. |
+| `configurationFingerprint` | object | `{sha256, components}`: per-component hashes of our side of the configuration. See below. |
 | `collectionStarted` | string | Wall-clock start of collection, RFC 3339 UTC (self-asserted). |
 | `collectionEnded` | string | Wall-clock end of collection, RFC 3339 UTC (self-asserted). |
 | `counts` | object | See below. |
@@ -249,6 +250,25 @@ Written by `Writer.Seal` after collection and reconciliation.
 | `providerMeta` | map string→string | Provider metadata from ground truth (`groundTruth.meta`); `{}` when none. |
 | `tenantSettings` | map string→string | Operator-supplied tenant settings (retention, holds, licence). Demo: `{"holds":"none","retention":"none (simulated tenant)"}`. |
 | `environment` | map string→string | `os` and `arch` of the machine that sealed the pack. |
+
+`configurationFingerprint` (PRD FR-EVD-04): `components` maps each name to the SHA-256 (hex) of the
+canonical JSON of:
+
+| Component | Canonical JSON of |
+|---|---|
+| `engine` | `{"engine": versions.engine, "go": versions.go}` |
+| `ruleSet` | `versions.ruleSet` (a JSON string) |
+| `collector` | `versions.collector` |
+| `normalizers` | `versions.normalizers`, sorted |
+| `fixture` | `fixture` |
+| `recipe` | `recipe` |
+| `api` | `configuration.apiMeta` (`{}` if absent) |
+| `tenant` | `configuration.tenantSettings` |
+| `environment` | `configuration.environment` |
+
+`sha256` is the SHA-256 of the canonical JSON of the `components` map. Drift tracking compares
+components between runs, so a drift event that coincides with one of our own changes names the
+changed components (FR-DRF-06).
 
 `counts`:
 
@@ -406,6 +426,7 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V13 | Raw captures integrity | Every capture file is named by 64 lowercase hex characters under its two-character shard and hashes to its name; every referenced digest is present; no files outside the §2 layout; `CapturesRoot == evidence.capturesRoot`; file count `== evidence.captureCount`. |
 | V14 | Results recomputed independently | Running the verifier's own `reconcile.Reconcile(groundTruth, collection, {plan.limitations, plan.baselineSchema vs. fingerprint of shipped captures})` gives a result whose `ResultHash == manifest.resultHash`; also `ResultHash(manifest.results) == manifest.resultHash` and the recomputed verdict equals `manifest.results.verdict`. |
 | V15 | Readable copies match | `plan.json` and `manifest.json` are byte-identical to the signed payloads. |
+| V16 | Configuration fingerprint | Recomputing `configurationFingerprint` from the manifest fields gives exactly the recorded value. |
 
 Re-implementers SHOULD follow the order above. The step-by-step guide is
 `docs/methodology/VERIFYING_EVIDENCE.md`.
@@ -465,7 +486,7 @@ Rules:
 | FR-EVD-01 #10 known-limitations **registry version** | Limitations are embedded in the plan; no registry version. |
 | FR-EVD-01 #16 retention/hold settings at **seed and collection** time | One operator-supplied `tenantSettings` map. |
 | FR-EVD-01 #17 drift-state transitions; #18 personnel/roles; #7 settle window; #8 counts per container | Not in the manifest. |
-| FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configuration` + `versions` + `tsa`; no fingerprint hash, no build digests, no scopes/SKU/region. |
+| FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; no build digests, no scopes/SKU/region yet. |
 | FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Only `keys/<keyid>.pub.pem`; no key history file. |
 | FR-EVD-13 per-item inclusion proofs (`emverify --item`) | `merkle.InclusionProof` / `VerifyInclusion` exist and are tested; not wired into packs or CLI. |
 | ADR-0004 `result_hash` | Implemented as `resultHash` (camelCase). |

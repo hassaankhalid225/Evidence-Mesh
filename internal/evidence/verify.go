@@ -169,6 +169,11 @@ func Verify(dir string, opts VerifyOptions) *Report {
 			fmt.Sprintf("plan %s (%s), verifier %s (%s)", short(plan.RuleCatalogueHash), plan.RuleSet, short(rch), reconcile.RuleSetVersion))
 	}
 
+	if fp, err := ComputeFingerprint(&man); err == nil {
+		rep.add("V16", "Configuration fingerprint", reflect.DeepEqual(fp, man.Fingerprint),
+			fmt.Sprintf("recomputed %s, recorded %s", short(fp.SHA256), short(man.Fingerprint.SHA256)))
+	}
+
 	// 5. Ground truth and collection files.
 	var gt provider.GroundTruth
 	var col provider.Collection

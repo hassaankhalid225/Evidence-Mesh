@@ -223,6 +223,9 @@ func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
 			CapturesRoot: capRoot, CaptureCount: len(digests)},
 		Results: *in.Result, ResultHash: rh, TSA: w.TSA.Name(), Verification: VerificationText, Wording: WordingText,
 	}
+	if m.Fingerprint, err = ComputeFingerprint(m); err != nil {
+		return nil, err
+	}
 	payload, _, err := CanonicalSHA256(m)
 	if err != nil {
 		return nil, err

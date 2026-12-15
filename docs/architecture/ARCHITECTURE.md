@@ -14,7 +14,7 @@ diagram marks planned parts. Nothing here should be read as a claim that a plann
 | Providers | Plugin interfaces (`internal/provider`); **simulated provider** over real HTTP (`internal/provider/sim`) with 10 behaviour profiles | Microsoft 365, Slack and Google Workspace connectors; seed read-back verification and settle window (FR-SEED-02) |
 | Capture store | Content-addressed SHA-256 store, memory and filesystem (`internal/capture`) | Object storage (S3-compatible) backend, retention enforcement |
 | Engine | Normalisers (`internal/normalize`), reconciliation rules `rs-1.0.0` (`internal/reconcile`), raw-schema fingerprint, defect injection suite (`internal/faults`), **drift state machine with a hash-chained ledger** (`internal/drift`) | Known-limitations registry with versions; drift ledger in Postgres; confirmation re-collection |
-| Evidence | Pre-registered signed plan, signed manifest, DSSE + Ed25519, RFC 3161 (HTTP TSA client + local development TSA), sealed pack, offline verifier V01–V15 (`internal/evidence`); HTML validation report with FSR/ISO/SWGDE clause map and wording lint (`internal/report`); verification procedure (`docs/methodology/VERIFYING_EVIDENCE.md`) | KMS-backed signer, public key history, per-item inclusion proofs in packs, PDF output, multi-run Validation Evidence Packs |
+| Evidence | Pre-registered signed plan, signed manifest, DSSE + Ed25519, RFC 3161 (HTTP TSA client + local development TSA), sealed pack, offline verifier V01–V16 (`internal/evidence`); HTML validation report with FSR/ISO/SWGDE clause map and wording lint (`internal/report`); verification procedure (`docs/methodology/VERIFYING_EVIDENCE.md`) | KMS-backed signer, public key history, per-item inclusion proofs in packs, PDF output, multi-run Validation Evidence Packs |
 | Orchestration | One run in-process: `campaign.Seed` + `campaign.Run` | Scheduler and Postgres job queue (ADR-0002), retries per tenant, gap recording |
 | Interfaces | `emctl` (version, keygen, fixtures validate, profiles, demo [--ledger], defects, drift, rules, report), `emverify`, `scripts/demo.sh` | `emserver` HTTP API (OpenAPI 3.1), web app (ADR-0005), alerts, drift feed, change watcher |
 | Deployment | Static Go binaries built with `CGO_ENABLED=0 -trimpath`; CI on GitHub Actions | Single binary + Postgres + object storage in a UK region with KMS (ADR-0006) |
@@ -165,7 +165,7 @@ fixture YAML ──Parse──▶ Set ──Expand──▶ Expanded (expected s
         ──Collector.Collect──▶ Collection (canonical items + telemetry) + raw captures (SHA-256)
         ──Fingerprint + Reconcile──▶ Result (findings, verdict)
         ──Seal──▶ ground-truth.json, collection.json, captures/, keys/, manifest.* ← signed + timestamped
-        ──emverify (offline)──▶ V01–V15 report
+        ──emverify (offline)──▶ V01–V16 report
 ```
 
 Step by step (code references in brackets):
@@ -196,7 +196,7 @@ Step by step (code references in brackets):
 7. **Seal** — refuses to continue if the ground truth changed since the plan; writes ground truth,
    collection, referenced captures, public key, optional development TSA root; computes roots and
    `resultHash`; signs and timestamps the manifest; writes `VERIFY.md` [`Writer.Seal`].
-8. **Offline verify** — 15 checks: signatures, timestamps, plan-before-manifest order, plan ↔
+8. **Offline verify** — 16 checks: signatures, timestamps, plan-before-manifest order, plan ↔
    manifest consistency, file and Merkle integrity, capture integrity, and **independent
    recomputation of the result** [`evidence.Verify`, `emverify`].
 
@@ -405,8 +405,8 @@ recipes use the fixture's `evidenceType`, and STATUS.md is current.
 3. _(Resolved.)_ Each collection request now records `startedAt`, `durationMillis` and
    allow-listed response headers (`provider.SafeResponseHeaders`: content metadata, request IDs,
    API version, `Deprecation`/`Sunset`, rate-limit headers). Request headers are never stored.
-4. PRD manifest fields not yet present: fingerprint hash, build digests, auth scopes, region,
-   per-item inclusion proofs (FR-EVD-13).
+4. PRD manifest fields not yet present: build digests, auth scopes, region, per-item inclusion
+   proofs (FR-EVD-13). (The configuration fingerprint with component hashes now exists, V16.)
 5. KMS signing: AWS KMS Ed25519 RAW signing limits messages to 4096 bytes (see ADR-0006). A
    manifest PAE can exceed this, so the KMS signer needs a decision (for example, sign a
    fixed-size statement that commits to the manifest hash) before M8.

@@ -220,12 +220,17 @@ func recordRun(l *drift.Ledger, dir string, o *campaign.Outcome, rep *evidence.R
 	m := o.Manifest
 	stream := strings.Join([]string{m.Provider, m.EvidenceType, m.Fixture.Name, m.Recipe.Name}, "/")
 	ob := drift.ObservationFromResult(stream, m.RunID, rep.ManifestTime.UTC().Format(time.RFC3339Nano), sha256Hex(mb), o.Result)
+	ob.Config = m.Fingerprint.Components
 	e, err := l.Append(ob)
 	if err != nil {
 		return err
 	}
 	for _, ev := range e.Events {
-		fmt.Fprintf(stdout, "drift    %-18s %-10s -> %-10s %s\n", m.Fixture.Name, orNew(ev.From), ev.To, ev.Signature)
+		note := ""
+		if len(ev.ConfigChanged) > 0 {
+			note = "  [our configuration changed: " + strings.Join(ev.ConfigChanged, ", ") + "]"
+		}
+		fmt.Fprintf(stdout, "drift    %-18s %-10s -> %-10s %s%s\n", m.Fixture.Name, orNew(ev.From), ev.To, ev.Signature, note)
 	}
 	return nil
 }

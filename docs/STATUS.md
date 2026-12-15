@@ -33,7 +33,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 - **M2 Seeded defect suite** (`internal/faults`, `emctl defects`).
 - **M3 Signed evidence** (`internal/evidence`, `internal/campaign`): pre-registered plan signed
   (DSSE/Ed25519) and RFC 3161 time-stamped before collection. A manifest commits to ground truth,
-  collection, raw captures (RFC 6962 Merkle) and results. The offline verifier runs 15 checks and
+  collection, raw captures (RFC 6962 Merkle) and results. The offline verifier runs 16 checks and
   **recomputes the result independently**.
 - **Verifier hardening.** The architecture review found 3 gaps, and all are fixed with regression
   tests. The worst let someone holding the signing key make a FAIL pack display PASS.

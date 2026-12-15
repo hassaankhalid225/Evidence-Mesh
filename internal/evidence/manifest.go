@@ -97,27 +97,28 @@ type EvidenceRoots struct {
 
 // Manifest is the signed record of one run.
 type Manifest struct {
-	Schema            string           `json:"schema"`
-	RunID             string           `json:"runId"`
-	PlanPayloadSHA256 string           `json:"planPayloadSha256"`
-	Provider          string           `json:"provider"`
-	EvidenceType      string           `json:"evidenceType"`
-	Tenant            string           `json:"tenant"`
-	Fixture           FixtureRef       `json:"fixture"`
-	GroundTruthRoot   string           `json:"groundTruthRoot"`
-	GroundTruthSHA256 string           `json:"groundTruthSha256"`
-	Recipe            provider.Recipe  `json:"recipe"`
-	Versions          Versions         `json:"versions"`
-	Configuration     Configuration    `json:"configuration"`
-	CollectionStarted string           `json:"collectionStarted"`
-	CollectionEnded   string           `json:"collectionEnded"`
-	Counts            Counts           `json:"counts"`
-	Evidence          EvidenceRoots    `json:"evidence"`
-	Results           reconcile.Result `json:"results"`
-	ResultHash        string           `json:"resultHash"`
-	TSA               string           `json:"tsa"`
-	Verification      string           `json:"verification"`
-	Wording           string           `json:"wording"`
+	Schema            string            `json:"schema"`
+	RunID             string            `json:"runId"`
+	PlanPayloadSHA256 string            `json:"planPayloadSha256"`
+	Provider          string            `json:"provider"`
+	EvidenceType      string            `json:"evidenceType"`
+	Tenant            string            `json:"tenant"`
+	Fixture           FixtureRef        `json:"fixture"`
+	GroundTruthRoot   string            `json:"groundTruthRoot"`
+	GroundTruthSHA256 string            `json:"groundTruthSha256"`
+	Recipe            provider.Recipe   `json:"recipe"`
+	Versions          Versions          `json:"versions"`
+	Configuration     Configuration     `json:"configuration"`
+	Fingerprint       ConfigFingerprint `json:"configurationFingerprint"`
+	CollectionStarted string            `json:"collectionStarted"`
+	CollectionEnded   string            `json:"collectionEnded"`
+	Counts            Counts            `json:"counts"`
+	Evidence          EvidenceRoots     `json:"evidence"`
+	Results           reconcile.Result  `json:"results"`
+	ResultHash        string            `json:"resultHash"`
+	TSA               string            `json:"tsa"`
+	Verification      string            `json:"verification"`
+	Wording           string            `json:"wording"`
 }
 
 // VerificationText is embedded in every manifest.
