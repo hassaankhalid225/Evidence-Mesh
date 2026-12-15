@@ -367,6 +367,9 @@ func (e *engine) compareTime(base Finding, fs model.FieldSpec, mode model.Expect
 	f.Field, f.Expected, f.Observed = fs.Name, w, g
 	if err1 != nil || err2 != nil {
 		f.Rule = "MEAN-001"
+		if mode == model.Captured {
+			f.Rule = "CAPT-001"
+		}
 		f.Explanation = fmt.Sprintf("Field %q is not a valid timestamp.", fs.Name)
 		e.add(f)
 		return
@@ -671,6 +674,8 @@ func (e *engine) verdict() Verdict {
 		case (f.Class == Completeness || f.Class == Meaning) && f.Severity.Rank() >= Major.Rank():
 			failing = true
 		case f.Class == Structure || f.Class == Identity || f.Class == Completeness || f.Class == Meaning:
+			warning = true
+		case f.Class == Cosmetic && f.Severity.Rank() >= Minor.Rank():
 			warning = true
 		}
 	}

@@ -22,6 +22,7 @@ func repoRoot(t *testing.T) string {
 }
 
 type env struct {
+	hs    *httptest.Server
 	srv   *sim.Server
 	prov  *sim.Provider
 	store *capture.Memory
@@ -40,7 +41,7 @@ func seedAll(t *testing.T, p sim.Profile) *env {
 	srv := sim.NewServer("tenant-test", p, start)
 	hs := httptest.NewServer(srv)
 	t.Cleanup(hs.Close)
-	e := &env{srv: srv, prov: &sim.Provider{BaseURL: hs.URL, Client: hs.Client(), Tenant: "tenant-test", MaxRetries: 3},
+	e := &env{hs: hs, srv: srv, prov: &sim.Provider{BaseURL: hs.URL, Client: hs.Client(), Tenant: "tenant-test", MaxRetries: 3},
 		store: capture.NewMemory(), gt: map[string]*provider.GroundTruth{}, exp: map[string]*fixture.Expanded{}}
 	for _, s := range sets {
 		x, err := fixture.Expand(s, sim.Catalogue())
@@ -54,6 +55,15 @@ func seedAll(t *testing.T, p sim.Profile) *env {
 		e.gt[s.Metadata.Name], e.exp[s.Metadata.Name] = gt, x
 	}
 	return e
+}
+
+// providerWith returns a sim client whose transport is wrapped (fault injection).
+func (e *env) providerWith(wrap provider.TransportWrapper) *sim.Provider {
+	p := *e.prov
+	c := *e.hs.Client()
+	c.Transport = wrap(e.hs.Client().Transport)
+	p.Client = &c
+	return &p
 }
 
 func recipe(set string) provider.Recipe {

@@ -42,13 +42,30 @@ func (s Severity) Rank() int {
 	return 0
 }
 
+// ErrorCategory is the error taxonomy used by SWGDE "Establishing Confidence in Digital and
+// Multimedia Evidence Forensic Results by Error Mitigation Analysis" (12-Q-001 v2.0) and FSR-G-218
+// §5.1.3: incompleteness; inaccuracy (existence, alteration, association, corruption);
+// misinterpretation. Tagging every rule lets quality managers file results in familiar terms.
+type ErrorCategory string
+
+const (
+	Incompleteness    ErrorCategory = "incompleteness"
+	InaccExistence    ErrorCategory = "inaccuracy:existence"
+	InaccAlteration   ErrorCategory = "inaccuracy:alteration"
+	InaccAssociation  ErrorCategory = "inaccuracy:association"
+	InaccCorruption   ErrorCategory = "inaccuracy:corruption"
+	Misinterpretation ErrorCategory = "misinterpretation"
+	NotAnError        ErrorCategory = "none"
+)
+
 // Rule describes one reconciliation rule.
 type Rule struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Class     Class    `json:"class"`
-	Severity  Severity `json:"severity"`
-	FiresWhen string   `json:"firesWhen"`
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
+	Class     Class         `json:"class"`
+	Severity  Severity      `json:"severity"`
+	FiresWhen string        `json:"firesWhen"`
+	Category  ErrorCategory `json:"category"`
 }
 
 // RuleSetVersion identifies this rule catalogue. Bump it whenever a rule's behaviour changes;
@@ -56,26 +73,26 @@ type Rule struct {
 const RuleSetVersion = "rs-1.0.0"
 
 var rules = []Rule{
-	{"COMP-001", "Missing item", Completeness, Critical, "An expected item has no match in the collection."},
-	{"COMP-002", "Unexpected item", Completeness, Minor, "A collected item (or child) in scope matches no expected item."},
-	{"COMP-003", "Duplicate item", Completeness, Major, "More than one collected item (or child) matches the same expected key."},
-	{"COMP-004", "Missing child", Completeness, Critical, "An expected attachment, version or reaction is absent from a matched item."},
-	{"COMP-005", "Page-boundary loss pattern", Completeness, Critical, "Two or more missing items in a container all sit at page-boundary positions of the expected order."},
-	{"COMP-006", "Count mismatch", Completeness, Major, "The provider-reported total for a container differs from the number of items collected."},
-	{"MEAN-001", "Content changed", Meaning, Critical, "An exact or normalized field differs from ground truth."},
-	{"MEAN-002", "Edit state or history lost", Meaning, Critical, "The edit flag or prior versions the provider is declared to expose are missing or wrong."},
-	{"MEAN-003", "Deletion state wrong", Meaning, Critical, "A deleted item is returned as live, a live item is flagged deleted, or a deleted item is returned when not requested."},
-	{"MEAN-004", "Child content changed", Meaning, Critical, "A child's content hash or size differs from ground truth."},
-	{"MEAN-005", "Wrong container", Meaning, Major, "An item was collected from a different container than ground truth (e.g. a move not reflected)."},
-	{"MEAN-006", "Thread relationship lost", Meaning, Major, "A reply is not linked to its expected parent."},
-	{"TIME-001", "Timestamp shifted", Meaning, Major, "A tolerance-mode timestamp is outside its tolerance (whole-hour shifts are flagged as probable time-zone errors)."},
-	{"TIME-002", "Timestamp precision reduced", Cosmetic, Minor, "A timestamp equals ground truth truncated to a coarser precision."},
-	{"CAPT-001", "Captured value unstable", Identity, Major, "A value captured at seed time (server-assigned) differs in the collection."},
-	{"ID-001", "Provider ID changed", Identity, Major, "An item matched by its marker but not by the provider ID recorded at seed time."},
-	{"FIELD-001", "Field missing", Meaning, Major, "A compared field is absent or empty in the collected item."},
-	{"STRUCT-001", "Raw schema changed", Structure, Minor, "The JSON paths/types of raw responses differ from the baseline fingerprint."},
-	{"ORDER-001", "Order changed", Structure, Minor, "The kind is declared ordered and the collection order differs from creation order."},
-	{"XPORT-001", "Degraded transport", Transport, Info, "Throttling (429) or server errors (5xx) occurred during collection."},
+	{"COMP-001", "Missing item", Completeness, Critical, "An expected item has no match in the collection.", Incompleteness},
+	{"COMP-002", "Unexpected item", Completeness, Minor, "A collected item (or child) in scope matches no expected item.", InaccExistence},
+	{"COMP-003", "Duplicate item", Completeness, Major, "More than one collected item (or child) matches the same expected key.", InaccExistence},
+	{"COMP-004", "Missing child", Completeness, Critical, "An expected attachment, version or reaction is absent from a matched item.", Incompleteness},
+	{"COMP-005", "Page-boundary loss pattern", Completeness, Critical, "Two or more missing items in a container all sit at page-boundary positions of the expected order.", Incompleteness},
+	{"COMP-006", "Count mismatch", Completeness, Major, "The provider-reported total for a container differs from the number of items collected.", Incompleteness},
+	{"MEAN-001", "Content changed", Meaning, Critical, "An exact or normalized field differs from ground truth.", InaccAlteration},
+	{"MEAN-002", "Edit state or history lost", Meaning, Critical, "The edit flag or prior versions the provider is declared to expose are missing or wrong.", Misinterpretation},
+	{"MEAN-003", "Deletion state wrong", Meaning, Critical, "A deleted item is returned as live, a live item is flagged deleted, or a deleted item is returned when not requested.", Misinterpretation},
+	{"MEAN-004", "Child content changed", Meaning, Critical, "A child's content hash or size differs from ground truth.", InaccCorruption},
+	{"MEAN-005", "Wrong container", Meaning, Major, "An item was collected from a different container than ground truth (e.g. a move not reflected).", InaccAssociation},
+	{"MEAN-006", "Thread relationship lost", Meaning, Major, "A reply is not linked to its expected parent.", InaccAssociation},
+	{"TIME-001", "Timestamp shifted", Meaning, Major, "A tolerance-mode timestamp is outside its tolerance (whole-hour shifts are flagged as probable time-zone errors).", InaccAlteration},
+	{"TIME-002", "Timestamp precision reduced", Cosmetic, Minor, "A timestamp equals ground truth truncated to a coarser precision.", InaccAlteration},
+	{"CAPT-001", "Captured value unstable", Identity, Major, "A value captured at seed time (server-assigned) differs in the collection.", InaccAlteration},
+	{"ID-001", "Provider ID changed", Identity, Major, "An item matched by its marker but not by the provider ID recorded at seed time.", InaccAssociation},
+	{"FIELD-001", "Field missing", Meaning, Major, "A compared field is absent or empty in the collected item.", Incompleteness},
+	{"STRUCT-001", "Raw schema changed", Structure, Minor, "The JSON paths/types of raw responses differ from the baseline fingerprint.", Misinterpretation},
+	{"ORDER-001", "Order changed", Structure, Minor, "The kind is declared ordered and the collection order differs from creation order.", InaccAssociation},
+	{"XPORT-001", "Degraded transport", Transport, Info, "Throttling (429) or server errors (5xx) occurred during collection.", NotAnError},
 }
 
 // Rules returns a copy of the rule catalogue in ID order.

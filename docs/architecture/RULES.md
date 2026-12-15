@@ -52,7 +52,7 @@ Severity: `critical` > `major` > `minor` > `info`.
 ## Verdict
 - **FAIL**: any `completeness` or `meaning` finding of severity ≥ major not covered by the known-limitations registry.
 - **INCONCLUSIVE**: FAIL conditions only coincide with XPORT-001 or with items still inside the settle window.
-- **WARN**: only `structure`/`identity` findings.
+- **WARN**: only `structure`/`identity` findings, minor completeness/meaning findings, or `cosmetic` findings of severity ≥ minor (e.g. precision loss).
 - **PASS**: otherwise.
 
 ## Drift (across runs)
