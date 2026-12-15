@@ -3,12 +3,16 @@
 _Last updated: 2026-12-15 (session 1)_
 
 ## Current phase
-**M1–M3 offline engine done** (fixture language, simulated provider, reconciliation, defect suite,
-signed evidence packs, offline verifier, CLIs). **Phase 2 architecture docs in progress.**
-Next: M4 (drift tracking across runs, scheduler) and the first real provider (Microsoft 365 mail),
-which is **blocked on the founder creating test tenants** (see below).
+**M1–M3 done, M4 started.** Done so far:
+- the offline engine: fixture language, simulated provider, reconciliation, defect suite;
+- signed evidence packs, the offline verifier and the HTML report;
+- drift tracking across runs in a tamper-evident ledger.
 
-The founder delegated GATE decisions (ADR-0000). GATE 0 and GATE 1 are logged in
+Phase 2 architecture docs are done (GATE 2). Next: the scheduler, a run-history store, and the first
+real provider (Microsoft 365 mail). The real provider is **blocked until the founder creates test
+tenants** (see below).
+
+The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
 
 ## Done
@@ -31,22 +35,29 @@ The founder delegated GATE decisions (ADR-0000). GATE 0 and GATE 1 are logged in
   (DSSE/Ed25519) and RFC 3161 time-stamped before collection. A manifest commits to ground truth,
   collection, raw captures (RFC 6962 Merkle) and results. The offline verifier runs 15 checks and
   **recomputes the result independently**.
-- **CLIs**: `emctl` (demo, defects, fixtures, keygen, profiles, rules) and `emverify`.
+- **Verifier hardening.** The architecture review found 3 gaps, and all are fixed with regression
+  tests. The worst let someone holding the signing key make a FAIL pack display PASS.
+- **M4 drift tracking** (`internal/drift`): suspected → confirmed → resolved, plus flaky. Runs are
+  kept in a hash-chained ledger that is replayed on load. Edited, removed, reordered or backfilled
+  entries are rejected.
+- **HTML validation report** (`internal/report`, `emctl report`). It is produced only from a verified
+  pack, with a clause map (FSR Code 24.12.2, FSR-G-218, ISO/IEC 17025, SWGDE) and the
+  forbidden-terms lint (PRD FR-EVD-12).
+- **CLIs**: `emctl` (demo [--ledger], defects, drift, fixtures, keygen, profiles, report, rules)
+  and `emverify`.
+- **Phase 2 docs**: `ARCHITECTURE.md`, `THREAT_MODEL.md`, `EVIDENCE_PACK_SPEC.md`, ADR-0006.
 - **Methodology** (`docs/methodology/METHODOLOGY.md`) and a re-implementable verification
   procedure (`docs/methodology/VERIFYING_EVIDENCE.md`).
 
-## In progress
-- Phase 2: `docs/architecture/ARCHITECTURE.md`, `THREAT_MODEL.md`, `EVIDENCE_PACK_SPEC.md`,
-  ADR-0006 (hosting region), then GATE 2.
-
 ## Next steps
-1. Phase 2 docs → GATE 2 (logged).
-2. M4: drift ledger (suspected → confirmed → resolved / flaky) across runs, run history store
-   (Postgres per ADR-0002 with an in-memory implementation for offline use), scheduler.
-3. HTML/PDF validation report generated from a pack (FSR Code 24.12.2 a–m mapping).
-4. Forbidden-terms lint for packs and reports (PRD FR-EVD-12).
-5. Microsoft 365 mail connector (Graph) with recorded-response tests. Live runs need tenants.
-6. API (OpenAPI) and web app (ADR-0005), alerts, change watcher.
+1. M4: scheduler and run-history store (Postgres job queue per ADR-0002, with an in-memory version
+   for offline use); confirmation re-collection on first suspicion; capture request headers and
+   timing (brief §6.1).
+2. Signed public key history in packs (FR-EVD-11), and a KMS signer design that fits the AWS KMS
+   Ed25519 4096-byte message limit.
+3. Microsoft 365 mail connector (Graph), with tests against recorded responses. Live runs need tenants.
+4. Multi-run Validation Evidence Pack covering a period (FR-EVD-05/07), and PDF output.
+5. API (OpenAPI) and web app (ADR-0005), alerts, change watcher.
 
 ## Founder actions (things only you can do)
 1. **Buy test tenants** (about US$82.50/month in total; see `docs/research/00-SYNTHESIS.md`). Start
@@ -67,7 +78,8 @@ The founder delegated GATE decisions (ADR-0000). GATE 0 and GATE 1 are logged in
 | Control false alarms | **0 / 36** | 0 |
 | False alarms on clean repeat runs | **0 / 30** (10 per fixture set) | 0 / 10 |
 | Simulated provider regressions detected | **9 / 9** | all |
-| Test coverage | reconcile 99.1%, fixture 96.6% | — |
+| Test coverage | reconcile 99.1%, fixture 96.6%, drift 86.8% | — |
+| Known verifier gaps open | 0 (3 found in review, 3 fixed) | 0 |
 | Providers covered (real) | 0 (simulated only) | 3 |
 | Evidence/artefact types with fixtures | 3 simulated sets (mail, chat, files) | ~40 |
 | Unattended run days | 0 | 30 |
@@ -84,4 +96,7 @@ make demo           # full offline demo (scripts/demo.sh)
 bin/emctl demo --out .em/demo --drift edit-flag-removed   # simulate a provider change
 bin/emverify --key .em/demo/keys/signing-key.pub.pem --tsa-root .em/demo/dev-tsa-root.pem .em/demo/sim-chat-core
 bin/emctl defects   # seeded defect suite
+bin/emctl demo --out .em/demo --ledger .em/ledger.jsonl --drift reactions-dropped  # run twice to confirm drift
+bin/emctl drift --ledger .em/ledger.jsonl
+bin/emctl report --pack .em/demo/sim-chat-core --out report.html
 ```
