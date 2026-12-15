@@ -1,10 +1,18 @@
 // Command emserver serves the read-only EvidenceMesh HTTP API over one run store.
 //
 //	emserver --store DIR [--addr 127.0.0.1:8080] [--key root.pub.pem]... [--tsa-root root.pem]...
-//	         [--key-history history.jsonl] [--allowed-host host:port]...
+//	         [--key-history history.jsonl] [--allowed-host host:port]... [--watch-dir DIR]
+//	         [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL
+//	          [--oidc-client-secret-env NAME] (--oidc-allow-email E | --oidc-allow-domain D | --oidc-allow-subject S)...]
+//	         [--api-tokens FILE] [--no-auth-behind-proxy] [--no-web-app]
 //
-// There is no authentication yet: keep the default loopback address, or put the server behind a
-// reverse proxy that authenticates every request (then name the proxy's Host with --allowed-host).
+// Authentication (ADR-0010) is optional: OpenID Connect sign-in for people (server-side session,
+// opaque cookie) and API tokens for automation (`emctl tokens`). OIDC needs at least one allow
+// rule; the client secret is read from an environment variable, never from a flag. On a
+// non-loopback --addr with no authentication method, emserver refuses to start unless
+// --no-auth-behind-proxy says an authenticating reverse proxy is in front. Loopback with no
+// authentication is allowed, as before.
+// When built with -tags webui (make build-full) it also serves the web app at /, unless --no-web-app.
 // The API contract is internal/api/openapi.yaml, also served at /api/v1/openapi.yaml.
 // SIGINT or SIGTERM shuts the server down gracefully.
 package main
@@ -27,6 +35,7 @@ import (
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/api"
 	"github.com/hassaankhalid225/evidence-mesh/internal/version"
+	"github.com/hassaankhalid225/evidence-mesh/internal/webui"
 )
 
 type multi []string
@@ -38,6 +47,55 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr, nil))
+}
+
+// defaultSecretEnv is the default environment variable for the OIDC client secret.
+const defaultSecretEnv = "EVIDENCEMESH_OIDC_CLIENT_SECRET"
+
+// oidcOptions builds the OIDC configuration from the flags, or nil when --oidc-issuer is not given.
+// The client secret comes from the environment variable named by secretEnv, never from a flag.
+func oidcOptions(fs *flag.FlagSet, issuer, clientID, redirectURL, secretEnv string, emails, domains, subjects []string) (*api.OIDCOptions, error) {
+	if issuer == "" {
+		var stray []string
+		fs.Visit(func(f *flag.Flag) {
+			if strings.HasPrefix(f.Name, "oidc-") {
+				stray = append(stray, "--"+f.Name)
+			}
+		})
+		if len(stray) > 0 {
+			return nil, fmt.Errorf("%s given without --oidc-issuer", strings.Join(stray, ", "))
+		}
+		return nil, nil
+	}
+	if clientID == "" || redirectURL == "" {
+		return nil, errors.New("--oidc-issuer needs --oidc-client-id and --oidc-redirect-url")
+	}
+	if !strings.HasSuffix(redirectURL, api.PathCallback) {
+		return nil, fmt.Errorf("--oidc-redirect-url must end in %s", api.PathCallback)
+	}
+	if len(emails)+len(domains)+len(subjects) == 0 {
+		return nil, errors.New("--oidc-issuer needs at least one --oidc-allow-email, --oidc-allow-domain or --oidc-allow-subject; no default admits every signed-in user")
+	}
+	secret := os.Getenv(secretEnv)
+	if secretEnv == "" || secret == "" {
+		return nil, fmt.Errorf("the OIDC client secret must be in the environment variable %q, which is empty or unset", secretEnv)
+	}
+	return &api.OIDCOptions{Issuer: issuer, ClientID: clientID, ClientSecret: secret, RedirectURL: redirectURL,
+		AllowEmails: emails, AllowDomains: domains, AllowSubjects: subjects}, nil
+}
+
+func authMethodNames(o api.Options) string {
+	var m []string
+	if o.OIDC != nil {
+		m = append(m, "oidc")
+	}
+	if o.APITokensFile != "" {
+		m = append(m, "tokens")
+	}
+	if len(m) == 0 {
+		return "none"
+	}
+	return strings.Join(m, ",")
 }
 
 // shutdownTimeout bounds how long in-flight requests may take after a shutdown signal.
@@ -57,9 +115,22 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	keyHistory := fs.String("key-history", "", "independently obtained key history (history.jsonl). Default: <store>/keys/history.jsonl if present")
 	fs.Var(&hosts, "allowed-host", "Host header value to accept (host:port); repeatable. Default for a loopback --addr: localhost, 127.0.0.1 and [::1] with its port")
 	watchDir := fs.String("watch-dir", "", "change watcher directory (emctl watch --dir); serves /api/v1/changes and adds provider changes to the drift feed")
+	issuer := fs.String("oidc-issuer", "", "OpenID Connect issuer URL (exact, as in its discovery document); enables sign-in")
+	clientID := fs.String("oidc-client-id", "", "OIDC client ID")
+	redirectURL := fs.String("oidc-redirect-url", "", "OIDC redirect URL registered at the provider; must end in /auth/callback (https unless loopback)")
+	secretEnv := fs.String("oidc-client-secret-env", defaultSecretEnv, "name of the environment variable holding the OIDC client secret")
+	var allowEmails, allowDomains, allowSubjects multi
+	fs.Var(&allowEmails, "oidc-allow-email", "allow this email address to sign in (exact, case-insensitive; needs email_verified); repeatable")
+	fs.Var(&allowDomains, "oidc-allow-domain", "allow emails in this domain to sign in (exact domain; needs email_verified); repeatable")
+	fs.Var(&allowSubjects, "oidc-allow-subject", "allow this subject (the ID token's sub claim) to sign in; repeatable")
+	tokensFile := fs.String("api-tokens", "", "API token file (JSON Lines of SHA-256 hashes, written by emctl tokens); enables Bearer tokens")
+	noWebApp := fs.Bool("no-web-app", false, "serve the API only, even when this binary embeds the web app")
+	behindProxy := fs.Bool("no-auth-behind-proxy", false, "allow a non-loopback --addr with no authentication, because an authenticating reverse proxy is in front")
 	showVersion := fs.Bool("version", false, "print version and exit")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: emserver --store DIR [--addr 127.0.0.1:8080] [--key PUB.pem]... [--tsa-root ROOT.pem]... [--key-history FILE] [--allowed-host HOST:PORT]... [--watch-dir DIR]")
+		fmt.Fprintln(stderr, "                [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL [--oidc-client-secret-env NAME] --oidc-allow-email|--oidc-allow-domain|--oidc-allow-subject ...]")
+		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--no-auth-behind-proxy] [--no-web-app]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -74,7 +145,26 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		return 2
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
-	opts := api.Options{Logger: logger, AllowedHosts: hosts, WatchDir: *watchDir}
+	opts := api.Options{Logger: logger, AllowedHosts: hosts, WatchDir: *watchDir, APITokensFile: *tokensFile}
+	if !*noWebApp {
+		opts.SPA = webui.FS // nil unless built with -tags webui (make build-full)
+	}
+	oidcOpts, err := oidcOptions(fs, *issuer, *clientID, *redirectURL, *secretEnv, allowEmails, allowDomains, allowSubjects)
+	if err != nil {
+		fmt.Fprintln(stderr, "emserver:", err)
+		return 2
+	}
+	opts.OIDC = oidcOpts
+	authMethods := authMethodNames(opts)
+	switch {
+	case *behindProxy && authMethods != "none":
+		fmt.Fprintln(stderr, "emserver: --no-auth-behind-proxy cannot be combined with --oidc-issuer or --api-tokens")
+		return 2
+	case authMethods == "none" && api.LoopbackHosts(*addr) == nil && !*behindProxy:
+		fmt.Fprintf(stderr, "emserver: refusing to listen on non-loopback address %s with no authentication.\n"+
+			"Configure --oidc-issuer and/or --api-tokens, or, if an authenticating reverse proxy is in front, pass --no-auth-behind-proxy.\n", *addr)
+		return 2
+	}
 	readAll := func(paths []string) ([][]byte, error) {
 		var out [][]byte
 		for _, p := range paths {
@@ -86,7 +176,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		}
 		return out, nil
 	}
-	var err error
 	if opts.TrustedKeysPEM, err = readAll(keys); err != nil {
 		fmt.Fprintln(stderr, "emserver:", err)
 		return 2
@@ -110,8 +199,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	if len(hosts) == 0 {
 		// Allow-list the Host values a browser sends for the address actually bound (this also
 		// resolves port 0). A non-loopback address with no --allowed-host gets no Host check.
-		if opts.AllowedHosts = api.LoopbackHosts(bound); opts.AllowedHosts == nil {
-			logger.Warn("listening on a non-loopback address with no authentication and no --allowed-host; put an authenticating proxy in front", "addr", bound)
+		if opts.AllowedHosts = api.LoopbackHosts(bound); opts.AllowedHosts == nil && authMethods == "none" {
+			logger.Warn("listening on a non-loopback address with no authentication (--no-auth-behind-proxy) and no --allowed-host; every request must pass through the authenticating proxy", "addr", bound)
 		}
 	}
 	srv, err := api.New(*store, opts)
@@ -120,10 +209,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		fmt.Fprintln(stderr, "emserver:", err)
 		return 2
 	}
+	if opts.OIDC != nil {
+		dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		if err := srv.DiscoverOIDC(dctx); err != nil {
+			logger.Warn("OIDC discovery failed at start; sign-in will retry it", "issuer", opts.OIDC.Issuer, "err", err)
+		}
+		cancel()
+	}
 	hs := srv.HTTPServer(bound)
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
-	logger.Info("emserver listening (read-only, no authentication)", "addr", "http://"+bound, "store", *store, "version", version.Version)
+	logger.Info("emserver listening (read-only)", "addr", "http://"+bound, "auth", authMethods, "webApp", opts.SPA != nil, "store", *store, "version", version.Version)
 	if ready != nil {
 		ready <- bound
 	}

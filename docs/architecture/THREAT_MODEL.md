@@ -43,11 +43,15 @@ flowchart LR
   subgraph TB7["TB7 Supply chain: GitHub, CI, Go modules"]
     CI["GitHub Actions"]
   end
+  subgraph TB8["TB8 Identity provider (customer's or ours)"]
+    IDP["OIDC provider"]
+  end
   CLI -- "HTTPS + tenant credentials" --> TEN
   CLI -- "SHA-256 digest only" --> TSA
   CLI --> PACK
   PACK --> VER
   API -.-> CLI
+  API -- "OIDC code flow, JWKS (https)" --> IDP
   CI --> CLI
   CI --> VER
 ```
@@ -143,16 +147,17 @@ service, **E**levation of privilege. Impact: H/M/L.
 | D | Old pack fails because verifier has a newer rule set (V10) | M | V10 states the reason clearly | Keep all released rule sets in the verifier |
 | I | Verifier leaks pack content | L | No network code in the verify path | — |
 
-### 3.8 Future web app and API — TB6 (all planned)
+### 3.8 Web app and API — TB6 (partly built; authentication in §3.8b)
 
 | STRIDE | Threat | Impact | Planned mitigation |
 |---|---|---|---|
-| S | Account takeover | H | OIDC SSO, SAML, MFA for local accounts (FR-ADM-01) |
+| S | Account takeover | H | **Built:** OIDC sign-in with an explicit allow-list, server-side sessions, API tokens stored as hashes (ADR-0010, §3.8b). Planned: SAML; MFA is the identity provider's (no local accounts) |
 | E | Cross-organisation access; role bypass | H | Server-side RBAC (FR-ADM-02), org isolation fuzz tests (FR-ADM-04) |
 | T | Failing runs hidden from a pack | H | **Built for the CLI path:** period pack (`internal/bundle`) includes every run the ledger records in the period, whatever its verdict; the verifier recomputes the run list from the hash-chained ledger and fails P05/P08 if any run is missing; streams that stopped running are listed with zero runs. Planned for the web app: the same builder behind the API |
 | R | User denies an action | M | Tamper-evident append-only audit log (FR-ADM-03) |
 | T | Webhook spoofing / replay | M | **Built for alerts** (`internal/alert`): HMAC-SHA256 over `timestamp.body`, receiver-side tolerance window and constant-time compare (`alert.VerifySignature`), dedup by alert ID, https only, redirects not followed, secret only from an environment variable (FR-ALR-03) |
-| I | API keys leaked | M | Scoped, expiring, revocable, shown once (FR-API-04) |
+| I | API keys leaked | M | **Built:** shown once, stored as SHA-256 only, revocable without restart (`emctl tokens`, §3.8b). Planned: scopes and expiry (FR-API-04) |
+| T/I | Script injection or framing of the web app | H | **Built:** the embedded app is served under `default-src 'self'` with no inline script or style, `frame-ancestors 'none'`, `form-action 'none'`; no `dangerouslySetInnerHTML`; external links only for http(s), with `noopener noreferrer`. The app's files are public (no data); every API call is authenticated (`docs/architecture/API.md`, "Web app") |
 | D | Abuse of pack generation | L | Idempotency keys (FR-API-03), rate limits |
 | T | Back-filling drift history | H | `internal/drift` ledger: hash-chained entries, replay on load, observations older than the stream's latest run rejected (`ErrOutOfOrder`); each entry names a signed, RFC 3161 time-stamped manifest; slots without a run are recorded as gap entries; daily signed ledger heads (ADR-0009, P11) |
 
@@ -164,6 +169,29 @@ service, **E**levation of privilege. Impact: H/M/L.
 | T | Change log edited to hide or invent a provider change | M | Change and link logs are hash-chained and verified on every load (`watch.LoadChain`) |
 | R | A link "explains away" a drift event with no owner | M | Links are recorded only by a named person with a written reason; machine suggestions are marked as such; rules suggest, nobody but a person links (FR-WAT-04) |
 | I | Feed reveals customer data | L | The feed holds stream names, rule IDs and signatures only — no item content; suspected events are not published |
+
+### 3.8b Authentication — `emserver` ↔ browser, automation and the identity provider — TB6/TB8 (built)
+
+ADR-0010. The browser holds only an opaque session cookie; ID tokens are validated and dropped on
+the server; API tokens are stored as SHA-256 hashes. Code: `internal/api/auth.go`,
+`internal/oidc`, `internal/apitoken`; tests: `internal/api/auth_test.go`,
+`internal/oidc/oidc_test.go`, `internal/apitoken/apitoken_test.go`, `cmd/emserver/main_test.go`.
+
+| STRIDE | Threat | Impact | Mitigation in code | Residual / planned |
+|---|---|---|---|---|
+| S | Anyone with a Google or Entra account signs in (multi-tenant app, no tenant check) | H | No default rule: OIDC without `--oidc-allow-email/-domain/-subject` is a startup error; email and domain rules need `email_verified: true` (JSON `true` only); ASCII-only case folding (no Kelvin-sign look-alikes); domain match is exact (`TestAllowList`) | Entra tokens normally lack `email_verified`, so Entra deployments must use subject rules |
+| S | Forged ID token: `alg: none`, HS256 keyed with the RSA public key, key from a header (`jku`, `jwk`), weak key, wrong issuer or audience, replay | H | `oidc.VerifyIDToken`: RS256/ES256 only, alg must match the JWK's type, keys only from the issuer's JWKS over https, RSA ≥ 2048 bits, EC point on curve, signature before claims, `iss` exact, `aud`/`azp`, `exp`/`iat` ± 2 min, `nonce` bound to the login (`TestVerifyIDTokenRejects`, `TestCallbackIDTokenErrors`) | — |
+| S | Mix-up or redirect to a fake IdP | M | Discovery `issuer` must equal the configured one; endpoints https; redirects only to the same host; RFC 9207 `iss` on the callback checked when present | — |
+| S | Authorization code injection or theft | H | PKCE S256 with a 32-byte verifier kept server-side; confidential client (`client_secret_basic`); code redeemed once by the IdP | — |
+| S/T | Login CSRF and **session fixation** (victim's browser signed in to the attacker's account, or a pre-set session ID) | M | `state` is single use, ≤ 10 min, and bound to the starting browser by the `__Host-em_login` cookie; a new random session ID at every sign-in, the browser's previous session ended; `__Host-` prefix stops sibling subdomains from setting the cookie (`TestCallbackStateErrors`, `TestLoginFlowDetails`) | — |
+| T | **CSRF** on state-changing routes | M | The API is read-only (GET only); `POST /auth/logout` requires an `Origin` naming this server; cookies SameSite=Lax; no CORS headers (`TestLogout`) | Write endpoints will need the same Origin check or a custom header (RFC 10017 §6.1.3.3) |
+| T | **Open redirect** through `next` after sign-in | M | `next` must be a local path: no `//`, no backslash, no control characters, no scheme or host; else `/`; kept server-side, not in the URL the IdP sees (`TestSafeNext`) | — |
+| I | **Session or token theft** (XSS, logs, disk) | H | Cookie HttpOnly, Secure, `__Host-`; the web app never receives a token; tokens, cookies, codes, state, nonce, secret and ID tokens never logged (asserted in tests); token file holds hashes only, mode 0600; the client secret only from an environment variable | Bearer tokens do not expire (FR-API-04 planned); a stolen session cookie is valid up to 1 h idle / 12 h absolute |
+| I | Unauthenticated read of stream names, drift feed or run data | M | Every route except health, the OpenAPI document and `/auth/*` needs a session or token; unknown paths answer 401 (no enumeration); non-loopback without auth refused at start unless `--no-auth-behind-proxy` | With `--no-auth-behind-proxy` the proxy must authenticate every request |
+| E | **IdP compromise** or a malicious IdP administrator | H | Not preventable by the relying party: whoever controls the IdP can sign in as any allowed subject. Limits: the allow-list (an IdP admin must still produce an allowed email or subject), audit log of every sign-in with subject and email, sessions ≤ 12 h | Choose the IdP the customer already trusts for their other systems; planned: tamper-evident audit log (FR-ADM-03) |
+| D | Memory exhaustion via `/auth/login` | M | At most 1000 pending logins (expired after 10 min, purged at the cap), 10 000 sessions; IdP bodies capped at 1 MiB, 10 s timeouts; JWKS refetched at most once a minute on unknown `kid` (`TestPendingLoginLimit`, `TestJWKSRefetchAndKeyChecks`) | No rate limit per client yet |
+| R | A person denies signing in or a script denies a call | L | slog audit lines: sign-in succeeded/refused/failed (subject, email), signed out, API token used (name, method, path) | Logs are not tamper-evident yet (FR-ADM-03) |
+| D | Restart or crash signs everyone out | L | Documented (sessions are in memory) | Sessions in Postgres (ADR-0002) |
 
 ### 3.9 Supply chain and CI — TB7
 
@@ -241,6 +269,8 @@ inspection. That is the claim; no stronger claim may be made in sales or packs.
 | R12 | `VERIFY.md` not signed | Low | Low | Engine | Sign or list in manifest |
 | R13 | Missing `VERIFYING_EVIDENCE.md` blocks independent re-implementation | High (today) | Medium | Engine | Write before first pilot pack |
 | R14 | Algorithms/TSA certificates weaken over 30-year retention | Low (near term) | High | Engine | Re-timestamping ADR (NFR-LTV-02) |
+| R15 | API tokens never expire and are not scoped | Medium | Medium | Engine | Revoke on suspicion (`emctl tokens revoke`, immediate); scopes and expiry with write endpoints (FR-API-04) |
+| R16 | Compromised identity provider can sign in as any allowed subject | Low | High | Customer | Allow-list, audit log, 12 h session cap; use the IdP the customer already trusts (§3.8b) |
 
 ## 6. Review
 

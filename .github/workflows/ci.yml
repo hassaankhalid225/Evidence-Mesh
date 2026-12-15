@@ -48,6 +48,12 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: emserver with the web app embedded
+        working-directory: .
+        run: go build -tags webui -o /tmp/emserver ./cmd/emserver && go vet -tags webui ./internal/webui
       - name: npm audit (runtime dependencies)
         run: npm audit --omit=dev --audit-level=high
   secrets:

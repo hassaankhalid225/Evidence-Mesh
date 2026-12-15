@@ -31,6 +31,9 @@ const (
 	ProblemInternal         = problemBase + "internal"
 	ProblemWatchUnverified  = problemBase + "watch-log-unverified"
 	ProblemHeadsUnverified  = problemBase + "heads-unverified"
+	ProblemUnauthenticated  = problemBase + "unauthenticated"
+	ProblemOriginNotAllowed = problemBase + "origin-not-allowed"
+	ProblemIdPUnavailable   = problemBase + "idp-unavailable"
 )
 
 func newProblem(status int, typ, detail string) *Problem {

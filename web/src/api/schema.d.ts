@@ -39,6 +39,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who the caller is
+         * @description The authenticated caller: a signed-in person (`method: session`, with the session's
+         *     expiry, which moves forward with each request up to the absolute limit) or an API token
+         *     (`method: token`, with the token's name; `subject` is `token:<name>`). `method: none`
+         *     means the server has no authentication configured. A web client can call this first and,
+         *     on `401`, send the browser to `/auth/login?next=<current path>`.
+         */
+        get: operations["getMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/streams": {
         parameters: {
             query?: never;
@@ -317,7 +341,7 @@ export interface components {
              * Format: uri
              * @enum {string}
              */
-            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified";
+            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable";
             title: string;
             status: number;
             detail: string;
@@ -329,6 +353,28 @@ export interface components {
             version: string;
             /** @enum {string} */
             api: "v1";
+        };
+        Me: {
+            /** @enum {string} */
+            method: "session";
+            /** @description The ID token's sub claim. */
+            subject: string;
+            email?: string;
+            name?: string;
+            /**
+             * Format: date-time
+             * @description When the session ends unless it is used again (idle timeout), capped by the absolute timeout.
+             */
+            expiresAt: string;
+        } | {
+            /** @enum {string} */
+            method: "token";
+            /** @description token:<tokenName> */
+            subject: string;
+            tokenName: string;
+        } | {
+            /** @enum {string} */
+            method: "none";
         };
         /** @enum {string} */
         Verdict: "PASS" | "WARN" | "FAIL" | "INCONCLUSIVE";
@@ -795,6 +841,28 @@ export interface components {
         };
     };
     responses: {
+        /**
+         * @description Authentication is configured and the request has no valid session or API token (or the
+         *     session expired). Problem type `unauthenticated`.
+         */
+        Unauthenticated: {
+            headers: {
+                /** @description Always `Bearer`, with no parameters. */
+                "WWW-Authenticate"?: "Bearer";
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://evidencemesh.io/problems/unauthenticated",
+                 *       "title": "Unauthorized",
+                 *       "status": 401,
+                 *       "detail": "sign in at /auth/login or send Authorization: Bearer <API token>"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description Any other error, for example 403 (Host header not allowed) or 405 (this API is read-only). */
         Error: {
             headers: {
@@ -927,6 +995,38 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "method": "session",
+                     *       "subject": "248289761001",
+                     *       "email": "alice@example.com",
+                     *       "name": "Alice",
+                     *       "expiresAt": "2026-12-15T10:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            default: components["responses"]["Error"];
+        };
+    };
     listStreams: {
         parameters: {
             query?: never;
@@ -946,6 +1046,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             503: components["responses"]["LedgerUnverified"];
             default: components["responses"]["Error"];
         };
@@ -980,6 +1081,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             503: components["responses"]["LedgerUnverified"];
             default: components["responses"]["Error"];
         };
@@ -1006,6 +1108,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["Unavailable"];
             default: components["responses"]["Error"];
@@ -1035,6 +1138,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
             /** @description The pack is missing, does not match the ledger, or does not verify. */
             409: {
@@ -1071,6 +1175,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             503: components["responses"]["LedgerUnverified"];
             default: components["responses"]["Error"];
         };
@@ -1099,6 +1204,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             503: components["responses"]["LedgerUnverified"];
             default: components["responses"]["Error"];
         };
@@ -1125,6 +1231,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             503: components["responses"]["LedgerUnverified"];
             default: components["responses"]["Error"];
         };
@@ -1148,6 +1255,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             /** @description The ledger or the heads file does not verify, or no independent trust is available. */
             503: {
                 headers: {
@@ -1187,6 +1295,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
             /** @description The change log does not verify; no entries are served. */
             503: {
@@ -1219,6 +1328,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             /** @description The ledger or the change watcher's logs do not verify. */
             503: {
                 headers: {
@@ -1253,6 +1363,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             /** @description The ledger or the change watcher's change log does not verify. */
             503: {
                 headers: {
@@ -1289,6 +1400,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             /** @description The ledger or the change watcher's change log does not verify. */
             503: {
                 headers: {

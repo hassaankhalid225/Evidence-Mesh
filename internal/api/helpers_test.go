@@ -111,9 +111,9 @@ func do(t *testing.T, s *Server, method, target string, hdr ...string) *httptest
 	req := httptest.NewRequest(method, target, nil)
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
-	}
-	if len(hdr) > 0 && strings.EqualFold(hdr[0], "Host") {
-		req.Host = hdr[1]
+		if strings.EqualFold(hdr[i], "Host") {
+			req.Host = hdr[i+1]
+		}
 	}
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)

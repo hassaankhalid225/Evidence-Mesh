@@ -273,6 +273,12 @@ type sample struct {
 	status int
 }
 
+// hsample is a sample with request headers (name/value pairs).
+type hsample struct {
+	sample
+	hdr []string
+}
+
 func TestContractRoutesMatchSpec(t *testing.T) {
 	sp := loadSpec(t)
 	s := newServer(t, t.TempDir(), Options{})
@@ -320,6 +326,25 @@ func TestContractSpecSelfConsistent(t *testing.T) {
 		if _, ok := op["responses"].(map[string]any)["200"]; !ok {
 			t.Errorf("%s: no 200 response", k)
 		}
+		// security is declared on every operation and matches what the server enforces: public
+		// operations have security: [] and no 401; the others list both schemes and declare 401.
+		sec, ok := op["security"].([]any)
+		_, has401 := op["responses"].(map[string]any)["401"]
+		_, p, _ := strings.Cut(k, " ")
+		switch {
+		case !ok:
+			t.Errorf("%s: no security requirement declared", k)
+		case isPublic(p) != (len(sec) == 0):
+			t.Errorf("%s: security %v, but public = %v in the server", k, sec, isPublic(p))
+		case len(sec) > 0 && (!has401 || len(sec) != 2):
+			t.Errorf("%s: protected operation must accept sessionCookie or bearerToken and declare 401", k)
+		case len(sec) == 0 && has401:
+			t.Errorf("%s: public operation declares 401", k)
+		}
+	}
+	schemes, _ := sp.root["components"].(map[string]any)["securitySchemes"].(map[string]any)
+	if schemes["sessionCookie"].(map[string]any)["name"] != SessionCookie {
+		t.Errorf("sessionCookie scheme does not name %s", SessionCookie)
 	}
 	// Every required property is declared, and every example validates.
 	var walk func(v any, at string)
@@ -388,8 +413,22 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	headsGood, headsRolledBack, headsTampered := headStores(t, ts)
 	withHeads, rolledBack, badHeads := newServer(t, headsGood, Options{}), newServer(t, headsRolledBack, Options{}), newServer(t, headsTampered, Options{})
 
+	authed, token := tokenServer(t, ts.root)
+	withOIDC, _, _ := oidcServer(t, ts.root, nil)
+	cookie := addSession(t, withOIDC, "user-1", "alice@example.com", "Alice")
+	bearer := []string{"Authorization", "Bearer " + token}
+
 	run, report := "/api/v1/runs/"+ts.chat[1], "/api/v1/runs/"+ts.chat[1]+"/report"
+	withHeaders := map[string][]hsample{
+		"GET /api/v1/me": {{sample{authed, "/api/v1/me", 200}, bearer},
+			{sample{withOIDC, "/api/v1/me", 200}, []string{"Cookie", SessionCookie + "=" + cookie}},
+			{sample{authed, "/api/v1/me", 401}, []string{"Authorization", "Bearer emt_nope"}},
+			{sample{authed, "/api/v1/me?x=1", 400}, bearer}},
+		"GET /api/v1/runs":         {{sample{authed, "/api/v1/runs?limit=1", 200}, bearer}},
+		"GET /api/v1/runs/{runId}": {{sample{withOIDC, run, 200}, []string{"Cookie", SessionCookie + "=" + cookie}}},
+	}
 	samples := map[string][]sample{
+		"GET /api/v1/me":           {{good, "/api/v1/me", 200}, {withOIDC, "/api/v1/me", 401}},
 		"GET /api/v1/health":       {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
 		"GET /api/v1/openapi.yaml": {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},
 		"GET /api/v1/streams":      {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}},
@@ -424,6 +463,16 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	for key := range ops {
 		if len(samples[key]) == 0 {
 			t.Errorf("no contract samples for %s", key)
+		}
+		// Every protected operation answers 401 without credentials, on both kinds of server; a
+		// public one answers without them.
+		_, p, _ := strings.Cut(key, " ")
+		p = strings.ReplaceAll(p, "{runId}", ts.chat[1])
+		if isPublic(p) {
+			samples[key] = append(samples[key], sample{authed, p, 200}, sample{withOIDC, p, 200})
+		} else {
+			samples[key] = append(samples[key], sample{authed, p, 401}, sample{withOIDC, p, 401})
+			withHeaders[key] = append(withHeaders[key], hsample{sample{authed, p, 401}, []string{"Authorization", "Basic dXNlcjpwYXNz"}})
 		}
 	}
 	check := func(op, label string, rec *httptest.ResponseRecorder, wantStatus int) {
@@ -461,12 +510,21 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		}
 	}
 	for op, list := range samples {
+		for _, smp := range list {
+			withHeaders[op] = append(withHeaders[op], hsample{smp, nil})
+		}
+	}
+	for op, list := range withHeaders {
 		if ops[op] == nil {
 			t.Errorf("samples for %s, which is not in the spec", op)
 			continue
 		}
 		for _, smp := range list {
-			check(op, "("+smp.path+")", get(t, smp.server, smp.path), smp.status)
+			rec := do(t, smp.server, http.MethodGet, smp.path, smp.hdr...)
+			check(op, "("+smp.path+")", rec, smp.status)
+			if smp.status == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") != "Bearer" {
+				t.Errorf("%s (%s): 401 without WWW-Authenticate: Bearer", op, smp.path)
+			}
 		}
 	}
 	// Errors outside the per-operation lists must match the operation's default response.

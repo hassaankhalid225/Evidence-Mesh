@@ -63,6 +63,18 @@ versioning: [SemVer](https://semver.org/).
   `GET /api/v1/feed.atom` (`emserver --watch-dir`).
 - `emctl schedule --watch-sources FILE [--watch-dir DIR] [--watch-interval 24h]`: the scheduler
   also polls the change watcher after jobs (best effort, never stops collection).
+- API authentication (ADR-0010): OpenID Connect sign-in for people (authorization code flow
+  with PKCE S256, state and nonce; ID tokens validated per OpenID Connect Core §3.1.3.7 with
+  RS256/ES256 only; standard library only, `internal/oidc`) with server-side sessions and an
+  opaque `__Host-em_session` cookie; explicit allow-list (`--oidc-allow-email`, `-domain`,
+  `-subject`); API tokens for automation (`Authorization: Bearer emt_…`, SHA-256 hashes only,
+  `emctl tokens new|list|revoke`, `internal/apitoken`); `GET /auth/login`, `GET /auth/callback`,
+  `POST /auth/logout` (Origin check), `GET /api/v1/me`; `401 unauthenticated` with
+  `WWW-Authenticate: Bearer` and `securitySchemes` in `openapi.yaml`; audit log lines.
+  `emserver` now refuses a non-loopback `--addr` without authentication unless
+  `--no-auth-behind-proxy` is given.
+- `emserver` serves the web app at `/` when built with it (`make build-full`, `-tags webui`),
+  with its own strict CSP; `--no-web-app` turns it off.
 - Web app first slice (`web/`, M7): read-only dashboard over API v1 with generated API types,
   strict CSP, WCAG 2.2 AA checks; `make web-check`, `make web-dev`; CI job `web`.
 - Weekly Drift Report (FR-ALR-04): `emctl weekly` writes `weekly-<week>.json` and `.html` for an

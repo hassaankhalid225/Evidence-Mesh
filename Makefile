@@ -44,8 +44,12 @@ web-deps: ## Install the web app's exact dependencies (needs Node 22.12+)
 	cd web && npm ci --no-audit --no-fund
 web-check: web-deps ## Web app: API type drift, typecheck, lint, tests, build (what CI runs)
 	cd web && npm run check
-web-build: web-deps ## Build the web app into web/dist
+web-build: web-deps ## Build the web app into internal/webui/dist (embedded by build-full)
 	cd web && npm run build
+
+.PHONY: build-full
+build-full: web-build ## Binaries with the web app embedded in emserver (needs Node 22.12+)
+	CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -tags webui -ldflags '$(LDFLAGS)' -o $(BIN)/ ./cmd/...
 web-dev: ## Web app dev server on :5173, proxying /api and /auth to emserver on :8080
 	cd web && npm run dev
 

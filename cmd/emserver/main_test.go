@@ -11,6 +11,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
+	"github.com/hassaankhalid225/evidence-mesh/internal/oidc/oidctest"
 )
 
 func TestUsageErrors(t *testing.T) {
@@ -37,7 +40,7 @@ func TestUsageErrors(t *testing.T) {
 		}
 	}
 	var stderr bytes.Buffer
-	if code := run(context.Background(), []string{"--store", dir, "--addr", "256.0.0.1:99999"}, io.Discard, &stderr, nil); code != 1 {
+	if code := run(context.Background(), []string{"--store", dir, "--addr", "256.0.0.1:99999", "--no-auth-behind-proxy"}, io.Discard, &stderr, nil); code != 1 {
 		t.Errorf("bad address: exit %d", code)
 	}
 }
@@ -91,13 +94,43 @@ func TestServeAndShutdown(t *testing.T) {
 	}
 }
 
-func TestNonLoopbackWarns(t *testing.T) {
+// start runs emserver in the background and returns its address, a stop function that returns
+// the exit code, and its log.
+func start(t *testing.T, args ...string) (string, func() int, *safeBuffer) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan string, 1)
+	done := make(chan int, 1)
+	stderr := &safeBuffer{}
+	go func() { done <- run(ctx, args, io.Discard, stderr, ready) }()
+	select {
+	case addr := <-ready:
+		return addr, func() int { cancel(); return <-done }, stderr
+	case code := <-done:
+		cancel()
+		t.Fatalf("exited %d before listening: %s", code, stderr.String())
+	case <-time.After(10 * time.Second):
+		cancel()
+		t.Fatal("server did not start")
+	}
+	return "", nil, nil
+}
+
+func TestNonLoopbackRefusedWithoutAuth(t *testing.T) {
+	for _, addr := range []string{"0.0.0.0:0", ":0", "192.0.2.1:8080"} {
+		var stderr bytes.Buffer
+		if code := run(context.Background(), []string{"--store", t.TempDir(), "--addr", addr}, io.Discard, &stderr, nil); code != 2 ||
+			!strings.Contains(stderr.String(), "refusing to listen on non-loopback address") {
+			t.Fatalf("%s: exit %d: %s", addr, code, stderr.String())
+		}
+	}
+	// The override starts the server, with a warning.
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan string, 1)
 	done := make(chan int, 1)
 	var stderr safeBuffer
 	go func() {
-		done <- run(ctx, []string{"--store", t.TempDir(), "--addr", "0.0.0.0:0"}, io.Discard, &stderr, ready)
+		done <- run(ctx, []string{"--store", t.TempDir(), "--addr", "0.0.0.0:0", "--no-auth-behind-proxy"}, io.Discard, &stderr, ready)
 	}()
 	select {
 	case <-ready:
@@ -106,8 +139,104 @@ func TestNonLoopbackWarns(t *testing.T) {
 	}
 	cancel()
 	<-done
-	if !strings.Contains(stderr.String(), "non-loopback") {
+	if !strings.Contains(stderr.String(), "non-loopback") || !strings.Contains(stderr.String(), "auth=none") {
 		t.Fatalf("no warning: %s", stderr.String())
+	}
+	// With an authentication method, a non-loopback address is accepted without the override.
+	tokens := filepath.Join(t.TempDir(), "tokens.jsonl")
+	if _, err := apitoken.Add(tokens, "ci", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, stop, logs := start(t, "--store", t.TempDir(), "--addr", "0.0.0.0:0", "--api-tokens", tokens)
+	if code := stop(); code != 0 || !strings.Contains(logs.String(), "auth=tokens") || strings.Contains(logs.String(), "non-loopback") {
+		t.Fatalf("exit %d: %s", code, logs.String())
+	}
+}
+
+func TestAuthFlagErrors(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("EVIDENCEMESH_OIDC_CLIENT_SECRET", "")
+	t.Setenv("EM_TEST_SECRET", "s3cret")
+	badTokens := filepath.Join(dir, "tokens.jsonl")
+	if err := os.WriteFile(badTokens, []byte("nope\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oidcArgs := []string{"--store", dir, "--addr", "127.0.0.1:0", "--oidc-issuer", "https://idp.example", "--oidc-client-id", "c",
+		"--oidc-redirect-url", "http://127.0.0.1:8080/auth/callback", "--oidc-client-secret-env", "EM_TEST_SECRET"}
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"no allow rule":      {oidcArgs, "at least one --oidc-allow"},
+		"secret env empty":   {append(oidcArgs[:len(oidcArgs)-2:len(oidcArgs)-2], "--oidc-allow-subject", "u"), "EVIDENCEMESH_OIDC_CLIENT_SECRET"},
+		"secret env missing": {append(oidcArgs[:len(oidcArgs)-1:len(oidcArgs)-1], "EM_NOT_SET", "--oidc-allow-subject", "u"), "EM_NOT_SET"},
+		"no client id":       {[]string{"--store", dir, "--oidc-issuer", "https://idp.example", "--oidc-redirect-url", "https://x/auth/callback"}, "--oidc-client-id"},
+		"redirect path":      {[]string{"--store", dir, "--oidc-issuer", "https://idp.example", "--oidc-client-id", "c", "--oidc-redirect-url", "https://x/callback"}, "must end in /auth/callback"},
+		"stray oidc flag":    {[]string{"--store", dir, "--oidc-allow-email", "a@example.com"}, "without --oidc-issuer"},
+		"http issuer": {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--oidc-issuer", "http://idp.example", "--oidc-client-id", "c",
+			"--oidc-redirect-url", "http://127.0.0.1:8080/auth/callback", "--oidc-client-secret-env", "EM_TEST_SECRET", "--oidc-allow-subject", "u"}, "https"},
+		"bad allow email":     {append(append([]string(nil), oidcArgs...), "--oidc-allow-email", "nobody"), "not an email address"},
+		"malformed tokens":    {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--api-tokens", badTokens}, "line 1"},
+		"proxy flag and auth": {[]string{"--store", dir, "--api-tokens", badTokens, "--no-auth-behind-proxy"}, "cannot be combined"},
+	} {
+		var stderr bytes.Buffer
+		code := run(context.Background(), c.args, io.Discard, &stderr, nil)
+		if code != 2 || !strings.Contains(stderr.String(), c.want) {
+			t.Errorf("%s: exit %d, stderr %q (want %q)", name, code, stderr.String(), c.want)
+		}
+		if strings.Contains(stderr.String(), "s3cret") {
+			t.Errorf("%s: secret printed", name)
+		}
+	}
+}
+
+func TestServeWithAuth(t *testing.T) {
+	dir := t.TempDir()
+	tokens := filepath.Join(dir, "tokens.jsonl")
+	tok, err := apitoken.Add(tokens, "ci", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	idp := oidctest.New(t)
+	t.Setenv("EM_TEST_SECRET", idp.ClientSecret)
+	// Tokens and OIDC together.
+	args := []string{"--store", dir, "--addr", "127.0.0.1:0", "--api-tokens", tokens,
+		"--oidc-issuer", idp.Issuer, "--oidc-client-id", idp.ClientID, "--oidc-redirect-url", "http://127.0.0.1:8080/auth/callback",
+		"--oidc-client-secret-env", "EM_TEST_SECRET", "--oidc-allow-domain", "example.com"}
+	addr, stop, logs := start(t, args...)
+	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	status := func(path, authz string) int {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+addr+path, nil)
+		if authz != "" {
+			req.Header.Set("Authorization", authz)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	for path, want := range map[string]int{"/api/v1/health": 200, "/api/v1/streams": 401, "/auth/login": 302} {
+		if got := status(path, ""); got != want {
+			t.Errorf("%s: %d, want %d", path, got, want)
+		}
+	}
+	if got := status("/api/v1/streams", "Bearer "+tok); got != 200 {
+		t.Errorf("with token: %d", got)
+	}
+	if code := stop(); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	l := logs.String()
+	if !strings.Contains(l, "auth=oidc,tokens") || strings.Contains(l, idp.ClientSecret) || strings.Contains(l, tok) || strings.Contains(l, "discovery failed") {
+		t.Fatalf("log: %s", l)
+	}
+	// An unreachable issuer is reported at start, but does not stop the server.
+	idp.Server.Close()
+	_, stop, logs = start(t, args...)
+	if code := stop(); code != 0 || !strings.Contains(logs.String(), "OIDC discovery failed at start") {
+		t.Fatalf("exit %d: %s", code, logs.String())
 	}
 }
 

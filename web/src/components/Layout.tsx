@@ -69,13 +69,14 @@ function CurrentUser() {
   const me = useQuery(meQuery());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  if (me.isError || !me.data) return null;
+  // Nothing to show: no authentication on this server ({method: "none"}), an older server without
+  // /me (404), or no valid session (401). API tokens are for automation, not browsers.
+  if (me.isError || !me.data || me.data.method !== "session") return null;
   const who = me.data.email || me.data.name || me.data.subject;
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <span>
         Signed in as <strong className="break-all">{who}</strong>
-        {me.data.method === "token" && me.data.tokenName ? <> (API token {me.data.tokenName})</> : null}
       </span>
       <button
         type="button"

@@ -45,6 +45,15 @@ describe("authentication", () => {
     expect(nav.assign).not.toHaveBeenCalled();
   });
 
+  it("shows nothing when the server reports no authentication ({method: none})", async () => {
+    mockApi((url) => (url.pathname === "/api/v1/me" ? { body: { method: "none" } } : ok(url)));
+    renderApp("/");
+    expect(await screen.findByRole("table", { name: /test results per stream/i })).toBeInTheDocument();
+    expect(screen.queryByText(/signed in as/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /sign out/i })).toBeNull();
+    expect(nav.assign).not.toHaveBeenCalled();
+  });
+
   it("treats /me 401 as nobody to show, without redirecting", async () => {
     mockApi((url) => (url.pathname === "/api/v1/me" ? unauth : ok(url)));
     renderApp("/");
