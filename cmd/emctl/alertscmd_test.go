@@ -14,7 +14,8 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/alert"
 )
 
-const testSecret = "0123456789abcdef0123456789abcdef"
+// testSecret is a fixed, test-only webhook secret (not a credential).
+var testSecret = strings.Repeat("test-only-", 4)
 
 // The scheduler sends alerts after each job: suspected on the first pass, confirmed on the
 // confirmation run, each exactly once, signed, to the webhook; `emctl alerts` then has nothing new.
