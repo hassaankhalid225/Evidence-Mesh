@@ -116,7 +116,7 @@ func TestPackVerifiesStrictly(t *testing.T) {
 		}
 	}
 	want := map[string]bool{}
-	for i := 1; i <= 15; i++ {
+	for i := 1; i <= 16; i++ {
 		want[idOf(i)] = true
 	}
 	for _, c := range rep.Checks {

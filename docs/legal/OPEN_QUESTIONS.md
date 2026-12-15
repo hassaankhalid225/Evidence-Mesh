@@ -76,3 +76,17 @@ Source details are in `docs/research/02-provider-apis.md`. All sources were acce
 13. **Retention of signed test results.** Seeded fixtures contain no personal data. Confirm that
     test-user display names and email addresses in signed manifests are not personal data under
     GDPR. The founder is in Pakistan and sells internationally.
+
+### Added 2026-12-15 with the Microsoft Graph mail connector
+
+14. **Microsoft APIs Terms of Use for automated drift monitoring.** The mail connector
+    (`internal/provider/m365`, `docs/providers/m365-mail.md`) seeds drafts into a dedicated test
+    mailbox and lists them back on a schedule with two app-only registrations (Mail.ReadWrite for
+    the seeder, Mail.Read for the collector, scoped with RBAC for Applications). Do the Microsoft
+    APIs Terms of Use, or the Product Terms for a paid tenant, restrict running this continuously
+    as a commercial service, or publishing signed results about Graph's behaviour? Not reviewed
+    (UNVERIFIED). Nothing has been run against Microsoft yet; all tests use a local fake.
+15. **Test-mailbox content inside evidence packs.** Packs carry raw Graph responses and
+    attachment bytes as captures, and ground truth records the test mailbox address. All of it is
+    EvidenceMesh-authored synthetic data in a dedicated mailbox. Confirm with item 13 that this
+    holds no personal data, and decide how long packs are kept.

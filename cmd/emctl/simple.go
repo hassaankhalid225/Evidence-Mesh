@@ -12,6 +12,7 @@ import (
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider/m365"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
 	"github.com/hassaankhalid225/evidence-mesh/internal/version"
 )
@@ -76,7 +77,7 @@ func cmdFixtures(_ context.Context, args []string, stdout, stderr io.Writer) err
 	sort.Slice(sets, func(i, j int) bool { return sets[i].Metadata.Name < sets[j].Metadata.Name })
 	var problems []string
 	for _, s := range sets {
-		x, err := fixture.Expand(s, sim.Catalogue())
+		x, err := expandFor(s)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", s.Metadata.Name, err))
 			continue
@@ -88,4 +89,25 @@ func cmdFixtures(_ context.Context, args []string, stdout, stderr io.Writer) err
 		return fmt.Errorf("invalid fixtures:\n  %s", strings.Join(problems, "\n  "))
 	}
 	return nil
+}
+
+// expandFor expands a fixture set against the catalogue of the provider it names
+// (metadata.provider) and applies that provider's own seeding checks, so a fixture is reported
+// invalid here exactly when its provider would refuse to seed it.
+func expandFor(s *fixture.Set) (*fixture.Expanded, error) {
+	switch s.Metadata.Provider {
+	case "sim":
+		return fixture.Expand(s, sim.Catalogue())
+	case m365.Name:
+		x, err := fixture.Expand(s, m365.Catalogue())
+		if err != nil {
+			return nil, err
+		}
+		if err := m365.Validate(x); err != nil {
+			return nil, err
+		}
+		return x, nil
+	default:
+		return nil, fmt.Errorf("unknown provider %q (have sim, %s)", s.Metadata.Provider, m365.Name)
+	}
 }

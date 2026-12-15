@@ -3,8 +3,9 @@
 //	emctl version
 //	emctl keygen   --out DIR
 //	emctl fixtures validate PATH...
-//	emctl demo     [--fixtures DIR] [--out DIR] [--drift PROFILE] [--key FILE] [--tsa-url URL] [--ledger FILE]
+//	emctl demo     [--fixtures DIR] [--out DIR] [--drift PROFILE] [--key FILE] [--tsa-url URL] [--ledger FILE | --store DIR]
 //	emctl defects  [--fixtures DIR] [--out DIR] [--trials N] [--min-rate 0.95]
+//	emctl bundle   --store DIR --out DIR [--from T] [--to T] [--streams a,b]
 //	emctl drift    [--ledger FILE]
 //	emctl profiles
 //	emctl report   --pack DIR [--out FILE] [--key PUB.pem] [--tsa-root ROOT.pem]
@@ -37,6 +38,7 @@ func commands() []command {
 		{"profiles", "list simulated provider behaviour profiles (for demo --drift)", cmdProfiles},
 		{"demo", "offline end-to-end run: seed -> plan -> collect -> reconcile -> signed pack", cmdDemo},
 		{"defects", "run the seeded defect suite and report detection metrics", cmdDefects},
+		{"bundle", "build a signed period Validation Evidence Pack from a run store (every run in the period)", cmdBundle},
 		{"drift", "verify a drift ledger and list open drift issues (--ledger FILE)", cmdDrift},
 		{"report", "render an HTML validation report from a verified pack (--pack DIR [--out FILE])", cmdReport},
 		{"rules", "print the reconciliation rule catalogue (--write FILE updates RULES.md)", cmdRules},

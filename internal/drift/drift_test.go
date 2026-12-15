@@ -220,3 +220,25 @@ func TestNoBackfill(t *testing.T) {
 		t.Errorf("other streams are independent: %v", err)
 	}
 }
+
+func TestDriftAttributedToOurConfigChange(t *testing.T) {
+	tr, _ := NewTracker(DefaultPolicy)
+	cfg := func(recipe string) map[string]string {
+		return map[string]string{"recipe": recipe, "collector": "c1", "api": "v1"}
+	}
+	o1 := obs(1)
+	o1.Config = cfg("r1")
+	tr.Observe(o1)
+	o2 := obs(2, a)
+	o2.Config = cfg("r2") // we changed the recipe in the same run the finding appeared
+	ev := tr.Observe(o2)
+	if len(ev) != 1 || !reflect.DeepEqual(ev[0].ConfigChanged, []string{"recipe"}) {
+		t.Fatalf("events %+v", ev)
+	}
+	o3 := obs(3, a)
+	o3.Config = cfg("r2")
+	ev = tr.Observe(o3)
+	if len(ev) != 1 || ev[0].To != Confirmed || ev[0].ConfigChanged != nil {
+		t.Errorf("unchanged config should carry no attribution: %+v", ev)
+	}
+}

@@ -48,7 +48,7 @@ mitigations are a public methodology, independent time-stamping and the raw seed
 ## Procedure
 
 Run every check. Do not stop at the first failure, and report each check's outcome. The check IDs
-match `emverify` output.
+match `emverify` output (V01–V16).
 
 **V01 Publisher key.** Each file `keys/<id>.pub.pem` must be a PEM `PUBLIC KEY` (PKIX) holding
 an Ed25519 key, and `<id>` must equal the lowercase hex SHA-256 of the raw 32-byte public key. If
@@ -118,14 +118,96 @@ This is the check that catches a validly signed but **false** result.
 **V15 Readable copies.** `plan.json` and `manifest.json` must be byte-identical to the signed
 payloads.
 
+**V16 Configuration fingerprint.** Recompute `configurationFingerprint` from the manifest fields as
+defined in `docs/architecture/EVIDENCE_PACK_SPEC.md`. It must equal the recorded value exactly.
+
 The pack **verifies** if and only if no check failed. Warnings (V01, V04) must be shown to the
 reader.
+
+## Period Validation Evidence Packs
+
+A **period pack** (FR-EVD-05/07) bundles every run of a reporting period: each run's own pack in
+`runs/<runId>/`, the complete drift ledger (`ledger.jsonl`), and a signed, time-stamped index
+(`bundle.json`, `bundle.dsse.json`, `bundle.tsr`). It is what a forensic team attaches to its
+method-validation record for a quarter or a year. Format: `docs/architecture/EVIDENCE_PACK_SPEC.md` §12.
+
+`emverify` recognises a period pack by its `bundle.json`:
+
+```
+emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/period-pack
+emverify --key publisher.pub.pem --tsa-root tsa-root.pem --previous path/to/earlier-period-pack path/to/period-pack
+```
+
+The checks, in order (a check that cannot run because an earlier one failed is not shown):
+
+**P01 Publisher key / P01b TSA trust.** As V01 and V04, applied to the whole period pack. The same
+independently obtained key and TSA root are used for the index and for every run pack.
+
+**P02 Index signature and time-stamp.** `bundle.dsse.json` is a DSSE envelope with payload type
+`application/vnd.evidencemesh.period-pack+json; version=1`, signed by a trusted key. `bundle.tsr`
+is an RFC 3161 token over SHA-256 of that signature's bytes, from a trusted TSA.
+
+**P03 Index format.** The signed payload has the period-pack schema, a valid period (end after
+start), and `bundle.json` is byte-for-byte the signed payload.
+
+**P04 Ledger integrity.** `ledger.jsonl` hashes to `ledger.sha256` in the signed index, has the
+recorded number of entries, ends at the recorded head hash, and passes the ledger's own checks:
+every entry's hash matches its content, every entry links to the previous one, and replaying all
+observations through the drift state machine reproduces every recorded transition.
+
+**P05 Completeness.** Recompute, from the ledger alone, the list of runs whose verified manifest
+time falls inside the period for the covered streams, and the list of covered streams. Both must
+equal the index exactly. This is the FR-EVD-07 rule: **a run the ledger records cannot be left
+out of the pack**, whatever its verdict. When the pack covers all streams, every stream the ledger
+knows by the period end is covered, including streams that did not run in the period; they are
+shown with zero runs, so a test that was quietly stopped stays visible.
+
+**P06 Derived content.** Recompute the per-stream summary (runs and verdict counts), the drift
+events in the period, and the open drift issues at the period end (by replaying the ledger up to
+the period end). All three must equal the index.
+
+**P07 Order.** The index time-stamp is not earlier than the last run in the period.
+
+**P08 Run packs.** Every run listed in the index is present in `runs/<runId>/` and passes
+V01–V16 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
+manifest time equals the ledger time, and its run ID and verdict equal the ledger's.
+
+**P09 Nothing unlisted.** No file or run directory exists in the pack beyond those the format
+defines and the index lists.
+
+### What a period pack does and does not prove
+
+It proves that the pack is exactly what the key holder signed, that every run the publisher's
+ledger recorded in the period is included and independently verifiable, and that the summary and
+drift history are recomputed from that ledger rather than written by hand.
+
+**P10 Continuity (optional, `--previous`).** Given an earlier period pack from the same
+publisher, which must itself verify with the same key and TSA root, every entry of its ledger
+must appear unchanged and in the same position at the start of this pack's ledger.
+
+```
+emverify --key publisher.pub.pem --tsa-root tsa-root.pem --previous path/to/Q3-pack path/to/Q4-pack
+```
+
+### What a period pack does and does not prove
+
+It proves that the pack is exactly what the key holder signed, that every run the publisher's
+ledger recorded in the period is included and independently verifiable, and that the summary and
+drift history are recomputed from that ledger rather than written by hand.
+
+On its own it does **not** prove that the ledger was never rebuilt. A key holder could rebuild the
+whole ledger without an awkward run and sign a new pack that passes P01–P09. Keep every period
+pack you receive and verify each new one with `--previous`: P10 then fails if any run recorded in
+an earlier pack has disappeared or changed. Runs recorded only *after* your last pack, and never
+shown to anyone, cannot be checked this way. Publishing ledger heads daily (NFR-REL-01) would
+narrow that window; it is **planned, not built**. See `docs/architecture/THREAT_MODEL.md` §4 item 4.
 
 ## Using the reference tool
 
 ```
 emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/pack
 emverify --json path/to/pack > report.json
+emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/period-pack
 ```
 
 Exit status: `0` verified, `1` verification failed, `2` usage or I/O error.

@@ -385,3 +385,32 @@ func TestCollectRequiresPageSize(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+// A zero-value profile (no page-size cap set) must still page normally instead of handing out
+// empty pages with a cursor forever.
+func TestZeroProfilePagesNormally(t *testing.T) {
+	tn := newTenant(t, Profile{})
+	cid, want := tn.mailbox(3)
+	lr := tn.list(cid, "")
+	if got := ids(lr.Items); len(got) != len(want) || lr.NextCursor != "" {
+		t.Fatalf("zero profile: items %v next %q, want %d items and no cursor", got, lr.NextCursor, len(want))
+	}
+}
+
+// A provider that hands back a cursor it already issued would make a naive collector loop
+// forever; the collector must stop with an error instead.
+func TestCollectorStopsOnRepeatedCursor(t *testing.T) {
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"items":[],"total":1,"nextCursor":"o0","pageSize":10}`)
+	}))
+	defer hs.Close()
+	p := &Provider{BaseURL: hs.URL, Client: hs.Client(), Tenant: "t", MaxRetries: 1}
+	gt := &provider.GroundTruth{ContainerIDs: map[string]string{"c": "cid"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := p.Collect(ctx, gt, provider.Recipe{PageSize: 10}, capture.NewMemory())
+	if err == nil || !strings.Contains(err.Error(), "repeated cursor") {
+		t.Fatalf("err = %v, want repeated-cursor error", err)
+	}
+}

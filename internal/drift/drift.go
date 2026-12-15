@@ -58,6 +58,10 @@ type Observation struct {
 	ManifestSHA256 string            `json:"manifestSha256"`
 	Signatures     []string          `json:"signatures"` // sorted, unique
 	Rules          map[string]string `json:"rules"`      // signature → rule ID
+	// Config is the run's configuration fingerprint components (evidence.ConfigFingerprint).
+	// When it differs from the stream's previous conclusive run, the run's events name the
+	// changed components so drift caused by our own changes is not blamed on the provider.
+	Config map[string]string `json:"config,omitempty"`
 }
 
 // ObservationFromResult extracts the drift-relevant signatures of a result.
@@ -88,6 +92,9 @@ type Event struct {
 	To        Status `json:"to"`
 	RunID     string `json:"runId"`
 	At        string `json:"at"`
+	// ConfigChanged lists our configuration components that changed since the stream's previous
+	// conclusive run (empty = only the provider side can explain the transition).
+	ConfigChanged []string `json:"configChanged,omitempty"`
 }
 
 // Issue is the tracked state of one signature in one stream.
@@ -119,6 +126,8 @@ type Tracker struct {
 	Policy Policy                       `json:"policy"`
 	Issues map[string]map[string]*Issue `json:"issues"` // stream → signature → issue
 	Runs   map[string]int               `json:"runs"`   // conclusive runs per stream
+	// LastConfig is the configuration fingerprint of each stream's previous conclusive run.
+	LastConfig map[string]map[string]string `json:"lastConfig"`
 }
 
 // NewTracker returns an empty tracker.
@@ -126,7 +135,7 @@ func NewTracker(p Policy) (*Tracker, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
-	return &Tracker{Policy: p, Issues: map[string]map[string]*Issue{}, Runs: map[string]int{}}, nil
+	return &Tracker{Policy: p, Issues: map[string]map[string]*Issue{}, Runs: map[string]int{}, LastConfig: map[string]map[string]string{}}, nil
 }
 
 // Observe applies one run and returns the resulting transitions in a stable order.
@@ -135,6 +144,13 @@ func (t *Tracker) Observe(o Observation) []Event {
 		return nil
 	}
 	t.Runs[o.Stream]++
+	var changed []string
+	if prev, ok := t.LastConfig[o.Stream]; ok && o.Config != nil {
+		changed = diffKeys(prev, o.Config)
+	}
+	if o.Config != nil {
+		t.LastConfig[o.Stream] = o.Config
+	}
 	iss := t.Issues[o.Stream]
 	if iss == nil {
 		iss = map[string]*Issue{}
@@ -149,7 +165,7 @@ func (t *Tracker) Observe(o Observation) []Event {
 		if i.Status == to {
 			return
 		}
-		events = append(events, Event{Stream: o.Stream, Signature: i.Signature, Rule: i.Rule, From: i.Status, To: to, RunID: o.RunID, At: o.At})
+		events = append(events, Event{Stream: o.Stream, Signature: i.Signature, Rule: i.Rule, From: i.Status, To: to, RunID: o.RunID, At: o.At, ConfigChanged: changed})
 		i.Status = to
 		if to == Confirmed && i.ConfirmedIn == "" {
 			i.ConfirmedIn = o.RunID
@@ -192,6 +208,22 @@ func (t *Tracker) Observe(o Observation) []Event {
 		}
 	}
 	return events
+}
+
+func diffKeys(a, b map[string]string) []string {
+	var out []string
+	for k, v := range b {
+		if a[k] != v {
+			out = append(out, k)
+		}
+	}
+	for k := range a {
+		if _, ok := b[k]; !ok {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Open returns issues that are not resolved, sorted by stream then signature.

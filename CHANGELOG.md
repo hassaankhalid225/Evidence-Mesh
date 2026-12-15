@@ -14,9 +14,19 @@ versioning: [SemVer](https://semver.org/).
   RFC 6962 Merkle commitments, offline verifier with independent result recomputation.
 - `emctl` and `emverify` CLIs; offline demo script used by CI.
 - Public methodology and verification procedure.
+- Configuration fingerprint in every manifest (verifier V16); drift events name our own
+  configuration changes.
+- Request telemetry: start time, duration, allow-listed response headers.
+- Period Validation Evidence Pack: `emctl demo --store`, `emctl bundle`, `emverify` checks P01–P09
+  (completeness: no run in the period can be left out) and P10 (`--previous`, continuity between
+  packs). Persisted development TSA for run stores.
+- Microsoft 365 mail connector (Graph v1.0), tested against a contract fake.
 
 ### Fixed
 - Fixture loader: malformed second YAML document accepted; date-like text rewritten as a
   timestamp; lifecycle edits could set server-assigned fields.
 - Page-boundary analysis now uses the provider-applied page size.
 - Kind-scoped known limitations now match the child kind for child findings.
+- Simulator and collectors no longer loop forever on a repeated pagination cursor; a zero-value
+  simulator profile pages normally.
+- `emctl fixtures validate` uses the catalogue of the provider each fixture names.

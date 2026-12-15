@@ -21,7 +21,7 @@ fail() { printf 'DEMO FAILED: %s\n' "$*" >&2; exit 1; }
 verdict_of() { grep -o '"overallVerdict": *"[A-Z]*"' "$1/summary.json" | grep -o '[A-Z]*"$' | tr -d '"'; }
 
 step "1. Validate fixtures"
-"$BIN/emctl" fixtures validate fixtures/sim
+"$BIN/emctl" fixtures validate fixtures/sim fixtures/m365
 
 step "2. Clean run (provider behaves as at seeding time)"
 "$BIN/emctl" demo --out "$WORK/clean"
@@ -56,20 +56,41 @@ fi
 echo "report refused for the tampered pack, as required"
 if [[ -n "${DEMO_KEEP:-}" ]]; then cp "$WORK/drift-report.html" "$DEMO_KEEP"; fi
 
-step "6. Drift ledger: suspected -> confirmed -> resolved across runs"
-L="$WORK/ledger.jsonl"
+step "6. Drift ledger: suspected -> confirmed -> resolved across runs (kept in a run store)"
+STORE="$WORK/store"
+L="$STORE/ledger.jsonl"
 for profile in baseline edit-flag-removed edit-flag-removed baseline; do
   echo "-- run with provider behaviour: $profile"
-  "$BIN/emctl" demo --out "$WORK/ledger-runs" --ledger "$L" --drift "$profile" | grep -E '^drift' || true
+  "$BIN/emctl" demo --out "$WORK/ledger-runs" --store "$STORE" --drift "$profile" | grep -E '^drift' || true
 done
 "$BIN/emctl" drift --ledger "$L"
 grep -q '"to":"confirmed"' "$L" || fail "drift was never confirmed"
 grep -q '"to":"resolved"' "$L" || fail "drift was never resolved"
-sed -i '0,/"verdict":"FAIL"/s//"verdict":"PASS"/' "$L"
-if "$BIN/emctl" drift --ledger "$L" >/dev/null 2>&1; then fail "edited ledger accepted"; fi
+cp "$L" "$WORK/ledger-edited.jsonl"
+sed -i '0,/"verdict":"FAIL"/s//"verdict":"PASS"/' "$WORK/ledger-edited.jsonl"
+if "$BIN/emctl" drift --ledger "$WORK/ledger-edited.jsonl" >/dev/null 2>&1; then fail "edited ledger accepted"; fi
 echo "edited ledger rejected, as required"
 
-step "7. Seeded defect suite (detection rate and control false alarms)"
+step "7. Period Validation Evidence Pack: every run in the period, the ledger, one signed index"
+"$BIN/emctl" bundle --store "$STORE" --out "$WORK/period"
+"$BIN/emverify" --key "$STORE/keys/signing-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" "$WORK/period" \
+  | grep -E '^\[|RESULT' || fail "period pack did not verify"
+echo "-- hide a failing run from the period pack"
+cp -r "$WORK/period" "$WORK/period-hidden"
+FAILRUN=$(grep -l '"verdict": *"FAIL"' "$WORK"/period-hidden/runs/*/manifest.json | head -1 | xargs dirname)
+[[ -n "$FAILRUN" ]] || fail "no failing run found to hide"
+rm -rf "$FAILRUN"
+if "$BIN/emverify" --key "$STORE/keys/signing-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" "$WORK/period-hidden" >/dev/null; then
+  fail "period pack with a hidden failing run verified"
+fi
+echo "period pack with a hidden failing run rejected, as required"
+echo "-- next period: one more run, a second pack, and continuity with the first (P10)"
+"$BIN/emctl" demo --out "$WORK/ledger-runs" --store "$STORE" --fixtures fixtures/sim >/dev/null
+"$BIN/emctl" bundle --store "$STORE" --out "$WORK/period2" >/dev/null
+"$BIN/emverify" --key "$STORE/keys/signing-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" \
+  --previous "$WORK/period" "$WORK/period2" | grep -E '^\[.*P10|RESULT' || fail "second period pack does not continue the first"
+
+step "8. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, and continuity between period packs proven.\n'

@@ -220,7 +220,8 @@ Written by `Writer.Seal` after collection and reconciliation.
 | `groundTruthSha256` | string (hex) | SHA-256 of `ground-truth.json` as shipped. |
 | `recipe` | `Recipe` | The recipe recorded in the collection (`collection.recipe`). |
 | `versions` | object | See below. |
-| `configuration` | object | Configuration fingerprint. See below. |
+| `configuration` | object | Configuration details. See below. |
+| `configurationFingerprint` | object | `{sha256, components}`: per-component hashes of our side of the configuration. See below. |
 | `collectionStarted` | string | Wall-clock start of collection, RFC 3339 UTC (self-asserted). |
 | `collectionEnded` | string | Wall-clock end of collection, RFC 3339 UTC (self-asserted). |
 | `counts` | object | See below. |
@@ -249,6 +250,25 @@ Written by `Writer.Seal` after collection and reconciliation.
 | `providerMeta` | map string→string | Provider metadata from ground truth (`groundTruth.meta`); `{}` when none. |
 | `tenantSettings` | map string→string | Operator-supplied tenant settings (retention, holds, licence). Demo: `{"holds":"none","retention":"none (simulated tenant)"}`. |
 | `environment` | map string→string | `os` and `arch` of the machine that sealed the pack. |
+
+`configurationFingerprint` (PRD FR-EVD-04): `components` maps each name to the SHA-256 (hex) of the
+canonical JSON of:
+
+| Component | Canonical JSON of |
+|---|---|
+| `engine` | `{"engine": versions.engine, "go": versions.go}` |
+| `ruleSet` | `versions.ruleSet` (a JSON string) |
+| `collector` | `versions.collector` |
+| `normalizers` | `versions.normalizers`, sorted |
+| `fixture` | `fixture` |
+| `recipe` | `recipe` |
+| `api` | `configuration.apiMeta` (`{}` if absent) |
+| `tenant` | `configuration.tenantSettings` |
+| `environment` | `configuration.environment` |
+
+`sha256` is the SHA-256 of the canonical JSON of the `components` map. Drift tracking compares
+components between runs, so a drift event that coincides with one of our own changes names the
+changed components (FR-DRF-06).
 
 `counts`:
 
@@ -406,6 +426,7 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V13 | Raw captures integrity | Every capture file is named by 64 lowercase hex characters under its two-character shard and hashes to its name; every referenced digest is present; no files outside the §2 layout; `CapturesRoot == evidence.capturesRoot`; file count `== evidence.captureCount`. |
 | V14 | Results recomputed independently | Running the verifier's own `reconcile.Reconcile(groundTruth, collection, {plan.limitations, plan.baselineSchema vs. fingerprint of shipped captures})` gives a result whose `ResultHash == manifest.resultHash`; also `ResultHash(manifest.results) == manifest.resultHash` and the recomputed verdict equals `manifest.results.verdict`. |
 | V15 | Readable copies match | `plan.json` and `manifest.json` are byte-identical to the signed payloads. |
+| V16 | Configuration fingerprint | Recomputing `configurationFingerprint` from the manifest fields gives exactly the recorded value. |
 
 Re-implementers SHOULD follow the order above. The step-by-step guide is
 `docs/methodology/VERIFYING_EVIDENCE.md`.
@@ -464,10 +485,68 @@ Rules:
 | FR-EVD-02: plan produced **before seeding**; plan token time < run start | Plan is built **after seeding** (it commits to the seeded ground truth) and before collection. V07 compares plan time with the manifest time, not with collection start. |
 | FR-EVD-01 #10 known-limitations **registry version** | Limitations are embedded in the plan; no registry version. |
 | FR-EVD-01 #16 retention/hold settings at **seed and collection** time | One operator-supplied `tenantSettings` map. |
+| FR-EVD-05/07 multi-run Validation Evidence Pack | Built: period pack (§12), `internal/bundle`, `emctl bundle`, `emverify` P01–P09, cross-pack continuity P10 (`--previous`). Daily published ledger heads planned. |
 | FR-EVD-01 #17 drift-state transitions; #18 personnel/roles; #7 settle window; #8 counts per container | Not in the manifest. |
-| FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configuration` + `versions` + `tsa`; no fingerprint hash, no build digests, no scopes/SKU/region. |
+| FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; no build digests, no scopes/SKU/region yet. |
 | FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Only `keys/<keyid>.pub.pem`; no key history file. |
 | FR-EVD-13 per-item inclusion proofs (`emverify --item`) | `merkle.InclusionProof` / `VerifyInclusion` exist and are tested; not wired into packs or CLI. |
 | ADR-0004 `result_hash` | Implemented as `resultHash` (camelCase). |
-| `docs/methodology/VERIFYING_EVIDENCE.md` (referenced by `manifest.verification`, `VERIFY.md`, code comments) | Missing. |
+| `docs/methodology/VERIFYING_EVIDENCE.md` (referenced by `manifest.verification`, `VERIFY.md`, code comments) | Written (V01–V16, period packs P01–P09). |
 | Demo recipe `evidenceType` | Set to the fixture set name (`sim-mail-core`) while `plan.evidenceType` is `mail`. |
+
+---
+
+## 12. Period pack (format version 1)
+
+A period pack bundles every run of a reporting period with the drift ledger. Built by
+`internal/bundle.Build` (`emctl bundle`), verified by `internal/bundle.Verify` (`emverify`).
+
+### 12.1 Layout
+
+```
+<period-pack>/
+  bundle.json          signed index (readable copy; must equal the DSSE payload byte for byte)
+  bundle.dsse.json     DSSE envelope over the index
+  bundle.tsr           RFC 3161 token over SHA-256 of the envelope's first signature bytes
+  ledger.jsonl         the complete drift ledger (all streams, all time), not only the period
+  runs/<runId>/        one complete run pack (§2) per run in the period; runId = run_ + 32 hex
+  keys/<keyid>.pub.pem publisher key(s), as in §2
+  tsa/tsa-root.pem     development TSA root, only when a development TSA was used
+  VERIFY.md            short human guide
+```
+
+Any other file or directory fails P09.
+
+### 12.2 Index (`bundle.json`)
+
+Payload type `application/vnd.evidencemesh.period-pack+json; version=1`; schema
+`https://evidencemesh.io/schemas/period-pack/v1`. Fields:
+
+| Field | Meaning |
+|---|---|
+| `schema`, `bundleId`, `createdAt` | Format, random ID, publisher clock time (informational; the trusted time is `bundle.tsr`) |
+| `periodFrom`, `periodTo` | RFC 3339 UTC; a run is in the period when `periodFrom ≤ at ≤ periodTo` |
+| `streams` | Covered streams, sorted. Default: every stream in the ledger with a run at or before `periodTo` |
+| `ledger` | `{sha256, entries, headHash}` of `ledger.jsonl` |
+| `runs` | `[{runId, stream, at, verdict, manifestSha256}]` in ledger order; `at` = verified manifest time-stamp |
+| `summary` | Per stream: runs, PASS/WARN/FAIL/INCONCLUSIVE counts, first and last run |
+| `driftEvents` | Drift state transitions recorded by runs in the period |
+| `openIssuesAtPeriodEnd` | Drift issues open at `periodTo` (ledger replayed up to `periodTo`) |
+| `wording` | Fixed scope statement (validation evidence, not a certification) |
+
+A stream is `provider/evidenceType/fixture/recipe` (`bundle.StreamOf`). Everything except
+`bundleId`, `createdAt` and `wording` is recomputed from the ledger by the verifier (P05, P06).
+
+### 12.3 Run store
+
+`emctl demo --store DIR` keeps the inputs a period pack is built from: each run pack in
+`DIR/runs/<runId>/` (written under a temporary name and renamed when sealed), the ledger in
+`DIR/ledger.jsonl`, and in `DIR/keys/` the signing key and a persisted **development** TSA, so all
+runs in the store share one key and one TSA root. `DIR/keys/` holds private keys (`0600`) and is
+never copied into a pack. Production replaces the store with Postgres (ADR-0002) and the keys with
+KMS (ADR-0006).
+
+### 12.4 Verification
+
+P01–P09 (and P10 with `--previous`), specified in `docs/methodology/VERIFYING_EVIDENCE.md` ("Period Validation Evidence
+Packs"), together with that section's limits.

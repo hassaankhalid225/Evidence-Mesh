@@ -1,0 +1,370 @@
+// Package bundle builds and verifies period Validation Evidence Packs: every run of the selected
+// test streams within a period, the drift ledger that records them, and a signed, time-stamped
+// index (PRD FR-EVD-05, FR-EVD-07).
+//
+// The completeness rule (FR-EVD-07) is enforced by the verifier, not just the builder: every
+// ledger entry inside the period for the selected streams must be in the bundle, so failing,
+// INCONCLUSIVE or flaky runs cannot be left out.
+package bundle
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
+)
+
+// File layout of a bundle directory.
+const (
+	FileIndex         = "bundle.json"
+	FileIndexEnvelope = "bundle.dsse.json"
+	FileIndexTS       = "bundle.tsr"
+	FileLedger        = "ledger.jsonl"
+	DirRuns           = "runs"
+	FileGuide         = "VERIFY.md"
+
+	Schema      = "https://evidencemesh.io/schemas/period-pack/v1"
+	PayloadType = "application/vnd.evidencemesh.period-pack+json; version=1"
+)
+
+var runIDRE = regexp.MustCompile(`^run_[0-9a-f]{32}$`)
+
+// RunRef lists one run in the bundle.
+type RunRef struct {
+	RunID          string            `json:"runId"`
+	Stream         string            `json:"stream"`
+	At             string            `json:"at"`
+	Verdict        reconcile.Verdict `json:"verdict"`
+	ManifestSHA256 string            `json:"manifestSha256"`
+}
+
+// StreamSummary counts verdicts per stream in the period.
+type StreamSummary struct {
+	Stream       string `json:"stream"`
+	Runs         int    `json:"runs"`
+	Pass         int    `json:"pass"`
+	Warn         int    `json:"warn"`
+	Fail         int    `json:"fail"`
+	Inconclusive int    `json:"inconclusive"`
+	FirstRun     string `json:"firstRun"`
+	LastRun      string `json:"lastRun"`
+}
+
+// LedgerRef pins the ledger shipped in the bundle.
+type LedgerRef struct {
+	Entries  int    `json:"entries"`
+	HeadHash string `json:"headHash"`
+	SHA256   string `json:"sha256"`
+}
+
+// Index is the signed bundle payload.
+type Index struct {
+	Schema      string          `json:"schema"`
+	BundleID    string          `json:"bundleId"`
+	CreatedAt   string          `json:"createdAt"`
+	PeriodFrom  string          `json:"periodFrom"`
+	PeriodTo    string          `json:"periodTo"`
+	Streams     []string        `json:"streams"`
+	Ledger      LedgerRef       `json:"ledger"`
+	Runs        []RunRef        `json:"runs"`
+	Summary     []StreamSummary `json:"summary"`
+	DriftEvents []drift.Event   `json:"driftEvents"`
+	OpenIssues  []drift.Issue   `json:"openIssuesAtPeriodEnd"`
+	Wording     string          `json:"wording"`
+}
+
+// Wording states what a period pack is.
+const Wording = "Objective test results for the listed test streams and period, for use in the recipient's own " +
+	"method validation or verification. Every recorded run in the period is included, whatever its result. " +
+	"This is not a statement that any method is valid, and it makes no claim about admissibility."
+
+// Store is a run store: <Root>/ledger.jsonl and <Root>/runs/<runId>/ (one evidence pack per run).
+type Store struct{ Root string }
+
+// LedgerPath returns the ledger file path.
+func (s Store) LedgerPath() string { return filepath.Join(s.Root, FileLedger) }
+
+// RunDir returns the pack directory of a run.
+func (s Store) RunDir(runID string) string { return filepath.Join(s.Root, DirRuns, runID) }
+
+// BuildInput selects what goes into a bundle.
+type BuildInput struct {
+	Store      Store
+	From, To   time.Time
+	Streams    []string // empty = every stream with a run in the period
+	OutDir     string
+	Signer     evidence.Signer
+	TSA        evidence.Timestamper
+	TSARootPEM []byte
+	Now        time.Time
+}
+
+func inPeriod(at string, from, to time.Time) (bool, error) {
+	t, err := time.Parse(time.RFC3339Nano, at)
+	if err != nil {
+		return false, err
+	}
+	return !t.Before(from) && !t.After(to), nil
+}
+
+// selectRuns returns the ledger entries that the bundle must contain, and the streams it covers.
+//
+// With no streams requested, the bundle covers every stream the ledger has seen up to the end of the
+// period — including streams with no run inside the period. A test that stopped running therefore
+// shows up as a stream with zero runs instead of silently disappearing (FR-EVD-07: failing or
+// awkward results cannot be dropped by simply no longer running them). A requested stream that the
+// ledger has never seen is an error.
+func selectRuns(l *drift.Ledger, from, to time.Time, streams []string) ([]drift.Entry, []string, error) {
+	want := map[string]bool{}
+	for _, s := range streams {
+		want[s] = true
+	}
+	var out []drift.Entry
+	known := map[string]bool{}
+	for _, e := range l.Entries {
+		ok, err := inPeriod(e.Observation.At, time.Time{}, to)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			continue
+		}
+		known[e.Observation.Stream] = true
+		if inP, _ := inPeriod(e.Observation.At, from, to); !inP || (len(want) > 0 && !want[e.Observation.Stream]) {
+			continue
+		}
+		out = append(out, e)
+	}
+	if len(want) == 0 {
+		for s := range known {
+			streams = append(streams, s)
+		}
+	}
+	for _, s := range streams {
+		if !known[s] {
+			return nil, nil, fmt.Errorf("bundle: stream %q has no runs in the ledger up to the period end", s)
+		}
+	}
+	streams = append([]string(nil), streams...)
+	sort.Strings(streams)
+	return out, streams, nil
+}
+
+// derive computes everything in the index that follows from the ledger: run list, summary, drift
+// events in the period and open issues at period end. The verifier calls it too.
+func derive(l *drift.Ledger, from, to time.Time, streams []string) ([]RunRef, []StreamSummary, []drift.Event, []drift.Issue, []string, error) {
+	entries, streams, err := selectRuns(l, from, to, streams)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	want := map[string]bool{}
+	for _, s := range streams {
+		want[s] = true
+	}
+	sums := map[string]*StreamSummary{}
+	runs := []RunRef{}
+	events := []drift.Event{}
+	for _, e := range entries {
+		o := e.Observation
+		runs = append(runs, RunRef{RunID: o.RunID, Stream: o.Stream, At: o.At, Verdict: o.Verdict, ManifestSHA256: o.ManifestSHA256})
+		s := sums[o.Stream]
+		if s == nil {
+			s = &StreamSummary{Stream: o.Stream, FirstRun: o.At}
+			sums[o.Stream] = s
+		}
+		s.Runs++
+		s.LastRun = o.At
+		switch o.Verdict {
+		case reconcile.Pass:
+			s.Pass++
+		case reconcile.Warn:
+			s.Warn++
+		case reconcile.Fail:
+			s.Fail++
+		case reconcile.Inconclusive:
+			s.Inconclusive++
+		}
+		events = append(events, e.Events...)
+	}
+	summary := []StreamSummary{}
+	for _, st := range streams {
+		if s := sums[st]; s != nil {
+			summary = append(summary, *s)
+		} else {
+			summary = append(summary, StreamSummary{Stream: st})
+		}
+	}
+	// Replay the ledger up to the end of the period to get the state at period end.
+	replay, err := drift.NewLedger(l.Tracker.Policy)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	for _, e := range l.Entries {
+		if ok, _ := inPeriod(e.Observation.At, time.Time{}, to); ok {
+			if _, err := replay.Append(e.Observation); err != nil {
+				return nil, nil, nil, nil, nil, err
+			}
+		}
+	}
+	open := []drift.Issue{}
+	for _, i := range replay.Tracker.Open() {
+		if want[i.Stream] {
+			open = append(open, i)
+		}
+	}
+	return runs, summary, events, open, streams, nil
+}
+
+// Build writes a bundle to in.OutDir (which must not exist) and returns its index.
+func Build(ctx context.Context, in BuildInput) (*Index, error) {
+	if !in.To.After(in.From) {
+		return nil, errors.New("bundle: period end must be after period start")
+	}
+	if _, err := os.Stat(in.OutDir); err == nil {
+		return nil, fmt.Errorf("bundle: %s already exists", in.OutDir)
+	}
+	l, err := drift.LoadFile(in.Store.LedgerPath(), drift.DefaultPolicy)
+	if err != nil {
+		return nil, fmt.Errorf("bundle: ledger: %w", err)
+	}
+	if len(l.Entries) == 0 {
+		return nil, errors.New("bundle: the ledger is empty")
+	}
+	runs, summary, events, open, streams, err := derive(l, in.From.UTC(), in.To.UTC(), in.Streams)
+	if err != nil {
+		return nil, err
+	}
+	if len(runs) == 0 {
+		return nil, errors.New("bundle: no runs in the selected period and streams")
+	}
+	if err := os.MkdirAll(filepath.Join(in.OutDir, DirRuns), 0o750); err != nil {
+		return nil, err
+	}
+	for _, r := range runs {
+		if !runIDRE.MatchString(r.RunID) {
+			return nil, fmt.Errorf("bundle: unexpected run id %q", r.RunID)
+		}
+		if err := copyTree(in.Store.RunDir(r.RunID), filepath.Join(in.OutDir, DirRuns, r.RunID)); err != nil {
+			return nil, fmt.Errorf("bundle: run %s: %w (every run in the period must be available)", r.RunID, err)
+		}
+	}
+	var lb strings.Builder
+	if err := l.WriteJSONL(&lb); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(in.OutDir, FileLedger), []byte(lb.String()), 0o600); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256([]byte(lb.String()))
+	idx := &Index{
+		Schema: Schema, BundleID: evidence.NewID("bundle_"), CreatedAt: in.Now.UTC().Format(time.RFC3339),
+		PeriodFrom: in.From.UTC().Format(time.RFC3339), PeriodTo: in.To.UTC().Format(time.RFC3339), Streams: streams,
+		Ledger: LedgerRef{Entries: len(l.Entries), HeadHash: l.Entries[len(l.Entries)-1].Hash, SHA256: hex.EncodeToString(sum[:])},
+		Runs:   runs, Summary: summary, DriftEvents: events, OpenIssues: open, Wording: Wording,
+	}
+	payload, _, err := evidence.CanonicalSHA256(idx)
+	if err != nil {
+		return nil, err
+	}
+	envJSON, tok, err := evidence.SignAndStamp(ctx, in.Signer, in.TSA, PayloadType, payload)
+	if err != nil {
+		return nil, err
+	}
+	pub, err := evidence.PublicKeyPEM(in.Signer.Public())
+	if err != nil {
+		return nil, err
+	}
+	files := map[string][]byte{FileIndex: payload, FileIndexEnvelope: envJSON, FileIndexTS: tok,
+		evidence.DirKeys + "/" + in.Signer.KeyID() + ".pub.pem": pub, FileGuide: []byte(guide(idx))}
+	if len(in.TSARootPEM) > 0 {
+		files[evidence.FileTSARoot] = in.TSARootPEM
+	}
+	for name, b := range files {
+		p := filepath.Join(in.OutDir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			return nil, err
+		}
+	}
+	return idx, nil
+}
+
+func guide(idx *Index) string {
+	return "# Verifying this EvidenceMesh period Validation Evidence Pack\n\n" + idx.Wording + "\n\n" +
+		"Run `emverify --key <publisher-key.pem> --tsa-root <tsa-root.pem> <this-directory>`\n" +
+		"(emverify recognises a period pack by its bundle.json). Obtain the key and the TSA root independently\n" +
+		"of this pack; the copies in keys/ and tsa/ prove integrity, not authorship.\n" +
+		"It checks the signed index, the drift ledger (hash chain and replay), that every recorded run in the period is\n" +
+		"present (none can be left out), and verifies every run pack in runs/ independently.\n" +
+		"See docs/methodology/VERIFYING_EVIDENCE.md (period packs).\n"
+}
+
+func copyTree(src, dst string) error {
+	st, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("%s is not a directory", src)
+	}
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o750)
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("refusing to copy non-regular file %s", p)
+		}
+		in, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = in.Close() }()
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			_ = out.Close()
+			return err
+		}
+		return out.Close()
+	})
+}
+
+// StreamOf names the stream a run belongs to: provider/evidenceType/fixture/recipe. Runs of the
+// same stream are compared with each other by the drift tracker.
+func StreamOf(m *evidence.Manifest) string {
+	return strings.Join([]string{m.Provider, m.EvidenceType, m.Fixture.Name, m.Recipe.Name}, "/")
+}
+
+// Observation builds the drift-ledger observation for a sealed and verified run. at must be the
+// manifest's verified time-stamp time (so the ledger order matches independently provable time),
+// and manifestJSON the readable manifest.json bytes (pinned by hash so P08 can match the pack).
+func Observation(m *evidence.Manifest, manifestJSON []byte, at time.Time, res *reconcile.Result) drift.Observation {
+	sum := sha256.Sum256(manifestJSON)
+	ob := drift.ObservationFromResult(StreamOf(m), m.RunID, at.UTC().Format(time.RFC3339Nano), hex.EncodeToString(sum[:]), res)
+	ob.Config = m.Fingerprint.Components
+	return ob
+}

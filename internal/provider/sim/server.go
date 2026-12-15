@@ -408,8 +408,12 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request, cid string) {
 	}
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	if limit <= 0 || limit > s.profile.MaxPageSize {
-		limit = s.profile.MaxPageSize
+	maxPS := s.profile.MaxPageSize
+	if maxPS <= 0 { // an unset cap means the default, never a zero-size page
+		maxPS = DefaultProfile().MaxPageSize
+	}
+	if limit <= 0 || limit > maxPS {
+		limit = maxPS
 	}
 	offset := 0
 	if cur := q.Get("cursor"); cur != "" {

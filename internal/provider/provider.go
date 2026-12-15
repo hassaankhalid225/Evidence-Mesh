@@ -87,6 +87,8 @@ var safeHeaders = map[string]bool{
 	"last-modified": true, "retry-after": true, "deprecation": true, "sunset": true, "warning": true,
 	"request-id": true, "client-request-id": true, "x-request-id": true, "x-ms-ags-diagnostic": true,
 	"x-slack-req-id": true, "x-sim-api-version": true, "api-version": true,
+	// Graph echoes honoured Prefer headers here (e.g. outlook.body-content-type); it carries no secrets.
+	"preference-applied": true,
 }
 
 var safeHeaderPrefixes = []string{"x-ratelimit-", "ratelimit-", "x-ms-throttle-", "x-ms-resource-unit"}

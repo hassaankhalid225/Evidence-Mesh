@@ -1,0 +1,304 @@
+package bundle
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+)
+
+// RunResult is the verification outcome of one run pack inside a bundle.
+type RunResult struct {
+	RunID  string           `json:"runId"`
+	OK     bool             `json:"ok"`
+	Report *evidence.Report `json:"report"`
+}
+
+// Report is the outcome of verifying a bundle.
+type Report struct {
+	OK     bool             `json:"ok"`
+	Checks []evidence.Check `json:"checks"`
+	Index  *Index           `json:"index,omitempty"`
+	Runs   []RunResult      `json:"runs"`
+	Time   time.Time        `json:"time"`
+
+	ledger *drift.Ledger // the verified ledger, kept for P10
+}
+
+func (r *Report) add(id, title string, ok bool, detail string) {
+	r.Checks = append(r.Checks, evidence.Check{ID: id, Title: title, OK: ok, Detail: detail})
+}
+
+func (r *Report) warn(id, title, detail string) {
+	r.Checks = append(r.Checks, evidence.Check{ID: id, Title: title, OK: true, Warning: true, Detail: detail})
+}
+
+// Verify checks a bundle completely and offline. Checks P01–P09 cover the bundle; each run pack
+// is verified with evidence.Verify (V01–V16) using the same trust options.
+func Verify(dir string, opts evidence.VerifyOptions) *Report {
+	rep := &Report{}
+	defer rep.finish()
+	trust := evidence.ResolveTrust(dir, opts)
+	switch {
+	case len(trust.ShippedKeyErr) > 0:
+		rep.add("P01", "Publisher key", false, fmt.Sprintf("shipped key file(s) corrupt or misnamed: %v", trust.ShippedKeyErr))
+	case trust.KeysShipped:
+		rep.warn("P01", "Publisher key", "No independently obtained key supplied; using the key shipped inside the bundle. This proves integrity, not authorship.")
+	default:
+		rep.add("P01", "Publisher key", true, fmt.Sprintf("%d independently supplied key(s)", len(trust.Keys)))
+	}
+	if trust.RootErr != nil {
+		rep.add("P01b", "TSA trust", false, "shipped TSA root is corrupt: "+trust.RootErr.Error())
+	} else if trust.RootsShipped {
+		rep.warn("P01b", "TSA trust", "Using the development TSA root shipped in the bundle. Times are internally consistent but do not prove time to a third party.")
+	}
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			rep.add("P00", "read "+name, false, err.Error())
+			return nil
+		}
+		return b
+	}
+	envJSON, tok := read(FileIndexEnvelope), read(FileIndexTS)
+	if envJSON == nil || tok == nil {
+		return rep
+	}
+	payload, stamp, err := evidence.VerifySigned(envJSON, tok, PayloadType, trust.Keys, trust.Roots)
+	if err != nil {
+		rep.add("P02", "Bundle index signature and time-stamp", false, err.Error())
+		return rep
+	}
+	rep.Time = stamp
+	rep.add("P02", "Bundle index signature and time-stamp", true, "Ed25519 + RFC 3161, time "+stamp.UTC().Format(time.RFC3339))
+	var idx Index
+	if err := json.Unmarshal(payload, &idx); err != nil || idx.Schema != Schema {
+		rep.add("P03", "Bundle index format", false, fmt.Sprintf("schema %q, err %v", idx.Schema, err))
+		return rep
+	}
+	rep.Index = &idx
+	from, err1 := time.Parse(time.RFC3339, idx.PeriodFrom)
+	to, err2 := time.Parse(time.RFC3339, idx.PeriodTo)
+	rep.add("P03", "Bundle index format", err1 == nil && err2 == nil && to.After(from) && bytes.Equal(read(FileIndex), payload),
+		fmt.Sprintf("period %s → %s; bundle.json identical to the signed payload", idx.PeriodFrom, idx.PeriodTo))
+
+	// P04 ledger integrity.
+	lb := read(FileLedger)
+	if lb == nil {
+		return rep
+	}
+	l, lerr := drift.ReadJSONL(bytes.NewReader(lb))
+	sum := sha256.Sum256(lb)
+	ledgerOK := lerr == nil && hex.EncodeToString(sum[:]) == idx.Ledger.SHA256 && len(l.Entries) == idx.Ledger.Entries &&
+		len(l.Entries) > 0 && l.Entries[len(l.Entries)-1].Hash == idx.Ledger.HeadHash
+	detail := fmt.Sprintf("%d entries, head %s", idx.Ledger.Entries, short(idx.Ledger.HeadHash))
+	if lerr != nil {
+		detail = lerr.Error()
+	}
+	rep.add("P04", "Drift ledger integrity (hash chain, replay, pinned head)", ledgerOK, detail)
+	if !ledgerOK {
+		return rep
+	}
+	rep.ledger = l
+
+	// P05 completeness and P06 derived content: recompute from the ledger, compare with the index.
+	runs, summary, events, open, streams, err := derive(l, from, to, idx.Streams)
+	if err != nil {
+		rep.add("P05", "Every recorded run in the period is included", false, err.Error())
+		return rep
+	}
+	rep.add("P05", "Every recorded run in the period is included", reflect.DeepEqual(runs, idx.Runs) && reflect.DeepEqual(streams, idx.Streams),
+		fmt.Sprintf("ledger has %d runs for %d stream(s) in the period; index lists %d", len(runs), len(streams), len(idx.Runs)))
+	rep.add("P06", "Summary, drift events and open issues recomputed from the ledger",
+		reflect.DeepEqual(summary, idx.Summary) && reflect.DeepEqual(events, idx.DriftEvents) && reflect.DeepEqual(open, idx.OpenIssues),
+		fmt.Sprintf("%d drift events, %d open issues at period end", len(events), len(open)))
+	var last time.Time
+	for _, r := range idx.Runs {
+		if t, err := time.Parse(time.RFC3339Nano, r.At); err == nil && t.After(last) {
+			last = t
+		}
+	}
+	rep.add("P07", "Bundle sealed after its last run", !stamp.Before(last),
+		fmt.Sprintf("last run %s, bundle %s", last.UTC().Format(time.RFC3339), stamp.UTC().Format(time.RFC3339)))
+
+	// P08 every run pack verifies and matches its ledger entry.
+	bad := []string{}
+	for _, r := range idx.Runs {
+		rd := filepath.Join(dir, DirRuns, r.RunID)
+		if !runIDRE.MatchString(r.RunID) {
+			bad = append(bad, r.RunID+": bad id")
+			continue
+		}
+		vr := evidence.Verify(rd, opts)
+		ok := vr.OK
+		mb, err := os.ReadFile(filepath.Join(rd, evidence.FileManifest))
+		ms := sha256.Sum256(mb)
+		at, perr := time.Parse(time.RFC3339Nano, r.At)
+		if err != nil || hex.EncodeToString(ms[:]) != r.ManifestSHA256 || perr != nil || !at.Equal(vr.ManifestTime) ||
+			vr.Manifest == nil || vr.Manifest.RunID != r.RunID || vr.Manifest.Results.Verdict != r.Verdict {
+			ok = false
+		}
+		if !ok {
+			bad = append(bad, r.RunID)
+		}
+		rep.Runs = append(rep.Runs, RunResult{RunID: r.RunID, OK: ok, Report: vr})
+	}
+	rep.add("P08", "Every run pack verifies and matches the ledger", len(bad) == 0,
+		fmt.Sprintf("%d run packs, %d failed%s", len(idx.Runs), len(bad), listOrNone(bad)))
+
+	unexpected := unexpectedTop(dir, idx)
+	rep.add("P09", "No unlisted files or runs", len(unexpected) == 0, "unexpected:"+orNone(unexpected))
+	return rep
+}
+
+// VerifyAfter verifies the period pack in dir (P01–P09) and also that its ledger continues the
+// ledger of an earlier period pack from the same publisher (P10): every entry of the earlier
+// ledger must appear, unchanged and in the same position, at the start of the later one.
+//
+// Within one pack, P05 proves that no run the ledger records was left out. P10 extends that across
+// packs: a key holder who rebuilt the ledger without an awkward run, after the earlier pack was
+// handed over, cannot produce a later pack that passes P10 against the earlier one.
+func VerifyAfter(dir, previous string, opts evidence.VerifyOptions) *Report {
+	rep := Verify(dir, opts)
+	ok, detail := continuity(Verify(previous, opts), rep)
+	rep.add("P10", "Ledger continues the earlier period pack's ledger", ok, detail)
+	rep.finish()
+	return rep
+}
+
+func continuity(prev, cur *Report) (bool, string) {
+	switch {
+	case !prev.OK || prev.ledger == nil:
+		return false, "the earlier period pack does not verify: " + firstFailure(prev)
+	case cur.ledger == nil:
+		return false, "this period pack's ledger did not verify"
+	}
+	pe, ce := prev.ledger.Entries, cur.ledger.Entries
+	if len(ce) < len(pe) {
+		return false, fmt.Sprintf("ledger has %d entries, fewer than the %d in the earlier pack", len(ce), len(pe))
+	}
+	for i := range pe {
+		if ce[i].Hash != pe[i].Hash {
+			return false, fmt.Sprintf("ledger diverges from the earlier pack at entry %d (run %s)", i+1, pe[i].Observation.RunID)
+		}
+	}
+	return true, fmt.Sprintf("earlier ledger (%d entries, head %s, period %s → %s) is an unchanged prefix; %d entries added since",
+		len(pe), short(pe[len(pe)-1].Hash), prev.Index.PeriodFrom, prev.Index.PeriodTo, len(ce)-len(pe))
+}
+
+func firstFailure(r *Report) string {
+	for _, c := range r.Checks {
+		if !c.OK {
+			return c.ID + " " + c.Detail
+		}
+	}
+	return "no checks ran"
+}
+
+func unexpectedTop(dir string, idx Index) []string {
+	listed := map[string]bool{}
+	for _, r := range idx.Runs {
+		listed[r.RunID] = true
+	}
+	var out []string
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		switch n := e.Name(); {
+		case !e.IsDir() && (n == FileIndex || n == FileIndexEnvelope || n == FileIndexTS || n == FileLedger || n == FileGuide):
+		case e.IsDir() && (n == evidence.DirKeys || n == "tsa"):
+			sub, _ := os.ReadDir(filepath.Join(dir, n))
+			for _, s := range sub {
+				ok := (n == evidence.DirKeys && strings.HasSuffix(s.Name(), ".pub.pem")) || (n == "tsa" && s.Name() == "tsa-root.pem")
+				if !ok || s.IsDir() {
+					out = append(out, n+"/"+s.Name())
+				}
+			}
+		case e.IsDir() && n == DirRuns:
+			sub, _ := os.ReadDir(filepath.Join(dir, n))
+			for _, s := range sub {
+				if !s.IsDir() || !listed[s.Name()] {
+					out = append(out, n+"/"+s.Name())
+				}
+			}
+		default:
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (r *Report) finish() {
+	r.OK = len(r.Checks) > 0
+	for _, c := range r.Checks {
+		if !c.OK {
+			r.OK = false
+		}
+	}
+	if r.Index == nil {
+		r.OK = false
+	}
+}
+
+// Text renders the report for people.
+func (r *Report) Text() string {
+	var b strings.Builder
+	for _, c := range r.Checks {
+		mark := "PASS"
+		if !c.OK {
+			mark = "FAIL"
+		} else if c.Warning {
+			mark = "WARN"
+		}
+		fmt.Fprintf(&b, "[%s] %s %s — %s\n", mark, c.ID, c.Title, c.Detail)
+	}
+	for _, rr := range r.Runs {
+		if !rr.OK {
+			fmt.Fprintf(&b, "\nRun %s failed verification:\n%s", rr.RunID, rr.Report.Text())
+		}
+	}
+	if r.OK {
+		b.WriteString("\nRESULT: period pack verified.")
+	} else {
+		b.WriteString("\nRESULT: VERIFICATION FAILED.")
+	}
+	if r.Index != nil {
+		fmt.Fprintf(&b, " Period %s → %s, %d runs:", r.Index.PeriodFrom, r.Index.PeriodTo, len(r.Index.Runs))
+		for _, s := range r.Index.Summary {
+			fmt.Fprintf(&b, " [%s: %d PASS, %d WARN, %d FAIL, %d INCONCLUSIVE]", s.Stream, s.Pass, s.Warn, s.Fail, s.Inconclusive)
+		}
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+func short(h string) string {
+	if len(h) > 16 {
+		return h[:16] + "…"
+	}
+	return h
+}
+
+func listOrNone(xs []string) string {
+	if len(xs) == 0 {
+		return ""
+	}
+	return " " + strings.Join(xs, ", ")
+}
+
+func orNone(xs []string) string {
+	if len(xs) == 0 {
+		return " none"
+	}
+	return listOrNone(xs)
+}
