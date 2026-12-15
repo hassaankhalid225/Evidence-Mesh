@@ -118,9 +118,12 @@ change what an authenticated caller sees.
     (reason, subject, email), `sign-in failed` (reason), `signed out`, `session expired`,
     `api token used` (token name, method, path), `api token rejected` (reason). Never logged:
     tokens, cookie values, codes, state, nonce, client secret, ID tokens (tested).
-11. **CLI:** `emctl tokens new --name NAME --file FILE` (crypto/rand; the file is rewritten
-    atomically with mode 0600; the token is printed once on stdout, the warning on stderr),
-    `emctl tokens list --file FILE` (names and created times), `emctl tokens revoke --name NAME
+11. **CLI:** `emctl tokens new --name NAME --file FILE [--expires 90d|12h|never]` (crypto/rand;
+    the file is rewritten atomically with mode 0600; the token is printed once on stdout, the
+    warning on stderr; tokens expire after 90 days unless `--expires` says otherwise, and the
+    expiry is stored in the file as `expires`, so the server refuses the token from that instant
+    with the log reason `expired token`), `emctl tokens list --file FILE` (names, created and
+    expiry times), `emctl tokens revoke --name NAME
     --file FILE`. The server re-reads the file when its size, modification time or identity
     changes, so a revocation takes effect on the next request; a file that becomes unreadable or
     malformed refuses every token (fail closed).
@@ -161,8 +164,9 @@ change what an authenticated caller sees.
 - **MFA (F-ADM-03)** is the identity provider's job: there are no local accounts. The server does
   not check `amr`/`acr`. **No roles (FR-ADM-02)**: every allowed person and token sees the same
   read-only data.
-- **API tokens do not expire** and have no scopes (FR-API-04 asks for both). Revocation is
-  immediate. Planned with write endpoints.
+- **API tokens have no scopes** (FR-API-04 asks for scopes as well as expiry). Every token can
+  read everything; there is nothing else to do yet. Scopes come with the write endpoints.
+  Expiry is built (default 90 days, item 11); revocation is immediate.
 - **One sign-in at a time per browser:** the login-binding cookie is per browser, so starting a
   second sign-in in another tab before the first finishes makes the first one fail ("Sign-in
   failed", start again).

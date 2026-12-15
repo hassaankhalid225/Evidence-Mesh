@@ -137,11 +137,11 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   RFC 9207 issuer check). The browser holds only an opaque HttpOnly session cookie, never a
   token. Access needs an explicit allow-list (email, domain or subject); there is no
   "anyone who can sign in" default. Automation uses API tokens (`emctl tokens new|list|revoke`)
-  stored only as SHA-256 hashes. `emserver` refuses a non-loopback address without
+  stored only as SHA-256 hashes, expiring after 90 days by default (`--expires`). `emserver` refuses a non-loopback address without
   authentication unless `--no-auth-behind-proxy` says a proxy authenticates. The ID token check
   is hand-written on the standard library (RS256/ES256 only, key type bound to alg) and tested
   against a fake identity provider, including alg-confusion and "none" attacks. Not built yet:
-  token expiry and scopes, roles, MFA checks beyond the identity provider's, a tamper-evident
+  token scopes, roles, MFA checks beyond the identity provider's, a tamper-evident
   audit log, sessions that survive a restart.
 - **Web app, first slice** (M7, ADR-0005, `web/README.md`): Vite + React + TypeScript (strict)
   single-page app over API v1, with types generated from `openapi.yaml` (CI fails on drift).
@@ -210,7 +210,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
 5. Alerts and the weekly report: per-stream routing, a PDF renderer, the weekly report by email;
    a first live Slack, Teams or email delivery. API: period-pack endpoints, write endpoints, token
-   scopes and expiry; more web app pages on the OpenAPI contract. Change watcher: an OpenAPI YAML
+   scopes; more web app pages on the OpenAPI contract. Change watcher: an OpenAPI YAML
    differ if ever needed.
 
 ## Founder actions (things only you can do)
@@ -221,7 +221,11 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    (goal: 20 interviews, 3 pilots/LOIs in 30 days).
 3. Record the Find a Tender notice IDs for the Met Police order (research item marked partially verified).
 4. Ask a patent attorney to look at US8510566B1 (time-stamping commitments; flagged medium–high in
-   `docs/research/05-ip.md`) before public launch.
+   `docs/research/05-ip.md`) before public launch. The same attorney should give input on the
+   tamper-evident audit log (FR-ADM-03 requires it: "Mechanism chosen in an ADR with
+   patent-attorney input", design-around 1 in `05-ip.md`). The audit log is therefore not built;
+   sign-ins and token use are logged with slog meanwhile (ADR-0010), and write endpoints wait
+   for it.
 5. Review the provider ToS questions in `docs/legal/OPEN_QUESTIONS.md`. New in this session:
    - items 14–15: Graph terms for automated monitoring, and test-mailbox content inside packs;
    - items 16–20: Slack API terms, internal or distributed app, the test-user seat, captures

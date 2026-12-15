@@ -2,8 +2,9 @@
 //
 // A token is "emt_" followed by the unpadded base64url encoding of 32 random bytes (43
 // characters). The server never stores a token: the token file holds one JSON object per line,
-// {"name": ..., "sha256": ..., "created": ...}, where sha256 is the lowercase hex SHA-256 of the
-// whole token string (prefix included). Tokens are shown once, when created by `emctl tokens new`.
+// {"name": ..., "sha256": ..., "created": ..., "expires": ...}, where sha256 is the lowercase hex
+// SHA-256 of the whole token string (prefix included) and expires (optional, RFC 3339) is the time
+// after which the token is refused. Tokens are shown once, when created by `emctl tokens new`.
 //
 // A Set re-reads its file when the file changes (size, modification time or identity), so a
 // token removed with `emctl tokens revoke` stops working without a restart. A file that becomes
@@ -46,6 +47,17 @@ type Entry struct {
 	Name    string `json:"name"`
 	SHA256  string `json:"sha256"`
 	Created string `json:"created"`
+	// Expires is the RFC 3339 time from which the token is refused; empty means it never expires.
+	Expires string `json:"expires,omitempty"`
+}
+
+// Expired reports whether the entry has an expiry time and now is at or after it.
+func (e Entry) Expired(now time.Time) bool {
+	if e.Expires == "" {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339, e.Expires)
+	return err != nil || !now.Before(t) // unparsable: fail closed (Parse rejects it anyway)
 }
 
 // Generate returns a new token from crypto/rand.
@@ -118,8 +130,18 @@ func (e Entry) check() error {
 	if !hashRE.MatchString(e.SHA256) {
 		return errors.New("sha256 must be 64 lowercase hex characters")
 	}
-	if _, err := time.Parse(time.RFC3339, e.Created); err != nil {
+	created, err := time.Parse(time.RFC3339, e.Created)
+	if err != nil {
 		return errors.New("created must be an RFC 3339 time")
+	}
+	if e.Expires != "" {
+		exp, err := time.Parse(time.RFC3339, e.Expires)
+		if err != nil {
+			return errors.New("expires must be an RFC 3339 time")
+		}
+		if !exp.After(created) {
+			return errors.New("expires must be after created")
+		}
 	}
 	return nil
 }
@@ -128,7 +150,7 @@ func (e Entry) check() error {
 func Marshal(entries []Entry) []byte {
 	var b bytes.Buffer
 	for _, e := range entries {
-		line, _ := json.Marshal(e) // cannot fail: three strings
+		line, _ := json.Marshal(e) // cannot fail: only strings
 		b.Write(line)
 		b.WriteByte('\n')
 	}
@@ -157,9 +179,15 @@ func readBounded(path string) ([]byte, error) {
 	return b, nil
 }
 
-// Add creates a token named name, records its hash in the file at path (created with mode 0600
-// if missing) and returns the token. The file is rewritten atomically.
+// Add creates a token named name that never expires. See AddExpiring.
 func Add(path, name string, now time.Time) (string, error) {
+	return AddExpiring(path, name, now, time.Time{})
+}
+
+// AddExpiring creates a token named name, records its hash (and expiry, unless expires is the
+// zero time) in the file at path (created with mode 0600 if missing) and returns the token. The
+// file is rewritten atomically.
+func AddExpiring(path, name string, now, expires time.Time) (string, error) {
 	if !ValidName(name) {
 		return "", fmt.Errorf("apitoken: name %q is not 1-64 characters of A-Z a-z 0-9 . _ -", name)
 	}
@@ -176,7 +204,14 @@ func Add(path, name string, now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	entries = append(entries, Entry{Name: name, SHA256: Hash(tok), Created: now.UTC().Format(time.RFC3339)})
+	e := Entry{Name: name, SHA256: Hash(tok), Created: now.UTC().Format(time.RFC3339)}
+	if !expires.IsZero() {
+		e.Expires = expires.UTC().Format(time.RFC3339)
+	}
+	if err := e.check(); err != nil {
+		return "", fmt.Errorf("apitoken: %w", err)
+	}
+	entries = append(entries, e)
 	if err := writeAtomic(path, Marshal(entries)); err != nil {
 		return "", err
 	}
@@ -237,6 +272,7 @@ func writeAtomic(path string, b []byte) error {
 // Set is the server's view of a token file. It is safe for concurrent use.
 type Set struct {
 	path string
+	now  func() time.Time
 
 	mu     sync.Mutex
 	info   os.FileInfo
@@ -246,7 +282,7 @@ type Set struct {
 
 // Open loads the token file at path. A malformed file is an error.
 func Open(path string) (*Set, error) {
-	s := &Set{path: path}
+	s := &Set{path: path, now: time.Now}
 	s.reload()
 	if s.err != nil {
 		return nil, s.err
@@ -260,11 +296,16 @@ func (s *Set) Path() string { return s.path }
 // ErrUnknown is returned for a well-formed token that is not in the file.
 var ErrUnknown = errors.New("apitoken: unknown token")
 
+// ErrExpired is returned for a token whose expiry time has passed. It wraps ErrUnknown, so code
+// that only checks for ErrUnknown still treats it as an invalid token.
+var ErrExpired = fmt.Errorf("%w (expired)", ErrUnknown)
+
 // ErrMalformed is returned for a string that does not have the token format.
 var ErrMalformed = errors.New("apitoken: malformed token")
 
 // Lookup returns the entry for token. The file is re-read first if it changed. When the file
-// cannot be read or parsed, every lookup fails with that error (fail closed).
+// cannot be read or parsed, every lookup fails with that error (fail closed). An expired token
+// fails with ErrExpired.
 func (s *Set) Lookup(token string) (Entry, error) {
 	if !WellFormed(token) {
 		return Entry{}, ErrMalformed
@@ -281,6 +322,9 @@ func (s *Set) Lookup(token string) (Entry, error) {
 	e, ok := s.byHash[sum]
 	if !ok {
 		return Entry{}, ErrUnknown
+	}
+	if e.Expired(s.now()) {
+		return Entry{}, ErrExpired
 	}
 	return e, nil
 }
