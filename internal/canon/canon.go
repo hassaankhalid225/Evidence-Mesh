@@ -77,7 +77,7 @@ type object []member
 func parseValue(dec *json.Decoder) (any, error) {
 	tok, err := dec.Token()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNotCanonicalisable, err)
+		return nil, fmt.Errorf("%w: %w", ErrNotCanonicalisable, err)
 	}
 	switch t := tok.(type) {
 	case json.Delim:
@@ -104,7 +104,7 @@ func parseObject(dec *json.Decoder) (any, error) {
 	for dec.More() {
 		kt, err := dec.Token()
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrNotCanonicalisable, err)
+			return nil, fmt.Errorf("%w: %w", ErrNotCanonicalisable, err)
 		}
 		key, ok := kt.(string)
 		if !ok {
@@ -121,7 +121,7 @@ func parseObject(dec *json.Decoder) (any, error) {
 		obj = append(obj, member{key: key, val: val})
 	}
 	if _, err := dec.Token(); err != nil { // consume '}'
-		return nil, fmt.Errorf("%w: %v", ErrNotCanonicalisable, err)
+		return nil, fmt.Errorf("%w: %w", ErrNotCanonicalisable, err)
 	}
 	return obj, nil
 }
@@ -136,7 +136,7 @@ func parseArray(dec *json.Decoder) (any, error) {
 		arr = append(arr, v)
 	}
 	if _, err := dec.Token(); err != nil { // consume ']'
-		return nil, fmt.Errorf("%w: %v", ErrNotCanonicalisable, err)
+		return nil, fmt.Errorf("%w: %w", ErrNotCanonicalisable, err)
 	}
 	return arr, nil
 }

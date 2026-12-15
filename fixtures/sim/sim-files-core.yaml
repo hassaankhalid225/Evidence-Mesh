@@ -1,0 +1,58 @@
+# Simulated drive: file versions, deletions, restores and moves.
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: sim-files-core
+  version: 1.0.0
+  provider: sim
+  evidenceType: files
+  description: Documents with multiple versions, deleted and restored files, moved files.
+spec:
+  seed: 3
+  containers:
+    - { key: shared, kind: file.folder, name: Shared }
+    - { key: legal, kind: file.folder, name: Legal hold }
+  items:
+    - key: f-contract
+      kind: file.document
+      container: shared
+      fields: { name: contract.txt, content: "v1: Party A agrees." }
+      children:
+        - { key: v1, kind: file.version, fields: { content: "v1: Party A agrees." } }
+      lifecycle:
+        - op: addVersion
+          fields: { content: "v2: Party A and Party B agree." }
+          child: { key: v2, kind: file.version, fields: { content: "v2: Party A and Party B agree." } }
+        - op: addVersion
+          fields: { content: "v3: Agreement withdrawn." }
+          child: { key: v3, kind: file.version, fields: { content: "v3: Agreement withdrawn." } }
+    - key: f-deleted
+      kind: file.document
+      container: shared
+      fields: { name: shred-me.txt, content: "sensitive" }
+      children:
+        - { key: v1, kind: file.version, fields: { content: "sensitive" } }
+      lifecycle:
+        - op: delete
+    - key: f-restored
+      kind: file.document
+      container: shared
+      fields: { name: restored.txt, content: "back again" }
+      children:
+        - { key: v1, kind: file.version, fields: { content: "back again" } }
+      lifecycle:
+        - op: delete
+        - op: restore
+    - key: f-moved
+      kind: file.document
+      container: shared
+      fields: { name: moved.txt, content: "moved to legal" }
+      children:
+        - { key: v1, kind: file.version, fields: { content: "moved to legal" } }
+      lifecycle:
+        - op: move
+          to: legal
+    - key: f-empty
+      kind: file.document
+      container: legal
+      fields: { name: empty.txt, content: "" }

@@ -1,0 +1,724 @@
+package reconcile
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/model"
+	"github.com/hassaankhalid225/evidence-mesh/internal/normalize"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
+)
+
+// Finding is one rule firing on one subject.
+type Finding struct {
+	Rule        string   `json:"rule"`
+	Class       Class    `json:"class"`
+	Severity    Severity `json:"severity"`
+	Container   string   `json:"container,omitempty"`
+	Key         string   `json:"key,omitempty"`      // fixture item key
+	ChildKey    string   `json:"childKey,omitempty"` // fixture child key
+	Field       string   `json:"field,omitempty"`
+	ProviderID  string   `json:"providerId,omitempty"`
+	Expected    string   `json:"expected,omitempty"`
+	Observed    string   `json:"observed,omitempty"`
+	RawRef      string   `json:"rawRef,omitempty"` // capture digest of the raw response
+	Explanation string   `json:"explanation"`
+	Annotations []string `json:"annotations,omitempty"`
+	Limitation  string   `json:"limitation,omitempty"` // known-limitation ID when Class==Expected
+}
+
+// Signature identifies "the same problem" across runs (used for drift tracking).
+func (f Finding) Signature() string {
+	return strings.Join([]string{f.Rule, f.Container, f.Key, f.ChildKey, f.Field}, "|")
+}
+
+// Verdict of a run.
+type Verdict string
+
+const (
+	Pass         Verdict = "PASS"
+	Warn         Verdict = "WARN"
+	Fail         Verdict = "FAIL"
+	Inconclusive Verdict = "INCONCLUSIVE"
+)
+
+// Stats summarises a reconciliation.
+type Stats struct {
+	ExpectedItems    int            `json:"expectedItems"`  // in scope and expected to be present
+	CollectedItems   int            `json:"collectedItems"` // top-level items collected
+	MatchedItems     int            `json:"matchedItems"`
+	ExpectedChildren int            `json:"expectedChildren"`
+	MatchedChildren  int            `json:"matchedChildren"`
+	FieldsCompared   int            `json:"fieldsCompared"`
+	FindingsByRule   map[string]int `json:"findingsByRule"`
+}
+
+// Result is the full, deterministic reconciliation output.
+type Result struct {
+	RuleSet  string    `json:"ruleSet"`
+	Verdict  Verdict   `json:"verdict"`
+	Stats    Stats     `json:"stats"`
+	Findings []Finding `json:"findings"`
+}
+
+// Limitation is a documented provider behaviour that would otherwise fire a rule. Matching
+// findings are reclassified as Expected (never dropped), with the limitation ID and source.
+type Limitation struct {
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+	Rule     string `json:"rule"`
+	Kind     string `json:"kind,omitempty"`  // empty = any kind
+	Field    string `json:"field,omitempty"` // empty = any field
+	Reason   string `json:"reason"`
+	Source   string `json:"source"` // URL of the provider documentation
+}
+
+// Options tunes reconciliation.
+type Options struct {
+	Limitations []Limitation
+	// BaselineSchema / CurrentSchema are raw-response fingerprints (see Fingerprint). When both are
+	// set, differences produce STRUCT-001 findings.
+	BaselineSchema []string
+	CurrentSchema  []string
+}
+
+type engine struct {
+	gt       *provider.GroundTruth
+	col      *provider.Collection
+	opts     Options
+	findings []Finding
+	stats    Stats
+	// creation order index per item key, from the seed log
+	createSeq map[string]int
+	keyByPID  map[string]string
+}
+
+func (e *engine) add(f Finding) {
+	r, ok := RuleByID(f.Rule)
+	if !ok {
+		panic("reconcile: unknown rule " + f.Rule)
+	}
+	f.Class, f.Severity = r.Class, r.Severity
+	e.findings = append(e.findings, f)
+}
+
+// Reconcile runs every rule. It is a pure function of its inputs.
+func Reconcile(gt *provider.GroundTruth, col *provider.Collection, opts Options) *Result {
+	e := &engine{gt: gt, col: col, opts: opts, createSeq: map[string]int{}, keyByPID: map[string]string{}}
+	for _, l := range gt.Log {
+		if l.Action == "create" {
+			e.createSeq[l.Key] = l.Seq
+		}
+	}
+	for _, it := range gt.Items {
+		if it.ProviderID != "" {
+			e.keyByPID[it.ProviderID] = it.Key
+		}
+	}
+	e.run()
+	return e.result()
+}
+
+func (e *engine) inScope(container string) bool {
+	if len(e.col.Recipe.Containers) == 0 {
+		return true
+	}
+	for _, c := range e.col.Recipe.Containers {
+		if c == container {
+			return true
+		}
+	}
+	return false
+}
+
+// expectPresent reports whether an expected item should appear in this collection.
+func (e *engine) expectPresent(it model.Item) bool {
+	if !it.Deleted {
+		return true
+	}
+	spec := e.gt.Cat[it.Kind]
+	return spec.Observability.DeletedVisible && e.col.Recipe.IncludeDeleted
+}
+
+func (e *engine) run() {
+	byPID := map[string][]int{}
+	byMarker := map[string][]int{}
+	for i, c := range e.col.Items {
+		if c.ProviderID != "" {
+			byPID[c.ProviderID] = append(byPID[c.ProviderID], i)
+		}
+		if c.Marker != "" {
+			byMarker[c.Marker] = append(byMarker[c.Marker], i)
+		}
+	}
+	e.stats.CollectedItems = len(e.col.Items)
+	used := make([]bool, len(e.col.Items))
+	missingByContainer := map[string][]model.Item{}
+
+	for _, exp := range e.gt.Items {
+		// An item is in scope if its final container is collected.
+		if !e.inScope(exp.Container) {
+			continue
+		}
+		present := e.expectPresent(exp)
+		cands := uniqueSorted(append(append([]int(nil), byPID[exp.ProviderID]...), byMarker[exp.Marker]...))
+		if exp.ProviderID == "" {
+			cands = uniqueSorted(byMarker[exp.Marker])
+		}
+		for _, ci := range cands {
+			used[ci] = true
+		}
+		if present {
+			e.stats.ExpectedItems++
+		}
+		switch {
+		case len(cands) == 0 && present:
+			e.add(Finding{Rule: "COMP-001", Container: exp.Container, Key: exp.Key, ProviderID: exp.ProviderID,
+				Explanation: fmt.Sprintf("Expected %s %q was not returned by the collection.", exp.Kind, exp.Key)})
+			missingByContainer[exp.Container] = append(missingByContainer[exp.Container], exp)
+			continue
+		case len(cands) == 0:
+			continue // correctly absent
+		case !present:
+			c := e.col.Items[cands[0]]
+			why := "the item was deleted and deleted items were not requested or are not exposed for this kind"
+			e.add(Finding{Rule: "MEAN-003", Container: exp.Container, Key: exp.Key, ProviderID: c.ProviderID, RawRef: c.RawRef,
+				Expected: "absent", Observed: liveOrDeleted(c.Deleted),
+				Explanation: "Item returned although " + why + "."})
+			continue
+		}
+		e.stats.MatchedItems++
+		if len(cands) > 1 {
+			e.add(Finding{Rule: "COMP-003", Container: exp.Container, Key: exp.Key, ProviderID: exp.ProviderID,
+				Observed:    strconv.Itoa(len(cands)),
+				Explanation: fmt.Sprintf("Item %q was returned %d times.", exp.Key, len(cands))})
+		}
+		got := e.col.Items[cands[0]]
+		if got.ProviderID != exp.ProviderID {
+			e.add(Finding{Rule: "ID-001", Container: exp.Container, Key: exp.Key, Expected: exp.ProviderID, Observed: got.ProviderID, RawRef: got.RawRef,
+				Explanation: "Item matched by its EvidenceMesh marker, but its provider ID differs from the one recorded at seed time."})
+		}
+		e.compareItem(exp, got)
+	}
+
+	// Unmatched collected items.
+	for i, c := range e.col.Items {
+		if used[i] || !e.inScope(c.Container) {
+			continue
+		}
+		e.add(Finding{Rule: "COMP-002", Container: c.Container, ProviderID: c.ProviderID, RawRef: c.RawRef, Observed: c.Marker,
+			Explanation: fmt.Sprintf("Collected %s %s matches no expected item.", c.Kind, c.ProviderID)})
+	}
+
+	e.pageBoundaries(missingByContainer)
+	e.counts()
+	e.order()
+	e.transport()
+	e.schema()
+}
+
+func liveOrDeleted(deleted bool) string {
+	if deleted {
+		return "deleted"
+	}
+	return "live"
+}
+
+func (e *engine) mode(exp model.Item, fs model.FieldSpec) model.ExpectMode {
+	if m, ok := exp.Expect[fs.Name]; ok {
+		return m
+	}
+	return fs.Mode
+}
+
+func (e *engine) compareItem(exp, got model.Item) {
+	spec := e.gt.Cat[exp.Kind]
+	base := Finding{Container: exp.Container, Key: exp.Key, ProviderID: got.ProviderID, RawRef: got.RawRef}
+	e.compareFields(base, spec, exp, exp.Fields, got.Fields)
+
+	// Lifecycle and structure.
+	ob := spec.Observability
+	if ob.EditFlag && exp.Edited != got.Edited {
+		f := base
+		f.Rule, f.Field = "MEAN-002", "edited"
+		f.Expected, f.Observed = strconv.FormatBool(exp.Edited), strconv.FormatBool(got.Edited)
+		if exp.Edited {
+			f.Explanation = "Item was edited after creation, but the collection does not show it as edited."
+		} else {
+			f.Explanation = "Item was never edited, but the collection marks it as edited."
+		}
+		e.add(f)
+	}
+	if ob.EditHistory && e.col.Recipe.IncludeHistory && len(exp.History) > 0 {
+		if !historyMatches(spec, exp.History, got.History) {
+			f := base
+			f.Rule, f.Field = "MEAN-002", "history"
+			f.Expected, f.Observed = strconv.Itoa(len(exp.History)), strconv.Itoa(len(got.History))
+			f.Explanation = fmt.Sprintf("Edit history flattened or altered: expected %d prior version(s), collection has %d matching.", len(exp.History), len(got.History))
+			e.add(f)
+		}
+	}
+	if exp.Deleted != got.Deleted {
+		f := base
+		f.Rule, f.Field = "MEAN-003", "deleted"
+		f.Expected, f.Observed = liveOrDeleted(exp.Deleted), liveOrDeleted(got.Deleted)
+		f.Explanation = fmt.Sprintf("Item should be %s but the collection shows it as %s.", f.Expected, f.Observed)
+		e.add(f)
+	}
+	if exp.Container != got.Container {
+		f := base
+		f.Rule, f.Field, f.Expected, f.Observed = "MEAN-005", "container", exp.Container, got.Container
+		f.Explanation = "Item was collected from a different container than ground truth."
+		e.add(f)
+	}
+	if exp.Parent != "" {
+		wantPID := ""
+		for _, it := range e.gt.Items {
+			if it.Key == exp.Parent {
+				wantPID = it.ProviderID
+			}
+		}
+		if got.Parent != wantPID {
+			f := base
+			f.Rule, f.Field, f.Expected, f.Observed = "MEAN-006", "parent", exp.Parent, e.keyOrPID(got.Parent)
+			f.Explanation = "Reply is not linked to its expected parent message."
+			e.add(f)
+		}
+	}
+	e.compareChildren(base, exp, got)
+}
+
+func (e *engine) keyOrPID(pid string) string {
+	if k, ok := e.keyByPID[pid]; ok {
+		return k
+	}
+	return pid
+}
+
+// compareFields applies each field's expectation mode.
+func (e *engine) compareFields(base Finding, spec model.KindSpec, exp model.Item, want, got map[string]string) {
+	for _, fs := range spec.Fields {
+		mode := e.mode(exp, fs)
+		if mode == model.Ignore {
+			continue
+		}
+		w, hasW := want[fs.Name]
+		g, hasG := got[fs.Name]
+		if mode == model.Presence {
+			e.stats.FieldsCompared++
+			if !hasG || g == "" {
+				f := base
+				f.Rule, f.Field = "FIELD-001", fs.Name
+				f.Explanation = fmt.Sprintf("Field %q must be present but is missing or empty.", fs.Name)
+				e.add(f)
+			}
+			continue
+		}
+		if !hasW {
+			continue // fixture did not set it; nothing to compare
+		}
+		e.stats.FieldsCompared++
+		if !hasG {
+			f := base
+			f.Rule, f.Field, f.Expected = "FIELD-001", fs.Name, clip(w)
+			f.Explanation = fmt.Sprintf("Field %q is missing from the collected item.", fs.Name)
+			e.add(f)
+			continue
+		}
+		switch {
+		case fs.Type == model.Time && (mode == model.Tolerance || mode == model.Captured || mode == model.Exact):
+			e.compareTime(base, fs, mode, w, g)
+		case mode == model.Normalized:
+			norm, err := normalize.Get(fs.Normalizer)
+			if err != nil {
+				panic(err) // catalogue error: caught by catalogue tests
+			}
+			if norm(w) != norm(g) {
+				f := base
+				f.Rule, f.Field, f.Expected, f.Observed = "MEAN-001", fs.Name, clip(w), clip(g)
+				f.Explanation = fmt.Sprintf("Field %q differs from ground truth after %s normalisation.", fs.Name, fs.Normalizer)
+				e.add(f)
+			}
+		case mode == model.Captured:
+			if w != g {
+				f := base
+				f.Rule, f.Field, f.Expected, f.Observed = "CAPT-001", fs.Name, clip(w), clip(g)
+				f.Explanation = fmt.Sprintf("Server-assigned field %q changed since it was captured at seed time.", fs.Name)
+				e.add(f)
+			}
+		default: // exact (and tolerance for non-time types behaves as exact)
+			if w != g {
+				f := base
+				f.Rule, f.Field, f.Expected, f.Observed = "MEAN-001", fs.Name, clip(w), clip(g)
+				f.Explanation = fmt.Sprintf("Field %q differs from ground truth.", fs.Name)
+				e.add(f)
+			}
+		}
+	}
+}
+
+func (e *engine) compareTime(base Finding, fs model.FieldSpec, mode model.ExpectMode, w, g string) {
+	wt, wp, err1 := model.ParseTime(w)
+	gt, gp, err2 := model.ParseTime(g)
+	f := base
+	f.Field, f.Expected, f.Observed = fs.Name, w, g
+	if err1 != nil || err2 != nil {
+		f.Rule = "MEAN-001"
+		f.Explanation = fmt.Sprintf("Field %q is not a valid timestamp.", fs.Name)
+		e.add(f)
+		return
+	}
+	if wt.Equal(gt) {
+		return
+	}
+	// Precision reduction: observed equals expected truncated to the observed precision.
+	if gp > wp && wt.Truncate(time.Duration(gp)*time.Millisecond).Equal(gt) {
+		f.Rule = "TIME-002"
+		f.Explanation = fmt.Sprintf("Timestamp %q lost precision (%s → %s).", fs.Name, precName(wp), precName(gp))
+		e.add(f)
+		return
+	}
+	diff := gt.Sub(wt)
+	if diff < 0 {
+		diff = -diff
+	}
+	if mode == model.Tolerance && diff <= time.Duration(fs.ToleranceSeconds)*time.Second {
+		return
+	}
+	if mode == model.Captured {
+		f.Rule = "CAPT-001"
+		f.Explanation = fmt.Sprintf("Server-assigned timestamp %q changed by %s since seed time.", fs.Name, diff)
+		e.add(f)
+		return
+	}
+	f.Rule = "TIME-001"
+	if diff%time.Hour == 0 && diff <= 14*time.Hour {
+		f.Explanation = fmt.Sprintf("Timestamp %q shifted by exactly %d hour(s): probable time-zone or UTC-offset handling error.", fs.Name, int(diff/time.Hour))
+	} else {
+		f.Explanation = fmt.Sprintf("Timestamp %q differs by %s (tolerance %ds).", fs.Name, diff, fs.ToleranceSeconds)
+	}
+	e.add(f)
+}
+
+func precName(ms int64) string {
+	switch ms {
+	case 1000:
+		return "seconds"
+	case 1:
+		return "milliseconds"
+	}
+	return strconv.FormatInt(ms, 10) + "ms"
+}
+
+func historyMatches(spec model.KindSpec, want, got []map[string]string) bool {
+	if len(want) != len(got) {
+		return false
+	}
+	for i := range want {
+		for _, fs := range spec.Fields {
+			if fs.Mode != model.Exact && fs.Mode != model.Normalized {
+				continue
+			}
+			if want[i][fs.Name] != got[i][fs.Name] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (e *engine) compareChildren(base Finding, exp, got model.Item) {
+	used := make([]bool, len(got.Children))
+	for _, wc := range exp.Children {
+		e.stats.ExpectedChildren++
+		cs := e.gt.Cat[wc.Kind]
+		mf := cs.MarkerField()
+		var cands []int
+		for i, gc := range got.Children {
+			if gc.Kind != wc.Kind {
+				continue
+			}
+			if (wc.ProviderID != "" && gc.ProviderID == wc.ProviderID) || (mf != "" && gc.Fields[mf] == wc.Fields[mf]) {
+				cands = append(cands, i)
+			}
+		}
+		cb := base
+		cb.ChildKey = wc.Key
+		if len(cands) == 0 {
+			f := cb
+			f.Rule = "COMP-004"
+			f.Explanation = fmt.Sprintf("Expected %s %q of item %q is missing.", wc.Kind, wc.Key, exp.Key)
+			e.add(f)
+			continue
+		}
+		for _, i := range cands {
+			used[i] = true
+		}
+		e.stats.MatchedChildren++
+		if len(cands) > 1 {
+			f := cb
+			f.Rule, f.Observed = "COMP-003", strconv.Itoa(len(cands))
+			f.Explanation = fmt.Sprintf("Child %q was returned %d times.", wc.Key, len(cands))
+			e.add(f)
+		}
+		gc := got.Children[cands[0]]
+		for _, fs := range cs.Fields {
+			w, ok := wc.Fields[fs.Name]
+			if !ok || fs.Mode == model.Ignore {
+				continue
+			}
+			e.stats.FieldsCompared++
+			g, has := gc.Fields[fs.Name]
+			if !has {
+				f := cb
+				f.Rule, f.Field, f.Expected = "FIELD-001", fs.Name, w
+				f.Explanation = fmt.Sprintf("Child field %q is missing.", fs.Name)
+				e.add(f)
+				continue
+			}
+			if w != g {
+				f := cb
+				f.Field, f.Expected, f.Observed = fs.Name, clip(w), clip(g)
+				if fs.Name == "sha256" || fs.Name == "size" {
+					f.Rule = "MEAN-004"
+					f.Explanation = fmt.Sprintf("Content of %s %q differs from ground truth (%s).", wc.Kind, wc.Key, fs.Name)
+				} else {
+					f.Rule = "MEAN-001"
+					f.Explanation = fmt.Sprintf("Child field %q differs from ground truth.", fs.Name)
+				}
+				e.add(f)
+			}
+		}
+	}
+	for i, gc := range got.Children {
+		if !used[i] {
+			f := base
+			f.Rule, f.Observed = "COMP-002", gc.Kind+" "+gc.ProviderID
+			f.Explanation = fmt.Sprintf("Item %q has an unexpected %s child.", exp.Key, gc.Kind)
+			e.add(f)
+		}
+	}
+}
+
+// pageBoundaries detects the signature of pagination defects: missing items that all sit at
+// positions k·P−1 or k·P of the expected creation order, where P is the page size used.
+func (e *engine) pageBoundaries(missing map[string][]model.Item) {
+	p := e.col.PageSize
+	if p <= 1 {
+		return
+	}
+	for _, ck := range sortedKeys(missing) {
+		ms := missing[ck]
+		if len(ms) < 2 {
+			continue
+		}
+		order := e.expectedOrder(ck)
+		pos := map[string]int{}
+		for i, k := range order {
+			pos[k] = i
+		}
+		all := true
+		var at []string
+		for _, m := range ms {
+			i, ok := pos[m.Key]
+			if !ok || (i%p != p-1 && i%p != 0) {
+				all = false
+				break
+			}
+			at = append(at, strconv.Itoa(i))
+		}
+		if !all {
+			continue
+		}
+		for i := range e.findings {
+			if e.findings[i].Rule == "COMP-001" && e.findings[i].Container == ck {
+				e.findings[i].Annotations = append(e.findings[i].Annotations, "page-boundary")
+			}
+		}
+		e.add(Finding{Rule: "COMP-005", Container: ck, Observed: strings.Join(at, ","), Expected: "page size " + strconv.Itoa(p),
+			Explanation: fmt.Sprintf("All %d missing items in this container sit at page boundaries (page size %d): probable pagination defect.", len(ms), p)})
+	}
+}
+
+// expectedOrder lists keys of items expected present in container ck, in creation order.
+func (e *engine) expectedOrder(ck string) []string {
+	var keys []string
+	for _, it := range e.gt.Items {
+		if it.Container == ck && e.expectPresent(it) {
+			keys = append(keys, it.Key)
+		}
+	}
+	sort.SliceStable(keys, func(i, j int) bool { return e.createSeq[keys[i]] < e.createSeq[keys[j]] })
+	return keys
+}
+
+func (e *engine) counts() {
+	got := map[string]int{}
+	for _, c := range e.col.Items {
+		got[c.Container]++
+	}
+	for _, ck := range sortedKeysInt(e.col.Telemetry.ReportedTotals) {
+		reported := e.col.Telemetry.ReportedTotals[ck]
+		if reported != got[ck] {
+			e.add(Finding{Rule: "COMP-006", Container: ck, Expected: strconv.Itoa(reported), Observed: strconv.Itoa(got[ck]),
+				Explanation: fmt.Sprintf("Provider reports %d items but %d were collected.", reported, got[ck])})
+		}
+	}
+}
+
+func (e *engine) order() {
+	byContainer := map[string][]model.Item{}
+	for _, c := range e.col.Items {
+		if k, ok := e.keyByPID[c.ProviderID]; ok && e.gt.Cat[c.Kind].Ordered {
+			c.Key = k
+			byContainer[c.Container] = append(byContainer[c.Container], c)
+		}
+	}
+	for _, ck := range sortedKeys(byContainer) {
+		items := byContainer[ck]
+		sort.SliceStable(items, func(i, j int) bool { return items[i].Position < items[j].Position })
+		for i := 1; i < len(items); i++ {
+			if e.createSeq[items[i].Key] < e.createSeq[items[i-1].Key] {
+				e.add(Finding{Rule: "ORDER-001", Container: ck, Key: items[i].Key,
+					Explanation: fmt.Sprintf("Item %q is returned before %q although it was created later.", items[i-1].Key, items[i].Key)})
+				break
+			}
+		}
+	}
+}
+
+func (e *engine) transport() {
+	t := e.col.Telemetry
+	if t.Throttled > 0 || t.ServerErrors > 0 {
+		e.add(Finding{Rule: "XPORT-001", Observed: fmt.Sprintf("429=%d 5xx=%d retries=%d", t.Throttled, t.ServerErrors, t.Retries),
+			Explanation: "Transport was degraded during collection; completeness findings in this run may be transient."})
+	}
+}
+
+func (e *engine) schema() {
+	if e.opts.BaselineSchema == nil || e.opts.CurrentSchema == nil {
+		return
+	}
+	base := toSet(e.opts.BaselineSchema)
+	cur := toSet(e.opts.CurrentSchema)
+	for _, p := range e.opts.BaselineSchema {
+		if !cur[p] {
+			e.add(Finding{Rule: "STRUCT-001", Field: p, Expected: "present", Observed: "absent", Explanation: "Raw response path/type no longer present: " + p})
+		}
+	}
+	for _, p := range e.opts.CurrentSchema {
+		if !base[p] {
+			e.add(Finding{Rule: "STRUCT-001", Field: p, Expected: "absent", Observed: "present", Explanation: "New raw response path/type: " + p})
+		}
+	}
+}
+
+// applyLimitations reclassifies findings that match documented limitations.
+func (e *engine) applyLimitations() {
+	for i := range e.findings {
+		f := &e.findings[i]
+		for _, l := range e.opts.Limitations {
+			if l.Provider != e.gt.Provider || l.Rule != f.Rule || (l.Field != "" && l.Field != f.Field) {
+				continue
+			}
+			if l.Kind != "" && l.Kind != e.kindOf(f.Key) {
+				continue
+			}
+			f.Class, f.Severity, f.Limitation = Expected, Info, l.ID
+			f.Annotations = append(f.Annotations, "known-limitation: "+l.Reason+" ("+l.Source+")")
+			break
+		}
+	}
+}
+
+func (e *engine) kindOf(key string) string {
+	for _, it := range e.gt.Items {
+		if it.Key == key {
+			return it.Kind
+		}
+	}
+	return ""
+}
+
+func (e *engine) result() *Result {
+	e.applyLimitations()
+	sort.SliceStable(e.findings, func(i, j int) bool {
+		a, b := e.findings[i], e.findings[j]
+		if a.Severity.Rank() != b.Severity.Rank() {
+			return a.Severity.Rank() > b.Severity.Rank()
+		}
+		return a.Signature() < b.Signature()
+	})
+	e.stats.FindingsByRule = map[string]int{}
+	for _, f := range e.findings {
+		e.stats.FindingsByRule[f.Rule]++
+	}
+	if e.findings == nil {
+		e.findings = []Finding{}
+	}
+	return &Result{RuleSet: RuleSetVersion, Verdict: e.verdict(), Stats: e.stats, Findings: e.findings}
+}
+
+func (e *engine) verdict() Verdict {
+	failing, warning, degraded := false, false, false
+	for _, f := range e.findings {
+		switch {
+		case f.Class == Transport:
+			degraded = true
+		case (f.Class == Completeness || f.Class == Meaning) && f.Severity.Rank() >= Major.Rank():
+			failing = true
+		case f.Class == Structure || f.Class == Identity || f.Class == Completeness || f.Class == Meaning:
+			warning = true
+		}
+	}
+	switch {
+	case failing && degraded:
+		return Inconclusive
+	case failing:
+		return Fail
+	case warning:
+		return Warn
+	}
+	return Pass
+}
+
+func clip(s string) string {
+	const limit = 512
+	if len(s) <= limit {
+		return s
+	}
+	return s[:limit] + fmt.Sprintf("…(+%d bytes)", len(s)-limit)
+}
+
+func uniqueSorted(xs []int) []int {
+	sort.Ints(xs)
+	out := xs[:0]
+	for i, x := range xs {
+		if i == 0 || x != xs[i-1] {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func toSet(xs []string) map[string]bool {
+	m := make(map[string]bool, len(xs))
+	for _, x := range xs {
+		m[x] = true
+	}
+	return m
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	ks := make([]string, 0, len(m))
+	for k := range m {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	return ks
+}
+
+func sortedKeysInt(m map[string]int) []string { return sortedKeys(m) }

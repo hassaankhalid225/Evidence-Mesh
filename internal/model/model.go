@@ -1,0 +1,178 @@
+// Package model defines EvidenceMesh's provider-neutral canonical evidence model.
+//
+// Every provider maps what it seeds and what it collects onto these types, so the reconciliation
+// engine never needs to know which provider produced the data. Field values are stored in a single
+// canonical textual form (see FieldType) so that comparison, hashing and signing are deterministic.
+package model
+
+import (
+	"fmt"
+	"sort"
+	"time"
+)
+
+// FieldType is the declared type of a canonical field. Values are always strings in canonical form:
+//
+//	String     – UTF-8 text as-is
+//	Int        – base-10 integer, no leading zeros, optional leading '-'
+//	Bool       – "true" or "false"
+//	Time       – RFC 3339 in UTC with 'Z' and only as many fractional digits as the value has
+//	StringList – RFC 8785 canonical JSON array of strings, e.g. ["a@x.test","b@x.test"]
+type FieldType string
+
+const (
+	String     FieldType = "string"
+	Int        FieldType = "int"
+	Bool       FieldType = "bool"
+	Time       FieldType = "time"
+	StringList FieldType = "stringList"
+)
+
+// ExpectMode says how a collected field is compared to ground truth (docs/architecture/FIXTURE_LANGUAGE.md §3).
+type ExpectMode string
+
+const (
+	Exact      ExpectMode = "exact"
+	Normalized ExpectMode = "normalized"
+	Captured   ExpectMode = "captured"
+	Tolerance  ExpectMode = "tolerance"
+	Presence   ExpectMode = "presence"
+	Ignore     ExpectMode = "ignore"
+)
+
+// FieldSpec declares one canonical field of a kind.
+type FieldSpec struct {
+	Name       string     `json:"name"`
+	Type       FieldType  `json:"type"`
+	Mode       ExpectMode `json:"mode"`
+	Normalizer string     `json:"normalizer,omitempty"` // for Normalized: name from the normaliser registry
+	// ToleranceSeconds is the allowed absolute difference for Tolerance-mode time fields.
+	ToleranceSeconds int64 `json:"toleranceSeconds,omitempty"`
+	// PrecisionMillis is the minimum precision the collection must preserve (1000 = seconds).
+	PrecisionMillis int64 `json:"precisionMillis,omitempty"`
+	// Marker marks the field that carries the EvidenceMesh marker used for matching.
+	Marker bool `json:"marker,omitempty"`
+	// Settable is true when a fixture may set the value (false for purely server-assigned fields).
+	Settable bool `json:"settable"`
+}
+
+// Observability declares which lifecycle facts a provider exposes for a kind through the
+// collection method. Reconciliation only asserts what is declared observable; if a provider stops
+// exposing something it used to, that is drift (MEAN-002 / MEAN-003).
+type Observability struct {
+	EditFlag       bool `json:"editFlag"`       // collection shows that an item was edited
+	EditHistory    bool `json:"editHistory"`    // collection includes prior content versions
+	DeletedVisible bool `json:"deletedVisible"` // deleted items are returned with a deleted marker (else: absent)
+}
+
+// KindSpec is the catalogue entry for one evidence kind of one provider.
+type KindSpec struct {
+	Kind          string        `json:"kind"`
+	Fields        []FieldSpec   `json:"fields"`
+	ChildKinds    []string      `json:"childKinds,omitempty"`
+	Lifecycle     []string      `json:"lifecycle,omitempty"` // allowed lifecycle ops
+	Observability Observability `json:"observability"`
+	// Ordered is true when the collection method guarantees an order the engine should assert.
+	Ordered bool `json:"ordered,omitempty"`
+}
+
+// Field returns the spec for name.
+func (k KindSpec) Field(name string) (FieldSpec, bool) {
+	for _, f := range k.Fields {
+		if f.Name == name {
+			return f, true
+		}
+	}
+	return FieldSpec{}, false
+}
+
+// MarkerField returns the name of the marker-bearing field ("" if the kind has none).
+func (k KindSpec) MarkerField() string {
+	for _, f := range k.Fields {
+		if f.Marker {
+			return f.Name
+		}
+	}
+	return ""
+}
+
+// AllowsOp reports whether the lifecycle operation is supported for the kind.
+func (k KindSpec) AllowsOp(op string) bool {
+	for _, o := range k.Lifecycle {
+		if o == op {
+			return true
+		}
+	}
+	return false
+}
+
+// Catalogue maps kind name to its spec.
+type Catalogue map[string]KindSpec
+
+// Item is one evidence item (message, file, reaction, attachment, version …) in canonical form.
+type Item struct {
+	Key        string            `json:"key,omitempty"` // fixture key; empty for unmatched collected items
+	Kind       string            `json:"kind"`
+	Container  string            `json:"container,omitempty"`
+	Parent     string            `json:"parent,omitempty"` // key of parent item (replies)
+	ProviderID string            `json:"providerId,omitempty"`
+	Marker     string            `json:"marker,omitempty"`
+	Fields     map[string]string `json:"fields"`
+	// Expect holds per-item expectation-mode overrides (field → mode) declared by the fixture.
+	Expect  map[string]ExpectMode `json:"expect,omitempty"`
+	Deleted bool                  `json:"deleted"`
+	Edited  bool                  `json:"edited"`
+	// History holds prior field states, oldest first (edit history / versions as observed).
+	History  []map[string]string `json:"history,omitempty"`
+	Children []Item              `json:"children,omitempty"`
+	// RawRef is the content-address (sha256 hex) of the raw provider response that produced the item.
+	RawRef string `json:"rawRef,omitempty"`
+	// Position is the zero-based position in collection order within its container (-1 if unknown).
+	Position int `json:"position"`
+}
+
+// SortItems orders items deterministically: by key, then provider ID, then marker.
+func SortItems(items []Item) {
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if a.Key != b.Key {
+			return a.Key < b.Key
+		}
+		if a.ProviderID != b.ProviderID {
+			return a.ProviderID < b.ProviderID
+		}
+		return a.Marker < b.Marker
+	})
+	for i := range items {
+		SortItems(items[i].Children)
+	}
+}
+
+// FormatTime renders t in the canonical Time form: UTC, RFC 3339, minimal fractional digits.
+func FormatTime(t time.Time) string {
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+// ParseTime parses a canonical or any RFC 3339 timestamp and reports its precision in milliseconds
+// (1000 for whole seconds, 1 for milliseconds or finer).
+func ParseTime(s string) (time.Time, int64, error) {
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return time.Time{}, 0, fmt.Errorf("model: bad timestamp %q: %w", s, err)
+	}
+	prec := int64(1000)
+	if t.Nanosecond() != 0 {
+		ms := t.Nanosecond() / int(time.Millisecond)
+		switch {
+		case t.Nanosecond()%int(time.Millisecond) != 0:
+			prec = 1 // sub-millisecond
+		case ms%100 == 0:
+			prec = 100
+		case ms%10 == 0:
+			prec = 10
+		default:
+			prec = 1
+		}
+	}
+	return t, prec, nil
+}

@@ -1,0 +1,78 @@
+# Simulated chat workspace: edits, edit history, deletions, reactions and threads.
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: sim-chat-core
+  version: 1.0.0
+  provider: sim
+  evidenceType: chat
+  description: Channel messages with edits, deletions, reactions, unreactions and threaded replies.
+spec:
+  seed: 7
+  containers:
+    - { key: general, kind: chat.channel, name: general }
+    - { key: incident, kind: chat.channel, name: incident-2026-12 }
+  items:
+    - key: m-original
+      kind: chat.message
+      container: general
+      fields: { text: The shipment leaves on Monday., author: alice }
+    - key: m-edited
+      kind: chat.message
+      container: general
+      fields: { text: The price is 100 USD., author: bob }
+      lifecycle:
+        - op: edit
+          fields: { text: The price is 150 USD. }
+    - key: m-edited-twice
+      kind: chat.message
+      container: general
+      fields: { text: Meet at 10., author: carol }
+      lifecycle:
+        - op: edit
+          fields: { text: Meet at 11. }
+        - op: edit
+          fields: { text: Meeting cancelled. }
+    - key: m-deleted
+      kind: chat.message
+      container: general
+      fields: { text: Delete this evidence., author: mallory }
+      lifecycle:
+        - op: delete
+    - key: m-reacted
+      kind: chat.message
+      container: general
+      fields: { text: "Approved?", author: dave }
+      lifecycle:
+        - op: react
+          child: { key: r-thumbs, kind: chat.reaction, fields: { emoji: thumbsup, user: alice } }
+        - op: react
+          child: { key: r-eyes, kind: chat.reaction, fields: { emoji: eyes, user: bob } }
+        - op: unreact
+          childKey: r-eyes
+    - key: m-thread-root
+      kind: chat.message
+      container: incident
+      fields: { text: "Incident opened 14:02 UTC.", author: oncall }
+    - key: m-thread-reply
+      kind: chat.message
+      parent: m-thread-root
+      fields: { text: Root cause identified., author: sre }
+    - key: m-thread-reply-edited
+      kind: chat.message
+      parent: m-thread-root
+      fields: { text: Customer impact none., author: sre }
+      lifecycle:
+        - op: edit
+          fields: { text: Customer impact limited to EU. }
+  generators:
+    - key: chatter
+      kind: chat.message
+      container: general
+      count: 45
+      template: { text: "{{sentence}}", author: "{{word}}" }
+    - key: uni
+      kind: chat.message
+      container: incident
+      corpus: unicode
+      template: { text: "{{unicode}} ({{index}})", author: intl }

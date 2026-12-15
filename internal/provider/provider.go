@@ -1,0 +1,113 @@
+// Package provider defines the plugin interfaces every evidence provider implements.
+//
+// A provider (Microsoft 365, Google Workspace, Slack, or the offline simulator) supplies:
+//   - a Catalogue of evidence kinds with field types, expectation modes and observability;
+//   - a Seeder that executes a fixture seeding plan in an isolated test tenant through official APIs
+//     and returns ground truth (provider IDs and server-assigned values captured at seed time);
+//   - a Collector that runs a collection Recipe through official APIs and returns canonical items
+//     plus transport telemetry, storing every raw response in the capture store.
+//
+// The reconciliation engine depends only on this package and internal/model, never on a provider.
+package provider
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/model"
+)
+
+// Recipe describes one collection method under test.
+type Recipe struct {
+	Name           string   `json:"name"`
+	Provider       string   `json:"provider"`
+	EvidenceType   string   `json:"evidenceType"`
+	Method         string   `json:"method"`               // provider-specific method, e.g. "list", "delta", "export"
+	Containers     []string `json:"containers,omitempty"` // container keys; empty = all containers of the fixture set
+	PageSize       int      `json:"pageSize"`
+	IncludeDeleted bool     `json:"includeDeleted"`
+	IncludeHistory bool     `json:"includeHistory"`
+	// DownloadContent makes the collector fetch child content (attachments, versions) and hash it itself.
+	DownloadContent bool `json:"downloadContent"`
+}
+
+// SeedLogEntry records one seeding call (for the ground-truth manifest).
+type SeedLogEntry struct {
+	Seq        int    `json:"seq"`
+	Action     string `json:"action"`
+	Key        string `json:"key,omitempty"`
+	ProviderID string `json:"providerId,omitempty"`
+	Status     int    `json:"status"`
+	CaptureRef string `json:"captureRef,omitempty"`
+}
+
+// GroundTruth is what a correct collection must return, established at seed time.
+type GroundTruth struct {
+	Tenant       string            `json:"tenant"`
+	Provider     string            `json:"provider"`
+	FixtureSet   fixture.Metadata  `json:"fixtureSet"`
+	SourceHash   string            `json:"sourceHash"`
+	ExpectedHash string            `json:"expectedHash"`
+	SeededAt     string            `json:"seededAt"`
+	ContainerIDs map[string]string `json:"containerIds"`
+	// Items are the expected final items with ProviderID and captured fields filled in.
+	Items []model.Item      `json:"items"`
+	Log   []SeedLogEntry    `json:"log"`
+	Cat   model.Catalogue   `json:"catalogue"`
+	Meta  map[string]string `json:"meta,omitempty"` // provider/API metadata (API version, endpoints)
+}
+
+// RequestRecord is one HTTP exchange made by a collector.
+type RequestRecord struct {
+	Seq        int    `json:"seq"`
+	Method     string `json:"method"`
+	Endpoint   string `json:"endpoint"` // path + query, never credentials
+	Status     int    `json:"status"`
+	Container  string `json:"container,omitempty"`
+	Page       int    `json:"page"`
+	Items      int    `json:"items"`
+	CaptureRef string `json:"captureRef,omitempty"`
+	Retry      bool   `json:"retry,omitempty"`
+}
+
+// Telemetry summarises transport behaviour during a collection.
+type Telemetry struct {
+	Requests       []RequestRecord   `json:"requests"`
+	Throttled      int               `json:"throttled"`    // 429 responses
+	ServerErrors   int               `json:"serverErrors"` // 5xx responses
+	Retries        int               `json:"retries"`
+	ReportedTotals map[string]int    `json:"reportedTotals,omitempty"` // container key → provider-reported total
+	APIMeta        map[string]string `json:"apiMeta,omitempty"`        // e.g. API version header values
+}
+
+// Collection is the canonical result of running a recipe.
+type Collection struct {
+	Recipe    Recipe       `json:"recipe"`
+	Items     []model.Item `json:"items"`
+	Telemetry Telemetry    `json:"telemetry"`
+	// PageSize actually used (providers may cap the requested size).
+	PageSize int `json:"pageSize"`
+}
+
+// Seeder creates fixtures in a test tenant.
+type Seeder interface {
+	Seed(ctx context.Context, exp *fixture.Expanded, store capture.Store) (*GroundTruth, error)
+}
+
+// Collector runs a recipe against a tenant.
+type Collector interface {
+	Collect(ctx context.Context, gt *GroundTruth, r Recipe, store capture.Store) (*Collection, error)
+}
+
+// Provider bundles the parts of one provider integration.
+type Provider interface {
+	Name() string
+	Catalogue() model.Catalogue
+	Seeder
+	Collector
+}
+
+// TransportWrapper lets callers (fault injection, recording) wrap the provider's HTTP transport.
+type TransportWrapper func(http.RoundTripper) http.RoundTripper
