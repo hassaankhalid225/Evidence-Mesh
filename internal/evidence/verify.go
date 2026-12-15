@@ -1,0 +1,348 @@
+package evidence
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/canon"
+	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
+)
+
+func sha256Bytes(b []byte) []byte {
+	s := sha256.Sum256(b)
+	return s[:]
+}
+
+// Check is one verification step.
+type Check struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+	// Warning marks a check that passed with a caveat (e.g. key not independently pinned).
+	Warning bool `json:"warning,omitempty"`
+}
+
+// VerifyOptions configures offline verification.
+type VerifyOptions struct {
+	// TrustedKeys are publisher keys obtained independently. If empty, keys shipped in the pack
+	// are used and the result carries a warning.
+	TrustedKeys []ed25519.PublicKey
+	// TSARoots are trusted TSA roots. If nil, the pack's development root (if any) is used with a
+	// warning; timestamps are still checked for integrity.
+	TSARoots *x509.CertPool
+}
+
+// Report is the verification outcome.
+type Report struct {
+	OK           bool              `json:"ok"`
+	Checks       []Check           `json:"checks"`
+	Manifest     *Manifest         `json:"manifest,omitempty"`
+	PlanTime     time.Time         `json:"planTime"`
+	ManifestTime time.Time         `json:"manifestTime"`
+	Recomputed   *reconcile.Result `json:"-"`
+}
+
+func (r *Report) add(id, title string, ok bool, detail string) {
+	r.Checks = append(r.Checks, Check{ID: id, Title: title, OK: ok, Detail: detail})
+}
+
+func (r *Report) warn(id, title, detail string) {
+	r.Checks = append(r.Checks, Check{ID: id, Title: title, OK: true, Warning: true, Detail: detail})
+}
+
+// Verify checks a pack directory completely and offline. It never stops at the first failure: the
+// report lists every check so an examiner can see exactly what holds and what does not.
+func Verify(dir string, opts VerifyOptions) *Report {
+	rep := &Report{}
+	read := func(rel string) []byte {
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil {
+			rep.add("V00", "read "+rel, false, err.Error())
+			return nil
+		}
+		return b
+	}
+
+	// 1. Keys.
+	trusted := map[string]ed25519.PublicKey{}
+	for _, k := range opts.TrustedKeys {
+		trusted[KeyID(k)] = k
+	}
+	// Shipped keys are always checked for consistency (file name = key ID), even when not trusted.
+	shipped := map[string]ed25519.PublicKey{}
+	badKeys := []string{}
+	entries, _ := os.ReadDir(filepath.Join(dir, DirKeys))
+	for _, e := range entries {
+		pub, err := ParsePublicKeyPEM(read(DirKeys + "/" + e.Name()))
+		if err != nil || e.Name() != KeyID(pub)+".pub.pem" {
+			badKeys = append(badKeys, e.Name())
+			continue
+		}
+		shipped[KeyID(pub)] = pub
+	}
+	switch {
+	case len(badKeys) > 0:
+		rep.add("V01", "Publisher key", false, fmt.Sprintf("shipped key file(s) corrupt or misnamed: %v", badKeys))
+	case len(trusted) == 0:
+		trusted = shipped
+		rep.warn("V01", "Publisher key", "No independently obtained key supplied; using the key shipped inside the pack. This proves integrity, not authorship.")
+	default:
+		rep.add("V01", "Publisher key", true, fmt.Sprintf("%d independently supplied key(s)", len(trusted)))
+	}
+
+	// 2. Plan and manifest signatures + canonical payloads.
+	planPayload, planEnv := verifyEnvelopeFile(rep, "V02", "Plan signature", read(FilePlanEnvelope), PayloadTypePlan, trusted)
+	manPayload, manEnv := verifyEnvelopeFile(rep, "V03", "Manifest signature", read(FileManifestEnvelope), PayloadTypeManifest, trusted)
+	var plan Plan
+	var man Manifest
+	if planPayload != nil {
+		_ = json.Unmarshal(planPayload, &plan)
+	}
+	if manPayload != nil {
+		if err := json.Unmarshal(manPayload, &man); err == nil {
+			rep.Manifest = &man
+		}
+	}
+
+	// Plain copies (plan.json, manifest.json) are for human convenience; they must be byte-identical
+	// to the signed payloads so nobody reading them is misled.
+	copiesOK := planPayload != nil && manPayload != nil &&
+		bytes.Equal(read(FilePlan), planPayload) && bytes.Equal(read(FileManifest), manPayload)
+	rep.add("V15", "Readable copies match signed payloads", copiesOK, FilePlan+", "+FileManifest)
+
+	// 3. Timestamps.
+	roots := opts.TSARoots
+	shippedRoot, rootErr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(FileTSARoot)))
+	var shippedPool *x509.CertPool
+	if rootErr == nil {
+		var err error
+		if shippedPool, err = PoolFromPEM(shippedRoot); err != nil {
+			rep.add("V04", "TSA trust", false, "shipped TSA root is corrupt: "+err.Error())
+		}
+	}
+	switch {
+	case rootErr == nil && shippedPool == nil:
+		// failure already recorded
+	case roots != nil:
+		rep.add("V04", "TSA trust", true, "Independently supplied TSA root(s)")
+	case shippedPool != nil:
+		roots = shippedPool
+		rep.warn("V04", "TSA trust", "Using the development TSA root shipped in the pack. Timestamps are internally consistent but do not prove time to a third party.")
+	default:
+		rep.warn("V04", "TSA trust", "No TSA root available; timestamp signatures and imprints are checked but not chained to a trusted authority.")
+	}
+	rep.PlanTime = verifyStamp(rep, "V05", "Plan timestamp", read(FilePlanTimestamp), planEnv, roots)
+	rep.ManifestTime = verifyStamp(rep, "V06", "Manifest timestamp", read(FileManifestTS), manEnv, roots)
+	if !rep.PlanTime.IsZero() && !rep.ManifestTime.IsZero() {
+		rep.add("V07", "Plan registered before results", !rep.PlanTime.After(rep.ManifestTime),
+			fmt.Sprintf("plan %s, manifest %s", rep.PlanTime.UTC().Format(time.RFC3339), rep.ManifestTime.UTC().Format(time.RFC3339)))
+	}
+	if planPayload == nil || manPayload == nil {
+		rep.finish()
+		return rep
+	}
+
+	// 4. Plan ↔ manifest consistency.
+	rep.add("V08", "Manifest references this plan", sha256Hex(planPayload) == man.PlanPayloadSHA256, "planPayloadSha256")
+	same := plan.Fixture == man.Fixture && plan.GroundTruthRoot == man.GroundTruthRoot &&
+		reflect.DeepEqual(plan.Recipe, man.Recipe) && plan.RuleSet == man.Versions.RuleSet
+	rep.add("V09", "Method unchanged since plan", same, "fixture, ground-truth root, recipe and rule set match the pre-registered plan")
+	if rch, err := RuleCatalogueHash(); err == nil {
+		rep.add("V10", "Rule catalogue matches this verifier", rch == plan.RuleCatalogueHash && plan.RuleSet == reconcile.RuleSetVersion,
+			fmt.Sprintf("plan %s (%s), verifier %s (%s)", short(plan.RuleCatalogueHash), plan.RuleSet, short(rch), reconcile.RuleSetVersion))
+	}
+
+	// 5. Ground truth and collection files.
+	var gt provider.GroundTruth
+	var col provider.Collection
+	gtBytes := read(FileGroundTruth)
+	colBytes := read(FileCollection)
+	if gtBytes != nil && json.Unmarshal(gtBytes, &gt) == nil {
+		root, _ := ItemsRoot(gt.Items)
+		rep.add("V11", "Ground truth integrity", sha256Hex(gtBytes) == man.GroundTruthSHA256 && root == man.GroundTruthRoot && isCanonical(gtBytes),
+			fmt.Sprintf("sha256 %s, merkle root %s, %d items", short(sha256Hex(gtBytes)), short(root), len(gt.Items)))
+	}
+	if colBytes != nil && json.Unmarshal(colBytes, &col) == nil {
+		root, _ := ItemsRoot(col.Items)
+		rep.add("V12", "Collection integrity", sha256Hex(colBytes) == man.Evidence.CollectionSHA256 && root == man.Evidence.CollectionRoot && isCanonical(colBytes),
+			fmt.Sprintf("sha256 %s, merkle root %s, %d items", short(sha256Hex(colBytes)), short(root), len(col.Items)))
+	}
+
+	// 6. Captures: every file hashes to its name; set root matches; every reference resolves.
+	store := capture.Dir{Root: filepath.Join(dir, DirCaptures)}
+	digests, _ := store.List()
+	bad := 0
+	for _, d := range digests {
+		if _, err := store.Get(d); err != nil {
+			bad++
+		}
+	}
+	capRoot, _ := CapturesRoot(digests)
+	refs := referencedCaptures(&gt, &col)
+	missing := 0
+	have := map[string]bool{}
+	for _, d := range digests {
+		have[d] = true
+	}
+	for _, d := range refs {
+		if !have[d] {
+			missing++
+		}
+	}
+	unexpected := unexpectedFiles(dir)
+	rep.add("V13", "Raw captures integrity", bad == 0 && missing == 0 && len(unexpected) == 0 &&
+		capRoot == man.Evidence.CapturesRoot && len(digests) == man.Evidence.CaptureCount,
+		fmt.Sprintf("%d files, %d corrupt, %d referenced but missing, %d unexpected files %v, root %s",
+			len(digests), bad, missing, len(unexpected), unexpected, short(capRoot)))
+
+	// 7. Independent recomputation of results from ground truth + collection.
+	opt := reconcile.Options{Limitations: plan.Limitations}
+	if len(plan.BaselineSchema) > 0 {
+		cur, err := reconcile.Fingerprint(&col, store)
+		if err != nil {
+			rep.add("V14", "Results recomputed independently", false, "schema fingerprint: "+err.Error())
+			rep.finish()
+			return rep
+		}
+		opt.BaselineSchema, opt.CurrentSchema = plan.BaselineSchema, cur
+	}
+	res := reconcile.Reconcile(&gt, &col, opt)
+	rep.Recomputed = res
+	rh, _ := ResultHash(res)
+	rep.add("V14", "Results recomputed independently", rh == man.ResultHash,
+		fmt.Sprintf("verdict %s, %d findings; recomputed hash %s vs manifest %s", res.Verdict, len(res.Findings), short(rh), short(man.ResultHash)))
+	rep.finish()
+	return rep
+}
+
+// unexpectedFiles lists files that are not part of the documented pack layout. A pack must contain
+// nothing a reader could mistake for evidence that the manifest does not commit to.
+func unexpectedFiles(dir string) []string {
+	known := map[string]bool{FilePlan: true, FilePlanEnvelope: true, FilePlanTimestamp: true, FileManifest: true,
+		FileManifestEnvelope: true, FileManifestTS: true, FileGroundTruth: true, FileCollection: true,
+		FileTSARoot: true, FileVerifyGuide: true}
+	var out []string
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			out = append(out, "unreadable:"+p)
+			return nil //nolint:nilerr // reported as unexpected; keep walking to list everything
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(dir, p)
+		rel = filepath.ToSlash(rel)
+		parts := strings.Split(rel, "/")
+		switch {
+		case known[rel]:
+		case len(parts) == 2 && parts[0] == DirKeys && strings.HasSuffix(parts[1], ".pub.pem"):
+		case len(parts) == 3 && parts[0] == DirCaptures && len(parts[2]) == 64 && parts[1] == parts[2][:2]:
+		default:
+			out = append(out, rel)
+		}
+		return nil
+	})
+	return out
+}
+
+func (r *Report) finish() {
+	r.OK = true
+	for _, c := range r.Checks {
+		if !c.OK {
+			r.OK = false
+		}
+	}
+	sort.SliceStable(r.Checks, func(i, j int) bool { return r.Checks[i].ID < r.Checks[j].ID })
+}
+
+func verifyEnvelopeFile(rep *Report, id, title string, b []byte, typ string, trusted map[string]ed25519.PublicKey) ([]byte, *Envelope) {
+	if b == nil {
+		return nil, nil
+	}
+	env, err := UnmarshalEnvelope(b)
+	if err != nil {
+		rep.add(id, title, false, err.Error())
+		return nil, nil
+	}
+	payload, kid, err := VerifyEnvelope(env, typ, trusted)
+	if err != nil {
+		rep.add(id, title, false, err.Error())
+		return nil, env
+	}
+	if !isCanonical(payload) {
+		rep.add(id, title, false, "payload is not RFC 8785 canonical JSON")
+		return nil, env
+	}
+	rep.add(id, title, true, "Ed25519 signature valid, key "+short(kid))
+	return payload, env
+}
+
+func verifyStamp(rep *Report, id, title string, tok []byte, env *Envelope, roots *x509.CertPool) time.Time {
+	if tok == nil || env == nil {
+		return time.Time{}
+	}
+	sig, err := SignatureBytes(env)
+	if err != nil {
+		rep.add(id, title, false, err.Error())
+		return time.Time{}
+	}
+	info, err := VerifyToken(tok, sig, roots)
+	if err != nil {
+		rep.add(id, title, false, err.Error())
+		return time.Time{}
+	}
+	rep.add(id, title, true, fmt.Sprintf("RFC 3161 time %s by %q (trusted=%v)", info.Time.UTC().Format(time.RFC3339), info.SignerSubject, info.Trusted))
+	return info.Time
+}
+
+func isCanonical(b []byte) bool {
+	c, err := canon.Canonicalize(b)
+	return err == nil && string(c) == string(b)
+}
+
+func short(h string) string {
+	if len(h) > 16 {
+		return h[:16] + "…"
+	}
+	return h
+}
+
+// Text renders the report for terminals.
+func (r *Report) Text() string {
+	var b strings.Builder
+	for _, c := range r.Checks {
+		mark := "PASS"
+		if !c.OK {
+			mark = "FAIL"
+		} else if c.Warning {
+			mark = "WARN"
+		}
+		fmt.Fprintf(&b, "[%s] %s %s — %s\n", mark, c.ID, c.Title, c.Detail)
+	}
+	if r.OK {
+		b.WriteString("\nRESULT: pack verified. ")
+	} else {
+		b.WriteString("\nRESULT: VERIFICATION FAILED. ")
+	}
+	if r.Manifest != nil {
+		fmt.Fprintf(&b, "Recorded test verdict: %s (%d findings) for %s/%s fixture %s@%s.\n",
+			r.Manifest.Results.Verdict, len(r.Manifest.Results.Findings), r.Manifest.Provider, r.Manifest.EvidenceType,
+			r.Manifest.Fixture.Name, r.Manifest.Fixture.Version)
+	} else {
+		b.WriteString("\n")
+	}
+	return b.String()
+}
