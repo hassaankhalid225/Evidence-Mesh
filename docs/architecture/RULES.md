@@ -1,4 +1,4 @@
-# Reconciliation & drift rule catalogue — rule set `rs-1`
+# Reconciliation & drift rule catalogue — rule set `rs-1.0.0`
 
 _Status: draft v1 · 2026-12-15_
 
@@ -23,31 +23,38 @@ A collected item matched by marker but not by ID produces `ID-001`. Items matche
 | `identity` | Identifiers or matching keys changed | WARN |
 | `cosmetic` | Formatting-only difference within normaliser tolerance | INFO |
 | `expected` | Matches an entry in the known-limitations registry (documented provider limit) | INFO |
+| `transport` | Throttling or server errors during collection (telemetry, not an evidence defect) | can make a FAIL INCONCLUSIVE |
 
 Severity: `critical` > `major` > `minor` > `info`.
 
 ## Rules
 
-| ID | Name | Fires when | Class | Severity |
-|---|---|---|---|---|
-| COMP-001 | Missing item | expected item has no match | completeness | critical |
-| COMP-002 | Unexpected item | collected item in scope matches nothing | completeness | minor |
-| COMP-003 | Duplicate item | >1 collected item matches the same expected key | completeness | major |
-| COMP-004 | Missing child | expected attachment / version / reaction / reply absent | completeness | critical |
-| COMP-005 | Page-boundary loss | ≥1 missing item sits at a page boundary position (k·pageSize or k·pageSize−1) of the collection order | completeness | critical (annotates COMP-001) |
-| COMP-006 | Count mismatch | provider-reported total (if exposed) ≠ items collected | completeness | major |
-| MEAN-001 | Content changed | `exact`/`normalized` field differs | meaning | critical |
-| MEAN-002 | Edit history flattened | expected item was edited, collection lacks edited flag / prior versions / shows original text | meaning | critical |
-| MEAN-003 | Deletion state wrong | expected-deleted item is returned as live, or expected-live item flagged deleted | meaning | critical |
-| MEAN-004 | Child content changed | attachment/version content hash differs | meaning | critical |
-| TIME-001 | Timestamp shifted | `tolerance` field outside tolerance; if the shift is a whole number of hours (≤14h) the explanation says "probable time-zone/offset shift" | meaning | major |
-| TIME-002 | Precision reduced | timestamp precision lower than declared (e.g. ms → s) | cosmetic | minor |
-| CAPT-001 | Captured value unstable | a `captured` field differs from its seed-time value | identity | major |
-| ID-001 | Provider ID changed | matched by marker only | identity | major |
-| FIELD-001 | Field missing | a compared field is absent in the collected item | meaning | major |
-| STRUCT-001 | Raw schema changed | JSON-path/type fingerprint of raw responses differs from baseline | structure | minor |
-| ORDER-001 | Order changed | recipe asserts an order and collection order differs | structure | minor |
-| XPORT-001 | Degraded transport | 429/5xx/timeouts during collection | (telemetry) | marks run INCONCLUSIVE if any completeness finding coincides |
+<!-- BEGIN GENERATED RULE TABLE (emctl rules) -->
+Rule set **`rs-1.0.0`**.
+
+| ID | Name | Fires when | Class | Severity | Error category |
+|---|---|---|---|---|---|
+| COMP-001 | Missing item | An expected item has no match in the collection. | completeness | critical | incompleteness |
+| COMP-002 | Unexpected item | A collected item (or child) in scope matches no expected item. | completeness | minor | inaccuracy:existence |
+| COMP-003 | Duplicate item | More than one collected item (or child) matches the same expected key. | completeness | major | inaccuracy:existence |
+| COMP-004 | Missing child | An expected attachment, version or reaction is absent from a matched item. | completeness | critical | incompleteness |
+| COMP-005 | Page-boundary loss pattern | Two or more missing items in a container all sit at page-boundary positions of the expected order. | completeness | critical | incompleteness |
+| COMP-006 | Count mismatch | The provider-reported total for a container differs from the number of items collected. | completeness | major | incompleteness |
+| MEAN-001 | Content changed | An exact or normalized field differs from ground truth. | meaning | critical | inaccuracy:alteration |
+| MEAN-002 | Edit state or history lost | The edit flag or prior versions the provider is declared to expose are missing or wrong. | meaning | critical | misinterpretation |
+| MEAN-003 | Deletion state wrong | A deleted item is returned as live, a live item is flagged deleted, or a deleted item is returned when not requested. | meaning | critical | misinterpretation |
+| MEAN-004 | Child content changed | A child's content hash or size differs from ground truth. | meaning | critical | inaccuracy:corruption |
+| MEAN-005 | Wrong container | An item was collected from a different container than ground truth (e.g. a move not reflected). | meaning | major | inaccuracy:association |
+| MEAN-006 | Thread relationship lost | A reply is not linked to its expected parent. | meaning | major | inaccuracy:association |
+| TIME-001 | Timestamp shifted | A tolerance-mode timestamp is outside its tolerance (whole-hour shifts are flagged as probable time-zone errors). | meaning | major | inaccuracy:alteration |
+| TIME-002 | Timestamp precision reduced | A timestamp equals ground truth truncated to a coarser precision. | cosmetic | minor | inaccuracy:alteration |
+| CAPT-001 | Captured value unstable | A value captured at seed time (server-assigned) differs in the collection. | identity | major | inaccuracy:alteration |
+| ID-001 | Provider ID changed | An item matched by its marker but not by the provider ID recorded at seed time. | identity | major | inaccuracy:association |
+| FIELD-001 | Field missing | A compared field is absent or empty in the collected item. | meaning | major | incompleteness |
+| STRUCT-001 | Raw schema changed | The JSON paths/types of raw responses differ from the baseline fingerprint. | structure | minor | misinterpretation |
+| ORDER-001 | Order changed | The kind is declared ordered and the collection order differs from creation order. | structure | minor | inaccuracy:association |
+| XPORT-001 | Degraded transport | Throttling (429) or server errors (5xx) occurred during collection. | transport | info | none |
+<!-- END GENERATED RULE TABLE -->
 
 ## Verdict
 - **FAIL**: any `completeness` or `meaning` finding of severity ≥ major not covered by the known-limitations registry.

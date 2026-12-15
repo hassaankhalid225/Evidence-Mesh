@@ -6,6 +6,7 @@
 //	emctl demo     [--fixtures DIR] [--out DIR] [--drift PROFILE] [--key FILE] [--tsa-url URL]
 //	emctl defects  [--fixtures DIR] [--out DIR] [--trials N] [--min-rate 0.95]
 //	emctl profiles
+//	emctl rules    [--write docs/architecture/RULES.md]
 //
 // Everything here runs offline against the built-in simulated provider unless --tsa-url is given.
 // Real provider connectors (Microsoft 365 first) plug into the same campaign pipeline.
@@ -34,6 +35,7 @@ func commands() []command {
 		{"profiles", "list simulated provider behaviour profiles (for demo --drift)", cmdProfiles},
 		{"demo", "offline end-to-end run: seed -> plan -> collect -> reconcile -> signed pack", cmdDemo},
 		{"defects", "run the seeded defect suite and report detection metrics", cmdDefects},
+		{"rules", "print the reconciliation rule catalogue (--write FILE updates RULES.md)", cmdRules},
 	}
 }
 
