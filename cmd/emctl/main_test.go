@@ -104,3 +104,60 @@ func TestDriftLedgerAcrossRuns(t *testing.T) {
 		t.Errorf("drift: code %d out %q err %q", code, out, e)
 	}
 }
+
+func TestStoreAndBundle(t *testing.T) {
+	dir := t.TempDir()
+	store := filepath.Join(dir, "store")
+	fx := filepath.Join(dir, "fixtures") // one fixture set keeps the test fast
+	src, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "sim", "sim-chat-core.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(fx, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fx, "sim-chat-core.yaml"), src, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"baseline", "edit-flag-removed"} {
+		if code, _, e := runCLI("demo", "--fixtures", fx, "--out", filepath.Join(dir, "out"), "--store", store, "--drift", p); code != 0 {
+			t.Fatalf("demo %s: %s", p, e)
+		}
+	}
+	runs, err := os.ReadDir(filepath.Join(store, "runs"))
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("store runs = %v (%v), want 2 run packs and no pending dirs", runs, err)
+	}
+	for _, f := range []string{"ledger.jsonl", "keys/signing-key.pem", "keys/dev-tsa-root.pem"} {
+		if _, err := os.Stat(filepath.Join(store, f)); err != nil {
+			t.Errorf("store lacks %s: %v", f, err)
+		}
+	}
+	if code, _, _ := runCLI("demo", "--fixtures", fx, "--out", dir, "--store", store, "--ledger", "x"); code == 0 {
+		t.Error("--store with --ledger accepted")
+	}
+	if code, _, _ := runCLI("bundle", "--store", store); code != 2 {
+		t.Errorf("bundle without --out: code %d, want 2", code)
+	}
+	out := filepath.Join(dir, "period")
+	code, o, e := runCLI("bundle", "--store", store, "--out", out)
+	if code != 0 || !strings.Contains(o, "2 runs") || !strings.Contains(o, "FAIL 1") {
+		t.Fatalf("bundle: code %d out %q err %q", code, o, e)
+	}
+	if code, _, _ := runCLI("bundle", "--store", store, "--out", out); code == 0 {
+		t.Error("bundle overwrote an existing output directory")
+	}
+	if code, _, _ := runCLI("bundle", "--store", store, "--out", filepath.Join(dir, "p2"), "--to", "not-a-time"); code == 0 {
+		t.Error("bad --to accepted")
+	}
+	if _, err := os.Stat(filepath.Join(out, "bundle.json")); err != nil {
+		t.Fatal(err)
+	}
+	var idx struct {
+		Runs []struct{ RunID string } `json:"runs"`
+	}
+	b, err := os.ReadFile(filepath.Join(out, "bundle.json")) // #nosec G304 -- test temp dir
+	if err != nil || json.Unmarshal(b, &idx) != nil || len(idx.Runs) != 2 {
+		t.Fatalf("bundle.json runs = %+v (%v)", idx.Runs, err)
+	}
+}

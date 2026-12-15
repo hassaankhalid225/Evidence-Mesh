@@ -1,6 +1,6 @@
 // Command emverify verifies an EvidenceMesh Validation Evidence Pack completely offline.
 //
-//	emverify [--key publisher.pub.pem]... [--tsa-root root.pem] [--json] <pack-dir>
+//	emverify [--key publisher.pub.pem]... [--tsa-root root.pem] [--json] <pack-dir | period-pack-dir>
 //
 // Exit status: 0 verified, 1 verification failed, 2 usage or I/O error.
 // It needs no network access and no EvidenceMesh account. The procedure is documented in
@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/version"
 )
@@ -84,8 +85,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "emverify: %s is not a pack directory\n", dir)
 		return 2
 	}
+	if _, err := os.Stat(filepath.Join(dir, bundle.FileIndex)); err == nil {
+		return verifyBundle(dir, opts, *asJSON, stdout)
+	}
 	rep := evidence.Verify(dir, opts)
 	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			return 2
+		}
+	} else {
+		fmt.Fprint(stdout, rep.Text())
+	}
+	if !rep.OK {
+		return 1
+	}
+	return 0
+}
+
+// verifyBundle verifies a period Validation Evidence Pack (detected by bundle.json).
+func verifyBundle(dir string, opts evidence.VerifyOptions, asJSON bool, stdout io.Writer) int {
+	rep := bundle.Verify(dir, opts)
+	if asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(rep); err != nil {

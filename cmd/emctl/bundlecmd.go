@@ -1,0 +1,70 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
+)
+
+// cmdBundle builds a period Validation Evidence Pack from a run store.
+func cmdBundle(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("bundle", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	store := fs.String("store", ".em/store", "run store written by `emctl demo --store`")
+	out := fs.String("out", "", "output directory for the period pack (must not exist)")
+	from := fs.String("from", "", "period start, RFC 3339 (default: 30 days before --to)")
+	to := fs.String("to", "", "period end, RFC 3339 (default: now)")
+	streams := fs.String("streams", "", "comma-separated stream names (default: all streams with runs in the period)")
+	keyPath := fs.String("key", "", "Ed25519 signing key (PEM). Default: <store>/keys/signing-key.pem, created if missing")
+	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: the store's development TSA (<store>/keys/dev-tsa-root.pem)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *out == "" {
+		fs.Usage()
+		return errUsage
+	}
+	now := time.Now().UTC()
+	end, start := now, now.AddDate(0, 0, -30)
+	var err error
+	if *to != "" {
+		if end, err = time.Parse(time.RFC3339, *to); err != nil {
+			return fmt.Errorf("--to: %w", err)
+		}
+		start = end.AddDate(0, 0, -30)
+	}
+	if *from != "" {
+		if start, err = time.Parse(time.RFC3339, *from); err != nil {
+			return fmt.Errorf("--from: %w", err)
+		}
+	}
+	signer, err := demoSigner(*keyPath, filepath.Join(*store, "keys"))
+	if err != nil {
+		return err
+	}
+	tsa, root, err := demoTSA(*tsaURL, *store)
+	if err != nil {
+		return err
+	}
+	var sel []string
+	if *streams != "" {
+		sel = strings.Split(*streams, ",")
+	}
+	idx, err := bundle.Build(ctx, bundle.BuildInput{Store: bundle.Store{Root: *store}, From: start, To: end, Streams: sel,
+		OutDir: *out, Signer: signer, TSA: tsa, TSARootPEM: root, Now: now})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "period pack %s: %s → %s, %d runs, %d drift events, %d open issues at period end\n",
+		*out, idx.PeriodFrom, idx.PeriodTo, len(idx.Runs), len(idx.DriftEvents), len(idx.OpenIssues))
+	for _, s := range idx.Summary {
+		fmt.Fprintf(stdout, "  %-40s runs %-3d PASS %-3d WARN %-3d FAIL %-3d INCONCLUSIVE %d\n", s.Stream, s.Runs, s.Pass, s.Warn, s.Fail, s.Inconclusive)
+	}
+	return nil
+}

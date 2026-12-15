@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -19,5 +22,21 @@ func TestExitCodes(t *testing.T) {
 	}
 	if code := run([]string{"--key", "/nonexistent.pem", t.TempDir()}, &out, &errb); code != 2 {
 		t.Errorf("unreadable key: %d", code)
+	}
+}
+
+// A directory with bundle.json is verified as a period pack: a forged index fails (exit 1).
+func TestBundleDetected(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "bundle.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := run([]string{dir}, &out, &errb); code != 1 || !strings.Contains(out.String(), "VERIFICATION FAILED") {
+		t.Errorf("forged bundle: code %d out %q", code, out.String())
+	}
+	out.Reset()
+	if code := run([]string{"--json", dir}, &out, &errb); code != 1 || !strings.Contains(out.String(), `"ok": false`) {
+		t.Errorf("forged bundle --json: code %d out %q", code, out.String())
 	}
 }

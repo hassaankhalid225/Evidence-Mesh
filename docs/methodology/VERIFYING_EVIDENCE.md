@@ -124,11 +124,76 @@ defined in `docs/architecture/EVIDENCE_PACK_SPEC.md`. It must equal the recorded
 The pack **verifies** if and only if no check failed. Warnings (V01, V04) must be shown to the
 reader.
 
+## Period Validation Evidence Packs
+
+A **period pack** (FR-EVD-05/07) bundles every run of a reporting period: each run's own pack in
+`runs/<runId>/`, the complete drift ledger (`ledger.jsonl`), and a signed, time-stamped index
+(`bundle.json`, `bundle.dsse.json`, `bundle.tsr`). It is what a forensic team attaches to its
+method-validation record for a quarter or a year. Format: `docs/architecture/EVIDENCE_PACK_SPEC.md` §12.
+
+`emverify` recognises a period pack by its `bundle.json`:
+
+```
+emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/period-pack
+```
+
+The checks, in order (a check that cannot run because an earlier one failed is not shown):
+
+**P01 Publisher key / P01b TSA trust.** As V01 and V04, applied to the whole period pack. The same
+independently obtained key and TSA root are used for the index and for every run pack.
+
+**P02 Index signature and time-stamp.** `bundle.dsse.json` is a DSSE envelope with payload type
+`application/vnd.evidencemesh.period-pack+json; version=1`, signed by a trusted key. `bundle.tsr`
+is an RFC 3161 token over SHA-256 of that signature's bytes, from a trusted TSA.
+
+**P03 Index format.** The signed payload has the period-pack schema, a valid period (end after
+start), and `bundle.json` is byte-for-byte the signed payload.
+
+**P04 Ledger integrity.** `ledger.jsonl` hashes to `ledger.sha256` in the signed index, has the
+recorded number of entries, ends at the recorded head hash, and passes the ledger's own checks:
+every entry's hash matches its content, every entry links to the previous one, and replaying all
+observations through the drift state machine reproduces every recorded transition.
+
+**P05 Completeness.** Recompute, from the ledger alone, the list of runs whose verified manifest
+time falls inside the period for the covered streams, and the list of covered streams. Both must
+equal the index exactly. This is the FR-EVD-07 rule: **a run the ledger records cannot be left
+out of the pack**, whatever its verdict. When the pack covers all streams, every stream the ledger
+knows by the period end is covered, including streams that did not run in the period; they are
+shown with zero runs, so a test that was quietly stopped stays visible.
+
+**P06 Derived content.** Recompute the per-stream summary (runs and verdict counts), the drift
+events in the period, and the open drift issues at the period end (by replaying the ledger up to
+the period end). All three must equal the index.
+
+**P07 Order.** The index time-stamp is not earlier than the last run in the period.
+
+**P08 Run packs.** Every run listed in the index is present in `runs/<runId>/` and passes
+V01–V16 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
+manifest time equals the ledger time, and its run ID and verdict equal the ledger's.
+
+**P09 Nothing unlisted.** No file or run directory exists in the pack beyond those the format
+defines and the index lists.
+
+### What a period pack does and does not prove
+
+It proves that the pack is exactly what the key holder signed, that every run the publisher's
+ledger recorded in the period is included and independently verifiable, and that the summary and
+drift history are recomputed from that ledger rather than written by hand.
+
+It does **not** prove that the ledger itself was never rebuilt. A publisher who controls the
+signing key could rebuild the whole ledger from scratch without a run and sign a new pack. Each
+ledger entry is tied to an RFC 3161 time-stamped manifest, so back-dated insertions are visible,
+but **omission by rebuilding** is only detectable by comparing with something published earlier:
+an earlier period pack pins an earlier ledger head, and a later ledger must contain it as a
+prefix. That cross-pack check and the publication of daily ledger heads (NFR-REL-01) are
+**planned, not built**. See `docs/architecture/THREAT_MODEL.md` §4 item 4.
+
 ## Using the reference tool
 
 ```
 emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/pack
 emverify --json path/to/pack > report.json
+emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/period-pack
 ```
 
 Exit status: `0` verified, `1` verification failed, `2` usage or I/O error.

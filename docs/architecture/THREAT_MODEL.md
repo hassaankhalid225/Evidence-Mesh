@@ -149,7 +149,7 @@ service, **E**levation of privilege. Impact: H/M/L.
 |---|---|---|---|
 | S | Account takeover | H | OIDC SSO, SAML, MFA for local accounts (FR-ADM-01) |
 | E | Cross-organisation access; role bypass | H | Server-side RBAC (FR-ADM-02), org isolation fuzz tests (FR-ADM-04) |
-| T | Failing runs hidden from a pack | H | Pack builder refuses to exclude FAIL/INCONCLUSIVE/flaky runs (FR-EVD-07) |
+| T | Failing runs hidden from a pack | H | **Built for the CLI path:** period pack (`internal/bundle`) includes every run the ledger records in the period, whatever its verdict; the verifier recomputes the run list from the hash-chained ledger and fails P05/P08 if any run is missing; streams that stopped running are listed with zero runs. Planned for the web app: the same builder behind the API |
 | R | User denies an action | M | Tamper-evident append-only audit log (FR-ADM-03) |
 | T | Webhook spoofing / replay | M | HMAC-SHA256 with timestamp and replay window (FR-ALR-03) |
 | I | API keys leaked | M | Scoped, expiring, revocable, shown once (FR-API-04) |
@@ -194,8 +194,13 @@ What it does **not** stop (residual):
 2. **Relabelled verdict** and 3. **Relaxed expectations after the plan**: both were verifier gaps
    found on 2026-12-15 and fixed the same day (V14, V09). They are listed here so reviewers can see
    they were considered.
-4. **Selective publication.** The publisher can run many times and publish only good runs. Planned:
-   per-plan run sequence numbers, daily signed run index, FR-EVD-07 completeness rule, gaps shown.
+4. **Selective publication.** The publisher can run many times and publish only good runs. Built:
+   the period pack's completeness rule (FR-EVD-07, checks P05/P08) — every run in the
+   publisher's hash-chained ledger for the period must be in the pack, and streams that stopped
+   running are shown with zero runs. Residual risk: a key holder can rebuild the ledger from
+   scratch without a run. Planned: a cross-pack check that a later ledger extends the head pinned
+   by an earlier period pack, published daily ledger heads (NFR-REL-01) and per-plan run sequence
+   numbers.
 5. **Plan registered after a private dry run.** Pre-registration proves order within one pack, not
    that no earlier unpublished attempt existed. Planned: public, timestamped plan index.
 

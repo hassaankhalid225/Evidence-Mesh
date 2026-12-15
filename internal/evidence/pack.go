@@ -87,21 +87,31 @@ func (w *Writer) write(rel string, b []byte) error {
 	return os.WriteFile(p, b, 0o600)
 }
 
-// signAndStamp signs payload, timestamps the signature and writes the three files.
-func (w *Writer) signAndStamp(ctx context.Context, payloadType string, payload []byte, jsonName, envName, tsName string) error {
-	env, err := SignEnvelope(payloadType, payload, w.Signer)
+// SignAndStamp signs payload in a DSSE envelope and RFC 3161 time-stamps SHA-256 of the
+// signature bytes. It returns the envelope JSON and the DER time-stamp token.
+func SignAndStamp(ctx context.Context, s Signer, tsa Timestamper, payloadType string, payload []byte) ([]byte, []byte, error) {
+	env, err := SignEnvelope(payloadType, payload, s)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	sig, err := SignatureBytes(env)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	tok, err := w.TSA.Timestamp(ctx, sha256Bytes(sig))
+	tok, err := tsa.Timestamp(ctx, sha256Bytes(sig))
 	if err != nil {
-		return fmt.Errorf("evidence: timestamp: %w", err)
+		return nil, nil, fmt.Errorf("evidence: timestamp: %w", err)
 	}
 	envJSON, err := MarshalEnvelope(env)
+	if err != nil {
+		return nil, nil, err
+	}
+	return envJSON, tok, nil
+}
+
+// signAndStamp signs payload, timestamps the signature and writes the three files.
+func (w *Writer) signAndStamp(ctx context.Context, payloadType string, payload []byte, jsonName, envName, tsName string) error {
+	envJSON, tok, err := SignAndStamp(ctx, w.Signer, w.TSA, payloadType, payload)
 	if err != nil {
 		return err
 	}
