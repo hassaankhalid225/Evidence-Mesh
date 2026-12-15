@@ -73,8 +73,8 @@
   https://docs.aws.amazon.com/kms/latest/APIReference/API_Sign.html, both accessed 2026-12-15).
   Whether this key spec is offered in `eu-west-2` specifically: **UNVERIFIED** (the pages do not
   list per-region availability). Our DSSE PAE for a manifest with many findings exceeds 4096 bytes,
-  so a KMS signer needs a design change (sign a small statement containing the payload digest, or
-  another option). This must be settled in an ADR before the KMS signer is built (M8).
+  so a KMS signer needs a design change. Settled in ADR-0008: a signed digest statement when the
+  payload is larger than the signer's limit.
 - UK–EU personal-data transfers for the fallback case rely on the UK and EU data-protection
   frameworks in force at that time: **UNVERIFIED** legal position, to be checked with a lawyer
   before any personal data (customer accounts) is placed in an EU fallback region. Added to the

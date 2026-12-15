@@ -106,8 +106,9 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    pages as evidence. It deliberately still uses the requested size for page-boundary analysis,
    because a service cap of P−1 cannot be told apart from one item lost per page (see
    `docs/providers/m365-mail.md` §6). Revisit once a live tenant shows Graph's paging behaviour.
-2. KMS signer (ADR-0006) within the AWS KMS Ed25519 message limit (UNVERIFIED, re-check), and
-   daily published ledger and key-history heads (NFR-REL-01).
+2. KMS signer (M8) per ADR-0008: a signed digest statement when a payload exceeds the KMS
+   4096-byte message limit (limit verified on the AWS `Sign` page, 2026-12-15). Daily published
+   ledger and key-history heads (NFR-REL-01).
 3. Postgres queue and checkpointed campaign steps (ADR-0002), and M365 streams in `emctl schedule`
    once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
