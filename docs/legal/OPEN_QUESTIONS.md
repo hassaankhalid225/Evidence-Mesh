@@ -1,0 +1,78 @@
+# Legal & terms-of-service open questions (not legal advice)
+
+This file collects legal and terms-of-service questions raised during research. Nothing here is legal advice. A qualified lawyer must review these questions before launch.
+
+## Provider ToS (from 02-provider-apis)
+
+Source details are in `docs/research/02-provider-apis.md`. All sources were accessed 2026-12-15.
+
+### Microsoft 365
+
+1. **Dev sandbox and "production use".** The Microsoft 365 Developer Program terms (last updated
+   2026-02-23) say: "You may not use the Services for production use". They also bar renting,
+   leasing, reselling or sublicensing the Services to third parties.
+   (https://learn.microsoft.com/en-us/office/developer-program/terms-and-conditions)
+   - Is a continuous, customer-facing drift-monitoring service run from an E5 developer sandbox
+     "production use"?
+   - Is publishing signed validation results from it a "use for the benefit of" third parties?
+   - Working assumption: yes to both. Use dev sandboxes only to build EvidenceMesh, and use paid
+     tenants for monitoring.
+2. **Commercial tenant terms for synthetic data.** Do the Microsoft Product Terms or the Online
+   Services terms limit automated creation of synthetic mail, chat and files, or benchmarking and
+   publishing service behaviour? Not reviewed (UNVERIFIED).
+3. **Accounts that are not real people.** Does licensing named test users that are not real
+   people comply with per-user licensing rules (for example Business Basic)?
+4. **Seeding with delegated tokens.** Teams message seeding needs delegated tokens for each test
+   user. Application sends are allowed only in migration mode (`Teamwork.Migrate.All`).
+   - Are automated sign-ins to test users acceptable under the terms and Entra policies?
+   - Is any MFA or Conditional Access exemption acceptable for a test tenant?
+
+### Google Workspace
+
+5. **"External AI agents or similar access tools".** From 2027-02-01, these must use Workspace
+   MCP servers or `gwscli`, and when calling REST directly they get Standard Tier quotas.
+   (https://developers.google.com/workspace/gmail/release-notes)
+   - Is a deterministic, non-AI evidence collector an "access tool" under this rule?
+   - Does Google define "external" anywhere?
+6. **Google APIs Terms of Service and Workspace terms.** Do they restrict:
+   - automated synthetic data generation;
+   - benchmarking or publishing API behaviour; or
+   - using trial tenants (14-day trial) for commercial testing?
+   Not reviewed (UNVERIFIED).
+7. **Vault exports and test data.** Is a Vault export of EvidenceMesh-owned test data, re-published
+   as signed evidence, subject to any confidentiality restriction?
+
+### Slack
+
+8. **Developer Program Agreement (last updated 2024-05-01).** Without Slack's prior written
+   consent it bars using the Developer Services:
+   - "for production purposes";
+   - to "monitor the availability, performance or functionality of the Developer Services"; or
+   - "for any other benchmarking or competitive purposes".
+   It also bars submitting personal data.
+   (https://slack.com/terms-of-service/slack-developer-program)
+   - Working assumption: EvidenceMesh **must not** run drift monitoring in Slack developer
+     sandboxes without written consent.
+   - Should we ask Slack for consent?
+9. **Paid-plan terms.** Do the Slack Main Services Agreement or Acceptable Use Policy (both hosted
+   as Salesforce PDFs) contain similar benchmarking or monitoring restrictions for paid
+   workspaces? Not reviewed (UNVERIFIED).
+10. **API Terms of Service (updated 2025-05-29).**
+    - The terms say commercial distribution must go through the Slack Marketplace and add
+      Discovery API–specific terms.
+    - Can EvidenceMesh use an *internal* app in its own workspaces, and also offer customers a
+      collector, without Marketplace listing?
+    - What do the Discovery API terms allow for a validation vendor? Discovery use is limited to
+      "eDiscovery, archiving, and DLP" use cases.
+11. **Discovery API access.** Lawful access for testing appears to need an Enterprise customer
+    org or Slack partner status. Can a design-partner customer lawfully let EvidenceMesh test in
+    their Enterprise org, and what data processing agreement is needed?
+
+### Cross-provider
+
+12. **Publishing a "provider behaviour changelog".** Could a public changelog derived from testing
+    provider services breach any provider's terms (benchmark or publicity clauses) or create
+    trademark issues?
+13. **Retention of signed test results.** Seeded fixtures contain no personal data. Confirm that
+    test-user display names and email addresses in signed manifests are not personal data under
+    GDPR. The founder is in Pakistan and sells internationally.
