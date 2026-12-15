@@ -123,7 +123,8 @@ flowchart TB
 | `internal/report` | HTML validation report from a verified pack; forbidden-terms lint (FR-EVD-12) | `Build`, `RenderHTML`, `LintText` | Built (PDF planned) |
 | `internal/provider/m365` | Microsoft Graph v1.0 mail connector: seeder (drafts in dedicated folders), collector ($top paging, nextLink verbatim, attachments hashed by us), injected `TokenSource`, https-only with same-origin check; tested against a contract fake only (`docs/providers/m365-mail.md`, 17 items UNVERIFIED until a live tenant exists) | `New`, `Seed`, `Collect`, `Catalogue` | Built (fake-tested) |
 | `internal/provider/slack` | Slack channel messages: seeder (test-user token: post, edit, delete, react, upload), collector (bot token: conversations.history/replies, cursor paging, files hashed by us, token only to allow-listed file hosts); tested against a contract fake only (`docs/providers/slack-messages.md`, 27 items UNVERIFIED until a live workspace exists) | `New`, `Seed`, `Collect`, `Catalogue` | Built (fake-tested) |
-| `internal/provider/google` | Google Workspace connectors (official APIs only) | — | Planned |
+| `internal/provider/gmail` | Gmail API v1: seeder (insert with labels as containers, trash/untrash, label moves), collector (`list` full + attachments.get, `list-raw` parsed locally, nextPageToken paging), service-account domain-wide delegation through `crypto.Signer`; tested against a contract fake only (`docs/providers/gmail-messages.md`, 18 items UNVERIFIED) | `New`, `Seed`, `Collect`, `Catalogue`, `NewServiceAccount` | Built (fake-tested) |
+| `internal/provider/{gdrive,vault}` | Drive and Vault connectors | — | Planned |
 
 Dependency rule (enforced by imports today): `reconcile` depends only on `model`, `normalize` and
 `provider` types — never on a concrete provider. `evidence` depends on `reconcile` (to recompute

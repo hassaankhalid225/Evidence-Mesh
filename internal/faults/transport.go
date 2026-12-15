@@ -102,6 +102,16 @@ var GraphShape = JSONShape{ItemsKey: "value", CursorKey: "@odata.nextLink",
 		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/messages")
 	}}
 
+// GmailShape is the Gmail API v1 users.messages.list shape: items in "messages", the next page in
+// "nextPageToken" (https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list,
+// accessed 2026-12-15). Message gets end in /messages/{id}, so only the list matches. The label
+// is a query parameter, so it names the container.
+var GmailShape = JSONShape{ItemsKey: "messages", CursorKey: "nextPageToken",
+	IsList: func(r *http.Request) bool {
+		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/messages")
+	},
+	Container: func(r *http.Request) string { return r.URL.Path + "?labelIds=" + r.URL.Query().Get("labelIds") }}
+
 // SlackShape is Slack's conversations.history shape: items in "messages", the cursor in
 // response_metadata.next_cursor (https://docs.slack.dev/apis/web-api/pagination, accessed
 // 2026-12-15). Every channel shares one path, so the container is the channel parameter.

@@ -25,6 +25,10 @@ versioning: [SemVer](https://semver.org/).
   threads, edits, deletions, reactions, file upload and download with SHA-256, cursor paging,
   429/Retry-After. Contract fake, fixture `slack-messages-core`, `docs/providers/slack-messages.md`.
   Transport defects reach nested cursors (`faults.JSONShape.CursorPath`, `faults.SlackShape`).
+- Gmail connector (`internal/provider/gmail`): labels, attachments, threads, trash/restore,
+  label moves, nextPageToken paging, rate-limit retries, optional history evidence; service
+  account with domain-wide delegation (RS256 via `crypto.Signer`); fixture `gmail-messages-core`;
+  `docs/providers/gmail-messages.md`; `faults.GmailShape`.
 - Kind-scoped known limitations also cover container-level findings (`GroundTruth.ContainerKinds`).
 - Declared listing order per kind (`creation`, `creation-desc`, `unspecified`); COMP-005
   page-boundary analysis is skipped when the order is not documented (M365 messages).
@@ -65,6 +69,10 @@ versioning: [SemVer](https://semver.org/).
 ### Changed
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots
   before it as one missed gap.
+
+### Security
+- The M365, Slack and Gmail HTTP clients never follow redirects, so credentials go only to the
+  origin they were checked against.
 
 ### Fixed
 - Fixture loader: malformed second YAML document accepted; date-like text rewritten as a

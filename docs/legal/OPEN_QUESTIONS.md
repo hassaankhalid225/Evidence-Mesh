@@ -122,3 +122,31 @@ Source details are in `docs/research/02-provider-apis.md`. All sources were acce
     (from 2024-08-26; `docs/research/02-provider-apis.md` [S13]).
     Is it acceptable to keep ground truth and captures for content that Slack itself has deleted?
     Or should test results from a Free workspace be marked as short-horizon only?
+
+### Added 2026-12-15 with the Gmail connector
+
+21. **Restricted scopes.** Two questions about the Google API Services User Data Policy and its
+    restricted-scope verification and security assessment:
+    - Does an internal service account with domain-wide delegation, authorised by an admin and
+      using `gmail.modify` and `gmail.readonly` (both restricted) on our own test tenant, fall
+      under them?
+    - Does selling the monitoring service change the answer?
+
+    See `docs/providers/gmail-messages.md`.
+22. **Customer-run deployments.** When a customer runs EvidenceMesh with domain-wide delegation
+    in their own tenant, is the app "ours", which would need verification, or theirs?
+23. **Workspace terms.** Do the Google Workspace Terms or the Acceptable Use Policy allow
+    automated, synthetic test traffic, and test mailboxes, in a paid tenant used only for
+    monitoring?
+24. **Developer policies.** Do the Google APIs Terms of Service or the developer policies restrict
+    either of these:
+    - automated use;
+    - benchmarking that compares how provider APIs behave?
+
+    Does any upcoming policy for automated or AI agents (item 5) apply to a deterministic
+    collector?
+25. **Key-based or keyless delegation.** Google discourages service-account keys, and an org
+    policy can block them. Is keyless signing (IAM Credentials signJwt) required or advisable, and
+    does it change any terms? The connector signs through `crypto.Signer`, so either works.
+26. **Quota and billing.** Does sustained monitoring stay within the default quotas (6,000 units a
+    minute per user)? If not, which paid or scaled tiers are needed, and under which terms?
