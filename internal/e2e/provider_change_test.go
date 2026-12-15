@@ -88,3 +88,56 @@ func TestEventualConsistencyIsTransient(t *testing.T) {
 		t.Fatalf("expected PASS once settled, got %s %v", r2.Verdict, r2.Stats.FindingsByRule)
 	}
 }
+
+// A provider-side page-size cap combined with an off-by-one regression must still be recognised
+// as a page-boundary pattern: the collector records the page size the provider actually applied.
+func TestPageBoundaryUsesProviderPageSize(t *testing.T) {
+	e := seedAll(t, sim.DefaultProfile())
+	p := sim.DefaultProfile()
+	p.MaxPageSize, p.DropLastOfFullPage = 5, true
+	e.srv.SetProfile(p)
+	col, err := e.prov.Collect(context.Background(), e.gt["sim-mail-core"], recipe("sim-mail-core"), e.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if col.PageSize != 5 {
+		t.Fatalf("collection page size %d, want provider-applied 5", col.PageSize)
+	}
+	res := reconcile.Reconcile(e.gt["sim-mail-core"], col, reconcile.Options{})
+	if res.Stats.FindingsByRule["COMP-005"] == 0 {
+		t.Errorf("COMP-005 not raised with capped page size; got %v", res.Stats.FindingsByRule)
+	}
+}
+
+// A documented limitation scoped to a child kind (reactions) must cover child findings, and must
+// not cover the same rule on other child kinds.
+func TestLimitationMatchesChildKind(t *testing.T) {
+	e := seedAll(t, sim.DefaultProfile())
+	p := sim.DefaultProfile()
+	p.ReactionsDropped = true
+	e.srv.SetProfile(p)
+	gt := e.gt["sim-chat-core"]
+	col, err := e.prov.Collect(context.Background(), gt, recipe("sim-chat-core"), e.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lim := func(kind string) []reconcile.Limitation {
+		return []reconcile.Limitation{{ID: "KL-TEST", Provider: "sim", Rule: "COMP-004", Kind: kind, Reason: "reactions not exported", Source: "test"}}
+	}
+	res := reconcile.Reconcile(gt, col, reconcile.Options{Limitations: lim("chat.reaction")})
+	if res.Stats.FindingsByRule["COMP-004"] == 0 {
+		t.Fatal("expected COMP-004 findings (reclassified, never dropped)")
+	}
+	for _, f := range res.Findings {
+		if f.Rule == "COMP-004" && f.Class != reconcile.Expected {
+			t.Errorf("child-kind limitation did not cover %s/%s", f.Key, f.ChildKey)
+		}
+	}
+	if res.Verdict == reconcile.Fail {
+		t.Errorf("verdict FAIL although all findings are documented limitations: %v", res.Stats.FindingsByRule)
+	}
+	res = reconcile.Reconcile(gt, col, reconcile.Options{Limitations: lim("chat.message")})
+	if res.Verdict != reconcile.Fail {
+		t.Errorf("limitation for the parent kind must not cover child findings; verdict %s", res.Verdict)
+	}
+}

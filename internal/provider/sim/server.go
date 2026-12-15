@@ -397,6 +397,7 @@ type listResp struct {
 	Items      []wireItem `json:"items"`
 	NextCursor string     `json:"nextCursor,omitempty"`
 	Total      int        `json:"total"`
+	PageSize   int        `json:"pageSize"` // effective page size after the provider's cap
 }
 
 func (s *Server) listItems(w http.ResponseWriter, r *http.Request, cid string) {
@@ -436,7 +437,7 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request, cid string) {
 	sort.SliceStable(visible, func(i, j int) bool { return visible[i].CreatedAt.Before(visible[j].CreatedAt) })
 
 	end := min(offset+limit, len(visible))
-	resp := listResp{Total: len(visible), Items: []wireItem{}}
+	resp := listResp{Total: len(visible), Items: []wireItem{}, PageSize: limit}
 	for i := offset; i < end; i++ {
 		if s.profile.DropLastOfFullPage && end-offset == limit && i == end-1 {
 			continue // simulated provider regression

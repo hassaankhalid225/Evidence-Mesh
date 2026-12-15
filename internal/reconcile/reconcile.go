@@ -627,7 +627,7 @@ func (e *engine) applyLimitations() {
 			if l.Provider != e.gt.Provider || l.Rule != f.Rule || (l.Field != "" && l.Field != f.Field) {
 				continue
 			}
-			if l.Kind != "" && l.Kind != e.kindOf(f.Key) {
+			if l.Kind != "" && l.Kind != e.kindOf(f.Key, f.ChildKey) {
 				continue
 			}
 			f.Class, f.Severity, f.Limitation = Expected, Info, l.ID
@@ -637,11 +637,22 @@ func (e *engine) applyLimitations() {
 	}
 }
 
-func (e *engine) kindOf(key string) string {
+// kindOf returns the kind of the finding's subject: the child's kind for child findings,
+// otherwise the item's kind.
+func (e *engine) kindOf(key, childKey string) string {
 	for _, it := range e.gt.Items {
-		if it.Key == key {
+		if it.Key != key {
+			continue
+		}
+		if childKey == "" {
 			return it.Kind
 		}
+		for _, c := range it.Children {
+			if c.Key == childKey {
+				return c.Kind
+			}
+		}
+		return ""
 	}
 	return ""
 }

@@ -268,7 +268,7 @@ func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r prov
 	}
 	sort.Strings(keys)
 	col := &provider.Collection{Recipe: r, PageSize: r.PageSize, Telemetry: provider.Telemetry{ReportedTotals: map[string]int{}, APIMeta: map[string]string{}}}
-	seq := 0
+	seq, reportedPS := 0, 0
 	for _, ck := range keys {
 		cid, ok := gt.ContainerIDs[ck]
 		if !ok {
@@ -336,6 +336,14 @@ func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r prov
 				}
 				if page == 0 {
 					col.Telemetry.ReportedTotals[ck] = lr.Total
+				}
+				// Record the page size the provider says it applied (it may cap the request);
+				// page-boundary analysis (COMP-005) must use the real page size.
+				if lr.PageSize > 0 {
+					if reportedPS != 0 && reportedPS != lr.PageSize {
+						col.Telemetry.APIMeta["pageSizeInconsistent"] = "true"
+					}
+					reportedPS, col.PageSize = lr.PageSize, lr.PageSize
 				}
 				for _, w := range lr.Items {
 					it, err := p.normalise(ctx, w, ck, ref, pos, r, store, col, &seq)
