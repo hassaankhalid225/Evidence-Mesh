@@ -33,13 +33,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("emverify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var keys, roots multi
-	fs.Var(&keys, "key", "independently obtained publisher public key (PEM); repeatable")
+	fs.Var(&keys, "key", "independently obtained publisher public key (PEM): the root key of its key history, or the signing key itself; repeatable")
 	fs.Var(&roots, "tsa-root", "trusted RFC 3161 TSA root certificate (PEM); repeatable")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
+	keyHistory := fs.String("key-history", "", "the publisher's key history (history.jsonl) obtained independently; overrides the copy shipped in the pack (check V17 / P02)")
 	previous := fs.String("previous", "", "period packs only: an earlier period pack from the same publisher; check P10 (this ledger continues the earlier one)")
 	showVersion := fs.Bool("version", false, "print version and exit")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: emverify [--key pub.pem]... [--tsa-root root.pem]... [--json] [--previous earlier-period-pack] <pack-dir | period-pack-dir>")
+		fmt.Fprintln(stderr, "usage: emverify [--key root.pub.pem]... [--tsa-root root.pem]... [--key-history history.jsonl] [--json] [--previous earlier-period-pack] <pack-dir | period-pack-dir>")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -66,6 +67,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		opts.TrustedKeys = append(opts.TrustedKeys, pub)
+	}
+	if *keyHistory != "" {
+		b, err := os.ReadFile(filepath.Clean(*keyHistory))
+		if err != nil {
+			fmt.Fprintln(stderr, "emverify:", err)
+			return 2
+		}
+		opts.KeyHistory = b
 	}
 	if len(roots) > 0 {
 		opts.TSARoots = x509.NewCertPool()

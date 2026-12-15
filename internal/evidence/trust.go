@@ -18,6 +18,22 @@ type Trust struct {
 	RootsShipped  bool // TSA root came from the directory itself (development TSA)
 	ShippedKeyErr []string
 	RootErr       error
+	// History is the evaluated key history (supplied or shipped); its keys are included in Keys.
+	History       *KeyHistory
+	HistorySource string // "supplied", "shipped" or "" (none)
+	HistoryErr    error
+}
+
+// SignerValidAt checks, against the key history, that keyID could sign at time at. With no
+// history it returns nil (the caller reports that rotation and revocation were not checked).
+func (t Trust) SignerValidAt(keyID string, at time.Time) error {
+	if t.HistoryErr != nil {
+		return fmt.Errorf("%s key history rejected: %w", t.HistorySource, t.HistoryErr)
+	}
+	if t.History == nil {
+		return nil
+	}
+	return t.History.ValidAt(keyID, at)
 }
 
 // ResolveTrust applies the same rules as Verify (V01, V04) to a directory with keys/ and tsa/.
@@ -26,6 +42,9 @@ func ResolveTrust(dir string, opts VerifyOptions) Trust {
 	shipped := map[string]ed25519.PublicKey{}
 	entries, _ := os.ReadDir(filepath.Join(dir, DirKeys))
 	for _, e := range entries {
+		if DirKeys+"/"+e.Name() == FileKeyHistory {
+			continue
+		}
 		b, err := os.ReadFile(filepath.Join(dir, DirKeys, e.Name()))
 		var pub ed25519.PublicKey
 		if err == nil {
@@ -51,6 +70,21 @@ func ResolveTrust(dir string, opts VerifyOptions) Trust {
 		} else if t.Roots == nil {
 			t.Roots, t.RootsShipped = pool, true
 		}
+	}
+	anchors := t.Keys
+	if t.KeysShipped {
+		anchors = nil
+	}
+	t.History, t.HistorySource, t.HistoryErr = resolveKeyHistory(dir, opts, anchors, t.Roots)
+	if t.History != nil {
+		merged := map[string]ed25519.PublicKey{}
+		for id, k := range t.Keys {
+			merged[id] = k
+		}
+		for id, k := range t.History.PublicKeys() {
+			merged[id] = k
+		}
+		t.Keys = merged
 	}
 	return t
 }

@@ -43,6 +43,10 @@ type VerifyOptions struct {
 	// TSARoots are trusted TSA roots. If nil, the pack's development root (if any) is used with a
 	// warning; timestamps are still checked for integrity.
 	TSARoots *x509.CertPool
+	// KeyHistory is the publisher's key history (keys/history.jsonl) obtained independently. It
+	// takes precedence over the copy shipped in the pack, so a stripped or outdated shipped copy
+	// cannot hide a revocation.
+	KeyHistory []byte
 }
 
 // Report is the verification outcome.
@@ -57,6 +61,15 @@ type Report struct {
 
 func (r *Report) add(id, title string, ok bool, detail string) {
 	r.Checks = append(r.Checks, Check{ID: id, Title: title, OK: ok, Detail: detail})
+}
+
+func (r *Report) hasWarning(id string) bool {
+	for _, c := range r.Checks {
+		if c.ID == id && c.Warning {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Report) warn(id, title, detail string) {
@@ -86,6 +99,9 @@ func Verify(dir string, opts VerifyOptions) *Report {
 	badKeys := []string{}
 	entries, _ := os.ReadDir(filepath.Join(dir, DirKeys))
 	for _, e := range entries {
+		if DirKeys+"/"+e.Name() == FileKeyHistory {
+			continue
+		}
 		pub, err := ParsePublicKeyPEM(read(DirKeys + "/" + e.Name()))
 		if err != nil || e.Name() != KeyID(pub)+".pub.pem" {
 			badKeys = append(badKeys, e.Name())
@@ -101,6 +117,24 @@ func Verify(dir string, opts VerifyOptions) *Report {
 		rep.warn("V01", "Publisher key", "No independently obtained key supplied; using the key shipped inside the pack. This proves integrity, not authorship.")
 	default:
 		rep.add("V01", "Publisher key", true, fmt.Sprintf("%d independently supplied key(s)", len(trusted)))
+	}
+
+	// Key history (V17): it may add rotated keys to the trusted set; validity is checked below once
+	// the signing times are known.
+	anchors := trusted
+	if len(opts.TrustedKeys) == 0 {
+		anchors = nil // shipped trust: the history's root is accepted as is (V01 already warns)
+	}
+	hist, histSrc, histErr := resolveKeyHistory(dir, opts, anchors, earlyRoots(dir, opts))
+	if hist != nil {
+		merged := map[string]ed25519.PublicKey{}
+		for id, k := range trusted {
+			merged[id] = k
+		}
+		for id, k := range hist.PublicKeys() {
+			merged[id] = k
+		}
+		trusted = merged
 	}
 
 	// 2. Plan and manifest signatures + canonical payloads.
@@ -150,6 +184,7 @@ func Verify(dir string, opts VerifyOptions) *Report {
 		rep.add("V07", "Plan registered before results", !rep.PlanTime.After(rep.ManifestTime),
 			fmt.Sprintf("plan %s, manifest %s", rep.PlanTime.UTC().Format(time.RFC3339), rep.ManifestTime.UTC().Format(time.RFC3339)))
 	}
+	checkSignerValidity(rep, hist, histSrc, histErr, planEnv, manEnv)
 	if planPayload == nil || manPayload == nil {
 		rep.finish()
 		return rep
@@ -266,6 +301,7 @@ func unexpectedFiles(dir string) []string {
 		switch {
 		case known[rel]:
 		case len(parts) == 2 && parts[0] == DirKeys && strings.HasSuffix(parts[1], ".pub.pem"):
+		case rel == FileKeyHistory:
 		case len(parts) == 3 && parts[0] == DirCaptures && isLowerHex64(parts[2]) && parts[1] == parts[2][:2]:
 		default:
 			out = append(out, rel)

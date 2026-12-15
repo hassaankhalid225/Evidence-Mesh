@@ -23,6 +23,9 @@ func TestExitCodes(t *testing.T) {
 	if code := run([]string{"--key", "/nonexistent.pem", t.TempDir()}, &out, &errb); code != 2 {
 		t.Errorf("unreadable key: %d", code)
 	}
+	if code := run([]string{"--key-history", "/nonexistent.jsonl", t.TempDir()}, &out, &errb); code != 2 {
+		t.Errorf("unreadable key history: %d", code)
+	}
 }
 
 // A directory with bundle.json is verified as a period pack: a forged index fails (exit 1).

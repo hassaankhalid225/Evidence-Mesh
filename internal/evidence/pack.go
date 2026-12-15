@@ -77,6 +77,9 @@ type Writer struct {
 	// TSARootPEM, if set, is copied into the pack (development TSAs only; real TSAs are trusted
 	// via roots the verifier supplies independently).
 	TSARootPEM []byte
+	// KeyHistory, if set, is the publisher's key history (keys/history.jsonl), shipped so the pack
+	// verifies offline after the key is rotated or revoked (FR-EVD-11, check V17).
+	KeyHistory []byte
 }
 
 func (w *Writer) write(rel string, b []byte) error {
@@ -203,6 +206,11 @@ func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
 	}
 	if len(w.TSARootPEM) > 0 {
 		if err := w.write(FileTSARoot, w.TSARootPEM); err != nil {
+			return nil, err
+		}
+	}
+	if len(w.KeyHistory) > 0 {
+		if err := w.write(FileKeyHistory, w.KeyHistory); err != nil {
 			return nil, err
 		}
 	}

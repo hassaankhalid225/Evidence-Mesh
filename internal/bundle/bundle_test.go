@@ -32,12 +32,13 @@ type fakeClock struct{ now time.Time }
 func (c *fakeClock) Now() time.Time { c.now = c.now.Add(time.Second); return c.now }
 
 type env struct {
-	store  bundle.Store
-	signer *evidence.FileSigner
-	tsa    *evidence.LocalTSA
-	clock  *fakeClock
-	set    *fixture.Set
-	runs   []string // run IDs in order
+	store   bundle.Store
+	signer  *evidence.FileSigner
+	tsa     *evidence.LocalTSA
+	clock   *fakeClock
+	set     *fixture.Set
+	runs    []string // run IDs in order
+	history []byte   // publisher key history (root key added before the first run)
 }
 
 func loadSet(t *testing.T, name string) *fixture.Set {
@@ -63,7 +64,16 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{store: bundle.Store{Root: t.TempDir()}, signer: signer, tsa: tsa, clock: c, set: set}
+	e := &env{store: bundle.Store{Root: t.TempDir()}, signer: signer, tsa: tsa, clock: c, set: set}
+	c.now = t0.Add(-30 * time.Minute) // after the test TSA certificate starts (t0-1h), before the first run
+	hp := filepath.Join(t.TempDir(), "history.jsonl")
+	if err := evidence.AppendKeyEvent(context.Background(), hp, evidence.AddKeyEvent(signer.Public(), "root"), signer, tsa, nil); err != nil {
+		t.Fatal(err)
+	}
+	if e.history, err = os.ReadFile(hp); err != nil {
+		t.Fatal(err)
+	}
+	return e
 }
 
 // run performs one campaign at time at with the given provider profile, stores its pack in the
@@ -84,7 +94,7 @@ func (e *env) run(t *testing.T, at time.Time, p sim.Profile) {
 	srv.SetProfile(p)
 	tmp := filepath.Join(e.store.Root, bundle.DirRuns, ".pending")
 	out, err := campaign.Run(ctx, campaign.Config{
-		Provider: prov, GroundTruth: gt, Store: mem, Signer: e.signer, TSA: e.tsa, TSARootPEM: e.tsa.RootPEM,
+		Provider: prov, GroundTruth: gt, Store: mem, Signer: e.signer, TSA: e.tsa, TSARootPEM: e.tsa.RootPEM, KeyHistory: e.history,
 		PackDir: tmp, Now: e.clock.Now,
 		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: e.set.Metadata.EvidenceType, Method: "list",
 			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
@@ -131,6 +141,7 @@ func (e *env) build(t *testing.T, from, to time.Time) (string, *bundle.Index) {
 	e.clock.now = to.Add(time.Minute)
 	idx, err := bundle.Build(context.Background(), bundle.BuildInput{
 		Store: e.store, From: from, To: to, OutDir: out, Signer: e.signer, TSA: e.tsa, TSARootPEM: e.tsa.RootPEM, Now: e.clock.now,
+		KeyHistory: e.history,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -414,6 +425,27 @@ func TestContinuityAcrossPacks(t *testing.T) {
 	}
 	if rep := bundle.VerifyAfter(second, filepath.Join(t.TempDir(), "missing"), e.strict()); rep.OK {
 		t.Fatal("P10 passed against a missing earlier pack")
+	}
+}
+
+// A key revoked as compromised before the bundle was sealed fails P02 when the verifier is given
+// the publisher's current key history; without it, the shipped (older) history passes.
+func TestRevokedKeyFailsBundle(t *testing.T) {
+	e := standard(t)
+	dir, _ := e.build(t, t0.Add(-time.Hour), t0.Add(4*time.Hour))
+	if rep := bundle.Verify(dir, e.strict()); !rep.OK || !strings.Contains(rep.Text(), "shipped key history") {
+		t.Fatalf("bundle with shipped history:\n%s", rep.Text())
+	}
+	hp := filepath.Join(t.TempDir(), "history.jsonl")
+	must(t, os.WriteFile(hp, e.history, 0o600))
+	e.clock.now = t0.Add(10 * time.Hour)
+	must(t, evidence.AppendKeyEvent(context.Background(), hp, evidence.KeyEvent{Type: evidence.KeyRevoke, KeyID: e.signer.KeyID(),
+		CompromisedSince: t0.Add(2 * time.Hour).Format(time.RFC3339), Reason: "leaked"}, e.signer, e.tsa, nil))
+	opts := e.strict()
+	opts.KeyHistory = read(t, hp)
+	rep := bundle.Verify(dir, opts)
+	if rep.OK || !contains(failedChecks(rep), "P02") {
+		t.Fatalf("bundle signed by a revoked key verified:\n%s", rep.Text())
 	}
 }
 

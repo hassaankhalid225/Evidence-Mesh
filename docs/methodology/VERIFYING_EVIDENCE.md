@@ -41,14 +41,19 @@ mitigations are a public methodology, independent time-stamping and the raw seed
 - The pack directory.
 - **The publisher's public key, obtained independently** (for example from the publisher's
   website, contract, or a key published out of band). A pack ships its own key in `keys/`, but a
-  key taken from inside the pack proves integrity only, not authorship.
+  key taken from inside the pack proves integrity only, not authorship. If the publisher rotates
+  keys, obtain its **root key** (the first key of its key history); the history shipped in the
+  pack then links the root key to the key that signed the pack.
+- **Optional, recommended: the publisher's current key history** (`history.jsonl`), obtained
+  independently. It takes precedence over the copy in the pack, so a revocation published after
+  the pack was made is taken into account.
 - **A trusted RFC 3161 TSA root certificate.** Packs made in development use a local TSA whose
   root is shipped as `tsa/tsa-root.pem`. That root proves nothing about time to a third party.
 
 ## Procedure
 
 Run every check. Do not stop at the first failure, and report each check's outcome. The check IDs
-match `emverify` output (V01–V16).
+match `emverify` output (V01–V17).
 
 **V01 Publisher key.** Each file `keys/<id>.pub.pem` must be a PEM `PUBLIC KEY` (PKIX) holding
 an Ed25519 key, and `<id>` must equal the lowercase hex SHA-256 of the raw 32-byte public key. If
@@ -121,7 +126,29 @@ payloads.
 **V16 Configuration fingerprint.** Recompute `configurationFingerprint` from the manifest fields as
 defined in `docs/architecture/EVIDENCE_PACK_SPEC.md`. It must equal the recorded value exactly.
 
-The pack **verifies** if and only if no check failed. Warnings (V01, V04) must be shown to the
+**V17 Signing key valid at signing time.** Take the key history: the independently obtained one
+if you have it, else `keys/history.jsonl` from the pack. Then check it:
+1. Each line holds a DSSE envelope (payload type
+   `application/vnd.evidencemesh.key-event+json; version=1`, exactly one signature) and an RFC 3161
+   token over that signature's bytes from a trusted TSA.
+2. Payload *n* has `seq` = *n* and `prevHash` = SHA-256 of payload *n−1* (empty for *n* = 0), and is
+   canonical JSON.
+3. Event 0 adds the root key, signed by that key, and the root key must be one you supplied.
+4. Every other event is signed by a key added earlier, and token times never go backwards.
+
+Then compute each key's validity:
+- An event counts only if its signer was valid at the event's token time. A key may always revoke
+  itself.
+- A key is valid from its `add` event until its `retire` event, and never at or after its
+  `compromisedSince`.
+- Apply revocations repeatedly until nothing changes, because a revoked key's later events
+  (including keys it added) no longer count.
+
+The keys that signed the plan and the manifest must each be valid at the time of their own token
+(V05, V06). Specification: `docs/decisions/ADR-0007-publisher-key-history.md`. With no key
+history at all, V17 is a warning: rotation and revocation could not be checked.
+
+The pack **verifies** if and only if no check failed. Warnings (V01, V04, V17) must be shown to the
 reader.
 
 ## Period Validation Evidence Packs
@@ -145,7 +172,8 @@ independently obtained key and TSA root are used for the index and for every run
 
 **P02 Index signature and time-stamp.** `bundle.dsse.json` is a DSSE envelope with payload type
 `application/vnd.evidencemesh.period-pack+json; version=1`, signed by a trusted key. `bundle.tsr`
-is an RFC 3161 token over SHA-256 of that signature's bytes, from a trusted TSA.
+is an RFC 3161 token over SHA-256 of that signature's bytes, from a trusted TSA. If a key history
+is available (as for V17), the signing key must be valid at the token time.
 
 **P03 Index format.** The signed payload has the period-pack schema, a valid period (end after
 start), and `bundle.json` is byte-for-byte the signed payload.
@@ -169,7 +197,7 @@ the period end). All three must equal the index.
 **P07 Order.** The index time-stamp is not earlier than the last run in the period.
 
 **P08 Run packs.** Every run listed in the index is present in `runs/<runId>/` and passes
-V01–V16 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
+V01–V17 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
 manifest time equals the ledger time, and its run ID and verdict equal the ledger's.
 
 **P09 Nothing unlisted.** No file or run directory exists in the pack beyond those the format
@@ -206,6 +234,7 @@ narrow that window; it is **planned, not built**. See `docs/architecture/THREAT_
 
 ```
 emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/pack
+emverify --key root.pub.pem --tsa-root tsa-root.pem --key-history history.jsonl path/to/pack
 emverify --json path/to/pack > report.json
 emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/period-pack
 ```
@@ -220,5 +249,6 @@ Exit status: `0` verified, `1` verification failed, `2` usage or I/O error.
 - V07 bounds the plan against the signed results, not against the start of collection. A plan
   time-stamped during collection would pass V07. The manifest's `collectionStarted` is the
   publisher's own clock, so it is not independent evidence.
-- Key rotation and revocation are not yet in the format. Publishers will list retired keys and
-  their validity periods in a signed key history (planned).
+- Truncating the newest key-history events (for example, dropping a recent revocation) is not
+  detectable from one copy. Use the publisher's current history (`--key-history`) and keep the
+  copies you receive. Daily publication of the history head is planned (NFR-REL-01).
