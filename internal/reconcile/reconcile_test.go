@@ -1191,3 +1191,38 @@ func TestFingerprint(t *testing.T) {
 		t.Error("missing capture must be an error")
 	}
 }
+
+// Container-level findings (no item key) take the container's kind, so a kind-scoped known
+// limitation can cover them; a limitation for another kind still does not.
+func TestKindScopedLimitationOnContainerFinding(t *testing.T) {
+	for _, tc := range []struct {
+		name, limKind, want string
+	}{
+		{"container kind matches", "mail.folder", "KL-COUNT"},
+		{"item kind does not match a container finding", "mail.message", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gt := groundTruth()
+			gt.ContainerKinds = map[string]string{"inbox": "mail.folder", "general": "chat.channel", "shared": "file.library"}
+			col := collectionFor(gt)
+			col.Telemetry.ReportedTotals = map[string]int{"inbox": 99}
+			lim := Limitation{ID: "KL-COUNT", Provider: "sim", Rule: "COMP-006", Kind: tc.limKind, Reason: "folder totals count every item type", Source: "s"}
+			res := Reconcile(gt, col, Options{Limitations: []Limitation{lim}})
+			fs := findRule(res, "COMP-006")
+			if len(fs) != 1 {
+				t.Fatalf("COMP-006 findings = %v", sigs(res))
+			}
+			if fs[0].Limitation != tc.want {
+				t.Fatalf("limitation %q, want %q", fs[0].Limitation, tc.want)
+			}
+		})
+	}
+	// Without container kinds (older ground truth) a kind-scoped limitation never matches.
+	gt := groundTruth()
+	col := collectionFor(gt)
+	col.Telemetry.ReportedTotals = map[string]int{"inbox": 99}
+	res := Reconcile(gt, col, Options{Limitations: []Limitation{{ID: "KL", Provider: "sim", Rule: "COMP-006", Kind: "mail.folder", Reason: "r", Source: "s"}}})
+	if f := findRule(res, "COMP-006"); len(f) != 1 || f[0].Limitation != "" {
+		t.Fatalf("limitation applied without container kinds: %+v", f)
+	}
+}

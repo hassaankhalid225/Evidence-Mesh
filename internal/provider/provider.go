@@ -53,6 +53,9 @@ type GroundTruth struct {
 	ExpectedHash string            `json:"expectedHash"`
 	SeededAt     string            `json:"seededAt"`
 	ContainerIDs map[string]string `json:"containerIds"`
+	// ContainerKinds maps container key → kind, from the fixture. Container-level findings (such
+	// as COMP-006) use it so a known limitation can be scoped to a container kind.
+	ContainerKinds map[string]string `json:"containerKinds,omitempty"`
 	// Items are the expected final items with ProviderID and captured fields filled in.
 	Items []model.Item      `json:"items"`
 	Log   []SeedLogEntry    `json:"log"`
@@ -155,3 +158,12 @@ type Provider interface {
 
 // TransportWrapper lets callers (fault injection, recording) wrap the provider's HTTP transport.
 type TransportWrapper func(http.RoundTripper) http.RoundTripper
+
+// ContainerKinds returns container key → kind for an expanded fixture set.
+func ContainerKinds(exp *fixture.Expanded) map[string]string {
+	out := make(map[string]string, len(exp.Containers))
+	for _, c := range exp.Containers {
+		out[c.Key] = c.Kind
+	}
+	return out
+}

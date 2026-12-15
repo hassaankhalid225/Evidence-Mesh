@@ -27,6 +27,13 @@ A collected item matched by marker but not by ID produces `ID-001`. Items matche
 
 Severity: `critical` > `major` > `minor` > `info`.
 
+**Known limitations.** A limitation (`reconcile.Limitation`, listed in the signed plan) matches a
+finding when its provider and rule match and, if set, its `field` and `kind` match. The kind of a
+finding is the child's kind for child findings, the item's kind for item findings, and the
+container's kind (`groundTruth.containerKinds`) for container-level findings such as COMP-006. A
+matched finding stays in the results, reclassified as `expected` with severity `info` and an
+annotation citing the provider documentation; limitations never remove findings.
+
 ## Rules
 
 <!-- BEGIN GENERATED RULE TABLE (emctl rules) -->

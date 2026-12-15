@@ -627,7 +627,7 @@ func (e *engine) applyLimitations() {
 			if l.Provider != e.gt.Provider || l.Rule != f.Rule || (l.Field != "" && l.Field != f.Field) {
 				continue
 			}
-			if l.Kind != "" && l.Kind != e.kindOf(f.Key, f.ChildKey) {
+			if l.Kind != "" && l.Kind != e.kindOf(f) {
 				continue
 			}
 			f.Class, f.Severity, f.Limitation = Expected, Info, l.ID
@@ -637,18 +637,22 @@ func (e *engine) applyLimitations() {
 	}
 }
 
-// kindOf returns the kind of the finding's subject: the child's kind for child findings,
-// otherwise the item's kind.
-func (e *engine) kindOf(key, childKey string) string {
+// kindOf returns the kind of the finding's subject: the child's kind for child findings, the
+// item's kind for item findings, and the container's kind for container-level findings (no item
+// key, e.g. COMP-006).
+func (e *engine) kindOf(f *Finding) string {
+	if f.Key == "" {
+		return e.gt.ContainerKinds[f.Container]
+	}
 	for _, it := range e.gt.Items {
-		if it.Key != key {
+		if it.Key != f.Key {
 			continue
 		}
-		if childKey == "" {
+		if f.ChildKey == "" {
 			return it.Kind
 		}
 		for _, c := range it.Children {
-			if c.Key == childKey {
+			if c.Key == f.ChildKey {
 				return c.Kind
 			}
 		}
