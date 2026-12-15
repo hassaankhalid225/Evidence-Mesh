@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weekly Drift Report — {{.Week}}</title>
+<style>{{template "style"}}
+.s-drift-detected{color:var(--fail);font-weight:600} .s-under-confirmation{color:var(--warn);font-weight:600}
+.s-pass{color:var(--pass);font-weight:600} .s-inconclusive{color:var(--inc);font-weight:600} .s-not-tested{color:var(--muted);font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Weekly Drift Report</h1>
+<p class="sub">ISO week {{.Week}} · {{day .From}} → {{day .To}} (end exclusive)</p>
+
+<div class="notice"><strong>What this report is.</strong> {{.Note}}</div>
+
+<div class="grid">
+ <div class="stat"><b{{if .Summary.DriftDetected}} class="bad"{{end}}>{{.Summary.DriftDetected}}</b><span>streams: drift detected</span></div>
+ <div class="stat"><b>{{.Summary.UnderConfirmation}}</b><span>streams: under confirmation</span></div>
+ <div class="stat"><b>{{.Summary.Pass}}</b><span>streams: pass</span></div>
+ <div class="stat"><b>{{.Summary.NotTested}} / {{.Summary.Inconclusive}}</b><span>streams: not tested / inconclusive</span></div>
+</div>
+
+<h2>Streams</h2>
+<table>
+<thead><tr><th>Stream</th><th>Provider</th><th>Status</th><th>Runs</th><th>Last run</th><th>Slots without a run</th><th>Open issues at week end</th></tr></thead>
+<tbody>
+{{range .Streams}}<tr>
+ <td><code>{{.Stream}}</code></td><td>{{.Provider}}</td>
+ <td class="s-{{.Status}}">{{statusLabel .Status}}</td>
+ <td>{{.Runs}}</td>
+ <td>{{with .LastRun}}{{day .At}} · {{.Verdict}}{{else}}—{{end}}</td>
+ <td>{{if .GapSlots}}<span class="bad">{{.GapSlots}}</span>{{else}}0{{end}}</td>
+ <td>{{len .OpenIssues}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{if not .Streams}}<p>The ledger records no stream up to the end of this week.</p>{{end}}
+
+{{range .Streams}}{{if or .Events .OpenIssues .Gaps}}
+<h3><code>{{.Stream}}</code> — <span class="s-{{.Status}}">{{statusLabel .Status}}</span></h3>
+{{if .Events}}<p>Drift state changes in the week:</p>
+<table><thead><tr><th>Time</th><th>Rule</th><th>Signature</th><th>From</th><th>To</th><th>Run</th></tr></thead><tbody>
+{{range .Events}}<tr><td>{{day .At}}</td><td>{{.Rule}}</td><td><code>{{.Signature}}</code></td><td>{{if .From}}{{.From}}{{else}}new{{end}}</td><td>{{.To}}</td><td><code>{{.RunID}}</code></td></tr>
+{{if .ConfigChanged}}<tr><td></td><td colspan="5">EvidenceMesh's own configuration changed between the runs: {{join .ConfigChanged ", "}}</td></tr>{{end}}{{end}}
+</tbody></table>{{end}}
+{{if .OpenIssues}}<p>Drift issues open at the end of the week:</p>
+<table><thead><tr><th>Rule</th><th>Signature</th><th>Status</th><th>First seen in</th><th>Confirmed in</th></tr></thead><tbody>
+{{range .OpenIssues}}<tr><td>{{.Rule}}</td><td><code>{{.Signature}}</code></td><td>{{.Status}}</td><td><code>{{.FirstSeen}}</code></td><td>{{if .ConfirmedIn}}<code>{{.ConfirmedIn}}</code>{{else}}—{{end}}</td></tr>{{end}}
+</tbody></table>{{end}}
+{{if .Gaps}}<p>Scheduled slots without a run:</p>
+<table><thead><tr><th>From</th><th>To</th><th>Slots</th><th>Reason</th></tr></thead><tbody>
+{{range .Gaps}}<tr><td>{{day .From}}</td><td>{{day .To}}</td><td>{{.Slots}}</td><td>{{.Reason}}</td></tr>{{end}}
+</tbody></table>{{end}}
+{{end}}{{end}}
+
+<h2>Provider changes flagged as drift candidates</h2>
+{{if not .Watching}}<p>No change watcher log was supplied for this report.</p>
+{{else if not .Changes}}<p>The change watcher recorded no drift candidate dated in this week for the providers above.</p>
+{{else}}<p>Flagged by fixed keyword and schema rules; a candidate is something to read, not a finding. Whether it relates to any drift above is for a person to judge.</p>
+<table><thead><tr><th>Date</th><th>Source</th><th>Change</th><th>Flagged by</th></tr></thead><tbody>
+{{range .Changes}}<tr><td>{{day .Date}}</td><td>{{.Source}}</td><td>{{if .Link}}<a href="{{.Link}}" rel="noopener noreferrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td><td>{{join .Candidate "; "}}</td></tr>{{end}}
+</tbody></table>{{end}}
+
+<h2>How the status is decided</h2>
+<p>Fixed rules, applied in this order; the first that matches decides:</p>
+<ol>{{range .Rules}}<li>{{.}}</li>{{end}}</ol>
+<p class="sub">Computed from the verified drift ledger ({{.Ledger.Entries}} entries, head <code>{{.Ledger.HeadHash}}</code>), replayed up to the end of the week. Anyone holding the same ledger recomputes the same report (<code>emctl weekly</code>).</p>
+</main>
+</body>
+</html>

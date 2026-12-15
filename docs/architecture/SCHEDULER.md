@@ -149,13 +149,17 @@ Output: one line per scheduling decision (`enqueue`, `skip`, `start`, `done`, `r
 `lease`), the runner's usual `seeded` / `run` / `drift` lines, and a final table of each stream's
 next run, run count, confirmation count, last verdict and pending confirmation.
 
-Two optional side tasks run when the scheduler saves its state after a job. Both are best effort:
+Three optional side tasks run when the scheduler saves its state after a job. All are best effort:
 a failure is printed and retried later, and never stops test collection.
 - `--alerts` / `--alert-webhook URL` sends new drift and gap alerts (`ALERTS.md`).
 - `--watch-sources FILE` polls the provider change watcher, at most every `--watch-interval`
   (default 24h), into `--watch-dir` (default `<store>/watch`). The output line is
   `watch    N source(s): … new change(s), … drift candidate(s), … failed`
   (`CHANGE_WATCHER.md` §7).
+- `--weekly-out DIR` writes the Weekly Drift Report of the last complete ISO week (by the scheduler
+  clock) into `DIR` once, so a report appears after the first job of each Monday (UTC). The output
+  line is `weekly   2026-W50: … drift detected, … under confirmation, … not tested -> …html`
+  (`WEEKLY_REPORT.md`).
 
 ## 7. What is not built yet
 
@@ -172,5 +176,3 @@ a failure is printed and retried later, and never stops test collection.
   small records a year; pruning can be added when it matters.
 - **Real providers.** Only `provider: sim` is accepted. Scheduling the Microsoft 365 connector
   needs the live tenant and a credential source (see `docs/STATUS.md`).
-- **Alerts.** Confirmed drift is visible in the ledger (`emctl drift`) and in period packs; no
-  notification is sent.

@@ -37,6 +37,7 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	watchSources := fs.String("watch-sources", "", "also poll these provider change sources (kind WatchSources) after jobs, at most every --watch-interval")
 	watchDir := fs.String("watch-dir", "", "change watcher directory (default <store>/watch)")
 	watchInterval := fs.Duration("watch-interval", 24*time.Hour, "minimum time between change-watcher polls")
+	weeklyOut := fs.String("weekly-out", "", "after jobs, write the Weekly Drift Report of the last complete ISO week into this directory once (see emctl weekly)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -102,6 +103,9 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		}
 		if wp != nil {
 			wp.maybePoll(ctx, clock.Now()) // best effort, like alerts: never stops collection
+		}
+		if *weeklyOut != "" {
+			maybeWeekly(*storeDir, *watchDir, *weeklyOut, clock.Now(), stdout) // best effort too
 		}
 		return nil
 	}

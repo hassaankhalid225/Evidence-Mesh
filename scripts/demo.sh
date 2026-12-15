@@ -141,8 +141,13 @@ grep -q '^ALERT high' "$WORK/sched2.out" || fail "no high-severity alert for the
 grep -q '"to":"confirmed"' "$SSTORE/ledger.jsonl" || fail "the confirmation run did not confirm the drift"
 [[ $(find "$SSTORE/runs" -mindepth 1 -maxdepth 1 | wc -l) -eq 2 ]] || fail "expected exactly 2 scheduled runs"
 echo "drift confirmed by a scheduled confirmation run, 15 minutes after it was first suspected"
+echo "-- weekly drift report for the week of the confirmation run (FR-ALR-04)"
+LAST_AT=$(tail -1 "$SSTORE/ledger.jsonl" | grep -o '"observation":{"at":"[^"]*"' | cut -d'"' -f6)
+WEEK=$(date -u -d "$LAST_AT" +%G-W%V 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$LAST_AT" +%G-W%V) # GNU or BSD date
+"$BIN/emctl" weekly --store "$SSTORE" --week "$WEEK" --out "$WORK/weekly" | head -1
+grep -q '"status": "drift-detected"' "$WORK/weekly/weekly-$WEEK.json" || fail "weekly report does not show the confirmed drift"
 
 step "9. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts and a weekly drift report.\n'

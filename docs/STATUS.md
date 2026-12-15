@@ -16,7 +16,8 @@ _Last updated: 2026-12-15 (session 1, later)_
 - the first real connector, **Microsoft 365 mail (Graph)**, with its app-only sign-in, tested
   against a contract fake, plus **Slack channel messages** and **Gmail**, both also tested
   against contract fakes;
-- **alerts** (signed webhook) and the **change watcher** with a public drift feed.
+- **alerts** (signed webhook) and the **change watcher** with a public drift feed;
+- the **Weekly Drift Report** (JSON + print-ready HTML), written by hand or by the scheduler.
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
 Next: the KMS signer client, API authentication, then the web app.
@@ -125,6 +126,14 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   outbox, so nothing is lost when a receiver is down). Sinks: text, JSON lines, and a signed
   webhook (HMAC-SHA256 with timestamp, https only, no redirects, secret from an environment
   variable). `emctl alerts`, or `emctl schedule --alerts` to send them after every job.
+- **Weekly Drift Report** (FR-ALR-04, `internal/report/weekly.go`,
+  `docs/architecture/WEEKLY_REPORT.md`): per ISO week and stream, a status from fixed rules
+  (drift detected, under confirmation, pass, inconclusive, not tested), the drift transitions,
+  the issues open at week end, missed slots, and the provider changes flagged as drift candidates
+  that week. Rebuilt by replaying the verified ledger, so the same ledger always gives the same
+  JSON. `emctl weekly`, or `emctl schedule --weekly-out DIR` to write last week's report once
+  each Monday; `GET /api/v1/weekly` serves it as JSON or HTML. PDF output and delivery are not
+  built yet.
 - **Change watcher and drift feed** (M6, `internal/watch`, `docs/architecture/CHANGE_WATCHER.md`):
   `emctl watch poll` reads 8 published sources (Graph changelog and `$metadata` CSDL,
   Gmail/Drive/Vault Discovery documents, Gmail release notes, Workspace updates, Slack changelog) into a hash-chained change
@@ -173,7 +182,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 3. Postgres queue and checkpointed campaign steps (ADR-0002), and M365 streams in `emctl schedule`
    once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
-5. Alerts: email and chat sinks, per-stream routing. API: authentication, period-pack and heads endpoints, write endpoints; web app (ADR-0005) on
+5. Alerts and the weekly report: email and chat sinks, per-stream routing, a PDF renderer. API: authentication, period-pack and heads endpoints, write endpoints; web app (ADR-0005) on
    the OpenAPI contract. Change watcher: OpenAPI YAML differ if ever needed.
 
 ## Founder actions (things only you can do)
@@ -264,6 +273,8 @@ bin/emctl alerts --store .em/store
 bin/emctl watch poll --dir .em/watch
 bin/emctl watch list --dir .em/watch --candidates
 bin/emctl watch feed --dir .em/watch --ledger .em/store/ledger.jsonl --out .em/feed.xml
+# weekly drift report (last complete ISO week; --week 2026-W50 for another)
+bin/emctl weekly --store .em/store --out .em/weekly
 bin/emverify --key … --tsa-root … --heads .em/store/heads.jsonl .em/period
 # read-only HTTP API over a run store (loopback; see docs/architecture/API.md)
 bin/emserver --store .em/store --addr 127.0.0.1:8080

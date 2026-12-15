@@ -343,6 +343,59 @@ paths:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/weekly:
+    get:
+      operationId: getWeeklyReport
+      tags: [drift]
+      summary: Weekly Drift Report of one ISO week (JSON)
+      description: |
+        The Weekly Drift Report (FR-ALR-04, docs/architecture/WEEKLY_REPORT.md), computed on this
+        request from the verified ledger and, when the server has a change watcher directory,
+        the verified change log: the same content as `emctl weekly`. Each stream gets one status
+        from fixed rules, listed in `statusRules`. Without `week`, the last complete ISO week
+        (UTC) is reported.
+      parameters:
+        - $ref: "#/components/parameters/Week"
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WeeklyReport"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "503":
+          description: The ledger or the change watcher's change log does not verify.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/weekly/report:
+    get:
+      operationId: getWeeklyReportHTML
+      tags: [drift]
+      summary: Weekly Drift Report of one ISO week (HTML)
+      description: |
+        The same report as `GET /api/v1/weekly`, rendered as the print-ready HTML page that
+        `emctl weekly` writes. The page has no scripts: `Content-Security-Policy` allows inline
+        styles only and sandboxes the document.
+      parameters:
+        - $ref: "#/components/parameters/Week"
+      responses:
+        "200":
+          description: The report.
+          headers:
+            Content-Security-Policy: {$ref: "#/components/headers/ContentSecurityPolicy"}
+            X-Content-Type-Options: {$ref: "#/components/headers/XContentTypeOptions"}
+          content:
+            text/html:
+              schema: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "503":
+          description: The ledger or the change watcher's change log does not verify.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
 components:
   parameters:
     RunId:
@@ -353,6 +406,14 @@ components:
       schema:
         type: string
         pattern: "^run_[0-9a-f]{32}$"
+    Week:
+      name: week
+      in: query
+      required: false
+      description: An ISO 8601 week, e.g. 2026-W50 (Monday 00:00 UTC to the next Monday). Default the last complete week.
+      schema:
+        type: string
+        pattern: "^[0-9]{4}-W[0-9]{2}$"
   headers:
     ContentSecurityPolicy:
       description: Set on every response. JSON responses allow nothing; the report allows inline styles only.
@@ -833,3 +894,118 @@ components:
         gaps:
           type: array
           items: {$ref: "#/components/schemas/Gap"}
+    WeeklyStatus:
+      type: string
+      enum: [drift-detected, under-confirmation, pass, inconclusive, not-tested]
+    WeeklyEvent:
+      type: object
+      additionalProperties: false
+      required: [stream, signature, rule, from, to, runId, at]
+      properties:
+        stream: {type: string}
+        signature: {type: string}
+        rule: {type: string}
+        from: {type: string, enum: ["", suspected, confirmed, resolved, flaky]}
+        to: {$ref: "#/components/schemas/DriftStatus"}
+        runId: {$ref: "#/components/schemas/RunId"}
+        at: {type: string, format: date-time}
+        configChanged: {type: array, items: {type: string}}
+    WeeklyStream:
+      type: object
+      additionalProperties: false
+      required: [stream, provider, status, runs, verdicts, lastRun, gapSlots, gaps, events, openIssues]
+      properties:
+        stream: {type: string}
+        provider: {type: string}
+        status: {$ref: "#/components/schemas/WeeklyStatus"}
+        runs: {type: integer, minimum: 0, description: "Runs in the week (gaps excluded)."}
+        verdicts:
+          description: Runs in the week by verdict.
+          type: object
+          additionalProperties: {type: integer, minimum: 1}
+        lastRun:
+          description: The last run in the week; null when there was none.
+          oneOf:
+            - $ref: "#/components/schemas/LastRun"
+            - type: "null"
+        gapSlots: {type: integer, minimum: 0}
+        gaps:
+          description: Gaps whose first missed slot is in the week.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [from, to, slots, reason]
+            properties:
+              from: {type: string, format: date-time}
+              to: {type: string, format: date-time}
+              slots: {type: integer, minimum: 1}
+              reason: {type: string, enum: [missed, failed, skipped]}
+        events:
+          description: Drift transitions recorded in the week.
+          type: array
+          items: {$ref: "#/components/schemas/WeeklyEvent"}
+        openIssues:
+          description: Drift issues open at the end of the week.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [signature, rule, status, firstSeen]
+            properties:
+              signature: {type: string}
+              rule: {type: string}
+              status: {type: string, enum: [suspected, confirmed, flaky]}
+              firstSeen: {type: string, description: "Run ID."}
+              confirmedIn: {type: string, description: "Run ID."}
+    WeeklyReport:
+      type: object
+      additionalProperties: false
+      required: [schema, week, from, to, note, statusRules, ledger, summary, streams, providerChanges, changeWatcher]
+      properties:
+        schema: {type: string, enum: ["https://evidencemesh.io/schemas/weekly-drift-report/v1"]}
+        week: {type: string, pattern: "^[0-9]{4}-W[0-9]{2}$"}
+        from: {type: string, format: date-time}
+        to: {type: string, format: date-time, description: "End of the week, exclusive."}
+        note: {type: string}
+        statusRules:
+          description: The status rules, first match wins.
+          type: array
+          items: {type: string}
+        ledger:
+          type: object
+          additionalProperties: false
+          required: [entries, headHash]
+          properties:
+            entries: {type: integer, minimum: 0}
+            headHash: {type: string, pattern: "^([0-9a-f]{64})?$"}
+        summary:
+          type: object
+          additionalProperties: false
+          required: [streams, driftDetected, underConfirmation, pass, inconclusive, notTested]
+          properties:
+            streams: {type: integer, minimum: 0}
+            driftDetected: {type: integer, minimum: 0}
+            underConfirmation: {type: integer, minimum: 0}
+            pass: {type: integer, minimum: 0}
+            inconclusive: {type: integer, minimum: 0}
+            notTested: {type: integer, minimum: 0}
+        streams:
+          type: array
+          items: {$ref: "#/components/schemas/WeeklyStream"}
+        providerChanges:
+          description: Provider changes flagged as drift candidates, dated in the week, for providers with a stream in the report. Context only; they change no status.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, source, providers, title, date, candidate]
+            properties:
+              id: {type: string}
+              source: {type: string}
+              providers: {type: array, items: {type: string}}
+              title: {type: string}
+              link: {type: string}
+              date: {type: string, format: date-time}
+              candidate: {type: array, items: {type: string}}
+        changeWatcher: {type: boolean, description: "Whether a change log was read."}
