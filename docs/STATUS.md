@@ -221,7 +221,11 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    (goal: 20 interviews, 3 pilots/LOIs in 30 days).
 3. Record the Find a Tender notice IDs for the Met Police order (research item marked partially verified).
 4. Ask a patent attorney to look at US8510566B1 (time-stamping commitments; flagged medium–high in
-   `docs/research/05-ip.md`) before public launch.
+   `docs/research/05-ip.md`) before public launch. The same attorney should give input on the
+   tamper-evident audit log (FR-ADM-03 requires it: "Mechanism chosen in an ADR with
+   patent-attorney input", design-around 1 in `05-ip.md`). The audit log is therefore not built;
+   sign-ins and token use are logged with slog meanwhile (ADR-0010), and write endpoints wait
+   for it.
 5. Review the provider ToS questions in `docs/legal/OPEN_QUESTIONS.md`. New in this session:
    - items 14–15: Graph terms for automated monitoring, and test-mailbox content inside packs;
    - items 16–20: Slack API terms, internal or distributed app, the test-user seat, captures
