@@ -34,6 +34,9 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	nowFlag := fs.String("now", "", "start the scheduler clock at this RFC 3339 time; time is then simulated (for tests and demos)")
 	alerts := fs.Bool("alerts", false, "after every job, send alerts for new drift transitions and gaps (see emctl alerts)")
 	alertCfg := addAlertFlags(fs, "alert-")
+	watchSources := fs.String("watch-sources", "", "also poll these provider change sources (kind WatchSources) after jobs, at most every --watch-interval")
+	watchDir := fs.String("watch-dir", "", "change watcher directory (default <store>/watch)")
+	watchInterval := fs.Duration("watch-interval", 24*time.Hour, "minimum time between change-watcher polls")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -71,6 +74,15 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
+	var wp *watchPoller
+	if *watchSources != "" {
+		if *watchDir == "" {
+			*watchDir = filepath.Join(*storeDir, "watch")
+		}
+		if wp, err = newWatchPoller(*watchSources, *watchDir, *watchInterval, stdout); err != nil {
+			return err
+		}
+	}
 	var al *alerter
 	if *alerts || *alertCfg.webhook != "" {
 		if al, err = newAlerter(*storeDir, alertCfg, stdout); err != nil {
@@ -87,6 +99,9 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 			if _, err := al.dispatch(ctx); err != nil {
 				fmt.Fprintf(stdout, "alerts   not delivered (will retry): %v\n", err)
 			}
+		}
+		if wp != nil {
+			wp.maybePoll(ctx, clock.Now()) // best effort, like alerts: never stops collection
 		}
 		return nil
 	}

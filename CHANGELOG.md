@@ -61,6 +61,8 @@ versioning: [SemVer](https://semver.org/).
   logs, rule-based drift candidates (FR-WAT-03), rule-based link suggestions and person-recorded
   links (FR-WAT-04), deterministic Atom drift feed. API: `GET /api/v1/changes` and
   `GET /api/v1/feed.atom` (`emserver --watch-dir`).
+- `emctl schedule --watch-sources FILE [--watch-dir DIR] [--watch-interval 24h]`: the scheduler
+  also polls the change watcher after jobs (best effort, never stops collection).
 - `GET /api/v1/heads`: published ledger heads, verified, with whether the served ledger still
   contains each (`consistent: false` reveals a rebuilt ledger).
 - `emserver` and the read-only HTTP API v1 (`internal/api`): OpenAPI 3.1 contract; streams, runs,

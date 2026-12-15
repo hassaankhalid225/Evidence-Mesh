@@ -89,3 +89,58 @@ func TestWatchCommands(t *testing.T) {
 		}
 	}
 }
+
+// `emctl schedule --watch-sources` polls the change watcher after jobs, at most every
+// --watch-interval, and a failing source never stops test collection.
+func TestScheduleRunsWatcher(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	recent := now.Add(-48 * time.Hour).Format(time.RFC3339)
+	feed := `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>t</title><id>urn:t</id><updated>` + recent + `</updated>
+<entry><id>urn:t:1</id><title>Pagination cursor format changed</title><updated>` + recent + `</updated></entry></feed>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/down" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(feed))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	sources := filepath.Join(dir, "sources.yaml")
+	body := "apiVersion: evidencemesh.io/v1\nkind: WatchSources\nspec:\n  sources:\n" +
+		"    - {id: sim-notes, providers: [sim], kind: feed, url: \"" + srv.URL + "/feed\"}\n" +
+		"    - {id: down, providers: [sim], kind: feed, url: \"" + srv.URL + "/down\"}\n"
+	if err := os.WriteFile(sources, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := writeSpec(t, dir, "drifted", chatDrifted)
+	store := filepath.Join(dir, "store")
+	run := func(at time.Time) string {
+		t.Helper()
+		code, out, e := runCLI("schedule", "--spec", spec, "--store", store, "--once", "--now", at.Format(time.RFC3339), "--watch-sources", sources)
+		if code != 0 {
+			t.Fatalf("schedule at %s: %d %s %s", at, code, out, e)
+		}
+		return out
+	}
+	out := run(now)
+	if !strings.Contains(out, "watch    2 source(s): 1 new change(s), 1 drift candidate(s), 1 failed") || !strings.Contains(out, "watch    down FAILED") ||
+		!strings.Contains(out, "verdict FAIL") {
+		t.Fatalf("first tick: %s", out)
+	}
+	if out := run(now.Add(15 * time.Minute)); strings.Contains(out, "watch    2 source(s)") {
+		t.Errorf("polled again within the interval: %s", out)
+	}
+	if out := run(now.Add(25 * time.Hour)); !strings.Contains(out, "watch    2 source(s): 0 new change(s)") {
+		t.Errorf("not polled after the interval: %s", out)
+	}
+	if code, _, _ := runCLI("watch", "list", "--dir", filepath.Join(store, "watch")); code != 0 {
+		t.Error("watch dir not readable")
+	}
+	if code, _, _ := runCLI("schedule", "--spec", spec, "--store", store, "--once", "--watch-sources", filepath.Join(dir, "nope.yaml")); code != 1 {
+		t.Error("missing sources file accepted")
+	}
+	if code, _, _ := runCLI("schedule", "--spec", spec, "--store", store, "--once", "--watch-sources", sources, "--watch-interval", "0s"); code != 1 {
+		t.Error("zero interval accepted")
+	}
+}
