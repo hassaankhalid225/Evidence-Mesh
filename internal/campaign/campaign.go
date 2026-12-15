@@ -39,6 +39,7 @@ type Config struct {
 	Signer         evidence.Signer
 	TSA            evidence.Timestamper
 	TSARootPEM     []byte // development TSA root to ship in the pack (optional)
+	KeyHistory     []byte // publisher key history to ship in the pack (optional, FR-EVD-11)
 	PackDir        string
 	Limitations    []reconcile.Limitation
 	TenantSettings map[string]string
@@ -60,7 +61,7 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
-	w := &evidence.Writer{Dir: c.PackDir, Signer: c.Signer, TSA: c.TSA, TSARootPEM: c.TSARootPEM}
+	w := &evidence.Writer{Dir: c.PackDir, Signer: c.Signer, TSA: c.TSA, TSARootPEM: c.TSARootPEM, KeyHistory: c.KeyHistory}
 	plan, err := evidence.BuildPlan(c.GroundTruth, c.Recipe, c.Limitations, version.Version, c.Now())
 	if err != nil {
 		return nil, err

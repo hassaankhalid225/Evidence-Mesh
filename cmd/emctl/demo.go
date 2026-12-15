@@ -92,8 +92,8 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	fixtures := fs.String("fixtures", "fixtures/sim", "directory of fixture sets")
 	out := fs.String("out", ".em/demo", "output directory (one evidence pack per fixture set)")
 	driftName := fs.String("drift", "baseline", "provider behaviour after seeding; see `emctl profiles`")
-	keyPath := fs.String("key", "", "Ed25519 signing key (PEM). Default: <out>/keys/signing-key.pem, created if missing")
-	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: a local development TSA (not trusted by third parties)")
+	keyPath := fs.String("key", "", "Ed25519 signing key (PEM). Default: <out>/keys/signing-key.pem (or <store>/keys), created with a key history if missing")
+	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: a development TSA kept in the key directory (not trusted by third parties)")
 	ledgerPath := fs.String("ledger", "", "append each run to this drift ledger (JSONL, hash-chained) and print drift transitions")
 	storeDir := fs.String("store", "", "run store: keep every run's pack in <store>/runs/<runId> and the ledger in <store>/ledger.jsonl (for `emctl bundle`)")
 	if err := fs.Parse(args); err != nil {
@@ -117,16 +117,12 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if *storeDir != "" {
 		keyDir = filepath.Join(*storeDir, "keys")
 	}
-	signer, err := demoSigner(*keyPath, keyDir)
+	pub, err := openSigningPublisher(ctx, *keyPath, keyDir, *tsaURL)
 	if err != nil {
 		return err
 	}
-	tsa, tsaRoot, err := demoTSA(*tsaURL, *storeDir)
-	if err != nil {
-		return err
-	}
-	if tsaRoot != nil {
-		if err := os.WriteFile(filepath.Join(*out, "dev-tsa-root.pem"), tsaRoot, 0o600); err != nil {
+	if pub.TSARoot != nil {
+		if err := os.WriteFile(filepath.Join(*out, "dev-tsa-root.pem"), pub.TSARoot, 0o600); err != nil {
 			return err
 		}
 	}
@@ -142,24 +138,17 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	store := capture.NewMemory()
 	gts := map[string]*provider.GroundTruth{}
 	for _, s := range sets {
-		_, gt, err := campaign.Seed(ctx, env.prov, s, store, time.Now)
-		if err != nil {
-			return fmt.Errorf("seed %s: %w", s.Metadata.Name, err)
+		if gts[s.Metadata.Name], err = seedSet(ctx, env.prov, s, store, stdout); err != nil {
+			return err
 		}
-		gts[s.Metadata.Name] = gt
-		fmt.Fprintf(stdout, "seeded   %-18s %4d items\n", s.Metadata.Name, len(gt.Items))
 	}
-	env.srv.SetProfile(profile)
-	if *driftName != "baseline" {
-		fmt.Fprintf(stdout, "provider behaviour changed after seeding: %s\n", *driftName)
-	}
+	switchBehaviour(env, profile, stdout)
 
 	if *storeDir != "" {
 		if *ledgerPath != "" {
 			return errors.New("use either --store or --ledger, not both")
 		}
-		*ledgerPath = bundle.Store{Root: *storeDir}.LedgerPath()
-		if err := os.MkdirAll(filepath.Join(*storeDir, bundle.DirRuns), 0o750); err != nil {
+		if *ledgerPath, err = openStore(*storeDir); err != nil {
 			return err
 		}
 	}
@@ -169,49 +158,22 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 			return fmt.Errorf("ledger: %w", err)
 		}
 	}
-	sum := demoSummary{Drift: *driftName, KeyID: signer.KeyID(), TSA: tsa.Name(), Verdict: "PASS"}
+	sum := demoSummary{Drift: *driftName, KeyID: pub.Signer.KeyID(), TSA: pub.TSA.Name(), Verdict: "PASS"}
 	rank := map[string]int{"PASS": 0, "WARN": 1, "INCONCLUSIVE": 2, "FAIL": 3}
 	for _, s := range sets {
 		name := s.Metadata.Name
-		dir := filepath.Join(*out, name)
-		if *storeDir != "" {
-			dir = filepath.Join(*storeDir, bundle.DirRuns, ".pending-"+name)
-		}
-		if err := os.RemoveAll(dir); err != nil {
+		res, err := runSet(ctx, setRun{Prov: env.prov, Set: s, GroundTruth: gts[name], Captures: store,
+			Pub: pub, PackDir: filepath.Join(*out, name), Store: *storeDir, Ledger: ledger}, stdout)
+		if err != nil {
 			return err
 		}
-		o, err := campaign.Run(ctx, campaign.Config{
-			Provider: env.prov, GroundTruth: gts[name], Recipe: simRecipe(s), Store: store,
-			Signer: signer, TSA: tsa, TSARootPEM: tsaRoot, PackDir: dir,
-			TenantSettings: map[string]string{"retention": "none (simulated tenant)", "holds": "none"},
-		})
-		if err != nil {
-			return fmt.Errorf("run %s: %w", name, err)
-		}
-		if *storeDir != "" {
-			final := bundle.Store{Root: *storeDir}.RunDir(o.Manifest.RunID)
-			if err := os.Rename(dir, final); err != nil {
-				return err
-			}
-			dir = final
-		}
-		rep := evidence.Verify(dir, evidence.VerifyOptions{})
+		o := res.Outcome
 		v := string(o.Result.Verdict)
 		if rank[v] > rank[sum.Verdict] {
 			sum.Verdict = v
 		}
-		sum.Packs = append(sum.Packs, demoPackResult{Set: name, Dir: dir, Verdict: v, Findings: len(o.Result.Findings),
-			ByRule: o.Result.Stats.FindingsByRule, Items: o.Result.Stats.ExpectedItems, Verified: rep.OK})
-		fmt.Fprintf(stdout, "run      %-18s verdict %-12s findings %-4d pack %s (self-check: %s)\n",
-			name, v, len(o.Result.Findings), dir, okText(rep.OK))
-		if !rep.OK {
-			return errors.New("freshly written pack failed verification:\n" + rep.Text())
-		}
-		if ledger != nil {
-			if err := recordRun(ledger, dir, o, rep, stdout); err != nil {
-				return err
-			}
-		}
+		sum.Packs = append(sum.Packs, demoPackResult{Set: name, Dir: res.Dir, Verdict: v, Findings: len(o.Result.Findings),
+			ByRule: o.Result.Stats.FindingsByRule, Items: o.Result.Stats.ExpectedItems, Verified: res.Report.OK})
 	}
 	if ledger != nil {
 		if err := ledger.SaveFile(*ledgerPath); err != nil {
@@ -227,21 +189,114 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	}
 	fmt.Fprintf(stdout, "\noverall test result: %s  (signing key %s, TSA %s)\n", sum.Verdict, short(sum.KeyID), sum.TSA)
 	fmt.Fprintf(stdout, "verify a pack offline: emverify --key %s --tsa-root %s %s\n",
-		filepath.Join(*out, "keys", "signing-key.pub.pem"), filepath.Join(*out, "dev-tsa-root.pem"), sum.Packs[0].Dir)
+		pub.verifyKey(), filepath.Join(*out, "dev-tsa-root.pem"), sum.Packs[0].Dir)
 	return nil
+}
+
+// seedSet seeds one fixture set into a simulated tenant that behaves correctly, and returns the
+// ground truth.
+func seedSet(ctx context.Context, prov provider.Provider, s *fixture.Set, captures capture.Store, stdout io.Writer) (*provider.GroundTruth, error) {
+	_, gt, err := campaign.Seed(ctx, prov, s, captures, time.Now)
+	if err != nil {
+		return nil, fmt.Errorf("seed %s: %w", s.Metadata.Name, err)
+	}
+	fmt.Fprintf(stdout, "seeded   %-18s %4d items\n", s.Metadata.Name, len(gt.Items))
+	return gt, nil
+}
+
+// switchBehaviour changes the simulated provider's behaviour after seeding.
+func switchBehaviour(env *simEnv, p sim.Profile, stdout io.Writer) {
+	env.srv.SetProfile(p)
+	if p.Name != "baseline" {
+		fmt.Fprintf(stdout, "provider behaviour changed after seeding: %s\n", p.Name)
+	}
+}
+
+// openStore prepares a run store and returns its ledger path.
+func openStore(dir string) (string, error) {
+	if err := os.MkdirAll(filepath.Join(dir, bundle.DirRuns), 0o750); err != nil {
+		return "", err
+	}
+	return bundle.Store{Root: dir}.LedgerPath(), nil
+}
+
+// setRun is one seeded fixture set, ready to be run into an evidence pack.
+type setRun struct {
+	Prov        provider.Provider
+	Set         *fixture.Set
+	GroundTruth *provider.GroundTruth
+	Captures    capture.Store
+	// Pub signs and time-stamps the pack and supplies the key history it ships.
+	Pub *publisher
+	// PackDir is where the pack is written when Store is empty.
+	PackDir string
+	// Store is a run store root: the pack is kept in <Store>/runs/<runId>.
+	Store string
+	// Ledger, when set, receives the run (the caller saves it).
+	Ledger *drift.Ledger
+}
+
+// setResult is the outcome of runSet.
+type setResult struct {
+	Outcome *campaign.Outcome
+	Dir     string
+	Report  *evidence.Report
+	Events  []drift.Event
+}
+
+// runSet runs one seeded fixture set into a store: plan, collect, reconcile and seal a signed pack,
+// move it into the run store, verify it, and append the run to the drift ledger. `emctl demo` and
+// `emctl schedule` both run fixture sets through this one function.
+func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error) {
+	name := r.Set.Metadata.Name
+	dir := r.PackDir
+	if r.Store != "" {
+		dir = filepath.Join(r.Store, bundle.DirRuns, ".pending-"+name)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return nil, err
+	}
+	o, err := campaign.Run(ctx, campaign.Config{
+		Provider: r.Prov, GroundTruth: r.GroundTruth, Recipe: simRecipe(r.Set), Store: r.Captures,
+		Signer: r.Pub.Signer, TSA: r.Pub.TSA, TSARootPEM: r.Pub.TSARoot, KeyHistory: r.Pub.History, PackDir: dir,
+		TenantSettings: map[string]string{"retention": "none (simulated tenant)", "holds": "none"},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("run %s: %w", name, err)
+	}
+	if r.Store != "" {
+		final := bundle.Store{Root: r.Store}.RunDir(o.Manifest.RunID)
+		if err := os.Rename(dir, final); err != nil {
+			return nil, err
+		}
+		dir = final
+	}
+	rep := evidence.Verify(dir, evidence.VerifyOptions{})
+	fmt.Fprintf(stdout, "run      %-18s verdict %-12s findings %-4d pack %s (self-check: %s)\n",
+		name, o.Result.Verdict, len(o.Result.Findings), dir, okText(rep.OK))
+	if !rep.OK {
+		return nil, errors.New("freshly written pack failed verification:\n" + rep.Text())
+	}
+	res := &setResult{Outcome: o, Dir: dir, Report: rep}
+	if r.Ledger != nil {
+		if res.Events, err = recordRun(r.Ledger, dir, o, rep, stdout); err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
 }
 
 // recordRun appends a verified run to the drift ledger. The observation time is the manifest's
 // RFC 3161 time, not the local clock.
-func recordRun(l *drift.Ledger, dir string, o *campaign.Outcome, rep *evidence.Report, stdout io.Writer) error {
+func recordRun(l *drift.Ledger, dir string, o *campaign.Outcome, rep *evidence.Report, stdout io.Writer) ([]drift.Event, error) {
 	mb, err := os.ReadFile(filepath.Join(dir, evidence.FileManifest))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	m := o.Manifest
 	e, err := l.Append(bundle.Observation(m, mb, rep.ManifestTime, o.Result))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, ev := range e.Events {
 		note := ""
@@ -250,7 +305,7 @@ func recordRun(l *drift.Ledger, dir string, o *campaign.Outcome, rep *evidence.R
 		}
 		fmt.Fprintf(stdout, "drift    %-18s %-10s -> %-10s %s%s\n", m.Fixture.Name, orNew(ev.From), ev.To, ev.Signature, note)
 	}
-	return nil
+	return e.Events, nil
 }
 
 func orNew(s drift.Status) string {
@@ -258,37 +313,6 @@ func orNew(s drift.Status) string {
 		return "new"
 	}
 	return string(s)
-}
-
-func demoSigner(path, defaultDir string) (*evidence.FileSigner, error) {
-	if path != "" {
-		return evidence.LoadFileSigner(filepath.Clean(path))
-	}
-	p := filepath.Join(defaultDir, "signing-key.pem")
-	if _, err := os.Stat(p); err == nil {
-		return evidence.LoadFileSigner(p)
-	}
-	return evidence.GenerateKey(defaultDir)
-}
-
-// demoTSA returns the timestamp authority for a demo or bundle: the given RFC 3161 URL, else a
-// development TSA — persisted in <store>/keys when a store is used, otherwise fresh per command.
-// The returned root PEM is nil for a real TSA (its root is supplied by the verifier).
-func demoTSA(url, store string) (evidence.Timestamper, []byte, error) {
-	if url != "" {
-		return &evidence.HTTPTSA{URL: url, Client: &http.Client{Timeout: 30 * time.Second}}, nil, nil
-	}
-	var lt *evidence.LocalTSA
-	var err error
-	if store != "" {
-		lt, err = evidence.LoadOrCreateLocalTSA(filepath.Join(store, "keys"), nil)
-	} else {
-		lt, err = evidence.NewLocalTSA(nil)
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	return lt, lt.RootPEM, nil
 }
 
 func okText(ok bool) string {

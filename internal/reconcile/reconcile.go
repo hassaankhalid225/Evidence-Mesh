@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -507,7 +508,8 @@ func (e *engine) compareChildren(base Finding, exp, got model.Item) {
 }
 
 // pageBoundaries detects the signature of pagination defects: missing items that all sit at
-// positions k·P−1 or k·P of the expected creation order, where P is the page size used.
+// positions k·P−1 or k·P of the expected listing order (the kind's declared ListOrder), where P is
+// the page size used.
 func (e *engine) pageBoundaries(missing map[string][]model.Item) {
 	p := e.col.PageSize
 	if p <= 1 {
@@ -518,7 +520,14 @@ func (e *engine) pageBoundaries(missing map[string][]model.Item) {
 		if len(ms) < 2 {
 			continue
 		}
+		lo, ok := e.listOrder(ms)
+		if !ok || lo == model.ListOrderUnspecified {
+			continue // no documented order: positions say nothing about page boundaries
+		}
 		order := e.expectedOrder(ck)
+		if lo == model.ListOrderCreationDesc {
+			slices.Reverse(order)
+		}
 		pos := map[string]int{}
 		for i, k := range order {
 			pos[k] = i
@@ -543,6 +552,25 @@ func (e *engine) pageBoundaries(missing map[string][]model.Item) {
 		}
 		e.add(Finding{Rule: "COMP-005", Container: ck, Observed: strings.Join(at, ","), Expected: "page size " + strconv.Itoa(p),
 			Explanation: fmt.Sprintf("All %d missing items in this container sit at page boundaries (page size %d): probable pagination defect.", len(ms), p)})
+	}
+}
+
+// listOrder returns the declared listing order shared by the missing items' kind. Missing items of
+// different kinds, or an unknown order value, give ok=false (no page-boundary claim is made).
+func (e *engine) listOrder(ms []model.Item) (model.ListOrder, bool) {
+	kind := ms[0].Kind
+	for _, m := range ms[1:] {
+		if m.Kind != kind {
+			return "", false
+		}
+	}
+	switch lo := e.gt.Cat[kind].ListOrder; lo {
+	case "", model.ListOrderCreation:
+		return model.ListOrderCreation, true
+	case model.ListOrderCreationDesc, model.ListOrderUnspecified:
+		return lo, true
+	default:
+		return "", false
 	}
 }
 
@@ -627,7 +655,7 @@ func (e *engine) applyLimitations() {
 			if l.Provider != e.gt.Provider || l.Rule != f.Rule || (l.Field != "" && l.Field != f.Field) {
 				continue
 			}
-			if l.Kind != "" && l.Kind != e.kindOf(f.Key, f.ChildKey) {
+			if l.Kind != "" && l.Kind != e.kindOf(f) {
 				continue
 			}
 			f.Class, f.Severity, f.Limitation = Expected, Info, l.ID
@@ -637,18 +665,22 @@ func (e *engine) applyLimitations() {
 	}
 }
 
-// kindOf returns the kind of the finding's subject: the child's kind for child findings,
-// otherwise the item's kind.
-func (e *engine) kindOf(key, childKey string) string {
+// kindOf returns the kind of the finding's subject: the child's kind for child findings, the
+// item's kind for item findings, and the container's kind for container-level findings (no item
+// key, e.g. COMP-006).
+func (e *engine) kindOf(f *Finding) string {
+	if f.Key == "" {
+		return e.gt.ContainerKinds[f.Container]
+	}
 	for _, it := range e.gt.Items {
-		if it.Key != key {
+		if it.Key != f.Key {
 			continue
 		}
-		if childKey == "" {
+		if f.ChildKey == "" {
 			return it.Kind
 		}
 		for _, c := range it.Children {
-			if c.Key == childKey {
+			if c.Key == f.ChildKey {
 				return c.Kind
 			}
 		}

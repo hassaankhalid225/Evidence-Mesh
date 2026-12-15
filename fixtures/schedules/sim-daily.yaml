@@ -1,0 +1,30 @@
+# Sample schedule: every simulated fixture set once a day against one simulated tenant.
+# Run it with:  emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store --once
+# Fixture paths are relative to this file. See docs/architecture/SCHEDULER.md.
+apiVersion: evidencemesh.io/v1
+kind: Schedule
+metadata:
+  name: sim-daily
+  description: Daily test runs of the three simulated fixture sets (offline, no credentials).
+spec:
+  # A drift first seen as "suspected" is re-tested this long afterwards instead of a day later.
+  confirmDelay: 10m
+  streams:
+    - name: sim-chat-core
+      fixture: ../sim/sim-chat-core.yaml
+      provider: sim
+      profile: baseline
+      interval: 24h
+      lockKey: sim-tenant # one tenant: its runs never overlap
+    - name: sim-files-core
+      fixture: ../sim/sim-files-core.yaml
+      provider: sim
+      profile: baseline
+      interval: 24h
+      lockKey: sim-tenant
+    - name: sim-mail-core
+      fixture: ../sim/sim-mail-core.yaml
+      provider: sim
+      profile: baseline
+      interval: 24h
+      lockKey: sim-tenant

@@ -108,6 +108,7 @@ type BuildInput struct {
 	Signer     evidence.Signer
 	TSA        evidence.Timestamper
 	TSARootPEM []byte
+	KeyHistory []byte // publisher key history to ship (keys/history.jsonl), optional
 	Now        time.Time
 }
 
@@ -288,6 +289,9 @@ func Build(ctx context.Context, in BuildInput) (*Index, error) {
 	}
 	files := map[string][]byte{FileIndex: payload, FileIndexEnvelope: envJSON, FileIndexTS: tok,
 		evidence.DirKeys + "/" + in.Signer.KeyID() + ".pub.pem": pub, FileGuide: []byte(guide(idx))}
+	if len(in.KeyHistory) > 0 {
+		files[evidence.FileKeyHistory] = in.KeyHistory
+	}
 	if len(in.TSARootPEM) > 0 {
 		files[evidence.FileTSARoot] = in.TSARootPEM
 	}

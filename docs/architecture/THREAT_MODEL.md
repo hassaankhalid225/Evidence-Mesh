@@ -80,7 +80,7 @@ service, **E**levation of privilege. Impact: H/M/L.
 
 | STRIDE | Threat | Impact | Mitigation in code | Planned |
 |---|---|---|---|---|
-| S | Attacker with the private key signs false packs in our name | H | Key generated with `crypto/rand`; written `0600` inside a `0700` directory; `GenerateKey` **refuses to overwrite** an existing key (`evidence/keys.go`, test `TestGenerateKeyRefusesOverwrite`, CLI test `TestKeygenRefusesOverwrite`) | Key in KMS/HSM, sign-only IAM (FR-EVD-10/11, ADR-0006); published key history with validity periods |
+| S | Attacker with the private key signs false packs in our name | H | Key generated with `crypto/rand`; written `0600` inside a `0700` directory; `GenerateKey` **refuses to overwrite** an existing key (`evidence/keys.go`, test `TestGenerateKeyRefusesOverwrite`, CLI test `TestKeygenRefusesOverwrite`) | Key in KMS/HSM, sign-only IAM (FR-EVD-10/11, ADR-0006). **Built:** signed, time-stamped key history with rotation and revocation (ADR-0007, V17): a revoked key's signatures after `compromisedSince` fail, and keys it added are void. Planned: offline root key, daily published history head |
 | S | Reader trusts the key shipped inside the pack (attacker substitutes their own key + re-signs) | H | V01 **warns** when no independent key is supplied ("proves integrity, not authorship"); `VERIFY.md` tells readers to get the key independently; keys in `keys/` must be named by their key ID | Public key page, key transparency log, fingerprints in contracts |
 | S | Key ID collision / mismatch tricks | L | `VerifyEnvelope` requires `keyid == KeyID(trusted pub)`; key ID = SHA-256 of raw key | — |
 | T | Signature of a plan replayed as a manifest signature | M | DSSE PAE binds `payloadType` (`evidence.PAE`); test `TestDSSERejectsTypeConfusion` | — |
@@ -127,7 +127,7 @@ service, **E**levation of privilege. Impact: H/M/L.
 |---|---|---|---|---|
 | T | Any byte of a pack changed in transit or storage | H | Every file is covered: signatures (V02/V03), readable copies byte-equal to signed payloads (V15), file hashes and Merkle roots (V11–V13), timestamps (V05/V06); test `TestEveryPackFileIsTamperEvident`; demo step 4 | — |
 | T | Extra misleading file added (e.g. a fake "report.pdf") | M | `unexpectedFiles` rejects anything outside the documented layout (V13) | Reports as signed, listed artefacts |
-| S | Pack from someone else presented as ours | H | V01 with independently supplied key | Public key history |
+| S | Pack from someone else presented as ours | H | V01 with independently supplied (root) key; V17 links the signing key to it through the key history | Publish the key history on the website |
 | T | `VERIFY.md` edited to mislead readers | L | Not signed (known). Text tells readers to get the key independently; the normative procedure is in this repository | Sign it or list it in the manifest |
 | I | Pack forwarded beyond intended audience | L | Content is synthetic test data | Pack-scoped auditor access (FR-ADM-05) |
 

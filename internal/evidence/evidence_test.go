@@ -71,8 +71,17 @@ func buildPack(t *testing.T, p sim.Profile, baseline []string) built {
 		t.Fatal(err)
 	}
 	b := built{dir: t.TempDir(), signer: fixedSigner(t), tsa: tsa}
+	// The publisher's key history: the root key added (and so valid) before the run.
+	hpath := filepath.Join(t.TempDir(), "history.jsonl")
+	if err := evidence.AppendKeyEvent(context.Background(), hpath, evidence.AddKeyEvent(b.signer.Public(), "root"), b.signer, tsa, nil); err != nil {
+		t.Fatal(err)
+	}
+	history, err := os.ReadFile(hpath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	b.out, err = campaign.Run(context.Background(), campaign.Config{
-		Provider: prov, GroundTruth: gt, Store: store, Signer: b.signer, TSA: tsa, TSARootPEM: tsa.RootPEM,
+		Provider: prov, GroundTruth: gt, Store: store, Signer: b.signer, TSA: tsa, TSARootPEM: tsa.RootPEM, KeyHistory: history,
 		PackDir: b.dir, Now: now, BaselineSchema: baseline,
 		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: "sim-chat-core", Method: "list",
 			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
@@ -116,7 +125,7 @@ func TestPackVerifiesStrictly(t *testing.T) {
 		}
 	}
 	want := map[string]bool{}
-	for i := 1; i <= 16; i++ {
+	for i := 1; i <= 17; i++ {
 		want[idOf(i)] = true
 	}
 	for _, c := range rep.Checks {
@@ -564,5 +573,107 @@ func TestSmuggledNonHexCaptureAndBadJSONAreCaught(t *testing.T) {
 	rep := evidence.Verify(dir2, b.strict())
 	if rep.OK || !strings.Contains(strings.Join(failed(rep), "\n"), "V12 Collection integrity: collection.json is not valid JSON") {
 		t.Errorf("bad JSON not reported under V12: %v", failed(rep))
+	}
+}
+
+// shippedHistory returns the pack's key history and a copy path where events can be appended.
+func shippedHistory(t *testing.T, b built) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(b.dir, filepath.FromSlash(evidence.FileKeyHistory)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "history.jsonl")
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func checkOf(r *evidence.Report, id string) evidence.Check {
+	for _, c := range r.Checks {
+		if c.ID == id {
+			return c
+		}
+	}
+	return evidence.Check{}
+}
+
+// FR-EVD-11 acceptance: after the publisher rotates to a new key and retires the old one, a pack
+// signed earlier with the old key still verifies offline against the updated history.
+func TestPackSignedWithRetiredKeyStillVerifies(t *testing.T) {
+	b := buildPack(t, sim.DefaultProfile(), nil)
+	hp := shippedHistory(t, b)
+	seed := sha256.Sum256([]byte("evidencemesh-next-key"))
+	next, err := evidence.NewFileSignerFromSeed(seed[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := evidence.AppendKeyEvent(ctx, hp, evidence.AddKeyEvent(next.Public(), "rotation"), b.signer, b.tsa, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := evidence.AppendKeyEvent(ctx, hp, evidence.KeyEvent{Type: evidence.KeyRetire, KeyID: b.signer.KeyID(), Reason: "rotation"}, next, b.tsa, nil); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := os.ReadFile(hp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := b.strict()
+	opts.KeyHistory = updated
+	rep := evidence.Verify(b.dir, opts)
+	if !rep.OK || !strings.Contains(checkOf(rep, "V17").Detail, "3 events") {
+		t.Fatalf("pack signed before rotation does not verify:\n%s", rep.Text())
+	}
+}
+
+func TestRevokedKeyFailsV17(t *testing.T) {
+	b := buildPack(t, sim.DefaultProfile(), nil)
+	hp := shippedHistory(t, b)
+	// Compromised since before the manifest was signed: the pack must fail.
+	since := t0.Format(time.RFC3339)
+	if err := evidence.AppendKeyEvent(context.Background(), hp, evidence.KeyEvent{Type: evidence.KeyRevoke, KeyID: b.signer.KeyID(), CompromisedSince: since, Reason: "leaked"}, b.signer, b.tsa, nil); err != nil {
+		t.Fatal(err)
+	}
+	updated, _ := os.ReadFile(hp)
+	opts := b.strict()
+	opts.KeyHistory = updated
+	rep := evidence.Verify(b.dir, opts)
+	if c := checkOf(rep, "V17"); rep.OK || c.OK || !strings.Contains(c.Detail, "compromised") {
+		t.Fatalf("pack signed by a revoked key verified:\n%s", rep.Text())
+	}
+}
+
+func TestKeyHistoryV17Cases(t *testing.T) {
+	b := buildPack(t, sim.DefaultProfile(), nil)
+	// No history anywhere: a warning, not a failure.
+	if err := os.Remove(filepath.Join(b.dir, filepath.FromSlash(evidence.FileKeyHistory))); err != nil {
+		t.Fatal(err)
+	}
+	rep := evidence.Verify(b.dir, b.strict())
+	if c := checkOf(rep, "V17"); !rep.OK || !c.Warning {
+		t.Fatalf("no history: want OK with V17 warning:\n%s", rep.Text())
+	}
+	// A supplied history whose root is not the supplied key is rejected.
+	other := sha256.Sum256([]byte("not-the-publisher"))
+	os2, _ := evidence.NewFileSignerFromSeed(other[:])
+	hp := filepath.Join(t.TempDir(), "h.jsonl")
+	if err := evidence.AppendKeyEvent(context.Background(), hp, evidence.AddKeyEvent(os2.Public(), "x"), os2, b.tsa, nil); err != nil {
+		t.Fatal(err)
+	}
+	foreign, _ := os.ReadFile(hp)
+	opts := b.strict()
+	opts.KeyHistory = foreign
+	if rep := evidence.Verify(b.dir, opts); rep.OK || checkOf(rep, "V17").OK {
+		t.Fatalf("history with a foreign root accepted:\n%s", rep.Text())
+	}
+	// A corrupt shipped history is a V17 failure, and an unexpected file elsewhere in keys/ is not
+	// mistaken for a history.
+	if err := os.WriteFile(filepath.Join(b.dir, filepath.FromSlash(evidence.FileKeyHistory)), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rep := evidence.Verify(b.dir, b.strict()); rep.OK || checkOf(rep, "V17").OK {
+		t.Fatalf("corrupt shipped history accepted:\n%s", rep.Text())
 	}
 }

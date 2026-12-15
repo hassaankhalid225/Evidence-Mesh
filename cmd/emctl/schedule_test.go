@@ -1,0 +1,126 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// writeSpec writes a one-or-more stream schedule whose fixture paths point into the repository.
+func writeSpec(t *testing.T, dir, name string, streams ...string) string {
+	t.Helper()
+	abs, err := filepath.Abs(filepath.Join("..", "..", "fixtures"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	b.WriteString("apiVersion: evidencemesh.io/v1\nkind: Schedule\nmetadata: {name: " + name + "}\nspec:\n  confirmDelay: 10m\n  streams:\n")
+	for _, s := range streams {
+		b.WriteString("    - " + strings.ReplaceAll(s, "FIXTURES", abs) + "\n")
+	}
+	p := filepath.Join(dir, name+".yaml")
+	if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+const chatDrifted = "{name: chat, fixture: FIXTURES/sim/sim-chat-core.yaml, provider: sim, profile: reactions-dropped, interval: 24h, lockKey: t1}"
+
+func TestScheduleUsage(t *testing.T) {
+	dir := t.TempDir()
+	spec := writeSpec(t, dir, "u", chatDrifted)
+	store := filepath.Join(dir, "store")
+	cases := []struct {
+		args []string
+		code int
+	}{
+		{[]string{"schedule"}, 2},
+		{[]string{"schedule", "--spec", spec}, 2},
+		{[]string{"schedule", "--spec", spec, "--store", store, "extra"}, 2},
+		{[]string{"schedule", "--spec", spec, "--store", store, "--once", "--until", "1h"}, 1},
+		{[]string{"schedule", "--spec", spec, "--store", store, "--until", "-1h"}, 1},
+		{[]string{"schedule", "--spec", spec, "--store", store, "--now", "2026-12-15T09:00:00Z"}, 1},
+		{[]string{"schedule", "--spec", spec, "--store", store, "--once", "--now", "yesterday"}, 1},
+		{[]string{"schedule", "--spec", filepath.Join(dir, "missing.yaml"), "--store", store, "--once"}, 1},
+		{[]string{"schedule", "--bogus"}, 1},
+	}
+	for _, c := range cases {
+		if code, _, e := runCLI(c.args...); code != c.code {
+			t.Errorf("%v: code %d, want %d (%s)", c.args, code, c.code, e)
+		}
+	}
+}
+
+func TestScheduleRejectsSharedOrForeignFixtures(t *testing.T) {
+	dir := t.TempDir()
+	shared := writeSpec(t, dir, "shared", chatDrifted,
+		"{name: chat2, fixture: FIXTURES/sim/sim-chat-core.yaml, provider: sim, interval: 24h, lockKey: t1}")
+	if code, _, e := runCLI("schedule", "--spec", shared, "--store", filepath.Join(dir, "s1"), "--once"); code != 1 || !strings.Contains(e, "both use fixture set") {
+		t.Errorf("shared fixture set: code %d err %q", code, e)
+	}
+	foreign := writeSpec(t, dir, "foreign", "{name: mail, fixture: FIXTURES/m365/m365-mail-core.yaml, provider: sim, interval: 24h, lockKey: t1}")
+	if code, _, e := runCLI("schedule", "--spec", foreign, "--store", filepath.Join(dir, "s2"), "--once"); code != 1 || !strings.Contains(e, "provider") {
+		t.Errorf("m365 fixture on the sim provider: code %d err %q", code, e)
+	}
+}
+
+// Two --once invocations: the first run suspects drift and schedules a confirmation ten minutes
+// later; the second invocation, fifteen minutes later, runs only that confirmation.
+func TestScheduleOnceConfirmsDrift(t *testing.T) {
+	dir := t.TempDir()
+	spec := writeSpec(t, dir, "drifted", chatDrifted)
+	store := filepath.Join(dir, "store")
+	code, out, e := runCLI("schedule", "--spec", spec, "--store", store, "--once", "--now", "2026-12-15T09:00:00Z")
+	if code != 0 {
+		t.Fatalf("first pass: %s", e)
+	}
+	for _, want := range []string{"enqueue  run      chat", "new        -> suspected", "enqueue  confirm  chat               at 2026-12-15T09:10:00Z"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("first pass lacks %q:\n%s", want, out)
+		}
+	}
+	code, out, e = runCLI("schedule", "--spec", spec, "--store", store, "--once", "--now", "2026-12-15T09:15:00Z")
+	if code != 0 {
+		t.Fatalf("second pass: %s", e)
+	}
+	if !strings.Contains(out, "start    confirm  chat") || !strings.Contains(out, "suspected  -> confirmed") || strings.Contains(out, "start    run") {
+		t.Errorf("second pass should run only the confirmation:\n%s", out)
+	}
+	runs, err := os.ReadDir(filepath.Join(store, "runs"))
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("store runs %v (%v), want 2", runs, err)
+	}
+	if _, err := os.Stat(filepath.Join(store, "schedule", "drifted.state.json")); err != nil {
+		t.Error(err)
+	}
+	// A third pass at the same time finds nothing to do.
+	if code, out, _ := runCLI("schedule", "--spec", spec, "--store", store, "--once", "--now", "2026-12-15T09:15:00Z"); code != 0 || strings.Contains(out, "start ") {
+		t.Errorf("idle pass ran jobs:\n%s", out)
+	}
+	code, out, e = runCLI("drift", "--ledger", filepath.Join(store, "ledger.jsonl"))
+	if code != 0 || !strings.Contains(out, "confirmed") {
+		t.Errorf("drift: code %d out %q err %q", code, out, e)
+	}
+	if code, out, e := runCLI("bundle", "--store", store, "--out", filepath.Join(dir, "period")); code != 0 || !strings.Contains(out, "2 runs") {
+		t.Errorf("bundle of scheduled runs: code %d out %q err %q", code, out, e)
+	}
+}
+
+// --until with a simulated clock replays a period without waiting.
+func TestScheduleUntilSimulated(t *testing.T) {
+	dir := t.TempDir()
+	spec := writeSpec(t, dir, "files", "{name: files, fixture: FIXTURES/sim/sim-files-core.yaml, provider: sim, interval: 24h, lockKey: t1}")
+	store := filepath.Join(dir, "store")
+	code, out, e := runCLI("schedule", "--spec", spec, "--store", store, "--until", "48h", "--now", "2026-12-15T09:00:00Z")
+	if code != 0 {
+		t.Fatalf("schedule: %s", e)
+	}
+	if n := strings.Count(out, "start    run"); n != 3 {
+		t.Errorf("%d runs in 48h at a 24h interval, want 3:\n%s", n, out)
+	}
+	if !strings.Contains(out, "2026-12-18T09:00:00Z") {
+		t.Errorf("next run not reported:\n%s", out)
+	}
+}

@@ -21,6 +21,18 @@ versioning: [SemVer](https://semver.org/).
   (completeness: no run in the period can be left out) and P10 (`--previous`, continuity between
   packs). Persisted development TSA for run stores.
 - Microsoft 365 mail connector (Graph v1.0), tested against a contract fake.
+- Kind-scoped known limitations also cover container-level findings (`GroundTruth.ContainerKinds`).
+- Declared listing order per kind (`creation`, `creation-desc`, `unspecified`); COMP-005
+  page-boundary analysis is skipped when the order is not documented (M365 messages).
+- Signed publisher key history (FR-EVD-11, ADR-0007): verifier check V17 and the P02 extension;
+  `emverify --key-history`; `emctl keygen` starts a history; `emctl keys show|init|rotate|revoke`;
+  every pack ships `keys/history.jsonl`.
+- Period Validation Evidence Report: `emctl report --period DIR [--previous DIR]`, produced only
+  from a period pack that verifies.
+- M4 job queue (ADR-0002, in memory with a state file) and scheduler: `emctl schedule` runs
+  streams on a cadence and re-collects a suspected drift after `confirmDelay`.
+- Microsoft Entra client-credentials token source with a certificate credential (PS256 client
+  assertion) for Graph.
 
 ### Fixed
 - Fixture loader: malformed second YAML document accepted; date-like text rewritten as a
@@ -30,3 +42,4 @@ versioning: [SemVer](https://semver.org/).
 - Simulator and collectors no longer loop forever on a repeated pagination cursor; a zero-value
   simulator profile pages normally.
 - `emctl fixtures validate` uses the catalogue of the provider each fixture names.
+- `emctl demo --store` now prints the verify command with the store's key, not `<out>/keys`.

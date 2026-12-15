@@ -80,7 +80,19 @@ func Verify(dir string, opts evidence.VerifyOptions) *Report {
 		return rep
 	}
 	rep.Time = stamp
-	rep.add("P02", "Bundle index signature and time-stamp", true, "Ed25519 + RFC 3161, time "+stamp.UTC().Format(time.RFC3339))
+	signer := ""
+	if env, err := evidence.UnmarshalEnvelope(envJSON); err == nil && len(env.Signatures) > 0 {
+		signer = env.Signatures[0].KeyID
+	}
+	if err := trust.SignerValidAt(signer, stamp); err != nil {
+		rep.add("P02", "Bundle index signature and time-stamp", false, "signing key not valid at signing time: "+err.Error())
+		return rep
+	}
+	keyNote := ""
+	if trust.History != nil {
+		keyNote = fmt.Sprintf("; signing key valid at that time per the %s key history (%d events)", trust.HistorySource, trust.History.Events)
+	}
+	rep.add("P02", "Bundle index signature and time-stamp", true, "Ed25519 + RFC 3161, time "+stamp.UTC().Format(time.RFC3339)+keyNote)
 	var idx Index
 	if err := json.Unmarshal(payload, &idx); err != nil || idx.Schema != Schema {
 		rep.add("P03", "Bundle index format", false, fmt.Sprintf("schema %q, err %v", idx.Schema, err))
@@ -218,7 +230,8 @@ func unexpectedTop(dir string, idx Index) []string {
 		case e.IsDir() && (n == evidence.DirKeys || n == "tsa"):
 			sub, _ := os.ReadDir(filepath.Join(dir, n))
 			for _, s := range sub {
-				ok := (n == evidence.DirKeys && strings.HasSuffix(s.Name(), ".pub.pem")) || (n == "tsa" && s.Name() == "tsa-root.pem")
+				ok := (n == evidence.DirKeys && (strings.HasSuffix(s.Name(), ".pub.pem") || n+"/"+s.Name() == evidence.FileKeyHistory)) ||
+					(n == "tsa" && s.Name() == "tsa-root.pem")
 				if !ok || s.IsDir() {
 					out = append(out, n+"/"+s.Name())
 				}

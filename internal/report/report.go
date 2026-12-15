@@ -18,7 +18,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
 
-//go:embed templates/report.html.tmpl
+//go:embed templates/*.tmpl
 var templates embed.FS
 
 // KindCount is the number of expected items of one kind.
@@ -164,7 +164,7 @@ func RenderHTML(d *Data) ([]byte, error) {
 			}
 			return strings.Join(parts, " / ")
 		},
-	}).ParseFS(templates, "templates/report.html.tmpl")
+	}).ParseFS(templates, "templates/report.html.tmpl", "templates/style.tmpl")
 	if err != nil {
 		return nil, err
 	}

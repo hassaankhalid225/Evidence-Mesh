@@ -1,0 +1,430 @@
+package main
+
+// Publisher key directory and key history commands (PRD FR-EVD-11, ADR-0007).
+//
+// A key directory holds:
+//
+//	signing-key.pem       the current Ed25519 private key (0600)
+//	signing-key.pub.pem   its public key
+//	root-key.pub.pem      the root (first) public key: the one verifiers pin with emverify --key
+//	history.jsonl         the signed, time-stamped key history
+//	retired/              private keys replaced by `emctl keys rotate` (destroy them when no longer
+//	                      needed; a retired key can no longer sign anything verifiers accept)
+//	dev-tsa-*.pem         the development TSA, when no --tsa-url is given
+
+import (
+	"context"
+	"crypto/x509"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+)
+
+const (
+	fileSigningKey = "signing-key.pem"
+	fileSigningPub = "signing-key.pub.pem"
+	fileRootPub    = "root-key.pub.pem"
+	fileHistory    = "history.jsonl"
+	dirRetired     = "retired"
+	dirNextKey     = ".next-key"
+)
+
+// publisher is the signing identity of a key directory: the current key, the TSA that stamps its
+// signatures, and the key history shipped in every pack it signs.
+type publisher struct {
+	Dir     string
+	Signer  *evidence.FileSigner
+	TSA     evidence.Timestamper
+	TSARoot []byte         // development TSA root PEM; nil for a real TSA
+	Roots   *x509.CertPool // TSA roots for checking the history; nil for a real TSA
+	History []byte         // contents of history.jsonl; nil when the directory has none
+}
+
+// openPublisher loads (or, when the directory has no key and keyPath is empty, creates) the
+// publisher of keyDir. A newly created key gets a root-key event in a new history. keyPath, when
+// given, overrides the key and its directory.
+func openPublisher(ctx context.Context, keyPath, keyDir, tsaURL string) (*publisher, error) {
+	if keyPath != "" {
+		keyDir = filepath.Dir(filepath.Clean(keyPath))
+	}
+	p := &publisher{Dir: keyDir}
+	var err error
+	if p.TSA, p.TSARoot, err = devOrRealTSA(tsaURL, keyDir); err != nil {
+		return nil, err
+	}
+	if p.TSARoot != nil {
+		p.Roots = x509.NewCertPool()
+		if !p.Roots.AppendCertsFromPEM(p.TSARoot) {
+			return nil, errors.New("development TSA root is not valid PEM")
+		}
+	}
+	switch {
+	case keyPath != "":
+		p.Signer, err = evidence.LoadFileSigner(filepath.Clean(keyPath))
+	case exists(filepath.Join(keyDir, fileSigningKey)):
+		p.Signer, err = evidence.LoadFileSigner(filepath.Join(keyDir, fileSigningKey))
+	default:
+		p.Signer, err = createRootKey(ctx, keyDir, p.TSA, p.Roots)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := p.loadHistory(); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (p *publisher) historyPath() string { return filepath.Join(p.Dir, fileHistory) }
+
+// loadHistory reads and checks the history.
+func (p *publisher) loadHistory() error {
+	b, err := os.ReadFile(p.historyPath())
+	if errors.Is(err, os.ErrNotExist) {
+		p.History = nil
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := evidence.EvaluateKeyHistory(b, nil, p.Roots); err != nil {
+		return fmt.Errorf("%s: %w", p.historyPath(), err)
+	}
+	p.History = b
+	return nil
+}
+
+// openSigningPublisher is openPublisher for commands that sign packs: it refuses a key that the
+// history does not allow to sign now, because every pack it signed would fail V17.
+func openSigningPublisher(ctx context.Context, keyPath, keyDir, tsaURL string) (*publisher, error) {
+	p, err := openPublisher(ctx, keyPath, keyDir, tsaURL)
+	if err != nil || p.History == nil {
+		return p, err
+	}
+	h, err := evidence.EvaluateKeyHistory(p.History, nil, p.Roots)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.ValidAt(p.Signer.KeyID(), time.Now()); err != nil {
+		return nil, fmt.Errorf("signing key cannot sign now according to %s: %w", p.historyPath(), err)
+	}
+	return p, nil
+}
+
+// verifyKey is the public key a verifier should pin: the root key when there is a history.
+func (p *publisher) verifyKey() string {
+	if root := filepath.Join(p.Dir, fileRootPub); exists(root) {
+		return root
+	}
+	return filepath.Join(p.Dir, fileSigningPub)
+}
+
+// devOrRealTSA returns the RFC 3161 TSA at url, or else the development TSA persisted in dir (so
+// that every signature and key event made with this directory chains to one TSA root).
+func devOrRealTSA(url, dir string) (evidence.Timestamper, []byte, error) {
+	if url != "" {
+		return &evidence.HTTPTSA{URL: url, Client: &http.Client{Timeout: 30 * time.Second}}, nil, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, nil, err
+	}
+	lt, err := evidence.LoadOrCreateLocalTSA(dir, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return lt, lt.RootPEM, nil
+}
+
+// createRootKey generates the first key of a directory and starts its history with it.
+func createRootKey(ctx context.Context, dir string, tsa evidence.Timestamper, roots *x509.CertPool) (*evidence.FileSigner, error) {
+	if exists(filepath.Join(dir, fileHistory)) {
+		return nil, fmt.Errorf("%s has a key history but no %s; refusing to start a second history", dir, fileSigningKey)
+	}
+	s, err := evidence.GenerateKey(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := copyFile(filepath.Join(dir, fileSigningPub), filepath.Join(dir, fileRootPub)); err != nil {
+		return nil, err
+	}
+	ev := evidence.AddKeyEvent(s.Public(), "root key created by emctl")
+	if err := evidence.AppendKeyEvent(ctx, filepath.Join(dir, fileHistory), ev, s, tsa, roots); err != nil {
+		return nil, fmt.Errorf("key history: %w", err)
+	}
+	return s, nil
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func copyFile(from, to string) error {
+	b, err := os.ReadFile(from) // #nosec G304 -- operator-chosen key directory
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(to, b, 0o600)
+}
+
+func cmdKeygen(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("keygen", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	out := fs.String("out", "", "key directory: signing-key.pem (0600), signing-key.pub.pem, root-key.pub.pem, history.jsonl")
+	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA for the history's first event (default: a development TSA kept in the directory)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *out == "" {
+		fs.Usage()
+		return errUsage
+	}
+	if exists(filepath.Join(*out, fileSigningKey)) {
+		return fmt.Errorf("%s already exists; refusing to overwrite a signing key (use `emctl keys rotate`)", filepath.Join(*out, fileSigningKey))
+	}
+	p, err := openPublisher(ctx, "", *out, *tsaURL)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "created %s (key id %s) and its key history %s\n", filepath.Join(*out, fileSigningKey), p.Signer.KeyID(), p.historyPath())
+	fmt.Fprintf(stdout, "Keep the private key offline or in a KMS. Publish %s out of band: verifiers pin it with emverify --key.\n", filepath.Join(*out, fileRootPub))
+	return nil
+}
+
+// cmdKeys dispatches `emctl keys show|init|rotate|revoke`.
+func cmdKeys(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	sub := map[string]func(context.Context, []string, io.Writer, io.Writer) error{
+		"show": keysShow, "init": keysInit, "rotate": keysRotate, "revoke": keysRevoke,
+	}
+	if len(args) == 0 || sub[args[0]] == nil {
+		fmt.Fprintln(stderr, "usage: emctl keys show|init|rotate|revoke --dir DIR [flags]")
+		return errUsage
+	}
+	return sub[args[0]](ctx, args[1:], stdout, stderr)
+}
+
+func keysFlags(name string, stderr io.Writer) (*flag.FlagSet, *string, *string) {
+	fs := flag.NewFlagSet("keys "+name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dir := fs.String("dir", "", "key directory (for a run store: <store>/keys)")
+	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL (default: the directory's development TSA)")
+	return fs, dir, tsaURL
+}
+
+func keysShow(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs, dir, tsaURL := keysFlags("show", stderr)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dir == "" {
+		fs.Usage()
+		return errUsage
+	}
+	if !exists(filepath.Join(*dir, fileSigningKey)) {
+		return fmt.Errorf("%s has no %s", *dir, fileSigningKey)
+	}
+	p, err := openPublisher(ctx, "", *dir, *tsaURL)
+	if err != nil {
+		return err
+	}
+	if p.History == nil {
+		fmt.Fprintf(stdout, "%s has no key history; packs it signs warn on V17. Start one with `emctl keys init --dir %s`.\n", *dir, *dir)
+		return nil
+	}
+	h, err := evidence.EvaluateKeyHistory(p.History, nil, p.Roots)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "key history %s: %d event(s), head %s\n", p.historyPath(), h.Events, short(h.Head))
+	for _, id := range h.SortedKeyIDs() {
+		k := h.Keys[id]
+		state := "valid"
+		switch {
+		case k.CompromisedSince != nil:
+			state = "REVOKED, compromised since " + k.CompromisedSince.UTC().Format(time.RFC3339)
+		case k.RetiredAt != nil:
+			state = "retired at " + k.RetiredAt.UTC().Format(time.RFC3339)
+		}
+		tags := []string{}
+		if id == h.Root {
+			tags = append(tags, "root")
+		}
+		if id == p.Signer.KeyID() {
+			tags = append(tags, "current")
+		}
+		fmt.Fprintf(stdout, "  %s  added %s  %-40s %s\n", id, k.AddedAt.UTC().Format(time.RFC3339), state, strings.Join(tags, ","))
+	}
+	if len(h.Ignored) > 0 {
+		fmt.Fprintf(stdout, "  ignored events (signed by a key not valid at the time): %v\n", h.Ignored)
+	}
+	return nil
+}
+
+// keysInit starts a history for an existing key. Packs the key signed before now predate the
+// history and fail V17 if they are verified against it, so this is for keys with no packs yet or
+// for a deliberate fresh start.
+func keysInit(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs, dir, tsaURL := keysFlags("init", stderr)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dir == "" {
+		fs.Usage()
+		return errUsage
+	}
+	if exists(filepath.Join(*dir, fileHistory)) {
+		return fmt.Errorf("%s already exists", filepath.Join(*dir, fileHistory))
+	}
+	if !exists(filepath.Join(*dir, fileSigningKey)) {
+		return fmt.Errorf("%s has no %s (create one with `emctl keygen --out %s`)", *dir, fileSigningKey, *dir)
+	}
+	p, err := openPublisher(ctx, "", *dir, *tsaURL)
+	if err != nil {
+		return err
+	}
+	ev := evidence.AddKeyEvent(p.Signer.Public(), "root key: history started by emctl keys init")
+	if err := evidence.AppendKeyEvent(ctx, p.historyPath(), ev, p.Signer, p.TSA, p.Roots); err != nil {
+		return err
+	}
+	if err := copyFile(filepath.Join(*dir, fileSigningPub), filepath.Join(*dir, fileRootPub)); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "started %s with root key %s\n", p.historyPath(), p.Signer.KeyID())
+	fmt.Fprintln(stdout, "Packs this key signed before now predate the history: verify them without it (they warn on V17).")
+	return nil
+}
+
+// keysRotate adds a new key (signed by the current key), retires the current key (signed by the
+// new one) and makes the new key current. Packs signed before the rotation still verify: the old
+// key was valid when they were time-stamped.
+func keysRotate(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs, dir, tsaURL := keysFlags("rotate", stderr)
+	reason := fs.String("reason", "scheduled rotation", "reason recorded in the history")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dir == "" {
+		fs.Usage()
+		return errUsage
+	}
+	p, err := openSigningPublisher(ctx, "", *dir, *tsaURL)
+	if err != nil {
+		return err
+	}
+	if p.History == nil {
+		return fmt.Errorf("%s has no key history; start one with `emctl keys init --dir %s` first", *dir, *dir)
+	}
+	next := filepath.Join(*dir, dirNextKey)
+	if exists(next) {
+		return fmt.Errorf("%s exists: an earlier rotation did not finish. Check `emctl keys show`, then move or remove it", next)
+	}
+	ns, err := evidence.GenerateKey(next)
+	if err != nil {
+		return err
+	}
+	old := p.Signer
+	if err := evidence.AppendKeyEvent(ctx, p.historyPath(), evidence.AddKeyEvent(ns.Public(), *reason), old, p.TSA, p.Roots); err != nil {
+		return fmt.Errorf("add new key: %w", err)
+	}
+	retire := evidence.KeyEvent{Type: evidence.KeyRetire, KeyID: old.KeyID(), Reason: *reason}
+	if err := evidence.AppendKeyEvent(ctx, p.historyPath(), retire, ns, p.TSA, p.Roots); err != nil {
+		return fmt.Errorf("retire old key (the new key is already added; rerun is not safe, see %s): %w", next, err)
+	}
+	retired := filepath.Join(*dir, dirRetired)
+	if err := os.MkdirAll(retired, 0o700); err != nil {
+		return err
+	}
+	base := filepath.Join(retired, old.KeyID()[:16])
+	moves := [][2]string{
+		{filepath.Join(*dir, fileSigningKey), base + ".pem"},
+		{filepath.Join(*dir, fileSigningPub), base + ".pub.pem"},
+		{filepath.Join(next, fileSigningKey), filepath.Join(*dir, fileSigningKey)},
+		{filepath.Join(next, fileSigningPub), filepath.Join(*dir, fileSigningPub)},
+	}
+	for _, m := range moves {
+		if err := os.Rename(m[0], m[1]); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(next); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "rotated: new signing key %s; %s retired (private key moved to %s.pem; destroy it when no longer needed)\n",
+		ns.KeyID(), old.KeyID(), base)
+	fmt.Fprintf(stdout, "Verifiers keep pinning the root key %s; the history carries the new key.\n", filepath.Join(*dir, fileRootPub))
+	return nil
+}
+
+// keysRevoke marks a key compromised since a given time, signed by the current key (or by the
+// revoked key itself). Every signature by that key time-stamped from then on fails V17, and so
+// does every key event it signed from then on.
+func keysRevoke(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs, dir, tsaURL := keysFlags("revoke", stderr)
+	keyID := fs.String("key-id", "", "key ID to revoke (full hex, or a unique prefix of at least 8 characters)")
+	since := fs.String("since", "", "RFC 3339 time from which the key must be treated as compromised (required; not after now)")
+	reason := fs.String("reason", "", "reason recorded in the history (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dir == "" || *keyID == "" || *since == "" || *reason == "" {
+		fs.Usage()
+		return errUsage
+	}
+	t, err := time.Parse(time.RFC3339, *since)
+	if err != nil {
+		return fmt.Errorf("--since: %w", err)
+	}
+	p, err := openPublisher(ctx, "", *dir, *tsaURL)
+	if err != nil {
+		return err
+	}
+	if p.History == nil {
+		return fmt.Errorf("%s has no key history", *dir)
+	}
+	h, err := evidence.EvaluateKeyHistory(p.History, nil, p.Roots)
+	if err != nil {
+		return err
+	}
+	id, err := matchKeyID(h, *keyID)
+	if err != nil {
+		return err
+	}
+	ev := evidence.KeyEvent{Type: evidence.KeyRevoke, KeyID: id, CompromisedSince: t.UTC().Format(time.RFC3339), Reason: *reason}
+	if err := evidence.AppendKeyEvent(ctx, p.historyPath(), ev, p.Signer, p.TSA, p.Roots); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "revoked %s as compromised since %s\n", id, ev.CompromisedSince)
+	if id == p.Signer.KeyID() {
+		fmt.Fprintln(stdout, "The current signing key is now revoked: it can sign nothing verifiers accept. Create a new key directory with `emctl keygen` and publish its root key.")
+	}
+	return nil
+}
+
+func matchKeyID(h *evidence.KeyHistory, prefix string) (string, error) {
+	prefix = strings.ToLower(prefix)
+	if len(prefix) < 8 {
+		return "", errors.New("--key-id needs at least 8 hex characters")
+	}
+	var found []string
+	for id := range h.Keys {
+		if strings.HasPrefix(id, prefix) {
+			found = append(found, id)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", fmt.Errorf("no key %s… in the history", prefix)
+	case 1:
+		return found[0], nil
+	default:
+		return "", fmt.Errorf("key ID prefix %s is ambiguous", prefix)
+	}
+}

@@ -48,7 +48,8 @@ these files and nothing else (enforced by `unexpectedFiles` in `verify.go`, chec
 ├── captures/                 DirCaptures          raw provider responses, content-addressed
 │   └── <d[0:2]>/<d>          one file per SHA-256 digest d (64 hex chars)
 ├── keys/                     DirKeys
-│   └── <keyid>.pub.pem       publisher Ed25519 public key(s), PKIX "PUBLIC KEY" PEM
+│   ├── <keyid>.pub.pem       publisher Ed25519 public key(s), PKIX "PUBLIC KEY" PEM
+│   └── history.jsonl         FileKeyHistory       OPTIONAL: publisher key history (ADR-0007, check V17)
 ├── tsa/tsa-root.pem          FileTSARoot          OPTIONAL: development TSA root certificate (PEM)
 └── VERIFY.md                 FileVerifyGuide      human instructions (not signed; see §9)
 ```
@@ -59,7 +60,12 @@ Rules:
   `manifest.json` and `manifest.dsse.json` (check V15).
 - Every file under `captures/` MUST be at `captures/<first two hex chars>/<64 hex chars>`, and its
   SHA-256 MUST equal its file name (`capture.Dir`, check V13).
-- Every file under `keys/` MUST be named `<KeyID>.pub.pem` for the key it contains (check V01).
+- Every file under `keys/` other than `history.jsonl` MUST be named `<KeyID>.pub.pem` for the key
+  it contains (check V01).
+- `keys/history.jsonl` is the publisher's key history (`Writer.KeyHistory`): one line per key
+  event, `{"envelope": <DSSE>, "timestamp": <base64 RFC 3161 token>}`. The signed payload is the
+  canonical `{"seq", "prevHash", "event": {"type": add|retire|revoke, "keyId", "publicKey"?,
+  "compromisedSince"?, "reason"?}}`. Format and evaluation rules: ADR-0007; check V17.
 - `tsa/tsa-root.pem` is written only when the run used a development TSA (`Writer.TSARootPEM`).
   Real TSAs are trusted through roots the verifier supplies independently.
 - The writer creates files with mode `0600` and directories with `0750`; capture files are
@@ -427,6 +433,7 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V14 | Results recomputed independently | Running the verifier's own `reconcile.Reconcile(groundTruth, collection, {plan.limitations, plan.baselineSchema vs. fingerprint of shipped captures})` gives a result whose `ResultHash == manifest.resultHash`; also `ResultHash(manifest.results) == manifest.resultHash` and the recomputed verdict equals `manifest.results.verdict`. |
 | V15 | Readable copies match | `plan.json` and `manifest.json` are byte-identical to the signed payloads. |
 | V16 | Configuration fingerprint | Recomputing `configurationFingerprint` from the manifest fields gives exactly the recorded value. |
+| V17 | Signing key valid at signing time | With a key history (supplied via `VerifyOptions.KeyHistory`, else `keys/history.jsonl`): the history chains to a supplied root key and the plan and manifest signers are valid at their V05/V06 times (ADR-0007). No history: warning. |
 
 Re-implementers SHOULD follow the order above. The step-by-step guide is
 `docs/methodology/VERIFYING_EVIDENCE.md`.
@@ -488,7 +495,7 @@ Rules:
 | FR-EVD-05/07 multi-run Validation Evidence Pack | Built: period pack (§12), `internal/bundle`, `emctl bundle`, `emverify` P01–P09, cross-pack continuity P10 (`--previous`). Daily published ledger heads planned. |
 | FR-EVD-01 #17 drift-state transitions; #18 personnel/roles; #7 settle window; #8 counts per container | Not in the manifest. |
 | FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; no build digests, no scopes/SKU/region yet. |
-| FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Only `keys/<keyid>.pub.pem`; no key history file. |
+| FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Built: `keys/history.jsonl` (ADR-0007), check V17 (and P02 for period packs); `emverify --key-history` for an independently obtained copy. |
 | FR-EVD-13 per-item inclusion proofs (`emverify --item`) | `merkle.InclusionProof` / `VerifyInclusion` exist and are tested; not wired into packs or CLI. |
 | ADR-0004 `result_hash` | Implemented as `resultHash` (camelCase). |
 | `docs/methodology/VERIFYING_EVIDENCE.md` (referenced by `manifest.verification`, `VERIFY.md`, code comments) | Written (V01–V16, period packs P01–P09). |
@@ -511,6 +518,7 @@ A period pack bundles every run of a reporting period with the drift ledger. Bui
   ledger.jsonl         the complete drift ledger (all streams, all time), not only the period
   runs/<runId>/        one complete run pack (§2) per run in the period; runId = run_ + 32 hex
   keys/<keyid>.pub.pem publisher key(s), as in §2
+  keys/history.jsonl   publisher key history, as in §2 (optional)
   tsa/tsa-root.pem     development TSA root, only when a development TSA was used
   VERIFY.md            short human guide
 ```

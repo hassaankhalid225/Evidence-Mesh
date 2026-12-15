@@ -140,7 +140,7 @@ func (p *Provider) Seed(ctx context.Context, exp *fixture.Expanded, store captur
 		gt: &provider.GroundTruth{
 			Tenant: p.Tenant, Provider: Name, FixtureSet: exp.Metadata,
 			SourceHash: exp.SourceHash, ExpectedHash: exp.ExpectedHash,
-			ContainerIDs: map[string]string{}, Cat: Catalogue(),
+			ContainerIDs: map[string]string{}, ContainerKinds: provider.ContainerKinds(exp), Cat: Catalogue(),
 			Meta: map[string]string{
 				"api": "Microsoft Graph v1.0", "baseURL": p.BaseURL, "mailbox": p.Mailbox,
 				"idType": "ImmutableId (Prefer header on every request)", "seedBodyContentType": "text",

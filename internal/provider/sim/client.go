@@ -82,7 +82,7 @@ func (p *Provider) Seed(ctx context.Context, exp *fixture.Expanded, store captur
 	gt := &provider.GroundTruth{
 		Tenant: p.Tenant, Provider: p.Name(), FixtureSet: exp.Metadata,
 		SourceHash: exp.SourceHash, ExpectedHash: exp.ExpectedHash,
-		ContainerIDs: map[string]string{}, Cat: p.Catalogue(),
+		ContainerIDs: map[string]string{}, ContainerKinds: provider.ContainerKinds(exp), Cat: p.Catalogue(),
 	}
 	itemIDs := map[string]string{}             // item key → provider ID
 	childIDs := map[string]map[string]string{} // item key → child key → provider ID

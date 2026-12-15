@@ -1,0 +1,157 @@
+# Scheduler and run history (M4)
+
+_Status: v1 (offline, single process) · 2026-12-15 · Owner: engine_
+
+Test streams must run on a cadence without anyone typing `emctl demo`, and a drift that is first
+seen as **suspected** must be re-tested soon, not a whole interval later. This document describes
+the offline scheduler that does this: `internal/queue` (the job queue of ADR-0002),
+`internal/scheduler` (schedule spec, ticks, worker loop, confirmation re-collection) and
+`emctl schedule`.
+
+## 1. Moving parts
+
+```
+schedule spec (YAML) ──► Tick(now) ──► queue: run jobs ──► worker: Lease ─► Runner ─► Complete / Fail
+                                            ▲                                  │
+                                            └──── confirm job (now + 10m) ◄────┘ drift event "→ suspected"
+```
+
+- **Spec** (`fixtures/schedules/*.yaml`): which streams run, how often, against which tenant.
+- **Queue** (`internal/queue`): durable jobs with leases, retries and per-tenant locks.
+- **Scheduler** (`internal/scheduler`): turns the spec into jobs (`Tick`), runs due jobs
+  (`RunNext`, `Drain`, `Once`, `Loop`) through an injected `Runner`, and enqueues confirmation runs.
+- **Runner** (`cmd/emctl/schedule.go`): does for one stream exactly what `emctl demo --store` does
+  for one fixture set. Both commands call the same function (`runSet`): seed a fresh simulated
+  tenant, switch it to the stream's behaviour profile, run the campaign (signed plan → collect →
+  reconcile → signed, time-stamped pack), move the pack to `<store>/runs/<runId>`, verify it, and
+  append the run to `<store>/ledger.jsonl` with `bundle.Observation`. Scheduled runs can therefore
+  be packed into a period Validation Evidence Pack with `emctl bundle` like any other run.
+
+## 2. Schedule spec
+
+Strict YAML: unknown fields and multiple documents are rejected, as for fixture files.
+
+```yaml
+apiVersion: evidencemesh.io/v1
+kind: Schedule
+metadata:
+  name: sim-daily              # [a-z0-9][a-z0-9._-]*; names the state file
+spec:
+  confirmDelay: 10m            # optional, default 10m, must be > 0
+  streams:
+    - name: sim-chat-core      # unique per schedule
+      fixture: ../sim/sim-chat-core.yaml   # relative to this file
+      provider: sim            # only "sim" today
+      profile: baseline        # simulated behaviour after seeding (emctl profiles); default baseline
+      interval: 24h            # Go duration, at least 1m
+      lockKey: sim-tenant      # the tenant: runs with the same key never overlap
+      maxAttempts: 3           # optional, 1..10, default 3
+```
+
+`emctl schedule` also rejects two streams that use the same fixture set (they would share one
+drift stream in the ledger and mix their histories), and a fixture written for another provider.
+
+## 3. Queue semantics (ADR-0002)
+
+A job has `id, kind, payload (JSON), runAt, attempts, maxAttempts, leaseUntil, lockKey, state,
+lastError` plus the lease holder and lease token. States: `pending → leased → done | failed`.
+
+| Operation | Rule |
+|---|---|
+| `Enqueue` | Adds a pending job. An existing ID is rejected (`ErrDuplicate`), so callers that derive IDs deterministically get idempotent enqueueing. |
+| `Lease(worker, now, ttl)` | Returns the earliest due job (`runAt <= now`), ties broken by ID. Skips any job whose lock key is held by another unexpired lease. Increments `attempts`. |
+| Lease expiry | A lease that runs out (crashed or stalled worker) returns the job to pending; that lease still counts as an attempt. If it was the last attempt the job fails permanently. |
+| `Complete(id, token, now)` | Accepted only from the current lease holder (matching token) before `leaseUntil`. Otherwise `ErrLeaseLost`. |
+| `Fail(id, token, now, cause)` | Same holder check. Retries at `now + delay`, or fails permanently after `maxAttempts` or when the cause wraps `queue.ErrPermanent`. |
+| `Get`, `NextDue` | Read-only (`Inspector`). `NextDue` is the earliest time a job may become leasable, accounting for held lock keys. |
+
+**Backoff.** The delay after attempt *n* is `min(base·2^(n−1), max)` plus a jitter of up to half
+that delay, in whole milliseconds, drawn from `internal/detrand` seeded with
+`("queue-backoff", job ID, n)`. Retry times are therefore the same on every replay; a golden test
+pins them. Default: base 1m, max 1h.
+
+**Time.** Nothing in `internal/queue` or `internal/scheduler` reads the wall clock. Every
+operation takes `now` or a `Clock`; tests use `scheduler.FakeClock`.
+
+## 4. Scheduling rules
+
+- **Job IDs** are `<kind>:<stream>:<scheduled time RFC 3339>`, for example
+  `run:sim-chat-core:2026-12-15T09:00:00Z`.
+- **First tick**: a stream with no state is due immediately; its next slot is `now + interval`.
+- **Tick is idempotent.** A stream never has more than one unfinished run job. If the next slot
+  arrives while the previous run is still pending, the slot is coalesced into that run (counted in
+  `coalesced`). A crash between enqueueing and saving the stream state is harmless: the same slot
+  gives the same job ID, which the queue rejects as a duplicate.
+- **Missed slots** (the scheduler was down) produce one catch-up run, then the stream returns to
+  its grid (`slot + k·interval`). Missed slots are never replayed in a burst, because a burst would
+  hit the provider's throttling and is no better evidence than one run.
+- **Tenant exclusion.** Every job carries its stream's `lockKey`, so runs against one tenant never
+  overlap, whichever worker leases them.
+- **Confirmation re-collection.** When a regular run reports at least one drift transition to
+  `suspected` (`drift.Event.To == drift.Suspected`), the scheduler enqueues one job of kind
+  `confirm` for the same stream at `now + confirmDelay`. Its payload names the run that raised the
+  suspicion. A stream never has more than one unfinished confirmation job. Confirmation runs do
+  not schedule further confirmations; this bounds the load on a tenant whose behaviour flaps. A
+  confirmation run is an ordinary run: the drift tracker (`internal/drift`, policy
+  `Confirmations: 2`) moves the issue to `confirmed` if the finding is still there, or to
+  `resolved` if it is gone. The scheduler only decides *when* to re-collect; it never decides a
+  drift status or a verdict (ground rule 5).
+- **Runner errors** fail the job with backoff and count in the stream's `failures`. A job for a
+  stream that is no longer in the spec, or with an unreadable payload, fails permanently without
+  calling the runner.
+- **Lease lost while running** (the run outlived `leaseTTL`, default 30m): the run's pack and
+  ledger entry are kept, the queue hands the job out again, and the stream's state keeps the job
+  as unfinished. The re-run is a new, separately recorded run, never a silent overwrite.
+
+## 5. State and restarts
+
+`emctl schedule` keeps one state file per schedule: `<store>/schedule/<name>.state.json`. It holds
+each stream's next slot, unfinished job IDs and counters, **and** the queue snapshot, in one file
+written atomically (temporary file, `fsync`, rename). Stream state and queue can therefore never
+disagree after a crash. The file is saved after every tick that enqueued jobs and after every
+job. A job that was leased when the process died is re-leased once its lease expires.
+
+`internal/queue` also offers `Memory.SaveFile` / `LoadFile` for using the queue on its own.
+
+## 6. Running it
+
+```
+make build
+# one tick, run everything that is due, exit (cron-friendly)
+bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store --once
+# keep running on the wall clock until interrupted (Ctrl-C saves state and exits)
+bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store
+# replay three days of schedule on a simulated clock, without waiting
+bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/sim --until 72h --now 2026-12-15T09:00:00Z
+# then, as for any run store
+bin/emctl drift --ledger .em/store/ledger.jsonl
+bin/emctl bundle --store .em/store --out .em/period
+```
+
+`--now` starts a simulated scheduler clock (sleeping advances it instantly) and needs `--once` or
+`--until`. The simulated clock decides only *when* jobs are due. The time recorded in each pack and
+in the drift ledger is still the RFC 3161 time-stamp of the run, so a simulated schedule cannot
+backdate test results. `scripts/demo.sh` step 8 runs `--once` twice with a drifted profile and
+shows the confirmation run moving the drift from suspected to confirmed 15 simulated minutes later.
+
+Output: one line per scheduling decision (`enqueue`, `skip`, `start`, `done`, `retry`, `failed`,
+`lease`), the runner's usual `seeded` / `run` / `drift` lines, and a final table of each stream's
+next run, run count, confirmation count, last verdict and pending confirmation.
+
+## 7. What is not built yet
+
+- **Postgres queue.** ADR-0002's production queue (`SELECT … FOR UPDATE SKIP LOCKED`, advisory
+  locks per tenant) is not implemented; there is no database in the offline build. The
+  `queue.Queue` and `queue.Inspector` interfaces are kept small so it can follow without changes to
+  the scheduler.
+- **Several processes on one store.** The in-memory queue is safe for many workers in one process,
+  but two `emctl schedule` processes on the same store would each load their own copy of the state
+  file and could run the same job. Run one scheduler process per store.
+- **Checkpointed, resumable campaign steps.** A retried or re-leased job re-runs the whole fixture
+  set (fresh seeding, new run ID). ADR-0002's per-step checkpoints are future work.
+- **Pruning.** Finished jobs stay in the state file. At a daily cadence this is a few hundred
+  small records a year; pruning can be added when it matters.
+- **Real providers.** Only `provider: sim` is accepted. Scheduling the Microsoft 365 connector
+  needs the live tenant and a credential source (see `docs/STATUS.md`).
+- **Alerts.** Confirmed drift is visible in the ledger (`emctl drift`) and in period packs; no
+  notification is sent.
