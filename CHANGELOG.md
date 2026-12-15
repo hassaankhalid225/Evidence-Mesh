@@ -73,6 +73,7 @@ versioning: [SemVer](https://semver.org/).
 ### Security
 - The M365, Slack and Gmail HTTP clients never follow redirects, so credentials go only to the
   origin they were checked against.
+- CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.
 
 ### Fixed
 - Fixture loader: malformed second YAML document accepted; date-like text rewritten as a

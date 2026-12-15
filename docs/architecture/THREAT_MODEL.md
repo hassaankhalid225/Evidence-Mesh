@@ -172,8 +172,8 @@ service, **E**levation of privilege. Impact: H/M/L.
 | T | Malicious or vulnerable dependency | H | Three direct dependencies only (`go.mod`: `digitorus/pkcs7`, `digitorus/timestamp`, `yaml.v3`); `go.sum` pins hashes; **govulncheck** in CI | Dependency review; licence scan |
 | I | Secret committed | H | **gitleaks** job on full history in CI | — |
 | T | Bad code merged | M | CI: gofmt, `go vet`, golangci-lint (incl. `gosec`, `errorlint`, `bodyclose`), `go test -race`, offline demo; workflow `permissions: contents: read` | Branch protection, required reviews |
-| T | Compromised third-party GitHub Action (tags are mutable) | M | — Actions are referenced by tag (`@v4`, `@v5`, `@v8`, `@v2`), not commit SHA | Pin to SHAs; Dependabot for actions |
-| T | `govulncheck@latest` changes under us | L | — | Pin the version |
+| T | Compromised third-party GitHub Action (tags are mutable) | M | **Pinned to commit SHAs** (the SHAs the runner resolved for `@v4`, `@v5`, `@v8`, `@v2` on 2026-12-15, tag kept as a comment) | Dependabot (or Renovate) to propose SHA updates |
+| T | `govulncheck@latest` changes under us | L | **Pinned** to `golang.org/x/vuln` v1.11.0 | Update with the SHA pins |
 | S | Release binary not from our source | H | `-trimpath -buildvcs=false`, version via ldflags (`Makefile`) | Signed releases, SBOM, provenance attestation |
 
 ---
@@ -235,7 +235,7 @@ inspection. That is the claim; no stronger claim may be made in sales or packs.
 | R6 | KMS Ed25519 4096-byte RAW limit vs large DSSE PAE | High (design) | Medium | Engine | ADR before M8 (ARCHITECTURE.md §8) |
 | R7 | Development TSA tokens mistaken for trusted time | Medium | Medium | Engine | Warnings exist; use an external TSA for every customer pack |
 | R8 | Old packs fail V10 after rule-set change | High (over time) | Medium | Engine | Multi-rule-set verifier before rule set 2 ships |
-| R9 | GitHub Actions referenced by mutable tags | Low | Medium | Founder | Pin SHAs |
+| R9 | GitHub Actions referenced by mutable tags | Low | Medium | Engine | Done 2026-12-15: SHAs pinned; keep them updated |
 | R10 | Provider ToS issues with monitoring tenants | Medium | High | Founder | `OPEN_QUESTIONS.md`; paid tenants |
 | R11 | Tenant credentials compromised (once connectors exist) | Low | High | Founder | Secrets manager, least privilege, isolated tenants |
 | R12 | `VERIFY.md` not signed | Low | Low | Engine | Sign or list in manifest |

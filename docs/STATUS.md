@@ -173,7 +173,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
 5. Alerts: email and chat sinks, per-stream routing. API: authentication, period-pack and heads endpoints, write endpoints; web app (ADR-0005) on
-   the OpenAPI contract. Change watcher: run polls as a scheduler job; OpenAPI YAML differ if ever needed. Pin GitHub Actions by SHA.
+   the OpenAPI contract. Change watcher: run polls as a scheduler job; OpenAPI YAML differ if ever needed.
 
 ## Founder actions (things only you can do)
 1. **Buy test tenants** (about US$82.50/month in total; see `docs/research/00-SYNTHESIS.md`). Start
