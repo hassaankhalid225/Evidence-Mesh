@@ -25,3 +25,28 @@ Microsoft 365 (mail first, then Teams/OneDrive), then Slack, then Google.
 outreach this week with `docs/validation/OUTREACH.md`.
 
 **How to reverse:** the engine is provider- and positioning-agnostic; only docs/product wording change.
+
+---
+
+## GATE 1 — Product concept and PRD · 2026-12-15
+
+**Summary:** `docs/product/01-concept-exploration.md` compares nine framings;
+`docs/product/02-PRD.md` defines v1. Recommended shape: an independent **known-answer test
+service** on our own synthetic tenants, with a signed drift ledger that cannot be backfilled.
+Outputs: Validation Evidence Packs (headline), a drift feed (free changelog + paid vendor feed),
+and a per-case Collection-Time Test Record in v1.x.
+
+**Options**
+| Option | Pros | Cons |
+|---|---|---|
+| A. Known-answer test service + packs + feed (as PRD) | Matches research; no customer data in v1; ledger history is a moat | Needs paid tenants early to start the ledger clock |
+| B. Self-hosted tool customers run on their own tenants | Customer controls data | Weak independence story; support load; no shared ledger |
+| C. Feed-only for tool vendors | Small buyer list | Narrow; vendors may resist |
+
+**Decision taken:** **A**. Concierge pilots start at M4 with the CLI and emailed packs, before the
+web app. Prices beyond the pilot stay marked ASSUMPTION until interviews.
+
+**Founder should re-check:** pilot pricing in `docs/validation/PILOT_OFFER.md` and the PRD's
+ASSUMPTION prices; buy the M365 tenant at M2 so the ledger starts early.
+
+**How to reverse:** B reuses the same engine and packs; only deployment and onboarding change.
