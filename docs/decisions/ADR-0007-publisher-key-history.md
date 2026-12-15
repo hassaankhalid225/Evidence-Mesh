@@ -58,3 +58,21 @@ events, and a stolen key must not be able to add keys that then look legitimate.
   - publish the history head daily (NFR-REL-01, planned);
   - customers keep the copy they received.
 - Revisit for a transparency log once there are customers who want third-party witnessing.
+- Time-stamp resolution: the development TSA (and many real TSAs) stamps whole seconds. A signature
+  stamped in the same second as its key's retirement or `compromisedSince` counts as after it, so
+  the verifier errs towards failure. Do not rotate while a run is being signed.
+
+## Operations (implemented 2026-12-15)
+A key directory (for a run store: `<store>/keys`) holds `signing-key.pem` (current key, 0600),
+`signing-key.pub.pem`, `root-key.pub.pem` (the key verifiers pin), `history.jsonl`, and
+`retired/` (replaced private keys; destroy them when no longer needed).
+- `emctl keygen --out DIR` creates the root key and the history's event 0. `emctl demo`,
+  `emctl schedule` and `emctl bundle` do the same when the directory has no key, ship
+  `history.jsonl` in every pack, and refuse to sign with a key the history no longer allows.
+- `emctl keys rotate --dir DIR` writes the add and retire events. It does all signing before it
+  moves any key file, and an unfinished rotation (`.next-key/` left behind) blocks the next one.
+- `emctl keys revoke --dir DIR --key-id ID --since T --reason R` and `emctl keys show --dir DIR`.
+- `emctl keys init --dir DIR` starts a history for a key that had none. Packs signed before that
+  moment predate the history and fail V17 if they are verified against it.
+- `scripts/demo.sh` step 7 rotates the store key between two period packs and verifies the second
+  pack, which holds runs signed by both keys, against the root key alone.

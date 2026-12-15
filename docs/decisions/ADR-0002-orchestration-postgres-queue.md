@@ -28,3 +28,12 @@ the same `Queue` interface is provided.
 ## Consequences
 - Revisit if we exceed ~10k jobs/day or need complex human-in-the-loop workflows (then Temporal).
 - The queue interface is small (`Enqueue`, `Lease`, `Complete`, `Fail`) so migration is cheap.
+
+## Implementation notes (2026-12-15)
+- `internal/queue` implements the interface in memory, with an atomic state file. Two additions:
+  an `Inspector` interface (`Get`, `NextDue`) for the scheduler, and `queue.Permanent(err)`, which
+  fails a job at once without retries. Per-tenant exclusion uses the job's `lockKey` at lease
+  time; a Postgres version would use an advisory lock or `SELECT … FOR UPDATE SKIP LOCKED`.
+- Not yet done: the Postgres implementation, and checkpointed campaign steps. A retry re-runs
+  the whole fixture set, which is safe because every run seeds a fresh simulated tenant.
+- Design and guarantees: `docs/architecture/SCHEDULER.md`.

@@ -1,19 +1,24 @@
 # EvidenceMesh — STATUS
 
-_Last updated: 2026-12-15 (session 1)_
+_Last updated: 2026-12-15 (session 1, later)_
 
 ## Current phase
-**M1–M3 done, M4 well under way.** Done so far:
+**M1–M4 done offline.** Done so far:
 - the offline engine: fixture language, simulated provider, reconciliation, defect suite;
-- signed evidence packs, the offline verifier and the HTML report;
+- signed evidence packs, the offline verifier and the HTML reports (one run, or a whole period);
 - drift tracking across runs in a tamper-evident ledger, with configuration fingerprints that
   tell "the provider changed" apart from "we changed";
 - the **period Validation Evidence Pack**, the deliverable pilots receive: every run of a period
   in one signed package, with proof that no run was left out;
-- the first real connector, **Microsoft 365 mail (Graph)**, tested against a contract fake.
+- a **signed publisher key history**: keys can be rotated or revoked, and old evidence still verifies;
+- the **scheduler**: test streams run on a cadence, and a suspected drift is re-tested minutes
+  later instead of a day later;
+- the first real connector, **Microsoft 365 mail (Graph)**, with its app-only sign-in, tested
+  against a contract fake.
 
-Phase 2 architecture docs are done (GATE 2). Next: the scheduler and a run-history store. Live
-Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
+Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
+Next: the transport defect suite for Graph-shaped responses, the KMS signer, published daily
+ledger heads, then the API and web app.
 
 The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
@@ -37,7 +42,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 - **M3 Signed evidence** (`internal/evidence`, `internal/campaign`): pre-registered plan signed
   (DSSE/Ed25519) and RFC 3161 time-stamped before collection. A manifest commits to ground truth,
   collection, raw captures (RFC 6962 Merkle) and results. The offline verifier runs 16 checks and
-  **recomputes the result independently**.
+  **recomputes the result independently** (17 checks with the key-history check V17).
 - **Verifier hardening.** The architecture review found 3 gaps, and all are fixed with regression
   tests. The worst let someone holding the signing key make a FAIL pack display PASS.
 - **M4 drift tracking** (`internal/drift`): suspected → confirmed → resolved, plus flaky. Runs are
@@ -65,25 +70,43 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 - **Robustness fixes found by new tests**: the simulator and both collectors stop on a repeated
   pagination cursor instead of looping forever; oversize Graph responses are an error, never
   silently truncated; `emctl fixtures validate` uses each fixture's own provider catalogue.
-- **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, profiles,
-  report, rules) and `emverify` (single-run and period packs).
+- **Engine changes from the M365 work**: kind-scoped known limitations also cover container-level
+  findings; each kind declares its listing order, and page-boundary analysis (COMP-005) is skipped
+  when the order is not documented (M365 messages: UNVERIFIED item 8).
+- **Signed publisher key history** (PRD FR-EVD-11, ADR-0007, verifier check V17 and P02): every key
+  event is signed and RFC 3161 time-stamped in a hash chain. Revocation voids what a compromised
+  key signed after the compromise, and nothing before it. `emctl keygen`, `emctl keys
+  show|init|rotate|revoke`. The demo rotates the key between two period packs and verifies runs
+  signed by both keys against the root key alone.
+- **Period Validation Evidence Report** (`emctl report --period DIR [--previous DIR]`):
+  completeness, results by stream, drift timeline, open issues, every run and every integrity
+  check, built only from a period pack that verifies.
+- **M4 scheduler** (`internal/queue`, `internal/scheduler`, `emctl schedule`,
+  `docs/architecture/SCHEDULER.md`): an ADR-0002 job queue (in memory with an atomic state file).
+  Runs of one tenant never overlap, retries are deterministic, and missed slots are coalesced,
+  never replayed in a burst. A suspected drift enqueues one confirmation run `confirmDelay`
+  later (demo: confirmed 15 minutes after first seen).
+- **Microsoft Entra sign-in for Graph** (`m365.ClientCredentials`): the client-credentials grant
+  with a certificate (a PS256-signed client assertion), built from the Entra documentation (cited,
+  accessed 2026-12-15). The key sits behind `crypto.Signer`, so a vault or HSM can hold it. Tokens
+  are cached and never logged.
+- **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
+  profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
+  packs, `--key-history`).
 - **Phase 2 docs**: `ARCHITECTURE.md`, `THREAT_MODEL.md`, `EVIDENCE_PACK_SPEC.md`, ADR-0006.
 - **Methodology** (`docs/methodology/METHODOLOGY.md`) and a re-implementable verification
   procedure (`docs/methodology/VERIFYING_EVIDENCE.md`).
 
 ## Next steps
-1. M4: scheduler and run-history store (Postgres job queue per ADR-0002, with an in-memory version
-   for offline use); confirmation re-collection on first suspicion.
-2. Engine changes proposed by the M365 work (`docs/providers/m365-mail.md`): container-scoped
-   known limitations (COMP-006 has no item key), requested vs observed page size in the
-   collection, a declared listing order per kind (COMP-005 assumes creation order), a transport
-   defect suite that can drive Graph-shaped responses.
-3. A client-credentials `TokenSource` for Graph (certificate credential from a secrets manager),
-   then the first live M365 run once the tenant exists.
-4. Signed public key history in packs (FR-EVD-11), and a KMS signer design that fits the AWS KMS
-   Ed25519 4096-byte message limit. Daily published ledger heads (NFR-REL-01).
-5. Period pack: PDF/HTML summary report over the whole period.
-6. API (OpenAPI) and web app (ADR-0005), alerts, change watcher. Pin GitHub Actions by SHA.
+1. A transport defect suite that drives Graph-shaped responses through the M365 collector
+   (throttling, truncated pages, nextLink faults), and requested vs observed page size in the
+   collection record.
+2. KMS signer (ADR-0006) within the AWS KMS Ed25519 message limit (UNVERIFIED, re-check), and
+   daily published ledger and key-history heads (NFR-REL-01).
+3. Postgres queue and checkpointed campaign steps (ADR-0002), and M365 streams in `emctl schedule`
+   once a tenant exists.
+4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
+5. API (OpenAPI) and web app (ADR-0005), alerts, change watcher. Pin GitHub Actions by SHA.
 
 ## Founder actions (things only you can do)
 1. **Buy test tenants** (about US$82.50/month in total; see `docs/research/00-SYNTHESIS.md`). Start
@@ -109,7 +132,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 | Control false alarms | **0 / 36** | 0 |
 | False alarms on clean repeat runs | **0 / 30** (10 per fixture set) | 0 / 10 |
 | Simulated provider regressions detected | **9 / 9** | all |
-| Test coverage | reconcile 99.1%, fixture 96.6%, drift 86.8%, bundle 85.9%, m365 82.2% | — |
+| Test coverage | reconcile 98.0%, fixture 96.6%, queue 95.2%, scheduler 90.6%, report 89.3%, drift 87.3%, bundle 86.4%, m365 83.6%, evidence 74.0%, emctl 73.4% | — |
 | M365 connector defect suite (against fake) | **85 / 85** detected, 0 / 15 control false alarms | ≥95% |
 | Known verifier gaps open | 0 (3 found in review, 3 fixed) | 0 |
 | Providers covered (real) | 1 built and fake-tested (M365 mail), 0 run live | 3 |
@@ -134,6 +157,13 @@ bin/emctl report --pack .em/demo/sim-chat-core --out report.html
 # period pack: keep runs in a store, then bundle and verify the period
 bin/emctl demo --out .em/demo --store .em/store              # repeat with --drift … to create history
 bin/emctl bundle --store .em/store --out .em/period          # default period: last 30 days
-bin/emverify --key .em/store/keys/signing-key.pub.pem --tsa-root .em/store/keys/dev-tsa-root.pem .em/period
+bin/emverify --key .em/store/keys/root-key.pub.pem --tsa-root .em/store/keys/dev-tsa-root.pem .em/period
 bin/emverify --key … --tsa-root … --previous .em/period-earlier .em/period   # continuity (P10)
+bin/emctl report --period .em/period --key .em/store/keys/root-key.pub.pem --tsa-root .em/store/keys/dev-tsa-root.pem
+# publisher keys: signed history, rotation, revocation
+bin/emctl keys show --dir .em/store/keys
+bin/emctl keys rotate --dir .em/store/keys
+bin/emverify --key .em/store/keys/root-key.pub.pem --key-history .em/store/keys/history.jsonl …
+# scheduler: run the sample schedule once (simulated clock), state kept in the store
+bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store --once --now 2026-12-15T09:00:00Z
 ```
