@@ -135,6 +135,7 @@ method-validation record for a quarter or a year. Format: `docs/architecture/EVI
 
 ```
 emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/period-pack
+emverify --key publisher.pub.pem --tsa-root tsa-root.pem --previous path/to/earlier-period-pack path/to/period-pack
 ```
 
 The checks, in order (a check that cannot run because an earlier one failed is not shown):
@@ -180,13 +181,26 @@ It proves that the pack is exactly what the key holder signed, that every run th
 ledger recorded in the period is included and independently verifiable, and that the summary and
 drift history are recomputed from that ledger rather than written by hand.
 
-It does **not** prove that the ledger itself was never rebuilt. A publisher who controls the
-signing key could rebuild the whole ledger from scratch without a run and sign a new pack. Each
-ledger entry is tied to an RFC 3161 time-stamped manifest, so back-dated insertions are visible,
-but **omission by rebuilding** is only detectable by comparing with something published earlier:
-an earlier period pack pins an earlier ledger head, and a later ledger must contain it as a
-prefix. That cross-pack check and the publication of daily ledger heads (NFR-REL-01) are
-**planned, not built**. See `docs/architecture/THREAT_MODEL.md` §4 item 4.
+**P10 Continuity (optional, `--previous`).** Given an earlier period pack from the same
+publisher, which must itself verify with the same key and TSA root, every entry of its ledger
+must appear unchanged and in the same position at the start of this pack's ledger.
+
+```
+emverify --key publisher.pub.pem --tsa-root tsa-root.pem --previous path/to/Q3-pack path/to/Q4-pack
+```
+
+### What a period pack does and does not prove
+
+It proves that the pack is exactly what the key holder signed, that every run the publisher's
+ledger recorded in the period is included and independently verifiable, and that the summary and
+drift history are recomputed from that ledger rather than written by hand.
+
+On its own it does **not** prove that the ledger was never rebuilt. A key holder could rebuild the
+whole ledger without an awkward run and sign a new pack that passes P01–P09. Keep every period
+pack you receive and verify each new one with `--previous`: P10 then fails if any run recorded in
+an earlier pack has disappeared or changed. Runs recorded only *after* your last pack, and never
+shown to anyone, cannot be checked this way. Publishing ledger heads daily (NFR-REL-01) would
+narrow that window; it is **planned, not built**. See `docs/architecture/THREAT_MODEL.md` §4 item 4.
 
 ## Using the reference tool
 

@@ -485,7 +485,7 @@ Rules:
 | FR-EVD-02: plan produced **before seeding**; plan token time < run start | Plan is built **after seeding** (it commits to the seeded ground truth) and before collection. V07 compares plan time with the manifest time, not with collection start. |
 | FR-EVD-01 #10 known-limitations **registry version** | Limitations are embedded in the plan; no registry version. |
 | FR-EVD-01 #16 retention/hold settings at **seed and collection** time | One operator-supplied `tenantSettings` map. |
-| FR-EVD-05/07 multi-run Validation Evidence Pack | Built: period pack (§12), `internal/bundle`, `emctl bundle`, `emverify` P01–P09. Cross-pack ledger-prefix check planned. |
+| FR-EVD-05/07 multi-run Validation Evidence Pack | Built: period pack (§12), `internal/bundle`, `emctl bundle`, `emverify` P01–P09, cross-pack continuity P10 (`--previous`). Daily published ledger heads planned. |
 | FR-EVD-01 #17 drift-state transitions; #18 personnel/roles; #7 settle window; #8 counts per container | Not in the manifest. |
 | FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; no build digests, no scopes/SKU/region yet. |
 | FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Only `keys/<keyid>.pub.pem`; no key history file. |
@@ -548,5 +548,5 @@ KMS (ADR-0006).
 
 ### 12.4 Verification
 
-P01–P09, specified in `docs/methodology/VERIFYING_EVIDENCE.md` ("Period Validation Evidence
+P01–P09 (and P10 with `--previous`), specified in `docs/methodology/VERIFYING_EVIDENCE.md` ("Period Validation Evidence
 Packs"), together with that section's limits.

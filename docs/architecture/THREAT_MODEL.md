@@ -197,10 +197,10 @@ What it does **not** stop (residual):
 4. **Selective publication.** The publisher can run many times and publish only good runs. Built:
    the period pack's completeness rule (FR-EVD-07, checks P05/P08) — every run in the
    publisher's hash-chained ledger for the period must be in the pack, and streams that stopped
-   running are shown with zero runs. Residual risk: a key holder can rebuild the ledger from
-   scratch without a run. Planned: a cross-pack check that a later ledger extends the head pinned
-   by an earlier period pack, published daily ledger heads (NFR-REL-01) and per-plan run sequence
-   numbers.
+   running are shown with zero runs. A key holder who rebuilds the ledger without a run is caught by
+   P10 (`emverify --previous`) against any earlier period pack the customer holds. Residual risk:
+   runs recorded after the customer's last pack and never shown can still be dropped. Planned:
+   published daily ledger heads (NFR-REL-01) and per-plan run sequence numbers.
 5. **Plan registered after a private dry run.** Pre-registration proves order within one pack, not
    that no earlier unpublished attempt existed. Planned: public, timestamped plan index.
 

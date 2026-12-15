@@ -84,8 +84,13 @@ if "$BIN/emverify" --key "$STORE/keys/signing-key.pub.pem" --tsa-root "$STORE/ke
   fail "period pack with a hidden failing run verified"
 fi
 echo "period pack with a hidden failing run rejected, as required"
+echo "-- next period: one more run, a second pack, and continuity with the first (P10)"
+"$BIN/emctl" demo --out "$WORK/ledger-runs" --store "$STORE" --fixtures fixtures/sim >/dev/null
+"$BIN/emctl" bundle --store "$STORE" --out "$WORK/period2" >/dev/null
+"$BIN/emverify" --key "$STORE/keys/signing-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" \
+  --previous "$WORK/period" "$WORK/period2" | grep -E '^\[.*P10|RESULT' || fail "second period pack does not continue the first"
 
 step "8. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified and a hidden failing run detected.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, and continuity between period packs proven.\n'

@@ -31,6 +31,8 @@ type Report struct {
 	Index  *Index           `json:"index,omitempty"`
 	Runs   []RunResult      `json:"runs"`
 	Time   time.Time        `json:"time"`
+
+	ledger *drift.Ledger // the verified ledger, kept for P10
 }
 
 func (r *Report) add(id, title string, ok bool, detail string) {
@@ -41,7 +43,7 @@ func (r *Report) warn(id, title, detail string) {
 	r.Checks = append(r.Checks, evidence.Check{ID: id, Title: title, OK: true, Warning: true, Detail: detail})
 }
 
-// Verify checks a bundle completely and offline. Checks P01–P08 cover the bundle; each run pack
+// Verify checks a bundle completely and offline. Checks P01–P09 cover the bundle; each run pack
 // is verified with evidence.Verify (V01–V16) using the same trust options.
 func Verify(dir string, opts evidence.VerifyOptions) *Report {
 	rep := &Report{}
@@ -107,6 +109,7 @@ func Verify(dir string, opts evidence.VerifyOptions) *Report {
 	if !ledgerOK {
 		return rep
 	}
+	rep.ledger = l
 
 	// P05 completeness and P06 derived content: recompute from the ledger, compare with the index.
 	runs, summary, events, open, streams, err := derive(l, from, to, idx.Streams)
@@ -156,6 +159,50 @@ func Verify(dir string, opts evidence.VerifyOptions) *Report {
 	unexpected := unexpectedTop(dir, idx)
 	rep.add("P09", "No unlisted files or runs", len(unexpected) == 0, "unexpected:"+orNone(unexpected))
 	return rep
+}
+
+// VerifyAfter verifies the period pack in dir (P01–P09) and also that its ledger continues the
+// ledger of an earlier period pack from the same publisher (P10): every entry of the earlier
+// ledger must appear, unchanged and in the same position, at the start of the later one.
+//
+// Within one pack, P05 proves that no run the ledger records was left out. P10 extends that across
+// packs: a key holder who rebuilt the ledger without an awkward run, after the earlier pack was
+// handed over, cannot produce a later pack that passes P10 against the earlier one.
+func VerifyAfter(dir, previous string, opts evidence.VerifyOptions) *Report {
+	rep := Verify(dir, opts)
+	ok, detail := continuity(Verify(previous, opts), rep)
+	rep.add("P10", "Ledger continues the earlier period pack's ledger", ok, detail)
+	rep.finish()
+	return rep
+}
+
+func continuity(prev, cur *Report) (bool, string) {
+	switch {
+	case !prev.OK || prev.ledger == nil:
+		return false, "the earlier period pack does not verify: " + firstFailure(prev)
+	case cur.ledger == nil:
+		return false, "this period pack's ledger did not verify"
+	}
+	pe, ce := prev.ledger.Entries, cur.ledger.Entries
+	if len(ce) < len(pe) {
+		return false, fmt.Sprintf("ledger has %d entries, fewer than the %d in the earlier pack", len(ce), len(pe))
+	}
+	for i := range pe {
+		if ce[i].Hash != pe[i].Hash {
+			return false, fmt.Sprintf("ledger diverges from the earlier pack at entry %d (run %s)", i+1, pe[i].Observation.RunID)
+		}
+	}
+	return true, fmt.Sprintf("earlier ledger (%d entries, head %s, period %s → %s) is an unchanged prefix; %d entries added since",
+		len(pe), short(pe[len(pe)-1].Hash), prev.Index.PeriodFrom, prev.Index.PeriodTo, len(ce)-len(pe))
+}
+
+func firstFailure(r *Report) string {
+	for _, c := range r.Checks {
+		if !c.OK {
+			return c.ID + " " + c.Detail
+		}
+	}
+	return "no checks ran"
 }
 
 func unexpectedTop(dir string, idx Index) []string {

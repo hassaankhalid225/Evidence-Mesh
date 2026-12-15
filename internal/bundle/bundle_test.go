@@ -380,6 +380,43 @@ func TestWrongKeyRejected(t *testing.T) {
 	}
 }
 
+// P10: a later pack whose ledger extends the earlier one passes; a ledger rebuilt without a run
+// (re-signed by the key holder, so P01–P09 all pass) is caught against the earlier pack.
+func TestContinuityAcrossPacks(t *testing.T) {
+	e := standard(t)
+	first, _ := e.build(t, t0.Add(-time.Hour), t0.Add(4*time.Hour))
+	e.run(t, t0.Add(5*time.Hour), sim.DefaultProfile())
+	second, _ := e.build(t, t0.Add(4*time.Hour), t0.Add(6*time.Hour))
+	if rep := bundle.VerifyAfter(second, first, e.strict()); !rep.OK {
+		t.Fatalf("continuing ledger rejected:\n%s", rep.Text())
+	}
+	// The key holder rebuilds the ledger from scratch without the first failing run.
+	l, err := drift.LoadFile(e.store.LedgerPath(), drift.DefaultPolicy)
+	must(t, err)
+	rebuilt, err := drift.NewLedger(drift.DefaultPolicy)
+	must(t, err)
+	for _, en := range l.Entries {
+		if en.Observation.RunID == e.runs[1] {
+			continue
+		}
+		_, err := rebuilt.Append(en.Observation)
+		must(t, err)
+	}
+	must(t, rebuilt.SaveFile(e.store.LedgerPath()))
+	must(t, os.RemoveAll(e.store.RunDir(e.runs[1])))
+	forged, _ := e.build(t, t0.Add(-time.Hour), t0.Add(6*time.Hour))
+	if rep := bundle.Verify(forged, e.strict()); !rep.OK {
+		t.Fatalf("re-signed pack should pass P01–P09 on its own:\n%s", rep.Text())
+	}
+	rep := bundle.VerifyAfter(forged, first, e.strict())
+	if rep.OK || !contains(failedChecks(rep), "P10") {
+		t.Fatalf("rebuilt ledger not detected by P10:\n%s", rep.Text())
+	}
+	if rep := bundle.VerifyAfter(second, filepath.Join(t.TempDir(), "missing"), e.strict()); rep.OK {
+		t.Fatal("P10 passed against a missing earlier pack")
+	}
+}
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
