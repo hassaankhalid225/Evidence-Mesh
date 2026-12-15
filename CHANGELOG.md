@@ -63,6 +63,10 @@ versioning: [SemVer](https://semver.org/).
   `GET /api/v1/feed.atom` (`emserver --watch-dir`).
 - `emctl schedule --watch-sources FILE [--watch-dir DIR] [--watch-interval 24h]`: the scheduler
   also polls the change watcher after jobs (best effort, never stops collection).
+- Email alert sink (`alert.Email`, `emctl alerts --email-to`, `emctl schedule --alert-email-to`):
+  one plain-text message per alert over SMTP with STARTTLS or implicit TLS (plain text only to
+  loopback), optional AUTH PLAIN with the password from an environment variable, and a
+  Message-ID derived from the alert ID for de-duplication.
 - Chat alert sinks (`alert.Chat`, `emctl alerts --chat slack|teams`, `emctl schedule
   --alert-chat`): Slack incoming webhooks (escaped mrkdwn text) and Microsoft Teams Workflows
   webhooks (Adaptive Card 1.2), paced to each tool's documented rate limit; the webhook URL comes

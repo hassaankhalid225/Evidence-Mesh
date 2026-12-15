@@ -4,7 +4,7 @@ EvidenceMesh tells an operator when the drift state of a test stream changes or 
 slot got no run. Alerts are **test results**, not verdicts about any case or any tool's fitness:
 every alert carries that statement (`note`).
 
-Code: `internal/alert`; commands: `emctl alerts`, `emctl schedule --alerts | --alert-webhook URL | --alert-chat slack|teams`.
+Code: `internal/alert`; commands: `emctl alerts`, `emctl schedule --alerts | --alert-webhook URL | --alert-chat slack|teams | --alert-email-to ADDRS`.
 
 ## 1. Source: the ledger is the outbox
 
@@ -57,6 +57,23 @@ stops evidence collection; undelivered alerts stay behind the cursor.
   rules as the signed webhook apply: https only, no redirects, errors name the host and never the
   URL. Chat messages are not signed (the chat tool authenticates the sender by its URL), and chat
   tools do not deduplicate: after a retry an alert can appear twice, with the same alert ID.
+
+- **Email** (`--email-to a@x,b@y --email-from alerts@x --smtp-addr host:port`, prefixed `--alert-`
+  in `emctl schedule`; `alert.Email`): one plain-text message per alert over SMTP.
+  - TLS is required: `--smtp-tls starttls` (default, usually port 587) refuses a server that does
+    not offer STARTTLS, and `implicit` (usually port 465) speaks TLS from the first byte. Plain
+    text is allowed only to a loopback address (a local relay). Certificates are checked against
+    the system roots; TLS 1.2 or later.
+  - `--smtp-user` turns on AUTH PLAIN, only ever over TLS (or loopback). The password comes only
+    from an environment variable (default `EVIDENCEMESH_SMTP_PASSWORD`).
+  - Headers: `Message-ID: <alert id@sender domain>`, so mail tools can drop the duplicates that
+    at-least-once delivery can produce; `X-EvidenceMesh-Alert-Id`; `Auto-Submitted:
+    auto-generated` (RFC 3834), so auto-responders do not answer. The subject is Q-encoded and
+    stripped of line breaks; addresses must be plain addresses (no display names), so no value
+    can add a header.
+  - Body: UTF-8, quoted-printable, with the same facts and scope note as the chat messages.
+  - A refused recipient or an unreachable server is an error: the cursor stays and the next
+    dispatch retries.
 
 ### Chat formats (sources read 2026-12-15)
 
@@ -135,6 +152,6 @@ never customer data (there is none in v1) and never credentials.
 
 ## 5. Not built yet
 
-An email sink, per-stream routing, alert digests, and an alerts page in the web app
+Per-stream routing, alert digests, and an alerts page in the web app
 (M7). The weekly summary of the same ledger is the Weekly Drift Report (`WEEKLY_REPORT.md`); it is
 written to files, not sent. Delivery from `emserver` (when the scheduler role moves there) will use the same cursor.

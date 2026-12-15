@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/alert"
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
@@ -25,14 +26,19 @@ const defaultSecretEnv = "EVIDENCEMESH_ALERT_SECRET"
 // webhook URLs carry their own secret, so they are never taken from a flag either.
 const defaultChatURLEnv = "EVIDENCEMESH_ALERT_CHAT_URL"
 
+// defaultSMTPPasswordEnv names the environment variable holding the SMTP password.
+const defaultSMTPPasswordEnv = "EVIDENCEMESH_SMTP_PASSWORD" // #nosec G101 -- the name of an environment variable, not a credential
+
 // alertConfig is the alert part of `emctl alerts` and `emctl schedule`.
 type alertConfig struct {
 	webhook, secretEnv, minSeverity *string
 	chat, chatURLEnv                *string
+	emailTo, emailFrom, smtpAddr    *string
+	smtpTLS, smtpUser, smtpPassEnv  *string
 }
 
 // enabled reports whether any remote sink is configured.
-func (c alertConfig) enabled() bool { return *c.webhook != "" || *c.chat != "" }
+func (c alertConfig) enabled() bool { return *c.webhook != "" || *c.chat != "" || *c.emailTo != "" }
 
 func addAlertFlags(fs *flag.FlagSet, prefix string) alertConfig {
 	return alertConfig{
@@ -41,6 +47,12 @@ func addAlertFlags(fs *flag.FlagSet, prefix string) alertConfig {
 		minSeverity: fs.String(prefix+"min-severity", "low", "send alerts of at least this severity: info, low, medium or high"),
 		chat:        fs.String(prefix+"chat", "", "also post alerts to a chat webhook: slack (incoming webhook) or teams (Workflows webhook)"),
 		chatURLEnv:  fs.String(prefix+"chat-url-env", defaultChatURLEnv, "environment variable holding the chat webhook URL (it is a credential)"),
+		emailTo:     fs.String(prefix+"email-to", "", "also email alerts to these comma-separated addresses (needs --"+prefix+"email-from and --"+prefix+"smtp-addr)"),
+		emailFrom:   fs.String(prefix+"email-from", "", "sender address of alert emails"),
+		smtpAddr:    fs.String(prefix+"smtp-addr", "", "SMTP server host:port"),
+		smtpTLS:     fs.String(prefix+"smtp-tls", alert.TLSStartTLS, "SMTP TLS: starttls (port 587) or implicit (port 465); plain text is never used except to loopback"),
+		smtpUser:    fs.String(prefix+"smtp-user", "", "SMTP user name (empty: no authentication)"),
+		smtpPassEnv: fs.String(prefix+"smtp-password-env", defaultSMTPPasswordEnv, "environment variable holding the SMTP password"),
 	}
 }
 
@@ -51,8 +63,8 @@ type alerter struct {
 	sinks []alert.Sink
 }
 
-// newAlerter builds the sinks: always a text line on out, plus the signed webhook and the chat
-// webhook when configured.
+// newAlerter builds the sinks: always a text line on out, plus the signed webhook, the chat
+// webhook and email when configured.
 func newAlerter(store string, c alertConfig, out io.Writer) (*alerter, error) {
 	min, err := alert.ParseSeverity(*c.minSeverity)
 	if err != nil {
@@ -80,6 +92,25 @@ func newAlerter(store string, c alertConfig, out io.Writer) (*alerter, error) {
 			return nil, err
 		}
 		a.sinks = append(a.sinks, ch)
+	}
+	if *c.emailTo != "" {
+		var to []string
+		for _, r := range strings.Split(*c.emailTo, ",") {
+			if r = strings.TrimSpace(r); r != "" {
+				to = append(to, r)
+			}
+		}
+		cfg := alert.EmailConfig{Addr: *c.smtpAddr, TLS: *c.smtpTLS, From: *c.emailFrom, To: to, Username: *c.smtpUser}
+		if cfg.Username != "" {
+			if cfg.Password = os.Getenv(*c.smtpPassEnv); cfg.Password == "" {
+				return nil, fmt.Errorf("SMTP authentication needs the password in the environment variable %s", *c.smtpPassEnv)
+			}
+		}
+		em, err := alert.NewEmail(cfg)
+		if err != nil {
+			return nil, err
+		}
+		a.sinks = append(a.sinks, em)
 	}
 	return a, nil
 }
@@ -114,7 +145,7 @@ func cmdAlerts(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		return err
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl alerts [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--chat-url-env NAME] [--min-severity low]")
+		fmt.Fprintln(stderr, "usage: emctl alerts [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--chat-url-env NAME] [--email-to ADDRS --email-from ADDR --smtp-addr HOST:PORT] [--min-severity low]")
 		return errUsage
 	}
 	a, err := newAlerter(*store, cfg, stdout)

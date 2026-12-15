@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -103,6 +105,8 @@ func TestAlertsCommand(t *testing.T) {
 		{"schedule", "--spec", spec, "--store", store, "--once", "--alerts", "--alert-min-severity", "urgent"},
 		{"alerts", "--store", store, "--chat", "slack", "--chat-url-env", "EM_UNSET_CHAT_URL"},
 		{"alerts", "--store", store, "--chat", "discord"},
+		{"alerts", "--store", store, "--email-to", "b@lab.example", "--email-from", "a@lab.example"},
+		{"alerts", "--store", store, "--email-to", "b@lab.example", "--email-from", "a@lab.example", "--smtp-addr", "127.0.0.1:1", "--smtp-user", "u", "--smtp-password-env", "EM_UNSET_SMTP_PW"},
 	} {
 		if code, _, _ := runCLI(args...); code != 1 {
 			t.Errorf("%v: code %d, want 1", args, code)
@@ -140,5 +144,74 @@ func TestScheduleChatAlerts(t *testing.T) {
 	mu.Unlock()
 	if n == 0 || strings.Contains(out+e, "CHATSECRET") {
 		t.Errorf("%d cards; output mentions the URL: %v", n, strings.Contains(out+e, "CHATSECRET"))
+	}
+}
+
+// `emctl alerts --email-to` sends one message per alert to every recipient through the SMTP
+// server (here a plain-text loopback responder, which the sink allows only on loopback).
+func TestAlertsEmail(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	var mu sync.Mutex
+	var rcpts, msgs int
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				r := bufio.NewReader(c)
+				_, _ = io.WriteString(c, "220 test\r\n")
+				for {
+					l, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					switch strings.ToUpper(strings.Fields(l + " x")[0]) {
+					case "DATA":
+						_, _ = io.WriteString(c, "354 send\r\n")
+						for l != ".\r\n" {
+							if l, err = r.ReadString('\n'); err != nil {
+								return
+							}
+						}
+						mu.Lock()
+						msgs++
+						mu.Unlock()
+						_, _ = io.WriteString(c, "250 queued\r\n")
+					case "RCPT":
+						mu.Lock()
+						rcpts++
+						mu.Unlock()
+						_, _ = io.WriteString(c, "250 ok\r\n")
+					case "QUIT":
+						_, _ = io.WriteString(c, "221 bye\r\n")
+						return
+					default:
+						_, _ = io.WriteString(c, "250 ok\r\n")
+					}
+				}
+			}(c)
+		}
+	}()
+	dir := t.TempDir()
+	spec := writeSpec(t, dir, "drifted", chatDrifted)
+	store := filepath.Join(dir, "store")
+	if code, _, e := runCLI("schedule", "--spec", spec, "--store", store, "--once", "--now", "2026-12-15T09:00:00Z"); code != 0 {
+		t.Fatal(e)
+	}
+	code, out, e := runCLI("alerts", "--store", store, "--email-to", "dfir@lab.example, qa@lab.example", "--email-from", "alerts@lab.example", "--smtp-addr", ln.Addr().String())
+	if code != 0 || !strings.Contains(out, "ALERT") {
+		t.Fatalf("alerts: %d %s\n%s", code, e, out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if msgs == 0 || rcpts != 2*msgs {
+		t.Errorf("%d messages, %d recipients", msgs, rcpts)
 	}
 }
