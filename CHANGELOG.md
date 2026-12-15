@@ -63,6 +63,9 @@ versioning: [SemVer](https://semver.org/).
   `GET /api/v1/feed.atom` (`emserver --watch-dir`).
 - `emctl schedule --watch-sources FILE [--watch-dir DIR] [--watch-interval 24h]`: the scheduler
   also polls the change watcher after jobs (best effort, never stops collection).
+- Weekly Drift Report (FR-ALR-04): `emctl weekly` writes `weekly-<week>.json` and `.html` for an
+  ISO week from the verified ledger and change log; `emctl schedule --weekly-out DIR` writes the
+  last complete week's report once.
 - `GET /api/v1/heads`: published ledger heads, verified, with whether the served ledger still
   contains each (`consistent: false` reveals a rebuilt ledger).
 - `emserver` and the read-only HTTP API v1 (`internal/api`): OpenAPI 3.1 contract; streams, runs,
@@ -80,6 +83,7 @@ versioning: [SemVer](https://semver.org/).
 - CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.
 
 ### Fixed
+- The large number in the period report's "slots without a run" card rendered at body size when it was not zero.
 - Fixture loader: malformed second YAML document accepted; date-like text rewritten as a
   timestamp; lifecycle edits could set server-assigned fields.
 - Page-boundary analysis now uses the provider-applied page size.

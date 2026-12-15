@@ -29,7 +29,7 @@ Supply the publisher's root key, a trusted TSA root and the publisher's key hist
  <div class="stat"><b>{{.Totals.Pass}} / {{.Totals.Warn}} / {{.Totals.Fail}} / {{.Totals.Inconclusive}}</b><span>pass / warn / fail / inconclusive</span></div>
  <div class="stat"><b>{{len .Events}}</b><span>drift state changes</span></div>
  <div class="stat"><b>{{len .Open}}</b><span>drift issues open at period end</span></div>
- <div class="stat"><b>{{if .Totals.GapSlots}}<span class="bad">{{.Totals.GapSlots}}</span>{{else}}0{{end}}</b><span>scheduled slots without a run</span></div>
+ <div class="stat"><b{{if .Totals.GapSlots}} class="bad"{{end}}>{{.Totals.GapSlots}}</b><span>scheduled slots without a run</span></div>
 </div>
 
 <h2>A. Completeness of this record</h2>

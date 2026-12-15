@@ -90,4 +90,5 @@ never customer data (there is none in v1) and never credentials.
 ## 5. Not built yet
 
 Email and chat-tool sinks, per-stream routing, alert digests, and an alerts page in the web app
-(M7). Delivery from `emserver` (when the scheduler role moves there) will use the same cursor.
+(M7). The weekly summary of the same ledger is the Weekly Drift Report (`WEEKLY_REPORT.md`); it is
+written to files, not sent. Delivery from `emserver` (when the scheduler role moves there) will use the same cursor.

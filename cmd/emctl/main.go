@@ -11,6 +11,7 @@
 //	emctl heads    [--store DIR] [--out FILE] [--key FILE] [--tsa-url URL]
 //	emctl alerts   [--store DIR] [--webhook URL] [--secret-env NAME] [--min-severity low]
 //	emctl watch    poll|list|suggest|link|feed [...]
+//	emctl weekly   [--store DIR | --ledger FILE] [--week YYYY-Www] [--watch-dir DIR] [--out DIR]
 //	emctl drift    [--ledger FILE]
 //	emctl profiles
 //	emctl report   --pack DIR | --period DIR [--previous DIR] [--heads FILE] [--out FILE] [--key PUB.pem] [--tsa-root ROOT.pem] [--key-history FILE]
@@ -49,6 +50,7 @@ func commands() []command {
 		{"heads", "sign and append the run store's current ledger head to its heads file (publish it daily)", cmdHeads},
 		{"alerts", "send alerts for drift transitions and gaps recorded since the last delivery (text, signed webhook)", cmdAlerts},
 		{"watch", "change watcher: poll provider changelogs and API descriptions, suggest and record links to drift, write the drift feed", cmdWatch},
+		{"weekly", "write the Weekly Drift Report (JSON + HTML) for an ISO week from a verified ledger and change log", cmdWeekly},
 		{"drift", "verify a drift ledger and list open drift issues (--ledger FILE)", cmdDrift},
 		{"report", "render an HTML validation report from a verified run pack (--pack) or period pack (--period)", cmdReport},
 		{"rules", "print the reconciliation rule catalogue (--write FILE updates RULES.md)", cmdRules},

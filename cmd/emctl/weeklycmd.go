@@ -1,0 +1,152 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
+	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
+	"github.com/hassaankhalid225/evidence-mesh/internal/report"
+	"github.com/hassaankhalid225/evidence-mesh/internal/watch"
+)
+
+// cmdWeekly writes the Weekly Drift Report (FR-ALR-04) for one ISO week: per-stream status, drift
+// transitions, open issues, gaps and the provider changes the watcher flagged that week. The
+// ledger (and the change log, when there is one) is verified before anything is written.
+func cmdWeekly(_ context.Context, args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("weekly", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	store := flags.String("store", ".em/store", "run store whose drift ledger is reported")
+	ledgerPath := flags.String("ledger", "", "drift ledger file (instead of --store)")
+	week := flags.String("week", "", "ISO week, e.g. 2026-W50 (default: the last complete week, UTC)")
+	watchDir := flags.String("watch-dir", "", "change watcher directory (default: <store>/watch when it exists)")
+	out := flags.String("out", ".", "directory for weekly-<week>.json and weekly-<week>.html")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage: emctl weekly [--store DIR | --ledger FILE] [--week YYYY-Www] [--watch-dir DIR] [--out DIR]")
+		return errUsage
+	}
+	if *week == "" {
+		*week = report.LastCompleteWeek(time.Now())
+	}
+	path := *ledgerPath
+	if path == "" {
+		path = bundle.Store{Root: *store}.LedgerPath()
+	}
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("ledger: %w", err)
+	}
+	dir := *watchDir
+	if dir == "" && *ledgerPath == "" {
+		d, err := storeWatchDir(*store)
+		if err != nil {
+			return err
+		}
+		dir = d
+	}
+	w, base, err := writeWeekly(path, dir, *week, *out)
+	if err != nil {
+		return err
+	}
+	s := w.Summary
+	fmt.Fprintf(stdout, "weekly drift report %s: %d stream(s): %d drift detected, %d under confirmation, %d pass, %d inconclusive, %d not tested; %d provider change(s)\n",
+		w.Week, s.Streams, s.DriftDetected, s.UnderConfirmation, s.Pass, s.Inconclusive, s.NotTested, len(w.Changes))
+	fmt.Fprintf(stdout, "wrote %s.json and %s.html\n", base, base)
+	return nil
+}
+
+// storeWatchDir returns <store>/watch when it holds a change log, else "".
+func storeWatchDir(store string) (string, error) {
+	def := filepath.Join(store, "watch")
+	_, err := os.Stat(watch.ChangeLogPath(def))
+	switch {
+	case err == nil:
+		return def, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
+	default:
+		return "", fmt.Errorf("watch: %w", err)
+	}
+}
+
+// writeWeekly verifies the ledger (and the change log in watchDir, when given), builds the report
+// for week and writes <out>/weekly-<week>.json and .html. It returns the report and the path
+// without extension.
+func writeWeekly(ledgerPath, watchDir, week, out string) (*report.Weekly, string, error) {
+	l, err := drift.LoadFile(ledgerPath, drift.DefaultPolicy)
+	if err != nil {
+		return nil, "", fmt.Errorf("ledger: %w", err)
+	}
+	var changes []report.WeeklyChangeInput
+	if watchDir != "" {
+		cs, err := watch.LoadChanges(watchDir)
+		if err != nil {
+			return nil, "", fmt.Errorf("change log: %w", err)
+		}
+		for _, c := range cs {
+			changes = append(changes, report.WeeklyChangeInput{ID: c.ID, Source: c.Source, Title: c.Title, Link: c.Link,
+				Published: c.Published, ObservedAt: c.ObservedAt, Providers: c.Providers, Candidate: c.Candidate})
+		}
+	}
+	w, err := report.BuildWeekly(l, week, changes, watchDir != "")
+	if err != nil {
+		return nil, "", err
+	}
+	j, err := report.WeeklyJSON(w)
+	if err != nil {
+		return nil, "", err
+	}
+	h, err := report.RenderWeeklyHTML(w)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := os.MkdirAll(out, 0o750); err != nil {
+		return nil, "", err
+	}
+	base := filepath.Join(out, "weekly-"+w.Week)
+	// HTML first: the JSON file marks the week as done for `emctl schedule --weekly-out`.
+	for _, f := range []struct {
+		name string
+		b    []byte
+	}{{base + ".html", h}, {base + ".json", j}} {
+		if err := os.WriteFile(f.name, f.b, 0o600); err != nil {
+			return nil, "", err
+		}
+	}
+	return w, base, nil
+}
+
+// maybeWeekly writes the report of the last complete week (UTC) into out unless it is already
+// there: run from `emctl schedule --weekly-out`, it produces one report each Monday (FR-ALR-04).
+// Failures are printed and retried after the next job; they never stop test collection.
+func maybeWeekly(store, watchDir, out string, now time.Time, stdout io.Writer) bool {
+	week := report.LastCompleteWeek(now)
+	if _, err := os.Stat(filepath.Join(out, "weekly-"+week+".json")); err == nil {
+		return false
+	}
+	if watchDir == "" {
+		d, err := storeWatchDir(store)
+		if err != nil {
+			fmt.Fprintf(stdout, "weekly   %s not written (will retry): %v\n", week, err)
+			return false
+		}
+		watchDir = d
+	}
+	w, base, err := writeWeekly(bundle.Store{Root: store}.LedgerPath(), watchDir, week, out)
+	if err != nil {
+		fmt.Fprintf(stdout, "weekly   %s not written (will retry): %v\n", week, err)
+		return false
+	}
+	fmt.Fprintf(stdout, "weekly   %s: %d drift detected, %d under confirmation, %d not tested -> %s.html\n",
+		week, w.Summary.DriftDetected, w.Summary.UnderConfirmation, w.Summary.NotTested, base)
+	return true
+}
