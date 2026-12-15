@@ -13,6 +13,12 @@ linters:
     - unconvert
     - unparam
   settings:
+    errcheck:
+      # Writing CLI output to stdout/stderr: a failed terminal write has no useful recovery.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
     gosec:
       excludes:
         - G304 # file paths come from operator CLI flags by design
