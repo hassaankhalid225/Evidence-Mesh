@@ -106,6 +106,31 @@ same permission is also consented tenant-wide in Entra ID there is "no effective
 scoping", so do **not** also grant tenant-wide `Mail.Read`/`Mail.ReadWrite` admin consent. And
 permission changes take **30 minutes to 2 hours** to apply (cache).
 
+## 3a. Authentication: client credentials with a certificate
+
+`m365.ClientCredentials` is the `TokenSource` for app-only access. No SDK is used. Sources
+(accessed 2026-12-15, both pages updated 2026-12-05):
+https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow and
+https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials.
+
+| What | Value | Source |
+|---|---|---|
+| Token request | `POST https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token`, form-encoded | client-credentials page |
+| Parameters | `scope=https://graph.microsoft.com/.default`, `client_id`, `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`, `client_assertion`, `grant_type=client_credentials` (no `client_secret`) | client-credentials page |
+| Assertion header | `alg` PS256 ("Should be PS256"; PSS padding), `typ` JWT, `x5t#S256` = base64url SHA-256 of the certificate DER | certificate-credentials page |
+| Assertion claims | `aud` = the token endpoint, `iss` = `sub` = client ID, `jti` a new GUID, `nbf` = `iat` = now, `exp` = `nbf` + 5 min ("5-10 minutes after nbf at most") | certificate-credentials page |
+| Response | `token_type` (bearer), `expires_in` (seconds), `access_token`; no refresh token in this flow | client-credentials page |
+| Errors | HTTP 400 with `error`, `error_description`, `error_codes`, `trace_id`, `correlation_id` | client-credentials page |
+
+Behaviour: the token is cached and renewed 5 minutes before `expires_in` runs out ("When the token
+expires, repeat the request"); `Invalidate` drops it. Every request gets a new assertion and
+`jti`. The token endpoint must be https. Errors carry the documented error fields, with the
+description cut to its first line and 200 characters; the assertion and the token never appear in
+errors, logs or evidence. The key must be RSA of at least 2048 bits and must match the certificate.
+
+UNVERIFIED (the pages do not say): whether RS256 or EC keys are also accepted; whether `jti` is
+checked for replay; a minimum key size; whether `expires_in` can be a string (both are accepted).
+
 ## 4. Canonical mapping
 
 | Kind / field | Graph property | Mode | Reason |
@@ -213,10 +238,10 @@ Documented caveats **not** encoded as limitations, and why:
    manager — never in the repository.
 3. **Exchange RBAC for Applications** assignments scoped to the test mailbox (§3), done by an
    Exchange administrator, **without** tenant-wide admin consent for the same Mail permissions.
-4. **A token source** implementing `m365.TokenSource` (client-credentials flow). Not written yet
-   on purpose: no MSAL dependency and no secrets in code. It must request the
-   `https://graph.microsoft.com/.default` scope (standard client-credentials practice; UNVERIFIED
-   here because the identity platform page was not re-read for this document).
+4. **The certificate and private key** for each app, stored in the secrets manager and handed to
+   `m365.ParseCertificateAndKey` (PEM; PKCS #8 or PKCS #1 RSA, unencrypted) at start-up, or
+   given to `m365.ClientCredentials` as a `crypto.Signer` backed by a key vault or HSM. The token
+   source itself is written (§3a).
 5. A decision on whether automated drift monitoring of a paid tenant raises any Microsoft APIs
    Terms of Use question (to be logged in `docs/legal/OPEN_QUESTIONS.md`).
 
