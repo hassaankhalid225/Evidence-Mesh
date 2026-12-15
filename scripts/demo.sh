@@ -74,22 +74,30 @@ echo "edited ledger rejected, as required"
 
 step "7. Period Validation Evidence Pack: every run in the period, the ledger, one signed index"
 "$BIN/emctl" bundle --store "$STORE" --out "$WORK/period"
-"$BIN/emverify" --key "$STORE/keys/signing-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" "$WORK/period" \
+"$BIN/emverify" --key "$STORE/keys/root-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" "$WORK/period" \
   | grep -E '^\[|RESULT' || fail "period pack did not verify"
 echo "-- hide a failing run from the period pack"
 cp -r "$WORK/period" "$WORK/period-hidden"
 FAILRUN=$(grep -l '"verdict": *"FAIL"' "$WORK"/period-hidden/runs/*/manifest.json | head -1 | xargs dirname)
 [[ -n "$FAILRUN" ]] || fail "no failing run found to hide"
 rm -rf "$FAILRUN"
-if "$BIN/emverify" --key "$STORE/keys/signing-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" "$WORK/period-hidden" >/dev/null; then
+if "$BIN/emverify" --key "$STORE/keys/root-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" "$WORK/period-hidden" >/dev/null; then
   fail "period pack with a hidden failing run verified"
 fi
 echo "period pack with a hidden failing run rejected, as required"
-echo "-- next period: one more run, a second pack, and continuity with the first (P10)"
+echo "-- rotate the publisher key (signed key history); earlier packs stay verifiable"
+sleep 1 # time-stamps have one-second resolution: keep the earlier runs clearly before the rotation
+"$BIN/emctl" keys rotate --dir "$STORE/keys" --reason "demo rotation" | head -1
+"$BIN/emctl" keys show --dir "$STORE/keys"
+echo "-- next period: one more run with the new key, a second pack, and continuity with the first (P10)"
 "$BIN/emctl" demo --out "$WORK/ledger-runs" --store "$STORE" --fixtures fixtures/sim >/dev/null
 "$BIN/emctl" bundle --store "$STORE" --out "$WORK/period2" >/dev/null
-"$BIN/emverify" --key "$STORE/keys/signing-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" \
-  --previous "$WORK/period" "$WORK/period2" | grep -E '^\[.*P10|RESULT' || fail "second period pack does not continue the first"
+"$BIN/emverify" --key "$STORE/keys/root-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" \
+  --key-history "$STORE/keys/history.jsonl" --previous "$WORK/period" "$WORK/period2" \
+  | grep -E '^\[.*(P02|P08|P10)|RESULT' || fail "second period pack (runs signed by two keys) does not verify or continue the first"
+"$BIN/emctl" report --period "$WORK/period2" --previous "$WORK/period" --key "$STORE/keys/root-key.pub.pem" \
+  --tsa-root "$STORE/keys/dev-tsa-root.pem" --key-history "$STORE/keys/history.jsonl"
+grep -q "Period Validation Evidence Report" "$WORK/period2.report.html" || fail "period report not written"
 
 step "8. Scheduler: a suspected drift is re-collected 10 minutes later, not a day later (simulated clock)"
 SSTORE="$WORK/sched-store"
@@ -121,4 +129,4 @@ echo "drift confirmed by a scheduled confirmation run, 15 minutes after it was f
 step "9. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, continuity between period packs proven, and a suspected drift confirmed by a scheduled re-collection.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection.\n'

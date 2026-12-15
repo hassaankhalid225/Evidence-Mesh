@@ -44,11 +44,7 @@ func cmdBundle(ctx context.Context, args []string, stdout, stderr io.Writer) err
 			return fmt.Errorf("--from: %w", err)
 		}
 	}
-	signer, err := demoSigner(*keyPath, filepath.Join(*store, "keys"))
-	if err != nil {
-		return err
-	}
-	tsa, root, err := demoTSA(*tsaURL, *store)
+	pub, err := openSigningPublisher(ctx, *keyPath, filepath.Join(*store, "keys"), *tsaURL)
 	if err != nil {
 		return err
 	}
@@ -57,7 +53,7 @@ func cmdBundle(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		sel = strings.Split(*streams, ",")
 	}
 	idx, err := bundle.Build(ctx, bundle.BuildInput{Store: bundle.Store{Root: *store}, From: start, To: end, Streams: sel,
-		OutDir: *out, Signer: signer, TSA: tsa, TSARootPEM: root, Now: now})
+		OutDir: *out, Signer: pub.Signer, TSA: pub.TSA, TSARootPEM: pub.TSARoot, KeyHistory: pub.History, Now: now})
 	if err != nil {
 		return err
 	}

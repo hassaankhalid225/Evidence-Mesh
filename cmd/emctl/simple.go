@@ -2,15 +2,12 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/m365"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
@@ -19,26 +16,6 @@ import (
 
 func cmdVersion(_ context.Context, _ []string, stdout, _ io.Writer) error {
 	fmt.Fprintln(stdout, "emctl", version.Version)
-	return nil
-}
-
-func cmdKeygen(_ context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("keygen", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	out := fs.String("out", "", "directory for signing-key.pem (0600) and signing-key.pub.pem")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *out == "" {
-		fs.Usage()
-		return errUsage
-	}
-	s, err := evidence.GenerateKey(*out)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "created %s (key id %s)\n", filepath.Join(*out, "signing-key.pem"), s.KeyID())
-	fmt.Fprintln(stdout, "Keep the private key offline or in a KMS; publish signing-key.pub.pem out of band so verifiers can pin it.")
 	return nil
 }
 

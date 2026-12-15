@@ -14,7 +14,6 @@ import (
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
-	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
 	"github.com/hassaankhalid225/evidence-mesh/internal/queue"
@@ -56,7 +55,7 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
-	runner, err := newStoreRunner(spec, *storeDir, stdout)
+	runner, err := newStoreRunner(ctx, spec, *storeDir, stdout)
 	if err != nil {
 		return err
 	}
@@ -141,15 +140,13 @@ func printScheduleState(w io.Writer, spec *scheduler.Spec, states map[string]sch
 type storeRunner struct {
 	store      string
 	sets       map[string]*fixture.Set // by stream name
-	signer     evidence.Signer
-	tsa        evidence.Timestamper
-	tsaRoot    []byte
+	pub        *publisher
 	ledger     *drift.Ledger
 	ledgerPath string
 	stdout     io.Writer
 }
 
-func newStoreRunner(spec *scheduler.Spec, store string, stdout io.Writer) (*storeRunner, error) {
+func newStoreRunner(ctx context.Context, spec *scheduler.Spec, store string, stdout io.Writer) (*storeRunner, error) {
 	sets, err := loadStreamSets(spec)
 	if err != nil {
 		return nil, err
@@ -158,11 +155,7 @@ func newStoreRunner(spec *scheduler.Spec, store string, stdout io.Writer) (*stor
 	if err != nil {
 		return nil, err
 	}
-	signer, err := demoSigner("", filepath.Join(store, "keys"))
-	if err != nil {
-		return nil, err
-	}
-	tsa, tsaRoot, err := demoTSA("", store)
+	pub, err := openSigningPublisher(ctx, "", filepath.Join(store, "keys"), "")
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +163,7 @@ func newStoreRunner(spec *scheduler.Spec, store string, stdout io.Writer) (*stor
 	if err != nil {
 		return nil, fmt.Errorf("ledger: %w", err)
 	}
-	return &storeRunner{store: store, sets: sets, signer: signer, tsa: tsa, tsaRoot: tsaRoot,
+	return &storeRunner{store: store, sets: sets, pub: pub,
 		ledger: ledger, ledgerPath: ledgerPath, stdout: stdout}, nil
 }
 
@@ -214,7 +207,7 @@ func (r *storeRunner) run(ctx context.Context, st scheduler.StreamSpec) (schedul
 	}
 	switchBehaviour(env, profile, r.stdout)
 	res, err := runSet(ctx, setRun{Prov: env.prov, Set: set, GroundTruth: gt, Captures: captures,
-		Signer: r.signer, TSA: r.tsa, TSARoot: r.tsaRoot, Store: r.store, Ledger: r.ledger}, r.stdout)
+		Pub: r.pub, Store: r.store, Ledger: r.ledger}, r.stdout)
 	if err != nil {
 		return scheduler.RunOutcome{}, err
 	}

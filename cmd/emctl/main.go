@@ -1,7 +1,8 @@
 // Command emctl is the EvidenceMesh operator CLI.
 //
 //	emctl version
-//	emctl keygen   --out DIR
+//	emctl keygen   --out DIR [--tsa-url URL]
+//	emctl keys     show|init|rotate|revoke --dir DIR [...]
 //	emctl fixtures validate PATH...
 //	emctl demo     [--fixtures DIR] [--out DIR] [--drift PROFILE] [--key FILE] [--tsa-url URL] [--ledger FILE | --store DIR]
 //	emctl defects  [--fixtures DIR] [--out DIR] [--trials N] [--min-rate 0.95]
@@ -9,7 +10,7 @@
 //	emctl bundle   --store DIR --out DIR [--from T] [--to T] [--streams a,b]
 //	emctl drift    [--ledger FILE]
 //	emctl profiles
-//	emctl report   --pack DIR [--out FILE] [--key PUB.pem] [--tsa-root ROOT.pem]
+//	emctl report   --pack DIR | --period DIR [--previous DIR] [--out FILE] [--key PUB.pem] [--tsa-root ROOT.pem] [--key-history FILE]
 //	emctl rules    [--write docs/architecture/RULES.md]
 //
 // Everything here runs offline against the built-in simulated provider unless --tsa-url is given.
@@ -34,7 +35,8 @@ type command struct {
 func commands() []command {
 	return []command{
 		{"version", "print version", cmdVersion},
-		{"keygen", "create an Ed25519 publisher signing key (refuses to overwrite)", cmdKeygen},
+		{"keygen", "create an Ed25519 publisher key directory with a signed key history (refuses to overwrite)", cmdKeygen},
+		{"keys", "show, start, rotate or revoke keys in a key directory's signed history", cmdKeys},
 		{"fixtures", "validate fixture files: emctl fixtures validate PATH...", cmdFixtures},
 		{"profiles", "list simulated provider behaviour profiles (for demo --drift)", cmdProfiles},
 		{"demo", "offline end-to-end run: seed -> plan -> collect -> reconcile -> signed pack", cmdDemo},
@@ -42,7 +44,7 @@ func commands() []command {
 		{"schedule", "run test streams on a cadence into a run store, with confirmation re-collection", cmdSchedule},
 		{"bundle", "build a signed period Validation Evidence Pack from a run store (every run in the period)", cmdBundle},
 		{"drift", "verify a drift ledger and list open drift issues (--ledger FILE)", cmdDrift},
-		{"report", "render an HTML validation report from a verified pack (--pack DIR [--out FILE])", cmdReport},
+		{"report", "render an HTML validation report from a verified run pack (--pack) or period pack (--period)", cmdReport},
 		{"rules", "print the reconciliation rule catalogue (--write FILE updates RULES.md)", cmdRules},
 	}
 }

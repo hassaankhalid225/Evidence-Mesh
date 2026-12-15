@@ -92,8 +92,8 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	fixtures := fs.String("fixtures", "fixtures/sim", "directory of fixture sets")
 	out := fs.String("out", ".em/demo", "output directory (one evidence pack per fixture set)")
 	driftName := fs.String("drift", "baseline", "provider behaviour after seeding; see `emctl profiles`")
-	keyPath := fs.String("key", "", "Ed25519 signing key (PEM). Default: <out>/keys/signing-key.pem, created if missing")
-	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: a local development TSA (not trusted by third parties)")
+	keyPath := fs.String("key", "", "Ed25519 signing key (PEM). Default: <out>/keys/signing-key.pem (or <store>/keys), created with a key history if missing")
+	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: a development TSA kept in the key directory (not trusted by third parties)")
 	ledgerPath := fs.String("ledger", "", "append each run to this drift ledger (JSONL, hash-chained) and print drift transitions")
 	storeDir := fs.String("store", "", "run store: keep every run's pack in <store>/runs/<runId> and the ledger in <store>/ledger.jsonl (for `emctl bundle`)")
 	if err := fs.Parse(args); err != nil {
@@ -117,16 +117,12 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if *storeDir != "" {
 		keyDir = filepath.Join(*storeDir, "keys")
 	}
-	signer, err := demoSigner(*keyPath, keyDir)
+	pub, err := openSigningPublisher(ctx, *keyPath, keyDir, *tsaURL)
 	if err != nil {
 		return err
 	}
-	tsa, tsaRoot, err := demoTSA(*tsaURL, *storeDir)
-	if err != nil {
-		return err
-	}
-	if tsaRoot != nil {
-		if err := os.WriteFile(filepath.Join(*out, "dev-tsa-root.pem"), tsaRoot, 0o600); err != nil {
+	if pub.TSARoot != nil {
+		if err := os.WriteFile(filepath.Join(*out, "dev-tsa-root.pem"), pub.TSARoot, 0o600); err != nil {
 			return err
 		}
 	}
@@ -162,12 +158,12 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 			return fmt.Errorf("ledger: %w", err)
 		}
 	}
-	sum := demoSummary{Drift: *driftName, KeyID: signer.KeyID(), TSA: tsa.Name(), Verdict: "PASS"}
+	sum := demoSummary{Drift: *driftName, KeyID: pub.Signer.KeyID(), TSA: pub.TSA.Name(), Verdict: "PASS"}
 	rank := map[string]int{"PASS": 0, "WARN": 1, "INCONCLUSIVE": 2, "FAIL": 3}
 	for _, s := range sets {
 		name := s.Metadata.Name
 		res, err := runSet(ctx, setRun{Prov: env.prov, Set: s, GroundTruth: gts[name], Captures: store,
-			Signer: signer, TSA: tsa, TSARoot: tsaRoot, PackDir: filepath.Join(*out, name), Store: *storeDir, Ledger: ledger}, stdout)
+			Pub: pub, PackDir: filepath.Join(*out, name), Store: *storeDir, Ledger: ledger}, stdout)
 		if err != nil {
 			return err
 		}
@@ -193,7 +189,7 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	}
 	fmt.Fprintf(stdout, "\noverall test result: %s  (signing key %s, TSA %s)\n", sum.Verdict, short(sum.KeyID), sum.TSA)
 	fmt.Fprintf(stdout, "verify a pack offline: emverify --key %s --tsa-root %s %s\n",
-		filepath.Join(keyDir, "signing-key.pub.pem"), filepath.Join(*out, "dev-tsa-root.pem"), sum.Packs[0].Dir)
+		pub.verifyKey(), filepath.Join(*out, "dev-tsa-root.pem"), sum.Packs[0].Dir)
 	return nil
 }
 
@@ -230,9 +226,8 @@ type setRun struct {
 	Set         *fixture.Set
 	GroundTruth *provider.GroundTruth
 	Captures    capture.Store
-	Signer      evidence.Signer
-	TSA         evidence.Timestamper
-	TSARoot     []byte
+	// Pub signs and time-stamps the pack and supplies the key history it ships.
+	Pub *publisher
 	// PackDir is where the pack is written when Store is empty.
 	PackDir string
 	// Store is a run store root: the pack is kept in <Store>/runs/<runId>.
@@ -263,7 +258,7 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 	}
 	o, err := campaign.Run(ctx, campaign.Config{
 		Provider: r.Prov, GroundTruth: r.GroundTruth, Recipe: simRecipe(r.Set), Store: r.Captures,
-		Signer: r.Signer, TSA: r.TSA, TSARootPEM: r.TSARoot, PackDir: dir,
+		Signer: r.Pub.Signer, TSA: r.Pub.TSA, TSARootPEM: r.Pub.TSARoot, KeyHistory: r.Pub.History, PackDir: dir,
 		TenantSettings: map[string]string{"retention": "none (simulated tenant)", "holds": "none"},
 	})
 	if err != nil {
@@ -318,37 +313,6 @@ func orNew(s drift.Status) string {
 		return "new"
 	}
 	return string(s)
-}
-
-func demoSigner(path, defaultDir string) (*evidence.FileSigner, error) {
-	if path != "" {
-		return evidence.LoadFileSigner(filepath.Clean(path))
-	}
-	p := filepath.Join(defaultDir, "signing-key.pem")
-	if _, err := os.Stat(p); err == nil {
-		return evidence.LoadFileSigner(p)
-	}
-	return evidence.GenerateKey(defaultDir)
-}
-
-// demoTSA returns the timestamp authority for a demo or bundle: the given RFC 3161 URL, else a
-// development TSA — persisted in <store>/keys when a store is used, otherwise fresh per command.
-// The returned root PEM is nil for a real TSA (its root is supplied by the verifier).
-func demoTSA(url, store string) (evidence.Timestamper, []byte, error) {
-	if url != "" {
-		return &evidence.HTTPTSA{URL: url, Client: &http.Client{Timeout: 30 * time.Second}}, nil, nil
-	}
-	var lt *evidence.LocalTSA
-	var err error
-	if store != "" {
-		lt, err = evidence.LoadOrCreateLocalTSA(filepath.Join(store, "keys"), nil)
-	} else {
-		lt, err = evidence.NewLocalTSA(nil)
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	return lt, lt.RootPEM, nil
 }
 
 func okText(ok bool) string {
