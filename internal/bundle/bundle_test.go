@@ -332,3 +332,49 @@ func contains(xs []string, x string) bool {
 	}
 	return false
 }
+
+// limitedSigner declares a KMS-style message limit and refuses larger messages. The test uses a
+// limit below the size of a small period index (KMS: 4096 bytes).
+type limitedSigner struct {
+	*evidence.FileSigner
+	limit int
+}
+
+func (l limitedSigner) MaxMessageSize() int { return l.limit }
+
+func (l limitedSigner) Sign(msg []byte) ([]byte, error) {
+	if len(msg) > l.limit {
+		return nil, os.ErrInvalid
+	}
+	return l.FileSigner.Sign(msg)
+}
+
+// A period index larger than the signer's limit is signed via a digest statement (ADR-0008) and
+// still verifies; editing bundle.json then fails P02.
+func TestBundleIndexViaDigestStatement(t *testing.T) {
+	e := bundletest.Standard(t)
+	out := filepath.Join(t.TempDir(), "period")
+	from, to := bundletest.T0.Add(-time.Hour), bundletest.T0.Add(4*time.Hour)
+	e.Clock.T = to.Add(time.Minute)
+	if _, err := bundle.Build(context.Background(), bundle.BuildInput{
+		Store: e.Store, From: from, To: to, OutDir: out, Signer: limitedSigner{e.Signer, 1024}, TSA: e.TSA,
+		TSARootPEM: e.TSA.RootPEM, Now: e.Clock.T, KeyHistory: e.History,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	env, err := evidence.UnmarshalEnvelope(read(t, filepath.Join(out, bundle.FileIndexEnvelope)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.PayloadType != evidence.PayloadTypeDigestStatement {
+		t.Fatalf("index envelope type %q; the index should exceed the 1024-byte limit", env.PayloadType)
+	}
+	if rep := bundle.Verify(out, e.Strict()); !rep.OK {
+		t.Fatalf("period pack signed via a digest statement does not verify:\n%s", rep.Text())
+	}
+	idx := read(t, filepath.Join(out, bundle.FileIndex))
+	must(t, os.WriteFile(filepath.Join(out, bundle.FileIndex), bytes.Replace(idx, []byte(`"FAIL"`), []byte(`"PASS"`), 1), 0o600))
+	if rep := bundle.Verify(out, e.Strict()); rep.OK || !contains(failedChecks(rep), "P02") {
+		t.Fatalf("edited bundle.json verified:\n%s", rep.Text())
+	}
+}

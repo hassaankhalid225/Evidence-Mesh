@@ -120,6 +120,7 @@ are signed.
 |---|---|
 | `PayloadTypePlan` | `application/vnd.evidencemesh.test-plan+json; version=1` |
 | `PayloadTypeManifest` | `application/vnd.evidencemesh.run-manifest+json; version=1` |
+| `PayloadTypeDigestStatement` | `application/vnd.evidencemesh.digest-statement+json; version=1` (§4.4) |
 
 ### 4.2 Pre-Authentication Encoding (PAE)
 
@@ -143,6 +144,34 @@ A verifier MUST (`VerifyEnvelope`):
 
 Today the writer emits exactly one signature per envelope. The RFC 3161 timestamp covers the
 **first** signature (`SignatureBytes`, §7).
+
+### 4.4 Digest statements (ADR-0008)
+
+A signer may have a message limit. For example, AWS KMS `Sign` with Ed25519 accepts at most 4096
+bytes. When `PAE(type, payload)` is larger than the signer's limit, the writer signs a **digest
+statement** instead of the payload. The statement's envelope has
+`payloadType = application/vnd.evidencemesh.digest-statement+json; version=1`, and its payload
+is the canonical JSON
+
+```json
+{"file":"manifest.json","payloadType":"<the real payload type>","sha256":"<lowercase hex>","size":<bytes>}
+```
+
+The real payload is the pack file `file`, byte for byte (`plan.json`, `manifest.json` or
+`bundle.json`). Signers without a limit, such as the file key used offline, always sign inline,
+so both forms occur.
+
+Where the expected type is T, a verifier MUST (`VerifyEnvelopeResolved`):
+1. if `payloadType` is the digest-statement type, verify its signature as in §4.3 over
+   `PAE(digest-statement type, statement)`;
+2. require the statement to be canonical (§3), with exactly the four members above;
+3. require the statement's `payloadType` to equal T;
+4. require `file` to be a clean relative path inside the pack (no `..`, no leading `/`, no `\`);
+5. read that file and require its length to equal `size` and its SHA-256 to equal `sha256`;
+6. use the file's bytes as the payload from then on, including the canonical-JSON check and V15.
+
+Any failure is a signature failure for that envelope (V02, V03 or P02). The RFC 3161 token
+still covers the first signature's bytes (§7). Key-history events are always inline.
 
 ---
 

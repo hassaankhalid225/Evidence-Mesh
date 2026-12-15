@@ -91,12 +91,12 @@ func ResolveTrust(dir string, opts VerifyOptions) Trust {
 
 // VerifySigned checks a DSSE envelope (payload type, trusted signature, canonical payload) and its
 // RFC 3161 token, returning the payload and the token time.
-func VerifySigned(envJSON, token []byte, payloadType string, keys map[string]ed25519.PublicKey, roots *x509.CertPool) ([]byte, time.Time, error) {
+func VerifySigned(envJSON, token []byte, payloadType string, keys map[string]ed25519.PublicKey, roots *x509.CertPool, resolve PayloadResolver) ([]byte, time.Time, error) {
 	env, err := UnmarshalEnvelope(envJSON)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	payload, _, err := VerifyEnvelope(env, payloadType, keys)
+	payload, _, err := VerifyEnvelopeResolved(env, payloadType, keys, resolve)
 	if err != nil {
 		return nil, time.Time{}, err
 	}

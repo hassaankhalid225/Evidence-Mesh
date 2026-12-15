@@ -279,7 +279,7 @@ func Build(ctx context.Context, in BuildInput) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	envJSON, tok, err := evidence.SignAndStamp(ctx, in.Signer, in.TSA, PayloadType, payload)
+	envJSON, tok, err := evidence.SignAndStampFile(ctx, in.Signer, in.TSA, PayloadType, payload, FileIndex)
 	if err != nil {
 		return nil, err
 	}

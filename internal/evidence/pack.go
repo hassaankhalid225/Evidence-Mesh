@@ -93,7 +93,13 @@ func (w *Writer) write(rel string, b []byte) error {
 // SignAndStamp signs payload in a DSSE envelope and RFC 3161 time-stamps SHA-256 of the
 // signature bytes. It returns the envelope JSON and the DER time-stamp token.
 func SignAndStamp(ctx context.Context, s Signer, tsa Timestamper, payloadType string, payload []byte) ([]byte, []byte, error) {
-	env, err := SignEnvelope(payloadType, payload, s)
+	return SignAndStampFile(ctx, s, tsa, payloadType, payload, "")
+}
+
+// SignAndStampFile is SignAndStamp for a payload that is also stored at pack path file: a signer
+// with a message limit then signs a digest statement for it (ADR-0008).
+func SignAndStampFile(ctx context.Context, s Signer, tsa Timestamper, payloadType string, payload []byte, file string) ([]byte, []byte, error) {
+	env, err := SignEnvelopeFile(payloadType, payload, file, s)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -114,7 +120,7 @@ func SignAndStamp(ctx context.Context, s Signer, tsa Timestamper, payloadType st
 
 // signAndStamp signs payload, timestamps the signature and writes the three files.
 func (w *Writer) signAndStamp(ctx context.Context, payloadType string, payload []byte, jsonName, envName, tsName string) error {
-	envJSON, tok, err := SignAndStamp(ctx, w.Signer, w.TSA, payloadType, payload)
+	envJSON, tok, err := SignAndStampFile(ctx, w.Signer, w.TSA, payloadType, payload, jsonName)
 	if err != nil {
 		return err
 	}

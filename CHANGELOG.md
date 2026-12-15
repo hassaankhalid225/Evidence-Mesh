@@ -34,6 +34,8 @@ versioning: [SemVer](https://semver.org/).
 - Transport defect suite for any provider's list shape (`faults.GraphShape`), with a pagination
   loop defect the collector must refuse and a throttling control without `Retry-After`; run
   through the Graph collector.
+- Digest-statement signatures (ADR-0008): a signer with a message limit (for example a KMS) signs a
+  small statement naming the payload file's type, SHA-256 and size; verifiers accept both forms.
 - Microsoft Entra client-credentials token source with a certificate credential (PS256 client
   assertion) for Graph.
 

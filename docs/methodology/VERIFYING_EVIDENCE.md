@@ -68,6 +68,15 @@ you have no independent key, you may use these keys, but record a warning.
   decimal byte counts and `payload` is the base64-decoded bytes.
 - A signature is valid if its `keyid` names a trusted key and `Ed25519.Verify(key, PAE, sig)`
   holds.
+- **Digest statement form.** A key held in a KMS may only sign small messages, so a large plan or
+  manifest can be signed this way. The envelope's `payloadType` is then
+  `application/vnd.evidencemesh.digest-statement+json; version=1`, and its payload is the canonical
+  JSON `{"file","payloadType","sha256","size"}`. Verify that signature exactly as above. Then:
+  - the statement's `payloadType` must be the expected type;
+  - `file` must be a plain relative path inside the pack (`plan.json` or `manifest.json`);
+  - that file's byte length and SHA-256 must equal `size` and `sha256`.
+
+  The file's bytes are then the payload. See `EVIDENCE_PACK_SPEC.md` §4.4.
 - The payload must be canonical: re-canonicalising it with RFC 8785 must give identical bytes.
 
 **V04 TSA trust.** Decide which TSA roots you trust. If `tsa/tsa-root.pem` is present it must

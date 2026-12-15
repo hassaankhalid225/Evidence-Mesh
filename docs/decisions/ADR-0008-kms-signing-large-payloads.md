@@ -1,7 +1,9 @@
 # ADR-0008 — Signing payloads larger than a KMS message limit: a signed digest statement
 
-- **Status:** Accepted (delegated, see ADR-0000). The design is settled here; it is not
-  implemented yet. Build it together with the KMS signer (M8).
+- **Status:** Accepted (delegated, see ADR-0000). The digest-statement form is implemented in the
+  pack writer and the verifiers (2026-12-15: `SignEnvelopeFile`, `VerifyEnvelopeResolved`,
+  `DirResolver`; tests with a signer that refuses messages over its limit). The KMS signer itself
+  is still to be built (M8).
 - **Date:** 2026-12-15
 - **Related:** ADR-0004 (DSSE + Ed25519 + RFC 3161), ADR-0006 (production keys never leave the
   KMS; the 4096-byte limit), ADR-0007 (key history); `docs/architecture/EVIDENCE_PACK_SPEC.md`;
@@ -73,9 +75,7 @@
   - turn the response into the 64-byte RFC 8032 signature, refusing any other length, because the
     response encoding is NOT STATED and must be checked live;
   - verify every signature locally against the public key from `GetPublicKey` before using it.
-- `EVIDENCE_PACK_SPEC.md` and `VERIFYING_EVIDENCE.md` gain the statement form when it is built.
-  Until then, a pack carrying a digest statement must be rejected as an unknown payload type.
-  That is what the current verifier does.
+- `EVIDENCE_PACK_SPEC.md` §4.4 and `VERIFYING_EVIDENCE.md` (V02/V03) describe the statement form.
 - Tests when built: a signer limited to 4096 bytes produces statement envelopes for large
   manifests, and those verify. Tampering with the file, the size, the hash, or the statement's
   `payloadType` fails the same check as a bad signature. The two forms can be mixed in one period

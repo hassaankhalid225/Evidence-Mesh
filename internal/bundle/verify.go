@@ -74,7 +74,7 @@ func Verify(dir string, opts evidence.VerifyOptions) *Report {
 	if envJSON == nil || tok == nil {
 		return rep
 	}
-	payload, stamp, err := evidence.VerifySigned(envJSON, tok, PayloadType, trust.Keys, trust.Roots)
+	payload, stamp, err := evidence.VerifySigned(envJSON, tok, PayloadType, trust.Keys, trust.Roots, evidence.DirResolver(dir))
 	if err != nil {
 		rep.add("P02", "Bundle index signature and time-stamp", false, err.Error())
 		return rep
