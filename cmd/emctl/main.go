@@ -9,7 +9,7 @@
 //	emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339]
 //	emctl bundle   --store DIR --out DIR [--from T] [--to T] [--streams a,b]
 //	emctl heads    [--store DIR] [--out FILE] [--key FILE] [--tsa-url URL]
-//	emctl alerts   [--store DIR] [--webhook URL] [--secret-env NAME] [--min-severity low]
+//	emctl alerts   [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--min-severity low]
 //	emctl watch    poll|list|suggest|link|feed [...]
 //	emctl weekly   [--store DIR | --ledger FILE] [--week YYYY-Www] [--watch-dir DIR] [--out DIR]
 //	emctl tokens   new --name NAME --file FILE | list --file FILE | revoke --name NAME --file FILE
@@ -49,7 +49,7 @@ func commands() []command {
 		{"schedule", "run test streams on a cadence into a run store, with confirmation re-collection", cmdSchedule},
 		{"bundle", "build a signed period Validation Evidence Pack from a run store (every run in the period)", cmdBundle},
 		{"heads", "sign and append the run store's current ledger head to its heads file (publish it daily)", cmdHeads},
-		{"alerts", "send alerts for drift transitions and gaps recorded since the last delivery (text, signed webhook)", cmdAlerts},
+		{"alerts", "send alerts for drift transitions and gaps recorded since the last delivery (text, signed webhook, Slack or Teams)", cmdAlerts},
 		{"watch", "change watcher: poll provider changelogs and API descriptions, suggest and record links to drift, write the drift feed", cmdWatch},
 		{"weekly", "write the Weekly Drift Report (JSON + HTML) for an ISO week from a verified ledger and change log", cmdWeekly},
 		{"tokens", "create, list or revoke API tokens for emserver --api-tokens (the file holds hashes; a token is shown once)", cmdTokens},

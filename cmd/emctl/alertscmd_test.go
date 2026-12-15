@@ -101,9 +101,44 @@ func TestAlertsCommand(t *testing.T) {
 		{"alerts", "--store", store, "--webhook", "http://example.com/h"},
 		{"alerts", "--store", store, "--webhook", "https://example.com/h", "--secret-env", "EM_UNSET_SECRET_VAR"},
 		{"schedule", "--spec", spec, "--store", store, "--once", "--alerts", "--alert-min-severity", "urgent"},
+		{"alerts", "--store", store, "--chat", "slack", "--chat-url-env", "EM_UNSET_CHAT_URL"},
+		{"alerts", "--store", store, "--chat", "discord"},
 	} {
 		if code, _, _ := runCLI(args...); code != 1 {
 			t.Errorf("%v: code %d, want 1", args, code)
 		}
+	}
+}
+
+// `emctl schedule --alert-chat teams` posts an Adaptive Card per alert to the URL taken from the
+// environment, and the URL never appears in the output.
+func TestScheduleChatAlerts(t *testing.T) {
+	var mu sync.Mutex
+	var cards int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(b), `"application/vnd.microsoft.card.adaptive"`) {
+			http.Error(w, "not a card", http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		cards++
+		mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	t.Setenv(defaultChatURLEnv, srv.URL+"/invoke?sig=CHATSECRET")
+	dir := t.TempDir()
+	spec := writeSpec(t, dir, "drifted", chatDrifted)
+	store := filepath.Join(dir, "store")
+	code, out, e := runCLI("schedule", "--spec", spec, "--store", store, "--once", "--now", "2026-12-15T09:00:00Z", "--alert-chat", "teams")
+	if code != 0 || !strings.Contains(out, "ALERT low    drift") {
+		t.Fatalf("schedule: %d %s\n%s", code, e, out)
+	}
+	mu.Lock()
+	n := cards
+	mu.Unlock()
+	if n == 0 || strings.Contains(out+e, "CHATSECRET") {
+		t.Errorf("%d cards; output mentions the URL: %v", n, strings.Contains(out+e, "CHATSECRET"))
 	}
 }

@@ -21,16 +21,26 @@ const fileAlertState = "alerts.state.json"
 // never taken from a flag (flags show up in process lists and shell history).
 const defaultSecretEnv = "EVIDENCEMESH_ALERT_SECRET"
 
+// defaultChatURLEnv names the environment variable holding the chat webhook URL. Slack and Teams
+// webhook URLs carry their own secret, so they are never taken from a flag either.
+const defaultChatURLEnv = "EVIDENCEMESH_ALERT_CHAT_URL"
+
 // alertConfig is the alert part of `emctl alerts` and `emctl schedule`.
 type alertConfig struct {
 	webhook, secretEnv, minSeverity *string
+	chat, chatURLEnv                *string
 }
+
+// enabled reports whether any remote sink is configured.
+func (c alertConfig) enabled() bool { return *c.webhook != "" || *c.chat != "" }
 
 func addAlertFlags(fs *flag.FlagSet, prefix string) alertConfig {
 	return alertConfig{
 		webhook:     fs.String(prefix+"webhook", "", "POST alerts as signed JSON to this https URL (http only to loopback)"),
 		secretEnv:   fs.String(prefix+"secret-env", defaultSecretEnv, "environment variable holding the webhook's shared secret (at least 32 bytes)"),
 		minSeverity: fs.String(prefix+"min-severity", "low", "send alerts of at least this severity: info, low, medium or high"),
+		chat:        fs.String(prefix+"chat", "", "also post alerts to a chat webhook: slack (incoming webhook) or teams (Workflows webhook)"),
+		chatURLEnv:  fs.String(prefix+"chat-url-env", defaultChatURLEnv, "environment variable holding the chat webhook URL (it is a credential)"),
 	}
 }
 
@@ -41,7 +51,8 @@ type alerter struct {
 	sinks []alert.Sink
 }
 
-// newAlerter builds the sinks: always a text line on out, plus the webhook when configured.
+// newAlerter builds the sinks: always a text line on out, plus the signed webhook and the chat
+// webhook when configured.
 func newAlerter(store string, c alertConfig, out io.Writer) (*alerter, error) {
 	min, err := alert.ParseSeverity(*c.minSeverity)
 	if err != nil {
@@ -58,6 +69,17 @@ func newAlerter(store string, c alertConfig, out io.Writer) (*alerter, error) {
 			return nil, err
 		}
 		a.sinks = append(a.sinks, wh)
+	}
+	if *c.chat != "" {
+		u := os.Getenv(*c.chatURLEnv)
+		if u == "" {
+			return nil, fmt.Errorf("the %s chat sink needs its webhook URL in the environment variable %s", *c.chat, *c.chatURLEnv)
+		}
+		ch, err := alert.NewChat(*c.chat, u, nil)
+		if err != nil {
+			return nil, err
+		}
+		a.sinks = append(a.sinks, ch)
 	}
 	return a, nil
 }
@@ -92,7 +114,7 @@ func cmdAlerts(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		return err
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl alerts [--store DIR] [--webhook URL] [--secret-env NAME] [--min-severity low]")
+		fmt.Fprintln(stderr, "usage: emctl alerts [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--chat-url-env NAME] [--min-severity low]")
 		return errUsage
 	}
 	a, err := newAlerter(*store, cfg, stdout)
