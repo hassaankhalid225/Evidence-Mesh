@@ -21,7 +21,7 @@ fail() { printf 'DEMO FAILED: %s\n' "$*" >&2; exit 1; }
 verdict_of() { grep -o '"overallVerdict": *"[A-Z]*"' "$1/summary.json" | grep -o '[A-Z]*"$' | tr -d '"'; }
 
 step "1. Validate fixtures"
-"$BIN/emctl" fixtures validate fixtures/sim
+"$BIN/emctl" fixtures validate fixtures/sim fixtures/m365
 
 step "2. Clean run (provider behaves as at seeding time)"
 "$BIN/emctl" demo --out "$WORK/clean"

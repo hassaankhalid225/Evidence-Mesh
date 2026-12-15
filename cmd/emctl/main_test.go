@@ -161,3 +161,23 @@ func TestStoreAndBundle(t *testing.T) {
 		t.Fatalf("bundle.json runs = %+v (%v)", idx.Runs, err)
 	}
 }
+
+// Each fixture is validated against the catalogue of the provider it names.
+func TestFixturesValidateUsesProviderCatalogue(t *testing.T) {
+	code, out, e := runCLI("fixtures", "validate", filepath.Join("..", "..", "fixtures", "m365"))
+	if code != 0 || !strings.Contains(out, "m365-mail-core") {
+		t.Fatalf("m365 fixtures: code %d out %q err %q", code, out, e)
+	}
+	dir := t.TempDir()
+	src, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "sim", "sim-mail-core.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := strings.Replace(string(src), "provider: sim", "provider: nowhere", 1)
+	if err := os.WriteFile(filepath.Join(dir, "x.yaml"), []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, e := runCLI("fixtures", "validate", dir); code == 0 || !strings.Contains(e, "unknown provider") {
+		t.Fatalf("unknown provider accepted: code %d err %q", code, e)
+	}
+}
