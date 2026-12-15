@@ -147,6 +147,22 @@ func (e *Env) Gap(t *testing.T, at time.Time, g drift.Gap) {
 	}
 }
 
+// Head publishes the store ledger's current head at time at into the store's heads file and
+// returns that file's path.
+func (e *Env) Head(t *testing.T, at time.Time) string {
+	t.Helper()
+	l, err := drift.LoadFile(e.Store.LedgerPath(), drift.DefaultPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Clock.T = at
+	path := filepath.Join(e.Store.Root, bundle.FileHeads)
+	if _, err := bundle.AppendHead(context.Background(), path, l, e.Signer, e.TSA, at); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // Strict returns verify options with the signing key and TSA root supplied independently.
 func (e *Env) Strict() evidence.VerifyOptions {
 	pool, err := evidence.PoolFromPEM(e.TSA.RootPEM)

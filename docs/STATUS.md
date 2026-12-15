@@ -17,7 +17,7 @@ _Last updated: 2026-12-15 (session 1, later)_
   against a contract fake.
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
-Next: the KMS signer client, published daily ledger heads, then the API and web app.
+Next: the KMS signer client, then the API and web app.
 
 The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
@@ -89,6 +89,10 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   run still going, or run failed for good) is a hash-chained ledger entry. Period packs list
   them and the verifier checks none was left out (P05); the period report has a "slots without
   a run" figure and table. A missing day is shown, not hidden.
+- **Published ledger heads** (ADR-0009, NFR-REL-01): `emctl heads` signs and time-stamps the
+  ledger's current head each day; `emverify --heads` (P11) fails a period pack whose ledger was
+  rebuilt after a head was published, even for a customer who has no earlier pack. The demo
+  shows a rebuilt ledger caught this way.
 - **Microsoft Entra sign-in for Graph** (`m365.ClientCredentials`): the client-credentials grant
   with a certificate (a PS256-signed client assertion), built from the Entra documentation (cited,
   accessed 2026-12-15). The key sits behind `crypto.Signer`, so a vault or HSM can hold it. Tokens
@@ -111,8 +115,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    `docs/providers/m365-mail.md` §6). Revisit once a live tenant shows Graph's paging behaviour.
 2. KMS signer (M8). The pack format is ready: per ADR-0008, a signer with a message limit signs a
    digest statement, and both verifiers accept it (AWS KMS limit of 4096 bytes verified on the
-   `Sign` page, 2026-12-15). The KMS client still needs an AWS account to test against. Daily
-   published ledger and key-history heads (NFR-REL-01).
+   `Sign` page, 2026-12-15). The KMS client still needs an AWS account to test against.
 3. Postgres queue and checkpointed campaign steps (ADR-0002), and M365 streams in `emctl schedule`
    once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
@@ -129,11 +132,14 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    `docs/research/05-ip.md`) before public launch.
 5. Review the provider ToS questions in `docs/legal/OPEN_QUESTIONS.md` (items 14–15 are new: Graph
    terms for automated monitoring, test-mailbox content inside packs).
-7. For the first live Microsoft 365 run: one licensed test mailbox with no real data, two app
+6. For the first live Microsoft 365 run: one licensed test mailbox with no real data, two app
    registrations (seeder Mail.ReadWrite, collector Mail.Read) with certificate credentials kept in
    a secrets manager, and Exchange RBAC for Applications scoped to that mailbox
    (`docs/providers/m365-mail.md` §8).
-6. Choose a licence before any public release (currently proprietary placeholder).
+7. Choose a licence before any public release (currently proprietary placeholder).
+8. Choose where to publish the daily ledger heads (`heads.jsonl`, ADR-0009), for example a public
+   Git repository plus Internet Archive snapshots. Until they are public, P11 only protects
+   customers you send the file to directly.
 
 ## Metrics
 | Metric | Value | Target |

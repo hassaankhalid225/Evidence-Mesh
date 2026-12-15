@@ -36,30 +36,41 @@ type PeriodStream struct {
 // PeriodData is everything the period report shows. It is built only from a period pack that
 // verified (P01–P09, and P10 when an earlier pack is given).
 type PeriodData struct {
-	GeneratedAt string
-	Index       bundle.Index
-	Verify      *bundle.Report
-	Warnings    []string
-	Streams     []PeriodStream
-	Runs        []PeriodRun
-	Events      []drift.Event
-	Open        []drift.Issue
-	Gaps        []bundle.GapRef // scheduled slots without a run, as recorded in the ledger
-	Totals      bundle.StreamSummary
-	Continuity  string // P10 detail, empty when no earlier pack was checked
-	BundleTime  string
+	GeneratedAt  string
+	Index        bundle.Index
+	Verify       *bundle.Report
+	Warnings     []string
+	Streams      []PeriodStream
+	Runs         []PeriodRun
+	Events       []drift.Event
+	Open         []drift.Issue
+	Gaps         []bundle.GapRef // scheduled slots without a run, as recorded in the ledger
+	Totals       bundle.StreamSummary
+	Continuity   string // P10 detail, empty when no earlier pack was checked
+	Heads        string // P11 detail, empty when no published heads were checked
+	HeadsWarning bool   // P11 passed with a warning (no head older than the pack)
+	BundleTime   string
 }
 
 // ErrPeriodNotVerified is returned when a report is requested for a period pack that does not verify.
 var ErrPeriodNotVerified = errors.New("report: the period pack does not verify; a report is only produced for a verified period pack")
 
-// BuildPeriod verifies the period pack in dir (and its continuity with previous, if given) and
-// assembles the period report. Every number in it is taken from the verified index, which the
-// verifier recomputed from the ledger, or from the verified run manifests.
-func BuildPeriod(dir, previous string, opts evidence.VerifyOptions, now time.Time) (*PeriodData, error) {
+// PeriodChecks are the optional cross-checks of a period pack.
+type PeriodChecks struct {
+	Previous string // an earlier period pack (P10)
+	Heads    []byte // the publisher's published ledger heads (P11)
+}
+
+// BuildPeriod verifies the period pack in dir (with the optional cross-checks) and assembles the
+// period report. Every number in it is taken from the verified index, which the verifier
+// recomputed from the ledger, or from the verified run manifests.
+func BuildPeriod(dir string, checks PeriodChecks, opts evidence.VerifyOptions, now time.Time) (*PeriodData, error) {
 	rep := bundle.Verify(dir, opts)
-	if previous != "" {
-		rep = bundle.VerifyAfter(dir, previous, opts)
+	if checks.Previous != "" {
+		rep = bundle.VerifyAfter(dir, checks.Previous, opts)
+	}
+	if checks.Heads != nil {
+		rep.CheckPublishedHeads(dir, checks.Heads, opts)
 	}
 	if !rep.OK || rep.Index == nil {
 		return nil, fmt.Errorf("%w:\n%s", ErrPeriodNotVerified, rep.Text())
@@ -71,8 +82,11 @@ func BuildPeriod(dir, previous string, opts evidence.VerifyOptions, now time.Tim
 		if c.Warning {
 			d.Warnings = append(d.Warnings, c.ID+" "+c.Title+": "+c.Detail)
 		}
-		if c.ID == "P10" {
+		switch c.ID {
+		case "P10":
 			d.Continuity = c.Detail
+		case "P11":
+			d.Heads, d.HeadsWarning = c.Detail, c.Warning
 		}
 	}
 	openBy := map[string]int{}

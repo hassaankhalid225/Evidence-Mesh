@@ -43,6 +43,8 @@ Supply the publisher's root key, a trusted TSA root and the publisher's key hist
 </table>{{else}}<p>None: no scheduled slot without a run was recorded in this period.</p>{{end}}
 {{if .Continuity}}<p><span class="ok">Continuity checked (P10):</span> {{.Continuity}}.</p>
 {{else}}<p class="todo">Continuity with an earlier period pack was not checked. Verify with <code>emverify --previous &lt;earlier pack&gt;</code> to show that no run recorded in an earlier pack has disappeared.</p>{{end}}
+{{if .Heads}}<p>{{if .HeadsWarning}}<span class="w">Published ledger heads (P11):</span>{{else}}<span class="ok">Published ledger heads checked (P11):</span>{{end}} {{.Heads}}.</p>
+{{else}}<p class="todo">Published ledger heads were not checked. Verify with <code>emverify --heads &lt;published heads file&gt;</code> to show that the ledger was not rebuilt after a head was published.</p>{{end}}
 </div><div class="clauses"><b>Clause map</b>SWGDE 18-Q-001 5.1.2.4<br>Per-run clause maps: see each run's report</div></div>
 
 <h2>B. Results by stream</h2>

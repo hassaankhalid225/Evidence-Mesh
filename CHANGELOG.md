@@ -41,6 +41,9 @@ versioning: [SemVer](https://semver.org/).
 - Gap entries in the drift ledger (FR-DRF-07): the scheduler records every scheduled slot without
   a run (`missed`, `skipped`, `failed`); period packs list them (`gaps`, `gapSlots`), P05 checks
   them, and the period report shows them.
+- Published ledger heads (ADR-0009, NFR-REL-01): `emctl heads` appends a signed, time-stamped
+  `{entries, headHash}` to `<store>/heads.jsonl`; `emverify --heads` and `emctl report --heads`
+  add check P11 (the pack's ledger extends every head published before it).
 
 ### Changed
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots

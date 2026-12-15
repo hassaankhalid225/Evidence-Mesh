@@ -17,6 +17,9 @@ func TestReportCommand(t *testing.T) {
 			t.Fatalf("demo %s: %s", p, e)
 		}
 	}
+	if code, out, e := runCLI("heads", "--store", store); code != 0 || !strings.Contains(out, "2 entries") {
+		t.Fatalf("heads: %d %q %q", code, out, e)
+	}
 	p1 := filepath.Join(dir, "p1")
 	if code, _, e := runCLI("bundle", "--store", store, "--out", p1); code != 0 {
 		t.Fatalf("bundle: %s", e)
@@ -42,11 +45,16 @@ func TestReportCommand(t *testing.T) {
 		t.Fatalf("bundle 2: %s", e)
 	}
 	dst := filepath.Join(dir, "p2.html")
-	if code, out, e := runCLI(append([]string{"report", "--period", p2, "--previous", p1, "--out", dst}, trust...)...); code != 0 || !strings.Contains(out, "3 runs") {
+	heads := filepath.Join(store, "heads.jsonl")
+	if code, out, e := runCLI(append([]string{"report", "--period", p2, "--previous", p1, "--heads", heads, "--out", dst}, trust...)...); code != 0 || !strings.Contains(out, "3 runs") {
 		t.Fatalf("period report with --previous: %d %q %q", code, out, e)
 	}
-	if html, err := os.ReadFile(dst); err != nil || !strings.Contains(string(html), "unchanged prefix") { // #nosec G304 -- test temp dir
-		t.Fatalf("continuity not shown: %v", err)
+	if html, err := os.ReadFile(dst); err != nil || !strings.Contains(string(html), "unchanged prefix") || // #nosec G304 -- test temp dir
+		!strings.Contains(string(html), "Published ledger heads checked (P11)") {
+		t.Fatalf("continuity or published heads not shown: %v", err)
+	}
+	if code, _, _ := runCLI(append([]string{"report", "--period", p2, "--heads", filepath.Join(dir, "missing"), "--out", dst}, trust...)...); code != 1 {
+		t.Error("missing --heads file accepted")
 	}
 
 	// A run report still works.
@@ -60,10 +68,15 @@ func TestReportCommand(t *testing.T) {
 		{"report"},
 		{"report", "--pack", runs[0], "--period", p1},
 		{"report", "--pack", runs[0], "--previous", p1},
+		{"report", "--pack", runs[0], "--heads", heads},
+		{"heads", "extra"},
 	} {
 		if code, _, _ := runCLI(args...); code != 2 {
 			t.Errorf("%v: code %d, want 2", args, code)
 		}
+	}
+	if code, _, _ := runCLI("heads", "--store", filepath.Join(dir, "no-store")); code != 1 {
+		t.Error("heads published for a store without a ledger")
 	}
 	if code, _, _ := runCLI("report", "--period", p1, "--key-history", filepath.Join(dir, "missing")); code != 1 {
 		t.Error("missing --key-history file accepted")

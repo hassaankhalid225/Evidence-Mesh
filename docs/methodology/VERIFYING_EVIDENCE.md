@@ -225,6 +225,23 @@ must appear unchanged and in the same position at the start of this pack's ledge
 emverify --key publisher.pub.pem --tsa-root tsa-root.pem --previous path/to/Q3-pack path/to/Q4-pack
 ```
 
+**P11 Published ledger heads (optional, `--heads`).** The publisher signs and time-stamps the
+head of its ledger every day (`{entries, headHash}`, ADR-0009) and publishes the file of heads.
+Obtain that file independently, as you obtain the root key. Every line must verify: a trusted
+key that was valid at the line's time-stamp (per the key history), a trusted TSA, canonical
+payload. For every head time-stamped no later than this pack's index, this pack's ledger must
+contain it: at least `entries` entries, entry number `entries` having hash `headHash`. Heads
+time-stamped after the pack are not applicable. If none is older than the pack, the check passes
+with a warning.
+
+```
+emverify --key publisher.pub.pem --tsa-root tsa-root.pem --heads heads.jsonl path/to/period-pack
+```
+
+A ledger rebuilt without a run fails P11 for anyone holding a head published after that run was
+recorded, even without an earlier period pack. A head that nobody saved before the publisher
+withdrew it protects nobody: save the heads file each time you fetch it.
+
 ### What a period pack does and does not prove
 
 It proves that the pack is exactly what the key holder signed, that every run the publisher's
@@ -235,8 +252,8 @@ On its own it does **not** prove that the ledger was never rebuilt. A key holder
 whole ledger without an awkward run and sign a new pack that passes P01–P09. Keep every period
 pack you receive and verify each new one with `--previous`: P10 then fails if any run recorded in
 an earlier pack has disappeared or changed. Runs recorded only *after* your last pack, and never
-shown to anyone, cannot be checked this way. Publishing ledger heads daily (NFR-REL-01) would
-narrow that window; it is **planned, not built**. See `docs/architecture/THREAT_MODEL.md` §4 item 4.
+shown to anyone, cannot be checked this way; published ledger heads (P11, below) narrow that window
+to about a day. See `docs/architecture/THREAT_MODEL.md` §4 item 4.
 
 Gap entries are written by the publisher's own scheduler. A recorded gap shows that a slot had no
 run; the absence of gap entries does **not** prove that every slot ran, because a publisher who

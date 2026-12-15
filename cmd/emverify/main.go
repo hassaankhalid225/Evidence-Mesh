@@ -38,9 +38,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	keyHistory := fs.String("key-history", "", "the publisher's key history (history.jsonl) obtained independently; overrides the copy shipped in the pack (check V17 / P02)")
 	previous := fs.String("previous", "", "period packs only: an earlier period pack from the same publisher; check P10 (this ledger continues the earlier one)")
+	heads := fs.String("heads", "", "period packs only: the publisher's published ledger heads (heads.jsonl) obtained independently; check P11 (this ledger extends every head published before the pack)")
 	showVersion := fs.Bool("version", false, "print version and exit")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: emverify [--key root.pub.pem]... [--tsa-root root.pem]... [--key-history history.jsonl] [--json] [--previous earlier-period-pack] <pack-dir | period-pack-dir>")
+		fmt.Fprintln(stderr, "usage: emverify [--key root.pub.pem]... [--tsa-root root.pem]... [--key-history history.jsonl] [--json] [--previous earlier-period-pack] [--heads heads.jsonl] <pack-dir | period-pack-dir>")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -96,10 +97,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if _, err := os.Stat(filepath.Join(dir, bundle.FileIndex)); err == nil {
-		return verifyBundle(dir, *previous, opts, *asJSON, stdout)
+		var headsData []byte
+		if *heads != "" {
+			b, err := os.ReadFile(filepath.Clean(*heads))
+			if err != nil {
+				fmt.Fprintln(stderr, "emverify:", err)
+				return 2
+			}
+			headsData = b
+		}
+		return verifyBundle(dir, *previous, headsData, opts, *asJSON, stdout)
 	}
-	if *previous != "" {
-		fmt.Fprintln(stderr, "emverify: --previous applies to period packs only")
+	if *previous != "" || *heads != "" {
+		fmt.Fprintln(stderr, "emverify: --previous and --heads apply to period packs only")
 		return 2
 	}
 	rep := evidence.Verify(dir, opts)
@@ -119,10 +129,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 // verifyBundle verifies a period Validation Evidence Pack (detected by bundle.json).
-func verifyBundle(dir, previous string, opts evidence.VerifyOptions, asJSON bool, stdout io.Writer) int {
+func verifyBundle(dir, previous string, heads []byte, opts evidence.VerifyOptions, asJSON bool, stdout io.Writer) int {
 	rep := bundle.Verify(dir, opts)
 	if previous != "" {
 		rep = bundle.VerifyAfter(dir, previous, opts)
+	}
+	if heads != nil {
+		rep.CheckPublishedHeads(dir, heads, opts)
 	}
 	if asJSON {
 		enc := json.NewEncoder(stdout)

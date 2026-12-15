@@ -26,6 +26,9 @@ func TestExitCodes(t *testing.T) {
 	if code := run([]string{"--key-history", "/nonexistent.jsonl", t.TempDir()}, &out, &errb); code != 2 {
 		t.Errorf("unreadable key history: %d", code)
 	}
+	if code := run([]string{"--heads", "/nonexistent.jsonl", t.TempDir()}, &out, &errb); code != 2 {
+		t.Errorf("--heads on a run pack: %d", code)
+	}
 }
 
 // A directory with bundle.json is verified as a period pack: a forged index fails (exit 1).
@@ -37,6 +40,9 @@ func TestBundleDetected(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := run([]string{dir}, &out, &errb); code != 1 || !strings.Contains(out.String(), "VERIFICATION FAILED") {
 		t.Errorf("forged bundle: code %d out %q", code, out.String())
+	}
+	if code := run([]string{"--heads", filepath.Join(dir, "missing.jsonl"), dir}, &out, &errb); code != 2 {
+		t.Errorf("unreadable heads file: code %d", code)
 	}
 	out.Reset()
 	if code := run([]string{"--json", dir}, &out, &errb); code != 1 || !strings.Contains(out.String(), `"ok": false`) {

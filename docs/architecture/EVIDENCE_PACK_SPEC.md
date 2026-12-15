@@ -612,3 +612,20 @@ Gaps are selected for a period pack by `at`, like runs. The index lists them (`g
 their slots per stream (`gapSlots`); P05 recomputes both from the ledger, so a gap cannot be left
 out of a pack without verification failing. A gap entry's absence proves nothing by itself: it is
 written by the publisher's own scheduler (see VERIFYING_EVIDENCE.md, limits).
+
+## 13. Published ledger heads (`heads.jsonl`, ADR-0009)
+
+Not part of any pack: obtained independently and passed to `emverify --heads` (check P11).
+One line per head: `{"envelope": <DSSE envelope>, "timestamp": <base64 RFC 3161 token>}`.
+The envelope's payload type is `application/vnd.evidencemesh.ledger-head+json; version=1`; the
+payload is the RFC 8785 canonical JSON
+
+| Field | Meaning |
+|---|---|
+| `schema` | `https://evidencemesh.io/schemas/ledger-head/v1` |
+| `entries` | Number of ledger entries at the time of the head (≥ 1) |
+| `headHash` | `hash` of entry number `entries` (the last one), 64 hex |
+| `issuedAt` | Publisher clock, RFC 3339 UTC; informational (the trusted time is the token's) |
+
+The token is over SHA-256 of the first signature's bytes, as for every other envelope (§4).
+`emctl heads` writes `<store>/heads.jsonl` and refuses to append a head the ledger contradicts.
