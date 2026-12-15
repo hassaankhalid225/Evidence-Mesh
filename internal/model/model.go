@@ -74,7 +74,24 @@ type KindSpec struct {
 	Observability Observability `json:"observability"`
 	// Ordered is true when the collection method guarantees an order the engine should assert.
 	Ordered bool `json:"ordered,omitempty"`
+	// ListOrder is the order in which the collection method returns items of this kind, used by
+	// page-boundary analysis (COMP-005). Empty means ListOrderCreation.
+	ListOrder ListOrder `json:"listOrder,omitempty"`
 }
+
+// ListOrder declares the listing order a provider's collection method returns.
+type ListOrder string
+
+const (
+	// ListOrderCreation: oldest first, in creation order (the default).
+	ListOrderCreation ListOrder = "creation"
+	// ListOrderCreationDesc: newest first.
+	ListOrderCreationDesc ListOrder = "creation-desc"
+	// ListOrderUnspecified: the provider does not document a stable order, so positions in the
+	// listing say nothing about page boundaries and COMP-005 is not evaluated. Missing items are
+	// still reported individually (COMP-001).
+	ListOrderUnspecified ListOrder = "unspecified"
+)
 
 // Field returns the spec for name.
 func (k KindSpec) Field(name string) (FieldSpec, bool) {

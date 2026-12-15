@@ -31,7 +31,8 @@ against the contract fake (`fakegraph_test.go`) and check:
 
 - clean round trip: **PASS with 0 findings**, with and without attachment download;
 - injected provider faults are detected by the existing rules: last item of each page dropped
-  (COMP-001, COMP-005, COMP-006), body truncated (MEAN-001), attachments stripped (COMP-004);
+  (COMP-001, COMP-006; COMP-005 deliberately not claimed, see §9 item 8), body truncated
+  (MEAN-001), attachments stripped (COMP-004);
 - the provider-neutral item defect suite (`internal/faults`) detects 100% of applicable defects on
   an m365 collection, with 0 control false alarms;
 - 429 and 503 responses are retried after the `Retry-After` delay (exponential backoff when the
@@ -159,7 +160,8 @@ Rejected at seed time, before any request, with every problem listed (`Unsupport
   more results", so item counts of non-final pages are recorded in
   `APIMeta.nonFinalPageItemCounts` and `APIMeta.pageSizeDeviates` as evidence. Honest limit: from
   counts alone a service-side page cap cannot be told apart from items lost at page ends, so the
-  requested size is used for page-boundary analysis (COMP-005).
+  requested size would be used for page-boundary analysis (COMP-005). COMP-005 is currently off
+  for Graph because the listing order is undocumented (§9 item 8).
 - **Body format.** Requested as text; the `Preference-Applied` response header (documented for
   message GET) is recorded in `APIMeta.preferenceApplied` (`(absent)` when not echoed).
 - **Totals.** `mailFolder.totalItemCount` is recorded as the provider-reported total (COMP-006).
@@ -241,9 +243,11 @@ conservative choice shown.
 7. Whether a Graph `DELETE` puts the message in **Deleted Items** or directly in Recoverable Items
    (the mailFolder page says Deleted Items is where "items are moved to when they're deleted"; the
    delete page does not say).
-8. Default order of `GET …/mailFolders/{id}/messages` (not documented). COMP-005 compares missing
-   positions with **creation order**; if Graph lists newest first, page-boundary attribution
-   needs the order reversed. (Fake: creation order.)
+8. Default order of `GET …/mailFolders/{id}/messages` (not documented). The catalogue therefore
+   declares `listOrder: unspecified` for `mail.message`, which turns off page-boundary analysis
+   (COMP-005); every missing message is still a COMP-001 finding. Once a live tenant shows the
+   order, declare `creation-desc` (or `creation`), or request an explicit `$orderby`. (Fake:
+   creation order.)
 9. Format of `@odata.nextLink` for messages (`$skip` vs `%24skip`, which parameters) and whether
    `$skip` exceeds the page size for a folder with only messages. The provider never parses it.
 10. Behaviour for `$top` > 1000 (error, cap or ignore). The provider rejects such recipes.

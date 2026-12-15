@@ -227,7 +227,9 @@ func TestInjectedFaultsAreDetected(t *testing.T) {
 		inject func(g *fakeGraph)
 		rules  []string
 	}{
-		{"drop-last-item-of-page", func(g *fakeGraph) { g.dropLastOfPage = true }, []string{"COMP-001", "COMP-005", "COMP-006"}},
+		// COMP-005 is not expected: Graph's listing order is undocumented (ListOrderUnspecified),
+		// so no page-boundary claim is made; each lost message is still a COMP-001.
+		{"drop-last-item-of-page", func(g *fakeGraph) { g.dropLastOfPage = true }, []string{"COMP-001", "COMP-006"}},
 		{"truncate-body", func(g *fakeGraph) { g.truncateBodyAt = 10 }, []string{"MEAN-001"}},
 		{"strip-attachments", func(g *fakeGraph) { g.stripAttachments = true }, []string{"COMP-004"}},
 	}
@@ -244,6 +246,9 @@ func TestInjectedFaultsAreDetected(t *testing.T) {
 			if res.Verdict != reconcile.Fail {
 				logFindings(t, res)
 				t.Fatalf("verdict %s, want FAIL", res.Verdict)
+			}
+			if tc.name == "drop-last-item-of-page" && rulesFired(res)["COMP-005"] != 0 {
+				t.Fatal("COMP-005 claimed although the listing order is unspecified")
 			}
 			for _, rule := range tc.rules {
 				if rulesFired(res)[rule] == 0 {

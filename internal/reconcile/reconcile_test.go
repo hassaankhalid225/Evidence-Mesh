@@ -430,6 +430,38 @@ var ruleCases = []ruleCase{
 		want:    []string{"COMP-001|pe|pe-04||", "COMP-001|pe|pe-05||"},
 		verdict: Fail},
 
+	// Declared listing order (model.KindSpec.ListOrder). Page size 3 over 10 items: creation-order
+	// boundaries are positions {0,2,3,5,6,8,9}; newest-first maps key pe-k to position 9-k.
+	{name: "newest-first listing: boundaries counted from the newest item", rule: "COMP-005", fires: true, page: 10,
+		mutate: func(_ *testing.T, gt *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			setListOrder(gt, model.ListOrderCreationDesc)
+			col.PageSize = 3
+			drop(col, "p-pe-04", "p-pe-07") // newest-first positions 5 and 2: both boundaries
+		},
+		want:    []string{"COMP-001|pe|pe-04||", "COMP-001|pe|pe-07||", "COMP-005|pe|||"},
+		verdict: Fail},
+	{name: "same items in creation order are not at boundaries", rule: "COMP-005", page: 10,
+		mutate: func(_ *testing.T, _ *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			col.PageSize = 3
+			drop(col, "p-pe-04", "p-pe-07") // creation positions 4 and 7: not boundaries
+		},
+		want:    []string{"COMP-001|pe|pe-04||", "COMP-001|pe|pe-07||"},
+		verdict: Fail},
+	{name: "unspecified listing order: no page-boundary claim", rule: "COMP-005", page: 10,
+		mutate: func(_ *testing.T, gt *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			setListOrder(gt, model.ListOrderUnspecified)
+			drop(col, "p-pe-04", "p-pe-05")
+		},
+		want:    []string{"COMP-001|pe|pe-04||", "COMP-001|pe|pe-05||"},
+		verdict: Fail},
+	{name: "unknown listing order value: no page-boundary claim", rule: "COMP-005", page: 10,
+		mutate: func(_ *testing.T, gt *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			setListOrder(gt, "random")
+			drop(col, "p-pe-04", "p-pe-05")
+		},
+		want:    []string{"COMP-001|pe|pe-04||", "COMP-001|pe|pe-05||"},
+		verdict: Fail},
+
 	// COMP-006 Count mismatch
 	{name: "provider reports more items than collected", rule: "COMP-006", fires: true,
 		mutate: func(_ *testing.T, _ *provider.GroundTruth, col *provider.Collection, _ *Options) {
@@ -1225,4 +1257,17 @@ func TestKindScopedLimitationOnContainerFinding(t *testing.T) {
 	if f := findRule(res, "COMP-006"); len(f) != 1 || f[0].Limitation != "" {
 		t.Fatalf("limitation applied without container kinds: %+v", f)
 	}
+}
+
+// setListOrder declares the listing order of mail.message in gt's catalogue (a copy: gt.Cat may be
+// shared between tests).
+func setListOrder(gt *provider.GroundTruth, lo model.ListOrder) {
+	cat := model.Catalogue{}
+	for k, v := range gt.Cat {
+		cat[k] = v
+	}
+	spec := cat["mail.message"]
+	spec.ListOrder = lo
+	cat["mail.message"] = spec
+	gt.Cat = cat
 }

@@ -53,6 +53,11 @@ func Catalogue() model.Catalogue {
 
 		"mail.message": {
 			Kind: "mail.message",
+			// The default order of GET .../messages is not documented (docs/providers/m365-mail.md
+			// §9, UNVERIFIED item 8), so page-boundary analysis (COMP-005) makes no claim; every
+			// missing message is still reported (COMP-001). Change to ListOrderCreationDesc or
+			// request an explicit $orderby once the order is verified against a live tenant.
+			ListOrder: model.ListOrderUnspecified,
 			Fields: []model.FieldSpec{
 				// subject carries the EvidenceMesh marker; Graph returns it as stored (DocMessage).
 				{Name: fSubject, Type: model.String, Mode: model.Exact, Marker: true, Settable: true},

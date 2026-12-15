@@ -27,6 +27,12 @@ A collected item matched by marker but not by ID produces `ID-001`. Items matche
 
 Severity: `critical` > `major` > `minor` > `info`.
 
+**Listing order.** COMP-005 compares the positions of missing items with the order the provider
+lists them in, declared per kind in the catalogue (`listOrder`): `creation` (default, oldest
+first), `creation-desc` (newest first) or `unspecified`. With `unspecified`, with missing items of
+different kinds, or with an unknown value, no page-boundary claim is made; the missing items are
+still reported one by one as COMP-001.
+
 **Known limitations.** A limitation (`reconcile.Limitation`, listed in the signed plan) matches a
 finding when its provider and rule match and, if set, its `field` and `kind` match. The kind of a
 finding is the child's kind for child findings, the item's kind for item findings, and the
