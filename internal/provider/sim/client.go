@@ -275,6 +275,7 @@ func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r prov
 			return nil, fmt.Errorf("sim collect: unknown container %q", ck)
 		}
 		cursor, page, pos := "", 0, 0
+		seenCursors := map[string]bool{}
 		for {
 			q := url.Values{}
 			q.Set("limit", strconv.Itoa(r.PageSize))
@@ -355,6 +356,14 @@ func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r prov
 					}
 					col.Items = append(col.Items, it)
 					pos++
+				}
+				// A cursor the provider has already handed out means the listing would loop
+				// forever: stop with an error rather than hang or silently truncate.
+				if lr.NextCursor != "" {
+					if seenCursors[lr.NextCursor] {
+						return nil, fmt.Errorf("sim collect: %s: provider repeated cursor %q (pagination loop)", path, lr.NextCursor)
+					}
+					seenCursors[lr.NextCursor] = true
 				}
 				cursor = lr.NextCursor
 				break
