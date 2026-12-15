@@ -51,7 +51,8 @@ versioning: [SemVer](https://semver.org/).
   RSS/Atom, Discovery-document and OData CSDL (Graph `$metadata`) sources with conditional GET
   and an optional candidate focus, hash-chained change and link
   logs, rule-based drift candidates (FR-WAT-03), rule-based link suggestions and person-recorded
-  links (FR-WAT-04), deterministic Atom drift feed.
+  links (FR-WAT-04), deterministic Atom drift feed. API: `GET /api/v1/changes` and
+  `GET /api/v1/feed.atom` (`emserver --watch-dir`).
 - `emserver` and the read-only HTTP API v1 (`internal/api`): OpenAPI 3.1 contract; streams, runs,
   run detail with verification checks, HTML report, drift events and issues, gaps; RFC 9457
   errors; 503 when the ledger does not verify; security headers, Host allow-list, no CORS,

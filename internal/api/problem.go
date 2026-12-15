@@ -29,6 +29,7 @@ const (
 	ProblemPackNotVerified  = problemBase + "pack-not-verified"
 	ProblemBusy             = problemBase + "busy"
 	ProblemInternal         = problemBase + "internal"
+	ProblemWatchUnverified  = problemBase + "watch-log-unverified"
 )
 
 func newProblem(status int, typ, detail string) *Problem {

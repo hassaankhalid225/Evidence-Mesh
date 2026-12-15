@@ -72,6 +72,9 @@ type Options struct {
 	Now func() time.Time
 	// Logger receives server-side error details that are not sent to clients (default: discard).
 	Logger *slog.Logger
+	// WatchDir is the change watcher's directory (emctl watch --dir). When empty, /api/v1/changes
+	// answers 404 and the drift feed carries drift events only.
+	WatchDir string
 }
 
 // Server is the read-only HTTP API over one run store. It is safe for concurrent use.
@@ -147,6 +150,8 @@ func New(storeDir string, opts Options) (*Server, error) {
 		{http.MethodGet, "/api/v1/drift/events", s.handleDriftEvents},
 		{http.MethodGet, "/api/v1/drift/issues", s.handleDriftIssues},
 		{http.MethodGet, "/api/v1/gaps", s.handleGaps},
+		{http.MethodGet, "/api/v1/changes", s.handleChanges},
+		{http.MethodGet, "/api/v1/feed.atom", s.handleFeed},
 	}
 	s.mux = http.NewServeMux()
 	for _, rt := range s.routes {

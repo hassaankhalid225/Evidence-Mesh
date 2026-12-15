@@ -36,6 +36,8 @@ SIGINT/SIGTERM shut the server down gracefully (in-flight requests get up to 30 
 | `GET /api/v1/drift/events?stream=` | Drift status transitions in ledger order, each with its ledger entry number. |
 | `GET /api/v1/drift/issues?status=&stream=` | Tracked issues; `status` is `open` (default: suspected, confirmed or flaky), `all`, `suspected`, `confirmed`, `flaky` or `resolved`. |
 | `GET /api/v1/gaps?stream=` | Ledger gap entries (scheduled slots with no run: `missed`, `skipped`, `failed`), in ledger order. Gaps are never listed as runs. |
+| `GET /api/v1/changes?source=&candidates=&limit=&before=` | The change watcher's log (`emserver --watch-dir`; `docs/architecture/CHANGE_WATCHER.md`), newest first. `candidates=true` lists drift candidates only. `limit` 1–200, default 50; `nextBefore` pages to older entries. The hash chain is verified on every request. Without `--watch-dir` the answer is 404. |
+| `GET /api/v1/feed.atom` | The Atom drift feed (`application/atom+xml`): confirmed, flaky and resolved drift events from the verified ledger, with recorded links, plus provider drift candidates when `--watch-dir` is set. Deterministic: the same bytes for the same inputs. |
 
 Every ledger-backed response carries a `ledger` object (`verified: true`, entry count, head hash,
 SHA-256 of the file, drift policy), so a client can tell which ledger state it is looking at.
@@ -59,6 +61,7 @@ under `https://evidencemesh.io/problems/` (the same convention as the schema IDs
 | 409 | `pack-not-verified` | Report requested for a pack that is missing, does not match the ledger's manifest hash, or does not verify. |
 | 503 | `ledger-unverified` | The ledger does not verify, is over the size limit (256 MiB), or is missing while runs exist. No ledger data is served. |
 | 503 | `trust-unavailable` | A store trust file (`keys/root-key.pub.pem`, `dev-tsa-root.pem`, `history.jsonl`) is present but unreadable or invalid. There is no silent fallback. |
+| 503 | `watch-log-unverified` | The change watcher's change or link log does not verify. No entries are served. |
 | 503 | `busy` | The client went away while waiting for a verification slot. |
 | 500 | `internal` | Unexpected error (details only in the server log). |
 
