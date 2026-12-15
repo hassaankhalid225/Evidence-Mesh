@@ -10,6 +10,17 @@ type HealthResponse struct {
 	API     string `json:"api"`
 }
 
+// MeResponse is GET /api/v1/me: who the caller is. Method "none" means the server has no
+// authentication configured (loopback, or behind an authenticating proxy).
+type MeResponse struct {
+	Method    string `json:"method"`
+	Subject   string `json:"subject,omitempty"`
+	Email     string `json:"email,omitempty"`
+	Name      string `json:"name,omitempty"`
+	TokenName string `json:"tokenName,omitempty"`
+	ExpiresAt string `json:"expiresAt,omitempty"`
+}
+
 // LedgerPolicy is the drift policy recorded in the ledger.
 type LedgerPolicy struct {
 	Confirmations int `json:"confirmations"`

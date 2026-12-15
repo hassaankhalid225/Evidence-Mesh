@@ -1,0 +1,603 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
+	"github.com/hassaankhalid225/evidence-mesh/internal/oidc"
+)
+
+// Authentication (ADR-0010). Two optional methods: OIDC sign-in for people with a server-side
+// session (backend-for-frontend: the browser only ever holds an opaque cookie), and API tokens
+// for automation (Authorization: Bearer emt_…; the server holds SHA-256 hashes only). With either
+// configured, every route except the public ones needs a valid session or token.
+
+// Cookie names. The __Host- prefix makes browsers refuse the cookie unless it is Secure, has
+// Path=/ and no Domain, so a sibling subdomain cannot set or overwrite it.
+const (
+	SessionCookie = "__Host-em_session"
+	loginCookie   = "__Host-em_login"
+)
+
+// Session and login limits.
+const (
+	SessionIdleTimeout     = time.Hour
+	SessionAbsoluteTimeout = 12 * time.Hour
+	PendingLoginTTL        = 10 * time.Minute
+	MaxPendingLogins       = 1000
+	MaxSessions            = 10000
+	maxCallbackParam       = 4096
+	maxNextLen             = 2048
+	idpCallTimeout         = 30 * time.Second
+)
+
+// Auth paths. Everything under /auth/ is public (it is the sign-in flow itself).
+const (
+	PathLogin    = "/auth/login"
+	PathCallback = "/auth/callback"
+	PathLogout   = "/auth/logout"
+)
+
+// OIDCOptions configures sign-in for people.
+type OIDCOptions struct {
+	Issuer       string
+	ClientID     string
+	ClientSecret string // from the environment; never logged
+	RedirectURL  string // must end in /auth/callback; https unless loopback
+	// Allow-list. At least one rule is required: there is no "any signed-in user" default.
+	// Email and domain rules match only when the ID token says email_verified: true.
+	AllowEmails   []string // exact, ASCII case-insensitive
+	AllowDomains  []string // the part after the last "@" of the email, exact, ASCII case-insensitive
+	AllowSubjects []string // the sub claim, exact
+	HTTPClient    *http.Client
+}
+
+// identity is the authenticated caller of one request.
+type identity struct {
+	method    string // "session" or "token"
+	subject   string
+	email     string
+	name      string
+	tokenName string
+	expiresAt time.Time
+}
+
+type identityKey struct{}
+
+type session struct {
+	subject, email, name string
+	created, lastSeen    time.Time
+}
+
+func (s *session) expiry() time.Time {
+	idle, abs := s.lastSeen.Add(SessionIdleTimeout), s.created.Add(SessionAbsoluteTimeout)
+	if idle.Before(abs) {
+		return idle
+	}
+	return abs
+}
+
+type pendingLogin struct {
+	nonce, verifier, next string
+	binding               [32]byte // SHA-256 of the login cookie value
+	created               time.Time
+}
+
+type authState struct {
+	provider *oidc.Provider
+	allow    allowList
+	origins  map[string]bool // for POST /auth/logout
+	tokens   *apitoken.Set
+
+	mu       sync.Mutex
+	sessions map[[32]byte]*session // keyed by SHA-256 of the session ID
+	pending  map[string]*pendingLogin
+}
+
+type allowList struct {
+	emails, domains, subjects map[string]bool
+}
+
+// asciiLower lowercases ASCII letters only. Unicode case folding is deliberately not used:
+// strings.EqualFold treats U+212A KELVIN SIGN as "k", which would let a look-alike address match.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
+func newAllowList(o *OIDCOptions) (allowList, error) {
+	a := allowList{emails: map[string]bool{}, domains: map[string]bool{}, subjects: map[string]bool{}}
+	for _, e := range o.AllowEmails {
+		if i := strings.LastIndexByte(e, '@'); i <= 0 || i == len(e)-1 {
+			return a, fmt.Errorf("api: allowed email %q is not an email address", e)
+		}
+		a.emails[asciiLower(e)] = true
+	}
+	for _, d := range o.AllowDomains {
+		if d == "" || strings.ContainsAny(d, "@/ ") {
+			return a, fmt.Errorf("api: allowed domain %q must be a bare domain such as example.com", d)
+		}
+		a.domains[asciiLower(d)] = true
+	}
+	for _, s := range o.AllowSubjects {
+		if s == "" {
+			return a, errors.New("api: allowed subject must not be empty")
+		}
+		a.subjects[s] = true
+	}
+	if len(a.emails)+len(a.domains)+len(a.subjects) == 0 {
+		return a, errors.New("api: OIDC needs at least one allow rule (email, domain or subject); there is no default that admits every signed-in user")
+	}
+	return a, nil
+}
+
+// match returns the kind of rule that admits the user, or "" and the reason for refusal.
+func (a allowList) match(c *oidc.Claims) (rule, refusal string) {
+	if a.subjects[c.Subject] {
+		return "subject", ""
+	}
+	if c.Email == "" {
+		return "", "not on the allow-list (no email claim)"
+	}
+	email := asciiLower(c.Email)
+	at := strings.LastIndexByte(email, '@')
+	if a.emails[email] || (at > 0 && a.domains[email[at+1:]]) {
+		if !c.EmailVerified {
+			return "", "email_verified is not true"
+		}
+		if a.emails[email] {
+			return "email", ""
+		}
+		return "domain", ""
+	}
+	return "", "not on the allow-list"
+}
+
+// normOrigin returns scheme://host:port in lower case with the default port made explicit.
+func normOrigin(scheme, hostport string) string {
+	scheme = asciiLower(scheme)
+	host, port, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = hostport
+		switch scheme {
+		case "https":
+			port = "443"
+		default:
+			port = "80"
+		}
+	}
+	return scheme + "://" + net.JoinHostPort(asciiLower(strings.Trim(host, "[]")), port)
+}
+
+// newAuth builds the authentication state from opts; nil when no method is configured.
+func newAuth(opts *Options) (*authState, error) {
+	if opts.OIDC == nil && opts.APITokensFile == "" {
+		return nil, nil
+	}
+	a := &authState{sessions: map[[32]byte]*session{}, pending: map[string]*pendingLogin{}, origins: map[string]bool{}}
+	if opts.APITokensFile != "" {
+		set, err := apitoken.Open(opts.APITokensFile)
+		if err != nil {
+			return nil, fmt.Errorf("api: API tokens: %w", err)
+		}
+		a.tokens = set
+	}
+	if o := opts.OIDC; o != nil {
+		ru, err := oidc.CheckURL(o.RedirectURL)
+		if err != nil {
+			return nil, fmt.Errorf("api: OIDC redirect URL: %w", err)
+		}
+		if ru.Path != PathCallback {
+			return nil, fmt.Errorf("api: OIDC redirect URL must have the path %s", PathCallback)
+		}
+		if a.allow, err = newAllowList(o); err != nil {
+			return nil, err
+		}
+		if a.provider, err = oidc.New(oidc.Config{Issuer: o.Issuer, ClientID: o.ClientID, ClientSecret: o.ClientSecret,
+			RedirectURL: o.RedirectURL, HTTPClient: o.HTTPClient, Now: opts.Now}); err != nil {
+			return nil, fmt.Errorf("api: %w", err)
+		}
+		// Origins allowed to POST /auth/logout: the redirect URL's, and each allowed Host (https;
+		// http too for loopback hosts, which is how a local listener is reached).
+		a.origins[normOrigin(ru.Scheme, ru.Host)] = true
+		for _, h := range opts.AllowedHosts {
+			a.origins[normOrigin("https", h)] = true
+			host, _, err := net.SplitHostPort(h)
+			if err != nil {
+				host = h
+			}
+			if oidc.IsLoopbackHost(host) {
+				a.origins[normOrigin("http", h)] = true
+			}
+		}
+	}
+	return a, nil
+}
+
+// AuthEnabled reports whether any authentication method is configured.
+func (s *Server) AuthEnabled() bool { return s.auth != nil }
+
+// DiscoverOIDC fetches the identity provider's configuration now (emserver calls it at start so
+// a wrong issuer shows up at once). It is a no-op without OIDC; sign-in retries it on demand.
+func (s *Server) DiscoverOIDC(ctx context.Context) error {
+	if s.auth == nil || s.auth.provider == nil {
+		return nil
+	}
+	_, err := s.auth.provider.Discover(ctx)
+	return err
+}
+
+// isPublic reports whether path is served without authentication.
+func isPublic(p string) bool {
+	return p == "/api/v1/health" || p == "/api/v1/openapi.yaml" || strings.HasPrefix(p, "/auth/")
+}
+
+func unauthenticated(detail string) *Problem {
+	return newProblem(http.StatusUnauthorized, ProblemUnauthenticated, detail)
+}
+
+// authenticate returns the caller's identity, or a 401 problem. An Authorization header, when
+// present, is the only credential considered (a bad token is never rescued by a cookie).
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*identity, *Problem) {
+	a := s.auth
+	if hs := r.Header.Values("Authorization"); len(hs) > 0 {
+		if a.tokens == nil {
+			s.log.Warn("api token rejected", "reason", "API tokens are not enabled", "path", r.URL.Path)
+			return nil, unauthenticated("bearer tokens are not enabled on this server")
+		}
+		scheme, tok, ok := strings.Cut(hs[0], " ")
+		if len(hs) != 1 || !ok || !strings.EqualFold(scheme, "Bearer") {
+			s.log.Warn("api token rejected", "reason", "malformed Authorization header", "path", r.URL.Path)
+			return nil, unauthenticated("the Authorization header must be: Bearer emt_…")
+		}
+		e, err := a.tokens.Lookup(strings.TrimSpace(tok))
+		if err != nil {
+			reason := "unknown token"
+			switch {
+			case errors.Is(err, apitoken.ErrMalformed):
+				reason = "malformed token"
+			case !errors.Is(err, apitoken.ErrUnknown):
+				reason = "token file unavailable"
+				s.log.Error("API token file cannot be used; refusing every token", "file", a.tokens.Path(), "err", err)
+			}
+			s.log.Warn("api token rejected", "reason", reason, "path", r.URL.Path)
+			return nil, unauthenticated("the bearer token is not valid")
+		}
+		s.log.Info("api token used", "token", e.Name, "method", r.Method, "path", r.URL.Path)
+		return &identity{method: "token", subject: "token:" + e.Name, tokenName: e.Name}, nil
+	}
+	if a.provider != nil {
+		if c, err := r.Cookie(SessionCookie); err == nil {
+			if id := s.lookupSession(c.Value); id != nil {
+				return id, nil
+			}
+			clearCookie(w, SessionCookie)
+			return nil, unauthenticated("the session has expired or is not valid; sign in again at " + PathLogin)
+		}
+	}
+	return nil, unauthenticated(s.authHint())
+}
+
+func (s *Server) authHint() string {
+	switch {
+	case s.auth.provider != nil && s.auth.tokens != nil:
+		return "sign in at " + PathLogin + " or send Authorization: Bearer <API token>"
+	case s.auth.provider != nil:
+		return "sign in at " + PathLogin
+	default:
+		return "send Authorization: Bearer <API token>"
+	}
+}
+
+func sessionKey(cookieValue string) ([32]byte, bool) {
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(cookieValue)
+	if err != nil || len(raw) != 32 {
+		return [32]byte{}, false
+	}
+	return sha256.Sum256(raw), true
+}
+
+// lookupSession returns the session's identity and extends its idle timeout, or nil when the
+// session is unknown or expired (an expired session is deleted).
+func (s *Server) lookupSession(cookieValue string) *identity {
+	key, ok := sessionKey(cookieValue)
+	if !ok {
+		return nil
+	}
+	a, now := s.auth, s.opts.Now()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ss := a.sessions[key]
+	if ss == nil {
+		return nil
+	}
+	if !now.Before(ss.expiry()) {
+		delete(a.sessions, key)
+		s.log.Info("session expired", "subject", ss.subject)
+		return nil
+	}
+	ss.lastSeen = now
+	return &identity{method: "session", subject: ss.subject, email: ss.email, name: ss.name, expiresAt: ss.expiry()}
+}
+
+func setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: int(maxAge / time.Second),
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+}
+
+func clearCookie(w http.ResponseWriter, name string) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+}
+
+// safeNext returns next when it is a local path, else "/". A local path starts with exactly one
+// "/", has no backslash and no control character (browsers drop tabs and newlines, so "/\t/x"
+// would become "//x"), and parses with no scheme or host.
+func safeNext(next string) string {
+	if next == "" || len(next) > maxNextLen || next[0] != '/' || strings.HasPrefix(next, "//") || strings.ContainsRune(next, '\\') {
+		return "/"
+	}
+	for _, c := range next {
+		if c < 0x20 || c == 0x7f {
+			return "/"
+		}
+	}
+	u, err := url.Parse(next)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
+		return "/"
+	}
+	return next
+}
+
+// handleLogin starts the authorization code flow: state, nonce and PKCE verifier are kept
+// server-side; the browser gets a short-lived cookie that binds the flow to it.
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) *Problem {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return badRequest("malformed query string")
+	}
+	for k, v := range q {
+		if k != "next" || len(v) != 1 {
+			return badRequest("the only query parameter is next, given once")
+		}
+	}
+	next := safeNext(q.Get("next"))
+	state, err1 := oidc.RandomString(32)
+	nonce, err2 := oidc.RandomString(32)
+	binding, err3 := oidc.RandomString(32)
+	verifier, challenge, err4 := oidc.PKCE()
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
+		s.log.Error("sign-in: random", "err", err)
+		return internalError()
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), idpCallTimeout)
+	defer cancel()
+	authURL, err := s.auth.provider.AuthCodeURL(ctx, state, nonce, challenge)
+	if err != nil {
+		s.log.Error("sign-in: identity provider discovery failed", "issuer", s.auth.provider.Issuer(), "err", err)
+		return newProblem(http.StatusServiceUnavailable, ProblemIdPUnavailable, "the identity provider cannot be reached; try again later")
+	}
+	a, now := s.auth, s.opts.Now()
+	a.mu.Lock()
+	if len(a.pending) >= MaxPendingLogins {
+		for k, p := range a.pending {
+			if now.Sub(p.created) >= PendingLoginTTL {
+				delete(a.pending, k)
+			}
+		}
+	}
+	if len(a.pending) >= MaxPendingLogins {
+		a.mu.Unlock()
+		s.log.Warn("sign-in refused: too many sign-ins in progress", "limit", MaxPendingLogins)
+		return newProblem(http.StatusServiceUnavailable, ProblemBusy, "too many sign-ins in progress; try again in a few minutes")
+	}
+	a.pending[state] = &pendingLogin{nonce: nonce, verifier: verifier, next: next, binding: sha256.Sum256([]byte(binding)), created: now}
+	a.mu.Unlock()
+	setCookie(w, loginCookie, binding, PendingLoginTTL)
+	w.Header().Set("Location", authURL)
+	w.WriteHeader(http.StatusFound)
+	return nil
+}
+
+// takePending removes and returns the pending login for state (single use), or nil.
+func (s *Server) takePending(state string) *pendingLogin {
+	a := s.auth
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p := a.pending[state]
+	delete(a.pending, state)
+	return p
+}
+
+// handleCallback finishes the flow: it checks state (single use, unexpired, bound to this
+// browser), redeems the code with the PKCE verifier, validates the ID token and the allow-list,
+// and starts a session with a fresh ID.
+func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem {
+	// fail ends the flow with a fixed page; the reason goes to the log only.
+	fail := func(status int, reason string, attrs ...any) {
+		s.log.Warn("sign-in failed", append([]any{"reason", reason}, attrs...)...)
+		clearCookie(w, loginCookie)
+		writePage(w, status, "Sign-in failed", "Sign-in did not complete. Please start again.", true)
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		fail(http.StatusBadRequest, "malformed query string")
+		return nil
+	}
+	for _, k := range []string{"code", "state", "iss", "error"} {
+		if len(q[k]) > 1 || len(q.Get(k)) > maxCallbackParam {
+			fail(http.StatusBadRequest, "repeated or over-long parameter "+k)
+			return nil
+		}
+	}
+	pending := s.takePending(q.Get("state"))
+	if pending == nil {
+		fail(http.StatusBadRequest, "unknown or already used state")
+		return nil
+	}
+	now := s.opts.Now()
+	if now.Sub(pending.created) >= PendingLoginTTL {
+		fail(http.StatusBadRequest, "sign-in took longer than "+PendingLoginTTL.String())
+		return nil
+	}
+	c, err := r.Cookie(loginCookie)
+	if err != nil {
+		fail(http.StatusBadRequest, "no sign-in cookie (the flow was started in another browser)")
+		return nil
+	}
+	if sum := sha256.Sum256([]byte(c.Value)); subtle.ConstantTimeCompare(sum[:], pending.binding[:]) != 1 {
+		fail(http.StatusBadRequest, "sign-in cookie does not match the state")
+		return nil
+	}
+	// RFC 9207: when the provider names itself, it must be the configured issuer (mix-up defence).
+	if iss, ok := q["iss"]; ok && iss[0] != s.auth.provider.Issuer() {
+		fail(http.StatusBadRequest, "iss parameter is not the configured issuer")
+		return nil
+	}
+	if e := q.Get("error"); e != "" {
+		fail(http.StatusBadRequest, "the identity provider returned an error", "error", sanitize(e))
+		return nil
+	}
+	code := q.Get("code")
+	if code == "" {
+		fail(http.StatusBadRequest, "no code")
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), idpCallTimeout)
+	defer cancel()
+	raw, err := s.auth.provider.Exchange(ctx, code, pending.verifier)
+	if err != nil {
+		fail(http.StatusBadGateway, "code exchange failed", "err", err)
+		return nil
+	}
+	claims, err := s.auth.provider.VerifyIDToken(ctx, raw, pending.nonce)
+	if err != nil {
+		fail(http.StatusBadRequest, "ID token rejected", "err", err)
+		return nil
+	}
+	rule, refusal := s.auth.allow.match(claims)
+	if rule == "" {
+		s.log.Warn("sign-in refused", "reason", refusal, "subject", claims.Subject, "email", claims.Email)
+		clearCookie(w, loginCookie)
+		writePage(w, http.StatusForbidden, "Not allowed", "This account is not allowed to use this EvidenceMesh server. Ask its operator for access.", false)
+		return nil
+	}
+	id, err := oidc.RandomString(32)
+	if err != nil {
+		s.log.Error("sign-in: random", "err", err)
+		return internalError()
+	}
+	key, _ := sessionKey(id)
+	a := s.auth
+	a.mu.Lock()
+	// A cookie from an earlier session in this browser is ended: one browser, one session.
+	if old, err := r.Cookie(SessionCookie); err == nil {
+		if k, ok := sessionKey(old.Value); ok {
+			delete(a.sessions, k)
+		}
+	}
+	if len(a.sessions) >= MaxSessions {
+		for k, ss := range a.sessions {
+			if !now.Before(ss.expiry()) {
+				delete(a.sessions, k)
+			}
+		}
+	}
+	if len(a.sessions) >= MaxSessions {
+		a.mu.Unlock()
+		s.log.Error("sign-in refused: session limit reached", "limit", MaxSessions)
+		return newProblem(http.StatusServiceUnavailable, ProblemBusy, "too many active sessions")
+	}
+	a.sessions[key] = &session{subject: claims.Subject, email: claims.Email, name: claims.Name, created: now, lastSeen: now}
+	a.mu.Unlock()
+	s.log.Info("sign-in succeeded", "subject", claims.Subject, "email", claims.Email, "rule", rule)
+	clearCookie(w, loginCookie)
+	setCookie(w, SessionCookie, id, SessionAbsoluteTimeout)
+	w.Header().Set("Location", pending.next)
+	w.WriteHeader(http.StatusSeeOther)
+	return nil
+}
+
+// handleLogout ends the session. Cross-site request forgery defence: the Origin header must be
+// one of the server's own origins (SameSite=Lax alone does not stop a same-site sibling).
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) *Problem {
+	origin := r.Header.Get("Origin")
+	u, err := url.Parse(origin)
+	if origin == "" || err != nil || u.Host == "" || !s.auth.origins[normOrigin(u.Scheme, u.Host)] {
+		s.log.Warn("sign-out refused", "reason", "missing or foreign Origin header")
+		return newProblem(http.StatusForbidden, ProblemOriginNotAllowed, "sign-out needs an Origin header naming this server")
+	}
+	if c, err := r.Cookie(SessionCookie); err == nil {
+		if key, ok := sessionKey(c.Value); ok {
+			a := s.auth
+			a.mu.Lock()
+			ss := a.sessions[key]
+			delete(a.sessions, key)
+			a.mu.Unlock()
+			if ss != nil {
+				s.log.Info("signed out", "subject", ss.subject)
+			}
+		}
+	}
+	clearCookie(w, SessionCookie)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) *Problem {
+	if _, p := query(r); p != nil {
+		return p
+	}
+	id, _ := r.Context().Value(identityKey{}).(*identity)
+	if id == nil {
+		return writeJSON(w, MeResponse{Method: "none"})
+	}
+	out := MeResponse{Method: id.method, Subject: id.subject, Email: id.email, Name: id.name, TokenName: id.tokenName}
+	if !id.expiresAt.IsZero() {
+		out.ExpiresAt = id.expiresAt.UTC().Format(time.RFC3339)
+	}
+	return writeJSON(w, out)
+}
+
+// sanitize keeps a provider-supplied value short and printable for the log.
+func sanitize(s string) string {
+	if len(s) > 64 {
+		s = s[:64]
+	}
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r > 0x7e {
+			return '?'
+		}
+		return r
+	}, s)
+}
+
+// writePage writes a minimal HTML page with fixed text (nothing from the request is reflected).
+func writePage(w http.ResponseWriter, status int, title, message string, retry bool) {
+	h := w.Header()
+	h.Set(headerContentSecurityPolicy, cspReport)
+	h.Set("Content-Type", mediaHTML)
+	w.WriteHeader(status)
+	link := ""
+	if retry {
+		link = `<p><a href="` + PathLogin + `">Sign in again</a></p>`
+	}
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>%s · EvidenceMesh</title></head>`+
+		`<body style="font-family:system-ui,sans-serif;max-width:36rem;margin:4rem auto;padding:0 1rem"><h1>%s</h1><p>%s</p>%s</body></html>`+"\n",
+		title, title, message, link)
+}

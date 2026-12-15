@@ -8,9 +8,20 @@ info:
     `<store>/runs/<runId>/`, `<store>/keys/`). It serves test results, drift history and the
     offline verifier's checks; it does not run tests, sign anything or change the store.
 
-    **Security posture (first slice).** There is no authentication yet. Bind the server to
-    loopback (the default listen address is `127.0.0.1:8080`) or put it behind a reverse proxy
-    that authenticates every request. The server checks the `Host` header against an allow-list
+    **Authentication (ADR-0010).** Two optional methods, either or both: a server-side session
+    from OpenID Connect sign-in (the browser holds only the opaque `__Host-em_session` cookie;
+    the sign-in flow is `GET /auth/login?next=/path`, `GET /auth/callback` and
+    `POST /auth/logout`, which are browser routes outside this contract), and API tokens for
+    automation (`Authorization: Bearer emt_…`). When either is configured, every operation that
+    lists `security` answers `401` with problem type `unauthenticated` and
+    `WWW-Authenticate: Bearer` unless the request carries a valid session or token. `health`
+    and `openapi.yaml` are always public. With no method configured the server either listens
+    on loopback only or has been told that an authenticating reverse proxy is in front
+    (`--no-auth-behind-proxy`); `security` then does not apply and `GET /api/v1/me` answers
+    `{"method":"none"}`. A web client that gets `401` from `/api/v1/*` should navigate to
+    `/auth/login?next=<current path>`.
+
+    **Other protections.** The server checks the `Host` header against an allow-list
     (DNS-rebinding protection), sends no CORS headers, and sets `Content-Security-Policy`,
     `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`
     and `Cache-Control: no-store` on every response.
@@ -44,6 +55,7 @@ paths:
     get:
       operationId: getHealth
       tags: [meta]
+      security: []
       summary: Liveness and build version
       description: Does not read the store, so it succeeds even when the ledger does not verify.
       responses:
@@ -62,6 +74,7 @@ paths:
     get:
       operationId: getOpenAPI
       tags: [meta]
+      security: []
       summary: This OpenAPI document
       responses:
         "200":
@@ -71,10 +84,33 @@ paths:
               schema: {type: string}
         "400": {$ref: "#/components/responses/BadRequest"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/me:
+    get:
+      operationId: getMe
+      tags: [meta]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Who the caller is
+      description: |
+        The authenticated caller: a signed-in person (`method: session`, with the session's
+        expiry, which moves forward with each request up to the absolute limit) or an API token
+        (`method: token`, with the token's name; `subject` is `token:<name>`). `method: none`
+        means the server has no authentication configured. A web client can call this first and,
+        on `401`, send the browser to `/auth/login?next=<current path>`.
+      responses:
+        "200":
+          description: The caller.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Me"}
+              example: {method: session, subject: "248289761001", email: alice@example.com, name: Alice, expiresAt: "2026-12-15T10:00:00Z"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        default: {$ref: "#/components/responses/Error"}
   /api/v1/streams:
     get:
       operationId: listStreams
       tags: [runs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
       summary: Per-stream summary
       description: |
         One entry per test stream (provider/evidenceType/fixture/recipe) recorded in the ledger,
@@ -87,12 +123,14 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/StreamList"}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/runs:
     get:
       operationId: listRuns
       tags: [runs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
       summary: Runs recorded in the ledger, newest first
       description: |
         Ordered by the run's RFC 3161 manifest time descending, then run ID descending. Pages are
@@ -129,12 +167,14 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/RunList"}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/runs/{runId}:
     get:
       operationId: getRun
       tags: [runs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
       summary: One run, with the offline verifier's checks
       description: |
         The ledger's record of the run, a summary of its signed manifest, and the result of
@@ -151,6 +191,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/RunDetail"}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
         "404": {$ref: "#/components/responses/NotFound"}
         "503": {$ref: "#/components/responses/Unavailable"}
         default: {$ref: "#/components/responses/Error"}
@@ -158,6 +199,7 @@ paths:
     get:
       operationId: getRunReport
       tags: [runs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
       summary: HTML Validation Evidence Report of one run
       description: |
         The same report as `emctl report --pack`. It is produced only for a pack that verifies
@@ -176,6 +218,7 @@ paths:
             text/html:
               schema: {type: string}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
           description: The pack is missing, does not match the ledger, or does not verify.
@@ -188,6 +231,7 @@ paths:
     get:
       operationId: listDriftEvents
       tags: [drift]
+      security: [{sessionCookie: []}, {bearerToken: []}]
       summary: Drift status transitions, in ledger order
       parameters:
         - name: stream
@@ -201,12 +245,14 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/DriftEventList"}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/drift/issues:
     get:
       operationId: listDriftIssues
       tags: [drift]
+      security: [{sessionCookie: []}, {bearerToken: []}]
       summary: Tracked drift issues, by stream and signature
       parameters:
         - name: status
@@ -227,12 +273,14 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/DriftIssueList"}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/gaps:
     get:
       operationId: listGaps
       tags: [runs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
       summary: Scheduled slots recorded as having no run, in ledger order
       description: |
         A gap entry records that one or more scheduled slots of a stream had no run (the
@@ -250,12 +298,14 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/GapList"}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/heads:
     get:
       operationId: listPublishedHeads
       tags: [drift]
+      security: [{sessionCookie: []}, {bearerToken: []}]
       summary: Published ledger heads, verified, and whether the served ledger contains each
       description: |
         Verifies `<store>/heads.jsonl` (ADR-0009): every line must carry a valid signature by a
@@ -272,6 +322,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/HeadList"}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
         "503":
           description: The ledger or the heads file does not verify, or no independent trust is available.
           content:
@@ -282,6 +333,7 @@ paths:
     get:
       operationId: listChanges
       tags: [watch]
+      security: [{sessionCookie: []}, {bearerToken: []}]
       summary: Provider change log recorded by the change watcher, newest first
       description: |
         Entries of the change watcher's hash-chained log (`emctl watch poll`): provider changelog
@@ -312,6 +364,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ChangeList"}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
         "404": {$ref: "#/components/responses/NotFound"}
         "503":
           description: The change log does not verify; no entries are served.
@@ -323,6 +376,7 @@ paths:
     get:
       operationId: getDriftFeed
       tags: [watch]
+      security: [{sessionCookie: []}, {bearerToken: []}]
       summary: Atom drift feed
       description: |
         Atom 1.0 feed of drift events that reached confirmed, flaky or resolved (suspected events
@@ -337,6 +391,7 @@ paths:
             application/atom+xml:
               schema: {type: string}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
         "503":
           description: The ledger or the change watcher's logs do not verify.
           content:
@@ -347,6 +402,7 @@ paths:
     get:
       operationId: getWeeklyReport
       tags: [drift]
+      security: [{sessionCookie: []}, {bearerToken: []}]
       summary: Weekly Drift Report of one ISO week (JSON)
       description: |
         The Weekly Drift Report (FR-ALR-04, docs/architecture/WEEKLY_REPORT.md), computed on this
@@ -363,6 +419,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/WeeklyReport"}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
         "503":
           description: The ledger or the change watcher's change log does not verify.
           content:
@@ -373,6 +430,7 @@ paths:
     get:
       operationId: getWeeklyReportHTML
       tags: [drift]
+      security: [{sessionCookie: []}, {bearerToken: []}]
       summary: Weekly Drift Report of one ISO week (HTML)
       description: |
         The same report as `GET /api/v1/weekly`, rendered as the print-ready HTML page that
@@ -390,6 +448,7 @@ paths:
             text/html:
               schema: {type: string}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
         "503":
           description: The ledger or the change watcher's change log does not verify.
           content:
@@ -397,6 +456,20 @@ paths:
               schema: {$ref: "#/components/schemas/Problem"}
         default: {$ref: "#/components/responses/Error"}
 components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-em_session
+      description: |
+        Opaque server-side session ID set by `GET /auth/callback` after OpenID Connect sign-in
+        (Secure, HttpOnly, SameSite=Lax, Path=/). Idle timeout 1 hour, absolute timeout 12 hours.
+        Sessions are kept in memory: restarting the server signs everyone out.
+    bearerToken:
+      type: http
+      scheme: bearer
+      bearerFormat: "emt_ followed by 43 base64url characters"
+      description: An API token created with `emctl tokens new`. The server stores its SHA-256 only.
   parameters:
     RunId:
       name: runId
@@ -422,6 +495,22 @@ components:
       description: Always `nosniff`.
       schema: {type: string, enum: [nosniff]}
   responses:
+    Unauthenticated:
+      description: |
+        Authentication is configured and the request has no valid session or API token (or the
+        session expired). Problem type `unauthenticated`.
+      headers:
+        WWW-Authenticate:
+          description: Always `Bearer`, with no parameters.
+          schema: {type: string, enum: [Bearer]}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+          example:
+            type: https://evidencemesh.io/problems/unauthenticated
+            title: Unauthorized
+            status: 401
+            detail: "sign in at /auth/login or send Authorization: Bearer <API token>"
     Error:
       description: Any other error, for example 403 (Host header not allowed) or 405 (this API is read-only).
       content:
@@ -479,6 +568,9 @@ components:
             - https://evidencemesh.io/problems/internal
             - https://evidencemesh.io/problems/watch-log-unverified
             - https://evidencemesh.io/problems/heads-unverified
+            - https://evidencemesh.io/problems/unauthenticated
+            - https://evidencemesh.io/problems/origin-not-allowed
+            - https://evidencemesh.io/problems/idp-unavailable
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
@@ -490,6 +582,32 @@ components:
         status: {type: string, enum: [ok]}
         version: {type: string, description: "Build version (internal/version)."}
         api: {type: string, enum: [v1]}
+    Me:
+      oneOf:
+        - type: object
+          description: A person signed in with OpenID Connect.
+          additionalProperties: false
+          required: [method, subject, expiresAt]
+          properties:
+            method: {type: string, enum: [session]}
+            subject: {type: string, description: "The ID token's sub claim."}
+            email: {type: string}
+            name: {type: string}
+            expiresAt: {type: string, format: date-time, description: "When the session ends unless it is used again (idle timeout), capped by the absolute timeout."}
+        - type: object
+          description: An API token.
+          additionalProperties: false
+          required: [method, subject, tokenName]
+          properties:
+            method: {type: string, enum: [token]}
+            subject: {type: string, pattern: "^token:", description: "token:<tokenName>"}
+            tokenName: {type: string}
+        - type: object
+          description: The server has no authentication configured.
+          additionalProperties: false
+          required: [method]
+          properties:
+            method: {type: string, enum: [none]}
     Verdict:
       type: string
       enum: [PASS, WARN, FAIL, INCONCLUSIVE]

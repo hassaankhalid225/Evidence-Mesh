@@ -22,8 +22,7 @@ _Last updated: 2026-12-15 (session 1, later)_
   the verifier's checks, drift, gaps, weekly report, provider changes).
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
-Next: API authentication (in progress), serving the web app from `emserver`, then the KMS
-signer client.
+Next: serving the web app from `emserver`, then the KMS signer client.
 
 The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
@@ -129,6 +128,17 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   outbox, so nothing is lost when a receiver is down). Sinks: text, JSON lines, and a signed
   webhook (HMAC-SHA256 with timestamp, https only, no redirects, secret from an environment
   variable). `emctl alerts`, or `emctl schedule --alerts` to send them after every job.
+- **API authentication** (ADR-0010, `docs/architecture/API.md`): people sign in with OpenID
+  Connect through the server (authorization code + PKCE, state bound to the browser, nonce,
+  RFC 9207 issuer check). The browser holds only an opaque HttpOnly session cookie, never a
+  token. Access needs an explicit allow-list (email, domain or subject); there is no
+  "anyone who can sign in" default. Automation uses API tokens (`emctl tokens new|list|revoke`)
+  stored only as SHA-256 hashes. `emserver` refuses a non-loopback address without
+  authentication unless `--no-auth-behind-proxy` says a proxy authenticates. The ID token check
+  is hand-written on the standard library (RS256/ES256 only, key type bound to alg) and tested
+  against a fake identity provider, including alg-confusion and "none" attacks. Not built yet:
+  token expiry and scopes, roles, MFA checks beyond the identity provider's, a tamper-evident
+  audit log, sessions that survive a restart.
 - **Web app, first slice** (M7, ADR-0005, `web/README.md`): Vite + React + TypeScript (strict)
   single-page app over API v1, with types generated from `openapi.yaml` (CI fails on drift).
   Pages: overview with the ledger and published heads, runs with filters and cursor paging, run

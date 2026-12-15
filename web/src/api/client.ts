@@ -25,18 +25,8 @@ export type Change = Schemas["Change"];
 export type HeadList = Schemas["HeadList"];
 export type PublishedHead = Schemas["PublishedHead"];
 export type Health = Schemas["Health"];
-/**
- * GET /api/v1/me (emserver with authentication enabled). Hand-written: the operation is not in
- * openapi.yaml yet. Replace with Schemas["Me"] (or similar) once it is.
- */
-export interface Me {
-  method: "session" | "token";
-  subject: string;
-  email?: string;
-  name?: string;
-  tokenName?: string;
-  expiresAt?: string;
-}
+/** GET /api/v1/me: a signed-in person, an API token, or {method: "none"} (no authentication). */
+export type Me = Schemas["Me"];
 export type WeeklyReport = Schemas["WeeklyReport"];
 export type WeeklyStream = Schemas["WeeklyStream"];
 export type WeeklyStatus = Schemas["WeeklyStatus"];

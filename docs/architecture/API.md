@@ -1,6 +1,6 @@
 # EvidenceMesh HTTP API (first slice)
 
-_Status: built, read-only, no authentication. 2026-12-15._
+_Status: built, read-only, optional authentication (ADR-0010). 2026-12-15._
 
 The API is the foundation the web app (ADR-0005) will use. This first slice serves **one run
 store** read-only: test results, drift history, gaps, and the offline verifier's checks for each
@@ -20,8 +20,43 @@ curl -s http://127.0.0.1:8080/api/v1/streams
 ```
 
 Flags: `--addr` (default `127.0.0.1:8080`), `--key PUB.pem` (repeatable), `--tsa-root ROOT.pem`
-(repeatable), `--key-history FILE`, `--allowed-host HOST:PORT` (repeatable), `--version`.
-SIGINT/SIGTERM shut the server down gracefully (in-flight requests get up to 30 s).
+(repeatable), `--key-history FILE`, `--allowed-host HOST:PORT` (repeatable), `--watch-dir DIR`,
+the authentication flags below, `--version`. SIGINT/SIGTERM shut the server down gracefully
+(in-flight requests get up to 30 s).
+
+### Authentication flags (ADR-0010)
+
+| Flag | Meaning |
+|---|---|
+| `--oidc-issuer URL` | OpenID Connect issuer, exactly as in its discovery document. Enables sign-in and the `/auth/*` routes. https unless loopback. |
+| `--oidc-client-id ID` | Client ID registered at the identity provider. |
+| `--oidc-redirect-url URL` | Registered redirect URI; its path must be `/auth/callback`; https unless loopback. |
+| `--oidc-client-secret-env NAME` | Environment variable holding the client secret (default `EVIDENCEMESH_OIDC_CLIENT_SECRET`). The secret is never a flag value and never logged. |
+| `--oidc-allow-email E` | Allow this email (exact, ASCII case-insensitive, needs `email_verified: true`). Repeatable. |
+| `--oidc-allow-domain D` | Allow emails whose domain (after the last `@`) is exactly `D` (needs `email_verified: true`; subdomains do not match). Repeatable. |
+| `--oidc-allow-subject S` | Allow this `sub` claim, exactly. Repeatable. Use this for Microsoft Entra ID, whose tokens normally carry no `email_verified`. |
+| `--api-tokens FILE` | Enable `Authorization: Bearer emt_…`. The file is JSON Lines `{"name","sha256","created"}` written by `emctl tokens`; it is re-read when it changes. |
+| `--no-auth-behind-proxy` | Allow a non-loopback `--addr` with no authentication because an authenticating reverse proxy is in front. |
+
+Rules checked at start (exit 2 on failure): OIDC needs a client ID, a redirect URL, a non-empty
+secret variable and **at least one allow rule** (there is no "any signed-in user" default); a
+malformed token file, a duplicate name or a duplicate hash is refused; a **non-loopback `--addr`
+with no authentication is refused** unless `--no-auth-behind-proxy` is given (which cannot be
+combined with an auth method). OIDC discovery is tried at start; a failure is logged and retried
+at the first sign-in.
+
+```
+emctl tokens new --name ci --file /etc/evidencemesh/tokens.jsonl     # prints the token once
+export EVIDENCEMESH_OIDC_CLIENT_SECRET=...                            # from your secret store
+emserver --store /srv/store --addr 0.0.0.0:8080 --allowed-host em.example.com \
+  --oidc-issuer https://accounts.google.com --oidc-client-id 123.apps.googleusercontent.com \
+  --oidc-redirect-url https://em.example.com/auth/callback --oidc-allow-domain example.com \
+  --api-tokens /etc/evidencemesh/tokens.jsonl
+curl -s -H "Authorization: Bearer $TOKEN" https://em.example.com/api/v1/me
+```
+
+`emserver` does not terminate TLS: with OIDC on a non-loopback address, put a TLS-terminating
+proxy in front (the redirect URL must be https and the session cookie is `Secure`).
 
 ## Endpoints
 
@@ -29,6 +64,7 @@ SIGINT/SIGTERM shut the server down gracefully (in-flight requests get up to 30 
 |---|---|
 | `GET /api/v1/health` | `{status, version, api}`. Does not read the store. |
 | `GET /api/v1/openapi.yaml` | The OpenAPI document (`application/yaml`). |
+| `GET /api/v1/me` | The caller: `{method: "session", subject, email?, name?, expiresAt}` for a signed-in person, `{method: "token", subject: "token:<name>", tokenName}` for an API token, `{method: "none"}` when the server has no authentication configured. |
 | `GET /api/v1/streams` | Per stream: run count, PASS/WARN/FAIL/INCONCLUSIVE counts, first run time, last run (ID, time, verdict), open drift issues, gap slots. Sorted by stream. |
 | `GET /api/v1/runs?stream=&verdict=&from=&to=&limit=&cursor=` | Runs from the ledger, newest first (manifest time, then run ID, descending). `limit` 1–200, default 50. Opaque cursor (base64url of the last run's time and ID); a page starts strictly after it, so runs recorded later never shift a page. |
 | `GET /api/v1/runs/{runId}` | The ledger record, the pack on disk compared with the ledger's manifest hash, a summary of the signed manifest, and the verifier's full check list (same checks as `emverify`), computed on this request. |
@@ -41,6 +77,15 @@ SIGINT/SIGTERM shut the server down gracefully (in-flight requests get up to 30 
 | `GET /api/v1/weekly?week=` | The Weekly Drift Report (`docs/architecture/WEEKLY_REPORT.md`) for an ISO week such as `2026-W50` (default: the last complete week, UTC), computed on this request from the verified ledger and, with `--watch-dir`, the verified change log. Same content as `emctl weekly`. |
 | `GET /api/v1/weekly/report?week=` | The same report as print-ready HTML (no scripts; the report CSP). |
 | `GET /api/v1/feed.atom` | The Atom drift feed (`application/atom+xml`): confirmed, flaky and resolved drift events from the verified ledger, with recorded links, plus provider drift candidates when `--watch-dir` is set. Deterministic: the same bytes for the same inputs. |
+
+Sign-in routes (browser flow, not part of the JSON contract in `openapi.yaml`; only with
+`--oidc-issuer`):
+
+| Method and path | What it does |
+|---|---|
+| `GET /auth/login?next=/path` | Starts the authorization code flow (PKCE S256, state, nonce kept server-side) and redirects (302) to the identity provider. Sets the short-lived `__Host-em_login` cookie that binds the flow to this browser. `next` must be a local path, else `/`. At most 1000 sign-ins in progress (503 `busy`); 503 `idp-unavailable` if discovery fails. |
+| `GET /auth/callback` | Checks state (single use, ≤ 10 min, bound to the browser) and `iss`, redeems the code, validates the ID token and the allow-list, starts a session and redirects (303) to `next`. Failures render a fixed HTML page: 403 "Not allowed" for the allow-list, 400/502 "Sign-in failed" otherwise. Reasons go to the server log only. |
+| `POST /auth/logout` | Needs an `Origin` header naming this server (the redirect URL's origin or an allowed Host); otherwise 403 `origin-not-allowed`. Ends the session, clears the cookie, answers 204. Does not sign out of the identity provider. |
 
 Every ledger-backed response carries a `ledger` object (`verified: true`, entry count, head hash,
 SHA-256 of the file, drift policy), so a client can tell which ledger state it is looking at.
@@ -58,7 +103,9 @@ under `https://evidencemesh.io/problems/` (the same convention as the schema IDs
 | Status | Type | When |
 |---|---|---|
 | 400 | `bad-request` | Unknown, repeated, over-long or malformed query parameter; malformed run ID. |
+| 401 | `unauthenticated` | Authentication is configured and the request has no valid session or API token (or the session expired). Sent with `WWW-Authenticate: Bearer`. Unknown paths answer 401 too, so routes cannot be enumerated. |
 | 403 | `host-not-allowed` | Host header not in the allow-list. |
+| 403 | `origin-not-allowed` | `POST /auth/logout` without an `Origin` naming this server. |
 | 404 | `not-found` | Unknown route, non-canonical path (`..`, `.`, `//`), or a run the ledger does not record. |
 | 405 | `method-not-allowed` | Anything but GET/HEAD. |
 | 409 | `pack-not-verified` | Report requested for a pack that is missing, does not match the ledger's manifest hash, or does not verify. |
@@ -66,7 +113,8 @@ under `https://evidencemesh.io/problems/` (the same convention as the schema IDs
 | 503 | `trust-unavailable` | A store trust file (`keys/root-key.pub.pem`, `dev-tsa-root.pem`, `history.jsonl`) is present but unreadable or invalid. There is no silent fallback. |
 | 503 | `heads-unverified` | A line of `<store>/heads.jsonl` does not verify. A head that verifies but is missing from the ledger is not an error; it is reported as data. |
 | 503 | `watch-log-unverified` | The change watcher's change or link log does not verify. No entries are served. |
-| 503 | `busy` | The client went away while waiting for a verification slot. |
+| 503 | `busy` | The client went away while waiting for a verification slot; or too many sign-ins in progress or sessions active. |
+| 503 | `idp-unavailable` | `GET /auth/login` could not fetch the identity provider's discovery document. |
 | 500 | `internal` | Unexpected error (details only in the server log). |
 
 A run pack that **fails** verification is not an error: `GET /api/v1/runs/{runId}` answers 200
@@ -96,19 +144,40 @@ with `verification.ok: false` and the failing checks. The verifier's result is d
 
 ## Security posture
 
-- **No authentication yet.** The default listen address is loopback. Anything else must sit
-  behind a reverse proxy that authenticates every request. Name the proxy's Host with
-  `--allowed-host`. `emserver` warns when it listens on a non-loopback address without one.
+- **Authentication (ADR-0010)**, optional, either or both:
+  - **OIDC sign-in for people**, backend-for-frontend: the server runs the code flow and keeps
+    the session; the browser holds only the opaque `__Host-em_session` cookie (Secure,
+    HttpOnly, SameSite=Lax, Path=/). Idle timeout 1 h, absolute 12 h. **Sessions are in memory:
+    a restart signs everyone out**, and only one `emserver` process may serve a deployment.
+    The ID token is validated per OpenID Connect Core §3.1.3.7 with RS256/ES256 only
+    (`internal/oidc`, standard library only).
+  - **API tokens for automation**: `Authorization: Bearer emt_…`; the server holds SHA-256 hashes
+    only; `emctl tokens new|list|revoke`; revocation takes effect on the next request.
+  - **Authorization is an explicit allow-list** (email, domain or subject). There is no "any
+    signed-in user" rule.
+  - **Public without authentication:** `/api/v1/health`, `/api/v1/openapi.yaml`, `/auth/*`.
+    Everything else, including the drift feed (it names the customer's streams), needs a session
+    or a token.
+  - **Fail closed:** a non-loopback `--addr` with no authentication is refused unless
+    `--no-auth-behind-proxy` acknowledges an authenticating proxy. Loopback without
+    authentication is allowed, for local use, tests and the demo.
+  - **Audit log** (slog, info/warn): sign-in succeeded/refused/failed, signed out, session
+    expired, API token used (name only) or rejected. Tokens, cookies, codes, state, nonce, the
+    client secret and ID tokens are never logged.
 - **DNS-rebinding protection.** For a loopback address, only `localhost`, `127.0.0.1` and
-  `[::1]` with the bound port are accepted as Host. Other Hosts get 403.
-- **Read-only.** There are no write endpoints, and other methods get 405. No CORS headers are sent.
+  `[::1]` with the bound port are accepted as Host. Other Hosts get 403. Checked before
+  authentication.
+- **Read-only.** There are no write endpoints, and other methods get 405 (401 first when
+  authentication is configured and the request has none). No CORS headers are sent. The only
+  state-changing route is `POST /auth/logout`, which checks `Origin`.
 - **Headers on every response:** `Content-Security-Policy` (JSON: `default-src 'none';
   frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox`), `X-Content-Type-Options:
   nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`,
   `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy: same-origin`.
 - **The report** is served with `default-src 'none'; style-src 'unsafe-inline'; … sandbox`. The
   template uses an inline `<style>` block and `style` attributes and has no scripts, images or
-  forms. Scripts are blocked by `default-src 'none'` and by the sandbox.
+  forms. Scripts are blocked by `default-src 'none'` and by the sandbox. The sign-in pages
+  (`Not allowed`, `Sign-in failed`) use the same policy and reflect nothing from the request.
 - **Paths.** A run ID is matched against `^run_[0-9a-f]{32}$` (the format `evidence.NewID("run_")`
   writes) before it is joined into a file path. Non-canonical paths are refused rather than
   redirected. Encoded traversal (`..%2f..%2fetc`) gets 404 or 400 and is tested. Nothing under
@@ -116,10 +185,11 @@ with `verification.ok: false` and the failing checks. The verifier's result is d
 - **No path leaks.** Verifier details have the store's absolute path stripped. I/O errors are
   logged, not returned.
 - **Timeouts:** ReadHeaderTimeout 5 s, ReadTimeout 15 s, WriteTimeout 2 min (large packs),
-  IdleTimeout 2 min, MaxHeaderBytes 32 KiB. A panic in a handler becomes a 500 problem.
+  IdleTimeout 2 min, MaxHeaderBytes 32 KiB. A panic in a handler becomes a 500 problem. Calls to
+  the identity provider: 10 s each, 1 MiB bodies, redirects only to the same host.
 - **Determinism.** Response structs fix the field order and every list is sorted, so the same
   store gives byte-identical responses. The report's "generated at" time is the only clock input
-  (`Options.Now`).
+  (`Options.Now`). Authentication never changes what an authenticated caller sees.
 
 ## Tests
 
@@ -130,6 +200,18 @@ with `verification.ok: false` and the failing checks. The verifier's result is d
   enforces `additionalProperties: false`, so missing **and** undeclared fields fail. It also
   checks that every example validates and every required field is declared. It refuses any schema
   keyword it does not implement, and a negative test shows it rejects bad documents.
+- **Authentication** (`auth_test.go`, `internal/oidc`, `internal/apitoken`, `cmd/emserver`):
+  a fake identity provider (`internal/oidc/oidctest`: RSA and EC keys, discovery, JWKS, a token
+  endpoint that checks the code, the PKCE verifier and the client secret). Covered: the full
+  sign-in with a cookie jar against a TLS server ending in `GET /api/v1/me`; wrong, reused and
+  expired state; a callback from another browser; `iss` mix-up; nonce, `iss`, `aud`, `exp`;
+  `alg: none`, HS256 keyed with the RSA public key, unknown `kid` (and the once-a-minute JWKS
+  refetch), weak RSA keys, alg/key mismatches; `email_verified` false or a string; allow-list
+  misses, look-alike characters, subdomains; open redirects in `next`; logout without or with a
+  foreign `Origin`; idle and absolute expiry; valid, unknown, malformed and revoked tokens; a
+  corrupted token file; public endpoints staying public; no secrets in the log; the
+  non-loopback refusal and `--no-auth-behind-proxy`. The contract test sends a `401` sample to
+  every protected operation and checks that `security` in `openapi.yaml` matches the server.
 - **Handlers** (`handlers_test.go`): happy paths on a store built by `bundletest` (real campaigns
   against the simulated provider, the same path as `emctl demo --store`); filters; pagination
   stability when a newer run is added between pages; 400s; path traversal; 404/405; a tampered
@@ -140,8 +222,10 @@ with `verification.ok: false` and the failing checks. The verifier's result is d
 
 ## Planned (not built)
 
-1. **Authentication and authorisation**: OIDC sessions for the web app, scoped API tokens for
-   automation, per-tenant authorisation once the store is multi-tenant (Postgres, ADR-0002).
+1. **Authorisation beyond the allow-list** (authentication is built, ADR-0010): roles
+   (FR-ADM-02), scoped and expiring API tokens (FR-API-04), sessions in Postgres so a restart
+   does not sign everyone out and several instances can run, a tamper-evident audit log
+   (FR-ADM-03), per-tenant authorisation once the store is multi-tenant (ADR-0002).
 2. **Write endpoints**: trigger a run, acknowledge an issue, build a period pack. Each will need
    auth, CSRF protection for browser sessions, and an audit log first.
 3. **Web app** (ADR-0005): the Vite SPA embedded into `emserver`, with TypeScript types generated

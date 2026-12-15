@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/json"
@@ -29,8 +30,8 @@ const (
 	FileStoreTSARoot = "dev-tsa-root.pem"
 )
 
-// DefaultAddr is the default listen address: loopback only, because the API has no
-// authentication yet.
+// DefaultAddr is the default listen address: loopback only. emserver refuses a non-loopback
+// address unless an authentication method is configured or --no-auth-behind-proxy is given.
 const DefaultAddr = "127.0.0.1:8080"
 
 // Defaults for Options.
@@ -75,6 +76,11 @@ type Options struct {
 	// WatchDir is the change watcher's directory (emctl watch --dir). When empty, /api/v1/changes
 	// answers 404 and the drift feed carries drift events only.
 	WatchDir string
+	// OIDC, when set, enables sign-in for people (ADR-0010) and the /auth/* routes.
+	OIDC *OIDCOptions
+	// APITokensFile, when set, enables API tokens: the JSON Lines file of token hashes written by
+	// `emctl tokens` (internal/apitoken). It is re-read when it changes.
+	APITokensFile string
 }
 
 // Server is the read-only HTTP API over one run store. It is safe for concurrent use.
@@ -87,6 +93,7 @@ type Server struct {
 	verify  chan struct{} // semaphore for pack verification
 	routes  []route
 	mux     *http.ServeMux
+	auth    *authState // nil: no authentication configured
 
 	mu    sync.Mutex
 	cache *snapshot // last verified ledger, keyed by the SHA-256 of the file bytes
@@ -143,6 +150,7 @@ func New(storeDir string, opts Options) (*Server, error) {
 	s.routes = []route{
 		{http.MethodGet, "/api/v1/health", s.handleHealth},
 		{http.MethodGet, "/api/v1/openapi.yaml", s.handleOpenAPI},
+		{http.MethodGet, "/api/v1/me", s.handleMe},
 		{http.MethodGet, "/api/v1/streams", s.handleStreams},
 		{http.MethodGet, "/api/v1/runs", s.handleRuns},
 		{http.MethodGet, "/api/v1/runs/{runId}", s.handleRun},
@@ -156,8 +164,19 @@ func New(storeDir string, opts Options) (*Server, error) {
 		{http.MethodGet, "/api/v1/weekly", s.handleWeekly},
 		{http.MethodGet, "/api/v1/weekly/report", s.handleWeeklyReport},
 	}
+	if s.auth, err = newAuth(&opts); err != nil {
+		return nil, err
+	}
+	all := s.routes
+	if s.auth != nil && s.auth.provider != nil {
+		// The sign-in flow is not part of the JSON API contract (openapi.yaml); see API.md.
+		all = append(all[:len(all):len(all)],
+			route{http.MethodGet, PathLogin, s.handleLogin},
+			route{http.MethodGet, PathCallback, s.handleCallback},
+			route{http.MethodPost, PathLogout, s.handleLogout})
+	}
 	s.mux = http.NewServeMux()
-	for _, rt := range s.routes {
+	for _, rt := range all {
 		h := rt.Handler
 		s.mux.HandleFunc(rt.Method+" "+rt.Pattern, func(w http.ResponseWriter, r *http.Request) {
 			if p := h(w, r); p != nil {
@@ -234,6 +253,15 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if p := r.URL.Path; p == "" || p[0] != '/' || path.Clean(p) != p {
 		writeProblem(w, notFound("no such resource (the path is not in canonical form)"))
 		return
+	}
+	if s.auth != nil && !isPublic(r.URL.Path) {
+		id, p := s.authenticate(w, r)
+		if p != nil {
+			h.Set("WWW-Authenticate", "Bearer")
+			writeProblem(w, p)
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), identityKey{}, id))
 	}
 	if _, pattern := s.mux.Handler(r); pattern == "" {
 		// Unknown route or wrong method: let the mux decide which (404 or 405 with Allow), then

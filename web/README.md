@@ -40,10 +40,9 @@ app never sees a token (`src/lib/auth.ts`).
   `/auth/login?next=<path+search>`, once per page load, and not again within 30 s of the previous
   redirect (a timestamp in `sessionStorage`), so a server that keeps refusing shows the problem
   instead of looping. `/api/v1/me` answering 401 is not redirected.
-- The header shows the user from `GET /api/v1/me` (email, else name, else subject) and a
-  **Sign out** button: `fetch("/auth/logout", {method: "POST", credentials: "same-origin"})`, then
-  `/`. `/me` answering 404 (no auth) or 401 shows nothing. The `Me` type is hand-written in
-  `src/api/client.ts` until `/me` is in `openapi.yaml`.
+- The header shows the signed-in person from `GET /api/v1/me` (email, else name, else subject)
+  and a Sign out button (`POST /auth/logout`, same origin, then `/`). It shows nothing when `/me`
+  answers `{"method":"none"}` (no authentication on the server), `{"method":"token"}`, 404 or 401.
 - The dev and preview servers proxy `/auth` as well as `/api`.
 
 ## Security
