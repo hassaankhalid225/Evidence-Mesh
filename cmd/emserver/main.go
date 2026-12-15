@@ -4,7 +4,7 @@
 //	         [--key-history history.jsonl] [--allowed-host host:port]... [--watch-dir DIR]
 //	         [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL
 //	          [--oidc-client-secret-env NAME] (--oidc-allow-email E | --oidc-allow-domain D | --oidc-allow-subject S)...]
-//	         [--api-tokens FILE] [--no-auth-behind-proxy]
+//	         [--api-tokens FILE] [--no-auth-behind-proxy] [--no-web-app]
 //
 // Authentication (ADR-0010) is optional: OpenID Connect sign-in for people (server-side session,
 // opaque cookie) and API tokens for automation (`emctl tokens`). OIDC needs at least one allow
@@ -12,6 +12,7 @@
 // non-loopback --addr with no authentication method, emserver refuses to start unless
 // --no-auth-behind-proxy says an authenticating reverse proxy is in front. Loopback with no
 // authentication is allowed, as before.
+// When built with -tags webui (make build-full) it also serves the web app at /, unless --no-web-app.
 // The API contract is internal/api/openapi.yaml, also served at /api/v1/openapi.yaml.
 // SIGINT or SIGTERM shuts the server down gracefully.
 package main
@@ -34,6 +35,7 @@ import (
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/api"
 	"github.com/hassaankhalid225/evidence-mesh/internal/version"
+	"github.com/hassaankhalid225/evidence-mesh/internal/webui"
 )
 
 type multi []string
@@ -122,12 +124,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	fs.Var(&allowDomains, "oidc-allow-domain", "allow emails in this domain to sign in (exact domain; needs email_verified); repeatable")
 	fs.Var(&allowSubjects, "oidc-allow-subject", "allow this subject (the ID token's sub claim) to sign in; repeatable")
 	tokensFile := fs.String("api-tokens", "", "API token file (JSON Lines of SHA-256 hashes, written by emctl tokens); enables Bearer tokens")
+	noWebApp := fs.Bool("no-web-app", false, "serve the API only, even when this binary embeds the web app")
 	behindProxy := fs.Bool("no-auth-behind-proxy", false, "allow a non-loopback --addr with no authentication, because an authenticating reverse proxy is in front")
 	showVersion := fs.Bool("version", false, "print version and exit")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: emserver --store DIR [--addr 127.0.0.1:8080] [--key PUB.pem]... [--tsa-root ROOT.pem]... [--key-history FILE] [--allowed-host HOST:PORT]... [--watch-dir DIR]")
 		fmt.Fprintln(stderr, "                [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL [--oidc-client-secret-env NAME] --oidc-allow-email|--oidc-allow-domain|--oidc-allow-subject ...]")
-		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--no-auth-behind-proxy]")
+		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--no-auth-behind-proxy] [--no-web-app]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -143,6 +146,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
 	opts := api.Options{Logger: logger, AllowedHosts: hosts, WatchDir: *watchDir, APITokensFile: *tokensFile}
+	if !*noWebApp {
+		opts.SPA = webui.FS // nil unless built with -tags webui (make build-full)
+	}
 	oidcOpts, err := oidcOptions(fs, *issuer, *clientID, *redirectURL, *secretEnv, allowEmails, allowDomains, allowSubjects)
 	if err != nil {
 		fmt.Fprintln(stderr, "emserver:", err)
@@ -213,7 +219,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	hs := srv.HTTPServer(bound)
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
-	logger.Info("emserver listening (read-only)", "addr", "http://"+bound, "auth", authMethods, "store", *store, "version", version.Version)
+	logger.Info("emserver listening (read-only)", "addr", "http://"+bound, "auth", authMethods, "webApp", opts.SPA != nil, "store", *store, "version", version.Version)
 	if ready != nil {
 		ready <- bound
 	}

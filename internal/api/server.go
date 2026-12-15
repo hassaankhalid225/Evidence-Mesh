@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -81,6 +82,9 @@ type Options struct {
 	// APITokensFile, when set, enables API tokens: the JSON Lines file of token hashes written by
 	// `emctl tokens` (internal/apitoken). It is re-read when it changes.
 	APITokensFile string
+	// SPA is the built web app (index.html and assets/), served without authentication for every
+	// path outside /api/ and /auth/. Nil = no web app (emserver built without the webui tag).
+	SPA fs.FS
 }
 
 // Server is the read-only HTTP API over one run store. It is safe for concurrent use.
@@ -138,6 +142,11 @@ func New(storeDir string, opts Options) (*Server, error) {
 			return nil, fmt.Errorf("api: trusted key %d: %w", i+1, err)
 		}
 		s.trusted = append(s.trusted, k)
+	}
+	if opts.SPA != nil {
+		if _, err := fs.Stat(opts.SPA, "index.html"); err != nil {
+			return nil, fmt.Errorf("api: web app has no index.html: %w", err)
+		}
 	}
 	if len(opts.TSARootsPEM) > 0 {
 		s.roots = x509.NewCertPool()
@@ -252,6 +261,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	// never name a resource here.
 	if p := r.URL.Path; p == "" || p[0] != '/' || path.Clean(p) != p {
 		writeProblem(w, notFound("no such resource (the path is not in canonical form)"))
+		return
+	}
+	if s.opts.SPA != nil && isSPAPath(r.URL.Path) {
+		s.serveSPA(w, r) // the app's files hold no data; its API calls are authenticated
 		return
 	}
 	if s.auth != nil && !isPublic(r.URL.Path) {

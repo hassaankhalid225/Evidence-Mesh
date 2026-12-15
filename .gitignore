@@ -14,8 +14,11 @@ coverage.out
 secrets/
 # web
 node_modules/
-apps/web/dist/
+web/dist/
 # editors / OS
 .idea/
 .vscode/
 .DS_Store
+
+# built web app, embedded by internal/webui (make build)
+/internal/webui/dist/

@@ -72,8 +72,8 @@ disabled there because jsdom cannot compute colours).
 ```
 npm ci
 npm run dev          # http://127.0.0.1:5173, proxies /api to http://127.0.0.1:8080 (EM_API_TARGET overrides)
-npm run build        # tsc -b, then vite build -> dist/
-npm run preview      # serves dist/ on 127.0.0.1:4173 with the production CSP, proxies /api
+npm run build        # tsc -b, then vite build -> ../internal/webui/dist (embedded by emserver)
+npm run preview      # serves that build on 127.0.0.1:4173 with the production CSP, proxies /api
 npm run typecheck
 npm run lint
 npm test             # Vitest + Testing Library + axe-core (jsdom)
@@ -83,8 +83,11 @@ npm run check        # all of the above
 ```
 
 Run against a real store: `emserver --store DIR [--watch-dir DIR]` (listens on 127.0.0.1:8080), then
-`npm run dev`. The production build is meant to be embedded in `emserver` and served at `/`, with
-`index.html` for unknown non-`/api` paths (client-side routes).
+`npm run dev`. For production, `make build-full` (repository root) builds the app into
+`internal/webui/dist` and compiles `emserver` with `-tags webui`, which embeds it and serves it at
+`/` (`index.html` for the app's own routes, the CSP above; see `docs/architecture/API.md`, "Web
+app"). In dev, sign-out through the Vite proxy is refused by the server's Origin check (the
+browser's origin is :5173); test sign-out against the embedded build.
 
 ## Dependencies (exact versions, `package-lock.json` committed)
 

@@ -157,6 +157,7 @@ service, **E**levation of privilege. Impact: H/M/L.
 | R | User denies an action | M | Tamper-evident append-only audit log (FR-ADM-03) |
 | T | Webhook spoofing / replay | M | **Built for alerts** (`internal/alert`): HMAC-SHA256 over `timestamp.body`, receiver-side tolerance window and constant-time compare (`alert.VerifySignature`), dedup by alert ID, https only, redirects not followed, secret only from an environment variable (FR-ALR-03) |
 | I | API keys leaked | M | **Built:** shown once, stored as SHA-256 only, revocable without restart (`emctl tokens`, §3.8b). Planned: scopes and expiry (FR-API-04) |
+| T/I | Script injection or framing of the web app | H | **Built:** the embedded app is served under `default-src 'self'` with no inline script or style, `frame-ancestors 'none'`, `form-action 'none'`; no `dangerouslySetInnerHTML`; external links only for http(s), with `noopener noreferrer`. The app's files are public (no data); every API call is authenticated (`docs/architecture/API.md`, "Web app") |
 | D | Abuse of pack generation | L | Idempotency keys (FR-API-03), rate limits |
 | T | Back-filling drift history | H | `internal/drift` ledger: hash-chained entries, replay on load, observations older than the stream's latest run rejected (`ErrOutOfOrder`); each entry names a signed, RFC 3161 time-stamped manifest; slots without a run are recorded as gap entries; daily signed ledger heads (ADR-0009, P11) |
 

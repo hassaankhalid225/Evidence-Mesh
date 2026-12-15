@@ -21,7 +21,7 @@ curl -s http://127.0.0.1:8080/api/v1/streams
 
 Flags: `--addr` (default `127.0.0.1:8080`), `--key PUB.pem` (repeatable), `--tsa-root ROOT.pem`
 (repeatable), `--key-history FILE`, `--allowed-host HOST:PORT` (repeatable), `--watch-dir DIR`,
-the authentication flags below, `--version`. SIGINT/SIGTERM shut the server down gracefully
+the authentication flags below, `--no-web-app`, `--version`. SIGINT/SIGTERM shut the server down gracefully
 (in-flight requests get up to 30 s).
 
 ### Authentication flags (ADR-0010)
@@ -57,6 +57,18 @@ curl -s -H "Authorization: Bearer $TOKEN" https://em.example.com/api/v1/me
 
 `emserver` does not terminate TLS: with OIDC on a non-loopback address, put a TLS-terminating
 proxy in front (the redirect URL must be https and the session cookie is `Secure`).
+
+## Web app
+
+An `emserver` built with the web app (`make build-full`: the web build, then `go build -tags
+webui`; `internal/webui`) also serves the dashboard (`web/`, ADR-0005) at every path outside
+`/api/` and `/auth/`: its files, or `index.html` for the app's own routes. A missing path that
+looks like a file (it has an extension) is a 404 problem, never the HTML shell. These responses
+carry their own CSP (`default-src 'self'`, no inline script or style, no framing, no form
+posts); hashed files under `/assets/` are cached for a year, everything else is `no-store`. The
+app's files hold no data, so they are served without authentication; every API call it makes is
+authenticated as usual, and a 401 sends the browser to `/auth/login`. `--no-web-app` serves the
+API only. A plain `go build` has no web app and needs no Node toolchain.
 
 ## Endpoints
 
@@ -228,10 +240,8 @@ with `verification.ok: false` and the failing checks. The verifier's result is d
    (FR-ADM-03), per-tenant authorisation once the store is multi-tenant (ADR-0002).
 2. **Write endpoints**: trigger a run, acknowledge an issue, build a period pack. Each will need
    auth, CSRF protection for browser sessions, and an audit log first.
-3. **Web app** (ADR-0005): the Vite SPA embedded into `emserver`, with TypeScript types generated
-   from `openapi.yaml`.
-4. Period packs and their report over the API (`bundle.Verify`, `report.BuildPeriod`), and the
+3. Period packs and their report over the API (`bundle.Verify`, `report.BuildPeriod`), and the
    key history. (Published ledger heads: built, `GET /api/v1/heads`.)
-5. Pagination for drift events, issues and gaps (they are returned whole today); rate limiting;
+4. Pagination for drift events, issues and gaps (they are returned whole today); rate limiting;
    `ETag` on the ledger SHA-256; streaming of large ledgers; caching of per-pack verification
    keyed on pack content.

@@ -38,7 +38,8 @@ const proxy = {
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
-    outDir: "dist",
+    // Into the Go tree, where internal/webui embeds it (go build -tags webui). Not committed.
+    outDir: "../internal/webui/dist",
     emptyOutDir: true,
     sourcemap: false,
     // No inline polyfill script; every supported browser has native modulepreload.

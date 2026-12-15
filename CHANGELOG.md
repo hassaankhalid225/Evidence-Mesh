@@ -73,6 +73,8 @@ versioning: [SemVer](https://semver.org/).
   `WWW-Authenticate: Bearer` and `securitySchemes` in `openapi.yaml`; audit log lines.
   `emserver` now refuses a non-loopback `--addr` without authentication unless
   `--no-auth-behind-proxy` is given.
+- `emserver` serves the web app at `/` when built with it (`make build-full`, `-tags webui`),
+  with its own strict CSP; `--no-web-app` turns it off.
 - Web app first slice (`web/`, M7): read-only dashboard over API v1 with generated API types,
   strict CSP, WCAG 2.2 AA checks; `make web-check`, `make web-dev`; CI job `web`.
 - Weekly Drift Report (FR-ALR-04): `emctl weekly` writes `weekly-<week>.json` and `.html` for an

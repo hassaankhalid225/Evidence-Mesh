@@ -22,7 +22,8 @@ _Last updated: 2026-12-15 (session 1, later)_
   the verifier's checks, drift, gaps, weekly report, provider changes).
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
-Next: serving the web app from `emserver`, then the KMS signer client.
+Next: the KMS signer client (needs an AWS account), live connector runs (need the founder's
+tenants), and the web app's next slice (drift issue detail, pack download).
 
 The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
@@ -146,8 +147,8 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   report, provider changes. It never shows data from before a failed verification: a
   `ledger-unverified` answer clears every cached ledger view. It works under a strict CSP (no
   inline scripts or styles) and passed axe-core (WCAG 2.2 A/AA) on every page in both themes.
-  A 401 sends the browser to the server's sign-in. Not yet served by `emserver` (next step);
-  run it with `make web-dev` next to `emserver`.
+  A 401 sends the browser to the server's sign-in. `make build-full` embeds it in `emserver`,
+  which serves it at `/` under its own strict CSP (checked in Chromium: no console errors).
 - **Weekly Drift Report** (FR-ALR-04, `internal/report/weekly.go`,
   `docs/architecture/WEEKLY_REPORT.md`): per ISO week and stream, a status from fixed rules
   (drift detected, under confirmation, pass, inconclusive, not tested), the drift transitions,
@@ -270,6 +271,7 @@ make build          # bin/emctl, bin/emverify, bin/emserver
 make demo           # full offline demo (scripts/demo.sh)
 make web-check      # web app (Node 22.12+): API type drift, typecheck, lint, tests, build
 make web-dev        # web app on http://127.0.0.1:5173, with emserver running on :8080
+make build-full     # binaries with the web app embedded: bin/emserver --store DIR serves it at /
 bin/emctl demo --out .em/demo --drift edit-flag-removed   # simulate a provider change
 bin/emverify --key .em/demo/keys/signing-key.pub.pem --tsa-root .em/demo/dev-tsa-root.pem .em/demo/sim-chat-core
 bin/emctl defects   # seeded defect suite
