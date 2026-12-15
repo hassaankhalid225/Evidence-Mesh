@@ -1,0 +1,130 @@
+# EvidenceMesh web app (M7, first slice)
+
+A read-only single-page app over the EvidenceMesh API v1 (`internal/api/openapi.yaml`,
+`docs/architecture/API.md`). It shows exactly what the API returns: test results, drift detected,
+gaps, published ledger heads and provider changes. It never computes a verdict and never shows data
+the server did not serve on the current page visit. Stack decision: ADR-0005.
+
+## Pages
+
+| Route | API | What it shows |
+|---|---|---|
+| `/` | `GET /api/v1/streams`, `GET /api/v1/heads` | Totals, per-stream verdict counts, last run, open drift issues, gap slots; the verified ledger state; published ledger heads and whether the served ledger contains each (`consistent: false` is shown as an alert). |
+| `/runs?stream=&verdict=&cursor=` | `GET /api/v1/runs` | Runs newest first, filters, cursor paging ("Next page", "First page"). |
+| `/runs/:runId` | `GET /api/v1/runs/{runId}` | Ledger verdict vs the verifier's recomputed verdict, all verifier checks, pack state, trust sources, signed manifest summary, link to the HTML report (`/api/v1/runs/{runId}/report`, new tab, never framed). |
+| `/drift?status=&stream=` | `GET /api/v1/drift/issues`, `GET /api/v1/drift/events` | Issues (default `open`) and status transitions. |
+| `/gaps?stream=` | `GET /api/v1/gaps` | Scheduled slots with no run, with the reason in words. |
+| `/weekly?week=YYYY-Www` | `GET /api/v1/weekly` | Weekly Drift Report: week picker (previous / next started week / last complete week, the server's default), summary tiles, per-stream status (text + icon), provider changes flagged as drift candidates, the note and `statusRules` verbatim, link to `/api/v1/weekly/report?week=` (new tab). |
+| `/changes?candidates=true&source=&before=` | `GET /api/v1/changes` | Provider change log, drift candidates, spec diffs, `nextBefore` paging. A 404 means "no change watcher configured". Links to `/api/v1/feed.atom`. |
+
+## Honest-data rules (enforced in code and tests)
+
+- **An error always replaces data.** `QueryView` renders the problem document whenever a query is in
+  error, even if TanStack Query still holds older data.
+- **No data from before the page was opened.** `QueryView` waits for `isFetchedAfterMount`, so cached
+  responses are never shown while the page's own request is in flight.
+- **`503 ledger-unverified` drops every cached ledger response** (`createQueryClient`, `QueryCache.onError`)
+  and is shown as a prominent `role="alert"`: "The drift ledger does not verify. No data is shown."
+- Problem documents (RFC 9457) are shown with status, type, title and the server's detail. Problems
+  are not retried; only network failures are (twice).
+- Timestamps are shown in UTC with an explicit zone. Hashes and IDs are shown in full.
+- External links from the change log are rendered only for `http:`/`https:` URLs.
+- Wording rules (CLAUDE.md rule 6) are checked by `src/wording.test.ts`.
+
+## Authentication (when emserver enables it)
+
+Backend-for-frontend: emserver runs the OIDC login and keeps an opaque HttpOnly session cookie. The
+app never sees a token (`src/lib/auth.ts`).
+
+- Any API call answering **401** (problem type `unauthenticated`) sends the whole window to
+  `/auth/login?next=<path+search>`, once per page load, and not again within 30 s of the previous
+  redirect (a timestamp in `sessionStorage`), so a server that keeps refusing shows the problem
+  instead of looping. `/api/v1/me` answering 401 is not redirected.
+- The header shows the user from `GET /api/v1/me` (email, else name, else subject) and a
+  **Sign out** button: `fetch("/auth/logout", {method: "POST", credentials: "same-origin"})`, then
+  `/`. `/me` answering 404 (no auth) or 401 shows nothing. The `Me` type is hand-written in
+  `src/api/client.ts` until `/me` is in `openapi.yaml`.
+- The dev and preview servers proxy `/auth` as well as `/api`.
+
+## Security
+
+- Same-origin relative URLs only (`/api/v1/...`), `credentials: same-origin`, `redirect: error`.
+- No inline scripts, no inline styles (ESLint forbids `style=` and `dangerouslySetInnerHTML`), no
+  `eval`, no third-party CDNs, fonts or analytics. The theme is applied before first paint by
+  `public/theme-init.js`, an external file, because the CSP forbids inline scripts.
+- Only the theme preference (`em-theme`) is stored in `localStorage`; the time of the last login
+  redirect (loop guard) in `sessionStorage`. Nothing sensitive is stored.
+- The production bundle runs under this policy (`vite preview` sends it; checked with Playwright,
+  zero violations):
+  `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
+
+## Accessibility (WCAG 2.2 AA target)
+
+Landmarks (banner, main navigation, main, contentinfo), a skip link, focus moved to the page `h1`
+after client-side navigation, visible 3 px focus outlines, keyboard-focusable scroll regions for wide
+tables, `th scope`, table captions, form labels, filter forms with an explicit "Apply" button (no
+change of context on input). Verdicts and statuses always carry text and an icon with a distinct
+shape; colour is never the only signal. Colour tokens (`src/index.css`) were checked with axe-core
+in Chromium in both themes (no contrast violations); unit tests run axe-core in jsdom (contrast
+disabled there because jsdom cannot compute colours).
+
+## Commands
+
+```
+npm ci
+npm run dev          # http://127.0.0.1:5173, proxies /api to http://127.0.0.1:8080 (EM_API_TARGET overrides)
+npm run build        # tsc -b, then vite build -> dist/
+npm run preview      # serves dist/ on 127.0.0.1:4173 with the production CSP, proxies /api
+npm run typecheck
+npm run lint
+npm test             # Vitest + Testing Library + axe-core (jsdom)
+npm run gen:api      # regenerate src/api/schema.d.ts from ../internal/api/openapi.yaml
+npm run check:api    # fails if src/api/schema.d.ts is stale (run in CI)
+npm run check        # all of the above
+```
+
+Run against a real store: `emserver --store DIR [--watch-dir DIR]` (listens on 127.0.0.1:8080), then
+`npm run dev`. The production build is meant to be embedded in `emserver` and served at `/`, with
+`index.html` for unknown non-`/api` paths (client-side routes).
+
+## Dependencies (exact versions, `package-lock.json` committed)
+
+Runtime (bundled):
+
+| Package | Version | Why |
+|---|---|---|
+| react, react-dom | 19.3.1 | UI library (ADR-0005). |
+| @tanstack/react-query | 5.108.7 | Server state: request de-duplication, refetch on focus, cache control used to enforce the honest-data rules. |
+| @tanstack/react-router | 1.171.0 | Type-safe routes and search params (ADR-0005). Code-based routes, no router plugin or codegen. |
+
+Development only:
+
+| Package | Version | Why |
+|---|---|---|
+| vite | 8.4.4 | Dev server with `/api` proxy, production bundler. |
+| @vitejs/plugin-react | 6.3.1 | JSX transform and fast refresh for Vite. |
+| typescript | 5.9.3 | Strict type checking. 5.x because openapi-typescript and typescript-eslint support `<6.1`/`^5`. |
+| tailwindcss, @tailwindcss/vite | 4.3.5 | Utility CSS compiled at build time into one static stylesheet; tokens are CSS variables. |
+| openapi-typescript | 7.13.0 | Generates `src/api/schema.d.ts` from the OpenAPI contract so UI and API cannot drift. |
+| vitest | 5.1.2 | Unit test runner (shares the Vite config). |
+| jsdom | 31.3.0 | DOM for unit tests. |
+| @testing-library/react, @testing-library/dom | 16.3.3, 10.4.2 | Render and query components the way users do (roles, labels). `dom` is a required peer. |
+| @testing-library/jest-dom | 8.0.0 | Readable DOM assertions (`toBeInTheDocument`, `toHaveAttribute`). |
+| axe-core | 4.14.1 | Accessibility rules in unit tests (and in the Playwright screenshot check). |
+| eslint, @eslint/js, typescript-eslint, eslint-plugin-react-hooks | 10.17.0, 10.0.1, 8.76.0, 7.1.1 | Lint, including CSP rules (no inline styles, no eval) and hook correctness. |
+| @types/node, @types/react, @types/react-dom | 22.20.8, 19.3.4, 19.3.0 | Types (Node types only for config, scripts and tests). |
+
+Not used: Radix UI. This slice needs no dialogs, menus or popovers; native `select`, `details`,
+links and buttons cover every control accessibly. Add Radix primitives (copied shadcn-style) when a
+component needs one. Playwright is not a dependency yet: the screenshot/CSP/axe check used the
+machine's pre-installed Playwright; adding `@playwright/test` E2E is the next step (NFR-ACC-01).
+
+## Known API gaps (not worked around)
+
+- No per-stream "last PASS" time (FR-WEB-01 asks for it). `StreamSummary` has `lastRun` only.
+- No provider x evidence-type matrix data beyond the stream string `provider/evidenceType/fixture/recipe`,
+  and no "completeness / meaning / structure" breakdown per stream (UJ-1 step 2).
+- Drift events, issues and gaps are unpaginated (API.md "Planned" 5).
+- No drift-issue detail endpoint (before/after diff, request metadata, fingerprint diff, linked changes; UJ-2).
+- No pack download endpoint (FR-WEB-03 "signed-bundle download").
+- `Change.link` from external feeds is not validated server-side; the app only renders http(s) links.

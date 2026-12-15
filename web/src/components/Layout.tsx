@@ -1,0 +1,172 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { healthQuery, meQuery } from "../api/queries";
+import { signOut } from "../lib/auth";
+import { FEED_URL, OPENAPI_URL } from "../api/client";
+import {
+  applyTheme,
+  readThemePreference,
+  saveThemePreference,
+  watchSystemTheme,
+  type ThemePreference,
+} from "../lib/theme";
+import { FeedIcon } from "./icons";
+
+const nav: { to: "/" | "/runs" | "/drift" | "/gaps" | "/weekly" | "/changes"; label: string }[] = [
+  { to: "/", label: "Overview" },
+  { to: "/runs", label: "Runs" },
+  { to: "/drift", label: "Drift" },
+  { to: "/gaps", label: "Gaps" },
+  { to: "/weekly", label: "Weekly" },
+  { to: "/changes", label: "Provider changes" },
+];
+
+function ThemeSelect() {
+  const [pref, setPref] = useState<ThemePreference>(() => readThemePreference());
+  const prefRef = useRef(pref);
+  useEffect(() => {
+    prefRef.current = pref;
+    applyTheme(pref);
+  }, [pref]);
+  useEffect(() => watchSystemTheme(() => prefRef.current), []);
+  return (
+    <label className="flex items-center gap-2 text-sm">
+      <span>Theme</span>
+      <select
+        className="rounded border border-border-strong bg-bg px-2 py-1 text-sm text-fg"
+        value={pref}
+        onChange={(e) => {
+          const v = e.target.value as ThemePreference;
+          saveThemePreference(v);
+          setPref(v);
+        }}
+      >
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+  );
+}
+
+/** Moves focus to the page heading after client-side navigation (not on first load). */
+function useFocusHeadingOnNavigate() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const h = document.getElementById("page-title");
+    h?.focus();
+  }, [pathname]);
+}
+
+/** The signed-in user and a sign-out button; nothing when the server has no authentication. */
+function CurrentUser() {
+  const me = useQuery(meQuery());
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (me.isError || !me.data) return null;
+  const who = me.data.email || me.data.name || me.data.subject;
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <span>
+        Signed in as <strong className="break-all">{who}</strong>
+        {me.data.method === "token" && me.data.tokenName ? <> (API token {me.data.tokenName})</> : null}
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        className="rounded border border-border-strong bg-bg px-2 py-1 text-sm font-medium text-fg hover:bg-surface-2 disabled:opacity-60"
+        onClick={() => {
+          setBusy(true);
+          setError(null);
+          signOut().catch((e: unknown) => {
+            setBusy(false);
+            setError(e instanceof Error ? e.message : "Sign-out failed.");
+          });
+        }}
+      >
+        Sign out
+      </button>
+      {error ? (
+        <span role="alert" className="text-fail-fg">
+          {error}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function ServerVersion() {
+  const health = useQuery(healthQuery());
+  if (health.isError) return <span>Server version: not available</span>;
+  if (!health.data) return null;
+  return (
+    <span>
+      Server version: <code className="font-mono">{health.data.version}</code> (API {health.data.api})
+    </span>
+  );
+}
+
+export function Layout({ children }: { children?: ReactNode }) {
+  useFocusHeadingOnNavigate();
+  return (
+    <div className="flex min-h-screen flex-col">
+      <a
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById("main")?.focus();
+        }}
+        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-accent focus:px-3 focus:py-2 focus:text-accent-fg"
+      >
+        Skip to main content
+      </a>
+      <header className="border-b border-border bg-surface">
+        <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
+          <Link to="/" className="text-lg font-bold text-fg no-underline">
+            EvidenceMesh
+          </Link>
+          <nav aria-label="Main" className="flex-1">
+            <ul className="flex flex-wrap gap-1">
+              {nav.map((n) => (
+                <li key={n.to}>
+                  <Link
+                    to={n.to}
+                    activeOptions={{ exact: n.to === "/", includeSearch: false }}
+                    className="block rounded px-3 py-1.5 text-sm font-medium text-fg no-underline hover:bg-surface-2"
+                    activeProps={{ className: "bg-surface-2 underline decoration-2 underline-offset-4" }}
+                  >
+                    {n.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <CurrentUser />
+          <ThemeSelect />
+        </div>
+      </header>
+      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-screen-2xl flex-1 px-4 py-6 focus:outline-none">
+        {children ?? <Outlet />}
+      </main>
+      <footer className="border-t border-border bg-surface">
+        <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-4 text-sm text-muted">
+          <p className="max-w-2xl">
+            Test results and validation evidence for your own method validation or verification. EvidenceMesh reports
+            what its tests observed; the judgement on fitness for purpose is yours.
+          </p>
+          <a href={FEED_URL} className="inline-flex items-center gap-1">
+            <FeedIcon /> Atom drift feed
+          </a>
+          <a href={OPENAPI_URL}>API contract (OpenAPI)</a>
+          <ServerVersion />
+        </div>
+      </footer>
+    </div>
+  );
+}

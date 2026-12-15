@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { nav, redirectToLogin } from "../lib/auth";
+import { mockApi, renderApp } from "../test/render";
+import * as fx from "../test/fixtures";
+
+const ok = (url: URL) => {
+  switch (url.pathname) {
+    case "/api/v1/health":
+      return { body: { status: "ok", version: "test", api: "v1" } };
+    case "/api/v1/streams":
+      return { body: fx.streams };
+    case "/api/v1/heads":
+      return { body: fx.headsNone };
+    case "/api/v1/weekly":
+      return { body: fx.weekly };
+    default:
+      return undefined;
+  }
+};
+const unauth = { status: 401, body: fx.problem("unauthenticated", 401, "sign in first") };
+
+describe("authentication", () => {
+  it("sends the window to the server's login page once on 401", async () => {
+    mockApi((url) => (url.pathname === "/api/v1/health" ? ok(url) : unauth));
+    renderApp("/");
+    await waitFor(() => expect(nav.assign).toHaveBeenCalled());
+    // streams and heads both answered 401: still exactly one navigation
+    await screen.findAllByText(/sign-in required/i);
+    expect(nav.assign).toHaveBeenCalledTimes(1);
+    expect(nav.assign).toHaveBeenCalledWith(`/auth/login?next=${encodeURIComponent("/")}`);
+  });
+
+  it("does not loop: a second 401 right after a login redirect is shown, not redirected", () => {
+    expect(redirectToLogin(1_000_000)).toBe(true);
+    expect(redirectToLogin(1_000_100)).toBe(false);
+  });
+
+  it("shows nothing for the user when /me is 404 (no auth) and does not redirect", async () => {
+    mockApi(ok);
+    renderApp("/");
+    expect(await screen.findByRole("table", { name: /test results per stream/i })).toBeInTheDocument();
+    expect(screen.queryByText(/signed in as/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /sign out/i })).toBeNull();
+    expect(nav.assign).not.toHaveBeenCalled();
+  });
+
+  it("treats /me 401 as nobody to show, without redirecting", async () => {
+    mockApi((url) => (url.pathname === "/api/v1/me" ? unauth : ok(url)));
+    renderApp("/");
+    expect(await screen.findByRole("table", { name: /test results per stream/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /sign out/i })).toBeNull();
+    expect(nav.assign).not.toHaveBeenCalled();
+  });
+
+  it("shows the signed-in user and signs out with a same-origin POST", async () => {
+    const fetchMock = mockApi((url) => {
+      if (url.pathname === "/api/v1/me")
+        return { body: { method: "session", subject: "u-1", email: "qa@example.com" } };
+      if (url.pathname === "/auth/logout") return { body: {} };
+      return ok(url);
+    });
+    renderApp("/");
+    expect(await screen.findByText("qa@example.com")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /sign out/i }));
+    await waitFor(() => expect(nav.assign).toHaveBeenCalledWith("/"));
+    const call = fetchMock.mock.calls.find((c) => String(c[0]) === "/auth/logout");
+    expect(call?.[1]).toMatchObject({ method: "POST", credentials: "same-origin" });
+  });
+});
+
+describe("Weekly", () => {
+  it("shows the week, tiles, statuses, rules verbatim and the report link", async () => {
+    const fetchMock = mockApi(ok);
+    renderApp("/weekly?week=2026-W51");
+    const table = await screen.findByRole("table", { name: /status of each test stream/i });
+    expect(within(table).getByText("drift detected")).toBeInTheDocument();
+    expect(within(table).getByText("PASS 4")).toBeInTheDocument();
+    expect(screen.getByText("drift-detected: a drift issue was confirmed or flaky.")).toBeInTheDocument();
+    expect(screen.getByText(fx.weekly.note)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /printable weekly drift report/i })).toHaveAttribute(
+      "href",
+      "/api/v1/weekly/report?week=2026-W51",
+    );
+    expect(screen.getByRole("link", { name: /previous week \(2026-W50\)/i })).toHaveAttribute(
+      "href",
+      "/weekly?week=2026-W50",
+    );
+    expect(screen.getByText(/no change log was read/i)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toContain("/api/v1/weekly?week=2026-W51");
+  });
+
+  it("asks for the server's default week when none is chosen and ignores a malformed one", async () => {
+    const fetchMock = mockApi(ok);
+    renderApp("/weekly?week=2026-51");
+    await screen.findByRole("table", { name: /status of each test stream/i });
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toContain("/api/v1/weekly");
+  });
+
+  it("shows an unverified ledger prominently", async () => {
+    mockApi((url) =>
+      url.pathname === "/api/v1/weekly"
+        ? { status: 503, body: fx.problem("ledger-unverified", 503, "ledger line 2: bad hash") }
+        : ok(url),
+    );
+    renderApp("/weekly");
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText(/no data is shown/i)).toBeInTheDocument();
+  });
+});

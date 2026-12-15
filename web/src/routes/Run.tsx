@@ -1,0 +1,362 @@
+import { useQuery } from "@tanstack/react-query";
+import { getRouteApi, Link } from "@tanstack/react-router";
+import type { ReactNode } from "react";
+import { reportUrl, type Check, type RunDetail, type TrustSource } from "../api/client";
+import { runQuery } from "../api/queries";
+import { Badge, VerdictBadge } from "../components/Badge";
+import { Hash } from "../components/Hash";
+import { ExternalIcon } from "../components/icons";
+import { LedgerPanel } from "../components/LedgerPanel";
+import { Empty, PageHeader, Section, TableRegion, td, tdNum, th, thNum } from "../components/Page";
+import { QueryView } from "../components/QueryView";
+import { Time } from "../components/Time";
+
+const route = getRouteApi("/runs/$runId");
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <>
+      <dt className="font-semibold">{label}</dt>
+      <dd className="min-w-0">{children}</dd>
+    </>
+  );
+}
+
+function Fields({ children }: { children: ReactNode }) {
+  return <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">{children}</dl>;
+}
+
+function CheckResult({ c }: { c: Check }) {
+  if (!c.ok) return <Badge tone="fail">FAIL</Badge>;
+  if (c.warning) return <Badge tone="warn">PASS with caveat</Badge>;
+  return <Badge tone="pass">PASS</Badge>;
+}
+
+function VerificationSummary({ d }: { d: RunDetail }) {
+  const v = d.verification;
+  const failed = v.checks.filter((c) => !c.ok).length;
+  const caveats = v.checks.filter((c) => c.ok && c.warning).length;
+  if (v.ok) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <Badge tone="pass">Pack verifies</Badge>
+        <span>
+          All {v.checks.length} checks of the offline verifier passed on this request
+          {caveats > 0 ? `, ${caveats} with a caveat` : ""}.
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div role="alert" className="rounded-md border-2 border-l-8 border-fail-border bg-fail-bg p-4 text-fail-fg">
+      <p className="text-lg font-bold">The pack does not verify.</p>
+      <p className="text-sm">
+        {failed} of {v.checks.length} checks failed on this request. The ledger&apos;s record of this run is shown
+        below, but the pack on disk is not the evidence the ledger recorded, or it has been changed.
+      </p>
+    </div>
+  );
+}
+
+const trustText: Record<TrustSource, string> = {
+  operator: "supplied to the server by the operator (independent of the store)",
+  store: "the store's keys/ directory (same trust domain as the data)",
+  pack: "the copy shipped in the pack (not independent; the verifier warns)",
+};
+
+function TrustList({ trust }: { trust: RunDetail["trust"] }) {
+  const items: [string, TrustSource][] = [
+    ["Publisher key", trust.publisherKey],
+    ["TSA root", trust.tsaRoot],
+    ["Key history", trust.keyHistory],
+  ];
+  const independent = items.every(([, s]) => s === "operator");
+  return (
+    <div className="space-y-2">
+      <Fields>
+        {items.map(([label, src]) => (
+          <Field key={label} label={label}>
+            <Badge tone={src === "operator" ? "pass" : "warn"}>{src}</Badge>{" "}
+            <span className="text-muted">{trustText[src]}</span>
+          </Field>
+        ))}
+      </Fields>
+      {!independent ? (
+        <p className="text-sm text-muted">
+          Only operator-supplied trust is independent of the store: someone who can write the store can also replace its
+          keys. For independent verification, run <code className="font-mono">emverify</code> with a pinned key and TSA
+          root.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function ReportLink({ d }: { d: RunDetail }) {
+  const available = d.pack.present && d.pack.matchesLedger && d.verification.ok;
+  if (!available) {
+    return (
+      <p className="text-sm">
+        No HTML report: the server produces it only for a pack that is present, matches the ledger&apos;s manifest hash
+        and verifies.
+      </p>
+    );
+  }
+  return (
+    <a
+      href={reportUrl(d.run.runId)}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex items-center gap-1 font-semibold"
+    >
+      Open the Validation Evidence Report <ExternalIcon />
+      <span className="sr-only">(opens in a new tab)</span>
+    </a>
+  );
+}
+
+function RunBody({ d }: { d: RunDetail }) {
+  const m = d.manifest;
+  return (
+    <>
+      <div className="mb-6 flex flex-wrap items-center gap-4">
+        <span className="flex items-center gap-2 text-sm">
+          Ledger verdict: <VerdictBadge verdict={d.run.verdict} />
+        </span>
+        <span className="flex items-center gap-2 text-sm">
+          Verifier&apos;s recomputed verdict:{" "}
+          {d.verification.recomputedVerdict ? (
+            <VerdictBadge verdict={d.verification.recomputedVerdict} />
+          ) : (
+            <Badge tone="neutral">could not recompute</Badge>
+          )}
+        </span>
+        <ReportLink d={d} />
+      </div>
+
+      <Section title="Verification" id="verification-heading">
+        <div className="space-y-3">
+          <VerificationSummary d={d} />
+          <TableRegion label="Verifier checks">
+            <table className="w-full border-collapse">
+              <caption className="sr-only">
+                Checks of the offline verifier, as run by the server on this request
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col" className={th}>
+                    ID
+                  </th>
+                  <th scope="col" className={th}>
+                    Check
+                  </th>
+                  <th scope="col" className={th}>
+                    Result
+                  </th>
+                  <th scope="col" className={th}>
+                    Detail
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.verification.checks.map((c, i) => (
+                  <tr key={`${c.id}-${i}`}>
+                    <th scope="row" className={`${td} text-left font-mono`}>
+                      {c.id}
+                    </th>
+                    <td className={td}>{c.title}</td>
+                    <td className={td}>
+                      <CheckResult c={c} />
+                    </td>
+                    <td className={`${td} break-words text-xs`}>{c.detail}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableRegion>
+          <Fields>
+            <Field label="Plan time">
+              <Time iso={d.verification.planTime} />
+            </Field>
+            <Field label="Manifest time">
+              <Time iso={d.verification.manifestTime} />
+            </Field>
+          </Fields>
+        </div>
+      </Section>
+
+      <Section title="Ledger record" id="ledger-record-heading">
+        <Fields>
+          <Field label="Stream">
+            <code className="font-mono break-all">{d.run.stream}</code>
+          </Field>
+          <Field label="Time (manifest, RFC 3161)">
+            <Time iso={d.run.at} />
+          </Field>
+          <Field label="Ledger entry">{d.run.seq}</Field>
+          <Field label="Manifest SHA-256 (ledger)">
+            <Hash value={d.run.manifestSha256} />
+          </Field>
+          <Field label="Drift signatures">{d.run.driftSignatures}</Field>
+          <Field label="Drift events caused">{d.run.driftEvents}</Field>
+        </Fields>
+      </Section>
+
+      <Section title="Pack on disk" id="pack-heading">
+        <Fields>
+          <Field label="Present">
+            {d.pack.present ? <Badge tone="pass">yes</Badge> : <Badge tone="fail">no</Badge>}
+          </Field>
+          <Field label="Manifest SHA-256 (disk)">
+            <Hash value={d.pack.manifestSha256} empty="(no manifest)" />
+          </Field>
+          <Field label="Matches the ledger">
+            {d.pack.matchesLedger ? <Badge tone="pass">yes</Badge> : <Badge tone="fail">no</Badge>}
+          </Field>
+        </Fields>
+      </Section>
+
+      <Section title="Trust used for verification" id="trust-heading">
+        <TrustList trust={d.trust} />
+      </Section>
+
+      <Section title="Signed manifest" id="manifest-heading">
+        {m === null ? (
+          <Empty>The manifest signature does not verify, so the server does not show its contents.</Empty>
+        ) : (
+          <div className="space-y-4">
+            <Fields>
+              <Field label="Provider / evidence type">
+                {m.provider} / {m.evidenceType}
+              </Field>
+              <Field label="Tenant (pseudonymous)">{m.tenant}</Field>
+              <Field label="Fixture">
+                <code className="font-mono">{m.fixture.name}</code> version {m.fixture.version}
+              </Field>
+              <Field label="Recipe">
+                <code className="font-mono">{m.recipe}</code>
+              </Field>
+              <Field label="Rule set">
+                <code className="font-mono">{m.ruleSet}</code>
+              </Field>
+              <Field label="Engine / collector">
+                {m.engineVersion} / {m.collectorVersion}
+              </Field>
+              <Field label="Collection">
+                <Time iso={m.collectionStarted} /> to <Time iso={m.collectionEnded} />
+              </Field>
+              <Field label="Verdict (signed)">
+                <VerdictBadge verdict={m.verdict} />
+              </Field>
+              <Field label="Findings">{m.findings}</Field>
+              <Field label="Result hash">
+                <Hash value={m.resultHash} />
+              </Field>
+              <Field label="Configuration fingerprint">
+                <Hash value={m.configurationFingerprint} />
+              </Field>
+              <Field label="Time-stamp authority">{m.tsa}</Field>
+              <Field label="Schema">
+                <code className="font-mono">{m.schema}</code>
+              </Field>
+            </Fields>
+            <TableRegion label="Item counts">
+              <table className="w-full border-collapse">
+                <caption className="sr-only">Item and request counts from the signed manifest</caption>
+                <thead>
+                  <tr>
+                    <th scope="col" className={thNum}>
+                      Expected items
+                    </th>
+                    <th scope="col" className={thNum}>
+                      Collected items
+                    </th>
+                    <th scope="col" className={thNum}>
+                      Matched items
+                    </th>
+                    <th scope="col" className={thNum}>
+                      Requests
+                    </th>
+                    <th scope="col" className={thNum}>
+                      Captures
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className={tdNum}>{m.counts.expectedItems}</td>
+                    <td className={tdNum}>{m.counts.collectedItems}</td>
+                    <td className={tdNum}>{m.counts.matchedItems}</td>
+                    <td className={tdNum}>{m.counts.requests}</td>
+                    <td className={tdNum}>{m.counts.captures}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </TableRegion>
+            {m.findingsByRule.length > 0 ? (
+              <TableRegion label="Findings by rule">
+                <table className="w-full border-collapse">
+                  <caption className="sr-only">Findings by reconciliation rule</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col" className={th}>
+                        Rule
+                      </th>
+                      <th scope="col" className={thNum}>
+                        Findings
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {m.findingsByRule.map((f) => (
+                      <tr key={f.rule}>
+                        <th scope="row" className={`${td} text-left font-mono font-normal`}>
+                          {f.rule}
+                        </th>
+                        <td className={tdNum}>{f.count}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableRegion>
+            ) : (
+              <p className="text-sm text-muted">No findings by rule.</p>
+            )}
+            {m.wording ? (
+              <blockquote className="border-l-4 border-border-strong pl-3 text-sm">
+                <p className="mb-1 text-xs font-semibold text-muted">Statement in the signed manifest</p>
+                {m.wording}
+              </blockquote>
+            ) : null}
+          </div>
+        )}
+      </Section>
+      <LedgerPanel ledger={d.ledger} compact />
+    </>
+  );
+}
+
+export function RunPage() {
+  const { runId } = route.useParams();
+  const run = useQuery(runQuery(runId));
+  return (
+    <>
+      <p className="mb-2 text-sm">
+        <Link to="/runs">All runs</Link>
+      </p>
+      <PageHeader
+        title={
+          <>
+            Run <span className="font-mono text-xl break-all">{runId}</span>
+          </>
+        }
+      >
+        The ledger&apos;s record of this run, a summary of its signed manifest, and the offline verifier&apos;s checks,
+        computed by the server on this request.
+      </PageHeader>
+      <QueryView query={run} label="the run">
+        {(d) => <RunBody d={d} />}
+      </QueryView>
+    </>
+  );
+}

@@ -3,7 +3,7 @@
 _Last updated: 2026-12-15 (session 1, later)_
 
 ## Current phase
-**M1–M4 and M6 done offline.** Done so far:
+**M1–M4 and M6 done offline; M7 web app first slice built.** Done so far:
 - the offline engine: fixture language, simulated provider, reconciliation, defect suite;
 - signed evidence packs, the offline verifier and the HTML reports (one run, or a whole period);
 - drift tracking across runs in a tamper-evident ledger, with configuration fingerprints that
@@ -17,10 +17,13 @@ _Last updated: 2026-12-15 (session 1, later)_
   against a contract fake, plus **Slack channel messages** and **Gmail**, both also tested
   against contract fakes;
 - **alerts** (signed webhook) and the **change watcher** with a public drift feed;
-- the **Weekly Drift Report** (JSON + print-ready HTML), written by hand or by the scheduler.
+- the **Weekly Drift Report** (JSON + print-ready HTML), written by hand or by the scheduler;
+- the **web app** (`web/`): a read-only dashboard over the API (overview, runs, run detail with
+  the verifier's checks, drift, gaps, weekly report, provider changes).
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
-Next: the KMS signer client, API authentication, then the web app.
+Next: API authentication (in progress), serving the web app from `emserver`, then the KMS
+signer client.
 
 The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
@@ -126,6 +129,15 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   outbox, so nothing is lost when a receiver is down). Sinks: text, JSON lines, and a signed
   webhook (HMAC-SHA256 with timestamp, https only, no redirects, secret from an environment
   variable). `emctl alerts`, or `emctl schedule --alerts` to send them after every job.
+- **Web app, first slice** (M7, ADR-0005, `web/README.md`): Vite + React + TypeScript (strict)
+  single-page app over API v1, with types generated from `openapi.yaml` (CI fails on drift).
+  Pages: overview with the ledger and published heads, runs with filters and cursor paging, run
+  detail with every verifier check and the report link, drift issues and events, gaps, the weekly
+  report, provider changes. It never shows data from before a failed verification: a
+  `ledger-unverified` answer clears every cached ledger view. It works under a strict CSP (no
+  inline scripts or styles) and passed axe-core (WCAG 2.2 A/AA) on every page in both themes.
+  A 401 sends the browser to the server's sign-in. Not yet served by `emserver` (next step);
+  run it with `make web-dev` next to `emserver`.
 - **Weekly Drift Report** (FR-ALR-04, `internal/report/weekly.go`,
   `docs/architecture/WEEKLY_REPORT.md`): per ISO week and stream, a status from fixed rules
   (drift detected, under confirmation, pass, inconclusive, not tested), the drift transitions,
@@ -246,6 +258,8 @@ Needs Go 1.24+. No network or credentials.
 make check          # gofmt, vet, golangci-lint, race tests
 make build          # bin/emctl, bin/emverify, bin/emserver
 make demo           # full offline demo (scripts/demo.sh)
+make web-check      # web app (Node 22.12+): API type drift, typecheck, lint, tests, build
+make web-dev        # web app on http://127.0.0.1:5173, with emserver running on :8080
 bin/emctl demo --out .em/demo --drift edit-flag-removed   # simulate a provider change
 bin/emverify --key .em/demo/keys/signing-key.pub.pem --tsa-root .em/demo/dev-tsa-root.pem .em/demo/sim-chat-core
 bin/emctl defects   # seeded defect suite

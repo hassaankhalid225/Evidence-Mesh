@@ -63,6 +63,8 @@ versioning: [SemVer](https://semver.org/).
   `GET /api/v1/feed.atom` (`emserver --watch-dir`).
 - `emctl schedule --watch-sources FILE [--watch-dir DIR] [--watch-interval 24h]`: the scheduler
   also polls the change watcher after jobs (best effort, never stops collection).
+- Web app first slice (`web/`, M7): read-only dashboard over API v1 with generated API types,
+  strict CSP, WCAG 2.2 AA checks; `make web-check`, `make web-dev`; CI job `web`.
 - Weekly Drift Report (FR-ALR-04): `emctl weekly` writes `weekly-<week>.json` and `.html` for an
   ISO week from the verified ledger and change log; `emctl schedule --weekly-out DIR` writes the
   last complete week's report once.

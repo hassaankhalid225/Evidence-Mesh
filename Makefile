@@ -39,6 +39,16 @@ build: ## Build all binaries into ./bin (reproducible flags)
 demo: build ## Offline end-to-end demo: seed → collect → reconcile → sign → verify
 	./scripts/demo.sh
 
+.PHONY: web-deps web-check web-build web-dev
+web-deps: ## Install the web app's exact dependencies (needs Node 22.12+)
+	cd web && npm ci --no-audit --no-fund
+web-check: web-deps ## Web app: API type drift, typecheck, lint, tests, build (what CI runs)
+	cd web && npm run check
+web-build: web-deps ## Build the web app into web/dist
+	cd web && npm run build
+web-dev: ## Web app dev server on :5173, proxying /api and /auth to emserver on :8080
+	cd web && npm run dev
+
 .PHONY: defects
 defects: build ## Run the seeded defect suite and print detection metrics
 	$(BIN)/emctl defects --fixtures fixtures/sim --out .em/defects
