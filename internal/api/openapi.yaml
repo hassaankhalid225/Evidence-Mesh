@@ -1,0 +1,648 @@
+openapi: 3.1.0
+info:
+  title: EvidenceMesh API
+  version: 0.1.0
+  summary: Read-only access to one EvidenceMesh run store.
+  description: |
+    Read-only HTTP API over one EvidenceMesh run store (`<store>/ledger.jsonl`,
+    `<store>/runs/<runId>/`, `<store>/keys/`). It serves test results, drift history and the
+    offline verifier's checks; it does not run tests, sign anything or change the store.
+
+    **Security posture (first slice).** There is no authentication yet. Bind the server to
+    loopback (the default listen address is `127.0.0.1:8080`) or put it behind a reverse proxy
+    that authenticates every request. The server checks the `Host` header against an allow-list
+    (DNS-rebinding protection), sends no CORS headers, and sets `Content-Security-Policy`,
+    `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`
+    and `Cache-Control: no-store` on every response.
+
+    **Verified data only.** Every response that uses the drift ledger is computed from a ledger
+    that verified completely on this request (hash chain, sequence, policy and replay; the
+    verified result is cached by the SHA-256 of the file bytes). If the ledger does not verify,
+    the server answers `503` with a problem document and serves no ledger data. A run pack that
+    fails verification is not a server error: `GET /api/v1/runs/{runId}` returns `200` with
+    `verification.ok: false` and the failing checks.
+
+    The wording rules of the product apply: results are validation evidence and test results,
+    for the recipient's own method validation or verification. Nothing here states that a method
+    is valid or makes any claim about admissibility.
+
+    Errors use RFC 9457 problem details (`application/problem+json`). Problem `type` URIs are
+    identifiers under `https://evidencemesh.io/problems/`; they are not published pages yet.
+  license:
+    name: Proprietary (placeholder until a licence is chosen)
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: http://127.0.0.1:8080
+    description: Default loopback listener of `emserver`
+tags:
+  - name: meta
+  - name: runs
+  - name: drift
+paths:
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      tags: [meta]
+      summary: Liveness and build version
+      description: Does not read the store, so it succeeds even when the ledger does not verify.
+      responses:
+        "200":
+          description: The server is running.
+          headers:
+            Content-Security-Policy: {$ref: "#/components/headers/ContentSecurityPolicy"}
+            X-Content-Type-Options: {$ref: "#/components/headers/XContentTypeOptions"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Health"}
+              example: {status: ok, version: dev, api: v1}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/openapi.yaml:
+    get:
+      operationId: getOpenAPI
+      tags: [meta]
+      summary: This OpenAPI document
+      responses:
+        "200":
+          description: The OpenAPI 3.1 document the server implements.
+          content:
+            application/yaml:
+              schema: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/streams:
+    get:
+      operationId: listStreams
+      tags: [runs]
+      summary: Per-stream summary
+      description: |
+        One entry per test stream (provider/evidenceType/fixture/recipe) recorded in the ledger,
+        sorted by stream, with verdict counts, the latest run and the number of open drift issues
+        (suspected, confirmed or flaky).
+      responses:
+        "200":
+          description: Stream summaries from the verified ledger.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StreamList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "503": {$ref: "#/components/responses/LedgerUnverified"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/runs:
+    get:
+      operationId: listRuns
+      tags: [runs]
+      summary: Runs recorded in the ledger, newest first
+      description: |
+        Ordered by the run's RFC 3161 manifest time descending, then run ID descending. Pages are
+        stable: `nextCursor` names the last run returned, and the next page starts strictly after
+        it, so runs recorded later never shift or repeat a page. The cursor is opaque (base64url
+        of the last run's time and ID); pass it back unchanged with the same filters.
+      parameters:
+        - name: stream
+          in: query
+          description: Only runs of this stream (exact match).
+          schema: {type: string, maxLength: 512}
+        - name: verdict
+          in: query
+          schema: {$ref: "#/components/schemas/Verdict"}
+        - name: from
+          in: query
+          description: Only runs at or after this time (RFC 3339).
+          schema: {type: string, format: date-time}
+        - name: to
+          in: query
+          description: Only runs at or before this time (RFC 3339).
+          schema: {type: string, format: date-time}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+        - name: cursor
+          in: query
+          description: The `nextCursor` of the previous page.
+          schema: {type: string, maxLength: 512}
+      responses:
+        "200":
+          description: One page of runs.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "503": {$ref: "#/components/responses/LedgerUnverified"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/runs/{runId}:
+    get:
+      operationId: getRun
+      tags: [runs]
+      summary: One run, with the offline verifier's checks
+      description: |
+        The ledger's record of the run, a summary of its signed manifest, and the result of
+        verifying its pack now (the same checks as `emverify`). The verifier's trust inputs come
+        from the operator (flags given to `emserver`), else the store's `keys/` directory, else
+        the copies shipped in the pack; `trust` says which. A pack that does not verify gives
+        `200` with `verification.ok: false`.
+      parameters:
+        - $ref: "#/components/parameters/RunId"
+      responses:
+        "200":
+          description: The run and its verification result.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunDetail"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/runs/{runId}/report:
+    get:
+      operationId: getRunReport
+      tags: [runs]
+      summary: HTML Validation Evidence Report of one run
+      description: |
+        The same report as `emctl report --pack`. It is produced only for a pack that verifies
+        and whose `manifest.json` matches the hash recorded in the ledger; otherwise `409`. The
+        page has no scripts: `Content-Security-Policy` allows inline styles only and sandboxes
+        the document.
+      parameters:
+        - $ref: "#/components/parameters/RunId"
+      responses:
+        "200":
+          description: The report.
+          headers:
+            Content-Security-Policy: {$ref: "#/components/headers/ContentSecurityPolicy"}
+            X-Content-Type-Options: {$ref: "#/components/headers/XContentTypeOptions"}
+          content:
+            text/html:
+              schema: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: The pack is missing, does not match the ledger, or does not verify.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/drift/events:
+    get:
+      operationId: listDriftEvents
+      tags: [drift]
+      summary: Drift status transitions, in ledger order
+      parameters:
+        - name: stream
+          in: query
+          description: Only events of this stream (exact match).
+          schema: {type: string, maxLength: 512}
+      responses:
+        "200":
+          description: Every drift event recorded in the verified ledger, oldest first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DriftEventList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "503": {$ref: "#/components/responses/LedgerUnverified"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/drift/issues:
+    get:
+      operationId: listDriftIssues
+      tags: [drift]
+      summary: Tracked drift issues, by stream and signature
+      parameters:
+        - name: status
+          in: query
+          description: "`open` (default) = suspected, confirmed or flaky; `all` = every issue."
+          schema:
+            type: string
+            enum: [open, all, suspected, confirmed, flaky, resolved]
+            default: open
+        - name: stream
+          in: query
+          description: Only issues of this stream (exact match).
+          schema: {type: string, maxLength: 512}
+      responses:
+        "200":
+          description: Issues as replayed from the verified ledger, sorted by stream then signature.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DriftIssueList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "503": {$ref: "#/components/responses/LedgerUnverified"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/gaps:
+    get:
+      operationId: listGaps
+      tags: [runs]
+      summary: Scheduled slots recorded as having no run, in ledger order
+      description: |
+        A gap entry records that one or more scheduled slots of a stream had no run (the
+        scheduler was not running, the previous run had not finished, or the run failed
+        permanently). Gaps are never listed as runs; they are kept so missing days stay visible.
+      parameters:
+        - name: stream
+          in: query
+          description: Only gaps of this stream (exact match).
+          schema: {type: string, maxLength: 512}
+      responses:
+        "200":
+          description: Every gap recorded in the verified ledger, oldest first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GapList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "503": {$ref: "#/components/responses/LedgerUnverified"}
+        default: {$ref: "#/components/responses/Error"}
+components:
+  parameters:
+    RunId:
+      name: runId
+      in: path
+      required: true
+      description: A run ID as written by the evidence sealer.
+      schema:
+        type: string
+        pattern: "^run_[0-9a-f]{32}$"
+  headers:
+    ContentSecurityPolicy:
+      description: Set on every response. JSON responses allow nothing; the report allows inline styles only.
+      schema: {type: string}
+    XContentTypeOptions:
+      description: Always `nosniff`.
+      schema: {type: string, enum: [nosniff]}
+  responses:
+    Error:
+      description: Any other error, for example 403 (Host header not allowed) or 405 (this API is read-only).
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    BadRequest:
+      description: A malformed or unknown query parameter, or a malformed run ID.
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+          example:
+            type: https://evidencemesh.io/problems/bad-request
+            title: Bad Request
+            status: 400
+            detail: limit must be an integer from 1 to 200
+    NotFound:
+      description: The ledger has no such run.
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    LedgerUnverified:
+      description: The drift ledger does not verify (or is missing while runs exist); no ledger data is served.
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+          example:
+            type: https://evidencemesh.io/problems/ledger-unverified
+            title: Service Unavailable
+            status: 503
+            detail: "the drift ledger does not verify, so no ledger data is served: drift: ledger line 2: entry content does not match its hash"
+    Unavailable:
+      description: The ledger does not verify, the store's trust files are unreadable, or the request was cancelled while waiting for a verification slot.
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+  schemas:
+    Problem:
+      description: RFC 9457 problem details.
+      type: object
+      additionalProperties: false
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+          format: uri
+          enum:
+            - https://evidencemesh.io/problems/not-found
+            - https://evidencemesh.io/problems/method-not-allowed
+            - https://evidencemesh.io/problems/bad-request
+            - https://evidencemesh.io/problems/host-not-allowed
+            - https://evidencemesh.io/problems/ledger-unverified
+            - https://evidencemesh.io/problems/trust-unavailable
+            - https://evidencemesh.io/problems/pack-not-verified
+            - https://evidencemesh.io/problems/busy
+            - https://evidencemesh.io/problems/internal
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status, version, api]
+      properties:
+        status: {type: string, enum: [ok]}
+        version: {type: string, description: "Build version (internal/version)."}
+        api: {type: string, enum: [v1]}
+    Verdict:
+      type: string
+      enum: [PASS, WARN, FAIL, INCONCLUSIVE]
+    RunId:
+      type: string
+      pattern: "^run_[0-9a-f]{32}$"
+    Sha256:
+      type: string
+      pattern: "^[0-9a-f]{64}$"
+    LedgerState:
+      description: Identifies the verified ledger the response was computed from.
+      type: object
+      additionalProperties: false
+      required: [verified, entries, headHash, sha256, policy]
+      properties:
+        verified: {type: boolean, enum: [true], description: "Always true in a 200 response."}
+        entries: {type: integer, minimum: 0}
+        headHash: {type: string, pattern: "^([0-9a-f]{64})?$", description: "Hash of the last entry; empty for an empty ledger."}
+        sha256: {$ref: "#/components/schemas/Sha256"}
+        policy:
+          type: object
+          additionalProperties: false
+          required: [confirmations, flakyWindow, flakyFlips]
+          properties:
+            confirmations: {type: integer}
+            flakyWindow: {type: integer}
+            flakyFlips: {type: integer}
+    LastRun:
+      type: object
+      additionalProperties: false
+      required: [runId, at, verdict]
+      properties:
+        runId: {$ref: "#/components/schemas/RunId"}
+        at: {type: string, format: date-time}
+        verdict: {$ref: "#/components/schemas/Verdict"}
+    StreamSummary:
+      type: object
+      additionalProperties: false
+      required: [stream, runs, pass, warn, fail, inconclusive, firstRunAt, lastRun, openIssues, gapSlots]
+      properties:
+        stream: {type: string, description: "provider/evidenceType/fixture/recipe"}
+        runs: {type: integer, minimum: 0}
+        pass: {type: integer, minimum: 0}
+        warn: {type: integer, minimum: 0}
+        fail: {type: integer, minimum: 0}
+        inconclusive: {type: integer, minimum: 0}
+        firstRunAt: {type: [string, "null"], format: date-time, description: "Null when the ledger records the stream but no run of it."}
+        lastRun:
+          oneOf:
+            - {$ref: "#/components/schemas/LastRun"}
+            - {type: "null"}
+        openIssues: {type: integer, minimum: 0, description: "Issues that are suspected, confirmed or flaky."}
+        gapSlots: {type: integer, minimum: 0, description: "Scheduled slots recorded as having no run (see /api/v1/gaps)."}
+      example:
+        stream: sim/chat/sim-chat-core/sim-list-all
+        runs: 4
+        pass: 2
+        warn: 0
+        fail: 2
+        inconclusive: 0
+        firstRunAt: "2026-12-01T09:00:02Z"
+        lastRun: {runId: run_0123456789abcdef0123456789abcdef, at: "2026-12-01T12:00:02Z", verdict: PASS}
+        openIssues: 0
+        gapSlots: 0
+    StreamList:
+      type: object
+      additionalProperties: false
+      required: [ledger, streams]
+      properties:
+        ledger: {$ref: "#/components/schemas/LedgerState"}
+        streams:
+          type: array
+          items: {$ref: "#/components/schemas/StreamSummary"}
+    RunSummary:
+      description: One run as recorded in the ledger.
+      type: object
+      additionalProperties: false
+      required: [runId, seq, stream, at, verdict, manifestSha256, driftSignatures, driftEvents]
+      properties:
+        runId: {$ref: "#/components/schemas/RunId"}
+        seq: {type: integer, minimum: 0, description: "Ledger entry number."}
+        stream: {type: string}
+        at: {type: string, format: date-time, description: "The manifest's verified RFC 3161 time."}
+        verdict: {$ref: "#/components/schemas/Verdict"}
+        manifestSha256: {$ref: "#/components/schemas/Sha256"}
+        driftSignatures: {type: integer, minimum: 0, description: "Distinct drift-relevant finding signatures in the run."}
+        driftEvents: {type: integer, minimum: 0, description: "Drift status transitions this run caused."}
+      example:
+        runId: run_0123456789abcdef0123456789abcdef
+        seq: 0
+        stream: sim/chat/sim-chat-core/sim-list-all
+        at: "2026-12-01T09:00:02Z"
+        verdict: PASS
+        manifestSha256: "0000000000000000000000000000000000000000000000000000000000000000"
+        driftSignatures: 0
+        driftEvents: 0
+    RunList:
+      type: object
+      additionalProperties: false
+      required: [ledger, runs, nextCursor]
+      properties:
+        ledger: {$ref: "#/components/schemas/LedgerState"}
+        runs:
+          type: array
+          items: {$ref: "#/components/schemas/RunSummary"}
+        nextCursor: {type: [string, "null"], description: "Null on the last page."}
+    Check:
+      description: One check of the offline verifier (V01-V17, see docs/methodology/VERIFYING_EVIDENCE.md).
+      type: object
+      additionalProperties: false
+      required: [id, title, ok, warning, detail]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        ok: {type: boolean}
+        warning: {type: boolean, description: "Passed with a caveat (for example a key not obtained independently)."}
+        detail: {type: string}
+    Verification:
+      type: object
+      additionalProperties: false
+      required: [ok, planTime, manifestTime, recomputedVerdict, checks]
+      properties:
+        ok: {type: boolean, description: "Every check passed."}
+        planTime: {type: [string, "null"], format: date-time}
+        manifestTime: {type: [string, "null"], format: date-time}
+        recomputedVerdict:
+          description: The verdict the verifier recomputed from the pack's data; null when it could not recompute.
+          oneOf:
+            - {$ref: "#/components/schemas/Verdict"}
+            - {type: "null"}
+        checks:
+          type: array
+          items: {$ref: "#/components/schemas/Check"}
+    PackState:
+      type: object
+      additionalProperties: false
+      required: [present, manifestSha256, matchesLedger]
+      properties:
+        present: {type: boolean}
+        manifestSha256: {type: string, pattern: "^([0-9a-f]{64})?$", description: "SHA-256 of manifest.json on disk; empty when absent."}
+        matchesLedger: {type: boolean, description: "Equals the manifest hash the ledger recorded."}
+    TrustSource:
+      description: |
+        Where a trust input came from. `operator`: supplied to the server at start, independently
+        of the store. `store`: the store's keys/ directory (same trust domain as the data).
+        `pack`: nothing supplied; the verifier used the copy shipped in the pack, if any, and warns.
+      type: string
+      enum: [operator, store, pack]
+    ManifestSummary:
+      description: Part of the signed manifest. Null in RunDetail when the manifest signature does not verify.
+      type: object
+      additionalProperties: false
+      required: [schema, runId, provider, evidenceType, tenant, fixture, recipe, ruleSet, engineVersion, collectorVersion,
+        collectionStarted, collectionEnded, counts, verdict, findings, findingsByRule, resultHash, configurationFingerprint, tsa, wording]
+      properties:
+        schema: {type: string}
+        runId: {$ref: "#/components/schemas/RunId"}
+        provider: {type: string}
+        evidenceType: {type: string}
+        tenant: {type: string, description: "Pseudonymous tenant label."}
+        fixture:
+          type: object
+          additionalProperties: false
+          required: [name, version]
+          properties:
+            name: {type: string}
+            version: {type: string}
+        recipe: {type: string}
+        ruleSet: {type: string}
+        engineVersion: {type: string}
+        collectorVersion: {type: string}
+        collectionStarted: {type: string}
+        collectionEnded: {type: string}
+        counts:
+          type: object
+          additionalProperties: false
+          required: [expectedItems, collectedItems, matchedItems, requests, captures]
+          properties:
+            expectedItems: {type: integer}
+            collectedItems: {type: integer}
+            matchedItems: {type: integer}
+            requests: {type: integer}
+            captures: {type: integer}
+        verdict: {$ref: "#/components/schemas/Verdict"}
+        findings: {type: integer, minimum: 0}
+        findingsByRule:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [rule, count]
+            properties:
+              rule: {type: string}
+              count: {type: integer}
+        resultHash: {type: string}
+        configurationFingerprint: {type: string, description: "SHA-256 of the configuration fingerprint components."}
+        tsa: {type: string}
+        wording: {type: string}
+    RunDetail:
+      type: object
+      additionalProperties: false
+      required: [ledger, run, pack, manifest, verification, trust]
+      properties:
+        ledger: {$ref: "#/components/schemas/LedgerState"}
+        run: {$ref: "#/components/schemas/RunSummary"}
+        pack: {$ref: "#/components/schemas/PackState"}
+        manifest:
+          oneOf:
+            - {$ref: "#/components/schemas/ManifestSummary"}
+            - {type: "null"}
+        verification: {$ref: "#/components/schemas/Verification"}
+        trust:
+          type: object
+          additionalProperties: false
+          required: [publisherKey, tsaRoot, keyHistory]
+          properties:
+            publisherKey: {$ref: "#/components/schemas/TrustSource"}
+            tsaRoot: {$ref: "#/components/schemas/TrustSource"}
+            keyHistory: {$ref: "#/components/schemas/TrustSource"}
+    DriftStatus:
+      type: string
+      enum: [suspected, confirmed, resolved, flaky]
+    DriftEvent:
+      type: object
+      additionalProperties: false
+      required: [seq, stream, signature, rule, from, to, runId, at, configChanged]
+      properties:
+        seq: {type: integer, minimum: 0, description: "Ledger entry that recorded the event."}
+        stream: {type: string}
+        signature: {type: string, description: "rule|container|key|childKey|field"}
+        rule: {type: string}
+        from:
+          description: Previous status; empty when the signature was not tracked before.
+          type: string
+          enum: ["", suspected, confirmed, resolved, flaky]
+        to: {$ref: "#/components/schemas/DriftStatus"}
+        runId: {$ref: "#/components/schemas/RunId"}
+        at: {type: string, format: date-time}
+        configChanged:
+          description: Our own configuration components that changed since the stream's previous conclusive run; empty = only the provider side can explain the transition.
+          type: array
+          items: {type: string}
+    DriftEventList:
+      type: object
+      additionalProperties: false
+      required: [ledger, events]
+      properties:
+        ledger: {$ref: "#/components/schemas/LedgerState"}
+        events:
+          type: array
+          items: {$ref: "#/components/schemas/DriftEvent"}
+    DriftIssue:
+      type: object
+      additionalProperties: false
+      required: [stream, signature, rule, status, firstSeen, lastSeen, confirmedIn, consecutive, window]
+      properties:
+        stream: {type: string}
+        signature: {type: string}
+        rule: {type: string}
+        status: {$ref: "#/components/schemas/DriftStatus"}
+        firstSeen: {type: string, description: "Run ID."}
+        lastSeen: {type: string, description: "Run ID."}
+        confirmedIn: {type: string, description: "Run ID; empty if never confirmed."}
+        consecutive: {type: integer, minimum: 0}
+        window:
+          description: Presence in the last flakyWindow conclusive runs, oldest first.
+          type: array
+          items: {type: boolean}
+    DriftIssueList:
+      type: object
+      additionalProperties: false
+      required: [ledger, issues]
+      properties:
+        ledger: {$ref: "#/components/schemas/LedgerState"}
+        issues:
+          type: array
+          items: {$ref: "#/components/schemas/DriftIssue"}
+    Gap:
+      type: object
+      additionalProperties: false
+      required: [seq, stream, recordedAt, from, to, slots, reason, detail]
+      properties:
+        seq: {type: integer, minimum: 0, description: "Ledger entry number."}
+        stream: {type: string}
+        recordedAt: {type: string, format: date-time, description: "When the gap was recorded."}
+        from: {type: string, format: date-time, description: "First missed slot."}
+        to: {type: string, format: date-time, description: "Last missed slot (equal to from for one slot)."}
+        slots: {type: integer, minimum: 1}
+        reason:
+          description: "missed: the scheduler was not running; skipped: the previous run had not finished; failed: the run failed permanently."
+          type: string
+          enum: [missed, skipped, failed]
+        detail: {type: string, description: "Optional context, for example the last error of a failed run; may be empty."}
+      example:
+        seq: 5
+        stream: sim/chat/sim-chat-core/sim-list-all
+        recordedAt: "2026-12-02T09:00:05Z"
+        from: "2026-12-01T21:00:00Z"
+        to: "2026-12-02T09:00:00Z"
+        slots: 2
+        reason: missed
+        detail: ""
+    GapList:
+      type: object
+      additionalProperties: false
+      required: [ledger, gaps]
+      properties:
+        ledger: {$ref: "#/components/schemas/LedgerState"}
+        gaps:
+          type: array
+          items: {$ref: "#/components/schemas/Gap"}

@@ -85,6 +85,20 @@ if "$BIN/emverify" --key "$STORE/keys/root-key.pub.pem" --tsa-root "$STORE/keys/
   fail "period pack with a hidden failing run verified"
 fi
 echo "period pack with a hidden failing run rejected, as required"
+echo "-- publish today's ledger head (signed, time-stamped; NFR-REL-01)"
+"$BIN/emctl" heads --store "$STORE" | head -1
+echo "-- the publisher rebuilds its ledger without the latest entries and signs a new pack: P11 catches it"
+cp -r "$STORE" "$WORK/store-rebuilt"
+head -n "$(( $(wc -l < "$STORE/ledger.jsonl") - 2 ))" "$STORE/ledger.jsonl" > "$WORK/store-rebuilt/ledger.jsonl"
+"$BIN/emctl" bundle --store "$WORK/store-rebuilt" --out "$WORK/period-rebuilt" >/dev/null
+"$BIN/emverify" --key "$STORE/keys/root-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" "$WORK/period-rebuilt" >/dev/null \
+  || fail "the rebuilt pack should pass P01-P09 on its own"
+if REBUILT=$("$BIN/emverify" --key "$STORE/keys/root-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" \
+  --heads "$STORE/heads.jsonl" "$WORK/period-rebuilt"); then
+  fail "a pack from a rebuilt ledger passed the published-head check"
+fi
+grep -E '^\[.*P11' <<<"$REBUILT" || fail "P11 not reported"
+echo "pack from a rebuilt ledger rejected against the published head, as required"
 echo "-- rotate the publisher key (signed key history); earlier packs stay verifiable"
 sleep 1 # time-stamps have one-second resolution: keep the earlier runs clearly before the rotation
 "$BIN/emctl" keys rotate --dir "$STORE/keys" --reason "demo rotation" | head -1
@@ -93,11 +107,12 @@ echo "-- next period: one more run with the new key, a second pack, and continui
 "$BIN/emctl" demo --out "$WORK/ledger-runs" --store "$STORE" --fixtures fixtures/sim >/dev/null
 "$BIN/emctl" bundle --store "$STORE" --out "$WORK/period2" >/dev/null
 "$BIN/emverify" --key "$STORE/keys/root-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" \
-  --key-history "$STORE/keys/history.jsonl" --previous "$WORK/period" "$WORK/period2" \
-  | grep -E '^\[.*(P02|P08|P10)|RESULT' || fail "second period pack (runs signed by two keys) does not verify or continue the first"
-"$BIN/emctl" report --period "$WORK/period2" --previous "$WORK/period" --key "$STORE/keys/root-key.pub.pem" \
+  --key-history "$STORE/keys/history.jsonl" --previous "$WORK/period" --heads "$STORE/heads.jsonl" "$WORK/period2" \
+  | grep -E '^\[.*(P02|P08|P10|P11)|RESULT' || fail "second period pack (runs signed by two keys) does not verify, continue the first or extend the published head"
+"$BIN/emctl" report --period "$WORK/period2" --previous "$WORK/period" --heads "$STORE/heads.jsonl" --key "$STORE/keys/root-key.pub.pem" \
   --tsa-root "$STORE/keys/dev-tsa-root.pem" --key-history "$STORE/keys/history.jsonl"
 grep -q "Period Validation Evidence Report" "$WORK/period2.report.html" || fail "period report not written"
+grep -q "Published ledger heads checked (P11)" "$WORK/period2.report.html" || fail "period report lacks the P11 result"
 
 step "8. Scheduler: a suspected drift is re-collected 10 minutes later, not a day later (simulated clock)"
 SSTORE="$WORK/sched-store"
@@ -129,4 +144,4 @@ echo "drift confirmed by a scheduled confirmation run, 15 minutes after it was f
 step "9. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection.\n'

@@ -11,6 +11,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/faults"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
 
 // M2 acceptance: the seeded defect suite must detect ≥95% of injected defect instances, and no
@@ -31,7 +32,7 @@ func TestDefectSuite(t *testing.T) {
 			t.Fatal(err)
 		}
 		trials = append(trials, faults.RunItemSuite(name, gt, clean, 5)...)
-		tt, err := faults.RunTransportSuite(name, gt, clean, faults.SimShape, func(w provider.TransportWrapper) (*provider.Collection, error) {
+		tt, err := faults.RunTransportSuite(name, gt, clean, faults.SimShape, reconcile.Options{}, func(w provider.TransportWrapper) (*provider.Collection, error) {
 			return e.providerWith(w).Collect(context.Background(), gt, r, e.store)
 		})
 		if err != nil {

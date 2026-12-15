@@ -1,0 +1,61 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+)
+
+// Problem is an RFC 9457 problem details object (media type application/problem+json).
+//
+// Type URIs follow the convention of the existing schema identifiers (https://evidencemesh.io/...).
+// RFC 9457 §3.1.1 lets them be identifiers only; they are not published pages yet.
+type Problem struct {
+	Type   string `json:"type"`
+	Title  string `json:"title"`
+	Status int    `json:"status"`
+	Detail string `json:"detail"`
+}
+
+const problemBase = "https://evidencemesh.io/problems/"
+
+// Problem types. Every problem the server sends has one of these types.
+const (
+	ProblemNotFound         = problemBase + "not-found"
+	ProblemMethodNotAllowed = problemBase + "method-not-allowed"
+	ProblemBadRequest       = problemBase + "bad-request"
+	ProblemHostNotAllowed   = problemBase + "host-not-allowed"
+	ProblemLedgerUnverified = problemBase + "ledger-unverified"
+	ProblemTrustUnavailable = problemBase + "trust-unavailable"
+	ProblemPackNotVerified  = problemBase + "pack-not-verified"
+	ProblemBusy             = problemBase + "busy"
+	ProblemInternal         = problemBase + "internal"
+)
+
+func newProblem(status int, typ, detail string) *Problem {
+	return &Problem{Type: typ, Title: http.StatusText(status), Status: status, Detail: detail}
+}
+
+func badRequest(detail string) *Problem {
+	return newProblem(http.StatusBadRequest, ProblemBadRequest, detail)
+}
+
+func notFound(detail string) *Problem {
+	return newProblem(http.StatusNotFound, ProblemNotFound, detail)
+}
+
+func internalError() *Problem {
+	return newProblem(http.StatusInternalServerError, ProblemInternal, "internal error; see the server log")
+}
+
+func writeProblem(w http.ResponseWriter, p *Problem) {
+	b, err := json.Marshal(p)
+	if err != nil { // cannot happen: Problem has only strings and an int
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/problem+json")
+	h.Del("Content-Length")
+	w.WriteHeader(p.Status)
+	_, _ = w.Write(append(b, '\n'))
+}

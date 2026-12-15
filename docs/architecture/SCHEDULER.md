@@ -79,12 +79,23 @@ operation takes `now` or a `Clock`; tests use `scheduler.FakeClock`.
   `run:sim-chat-core:2026-12-15T09:00:00Z`.
 - **First tick**: a stream with no state is due immediately; its next slot is `now + interval`.
 - **Tick is idempotent.** A stream never has more than one unfinished run job. If the next slot
-  arrives while the previous run is still pending, the slot is coalesced into that run (counted in
-  `coalesced`). A crash between enqueueing and saving the stream state is harmless: the same slot
-  gives the same job ID, which the queue rejects as a duplicate.
-- **Missed slots** (the scheduler was down) produce one catch-up run, then the stream returns to
-  its grid (`slot + k·interval`). Missed slots are never replayed in a burst, because a burst would
-  hit the provider's throttling and is no better evidence than one run.
+  arrives while the previous run is still pending, the slot is skipped (counted in `coalesced`)
+  and recorded as a `skipped` gap. A crash between enqueueing and saving the stream state is
+  harmless: the same slot gives the same job ID, which the queue rejects as a duplicate.
+- **Missed slots** (the scheduler was down) are not replayed. The scheduler runs the **latest** due
+  slot (`first + ⌊(now − first)/interval⌋·interval`), records the slots before it as one `missed`
+  gap, and the stream continues on its grid. A burst of catch-up runs would hit the provider's
+  throttling and is no better evidence than one run; a run labelled with an old slot time would
+  misdate the test.
+- **Gaps** (FR-DRF-07, NFR-REL-01). Every scheduled slot without a run is handed to
+  `Config.Gaps` as a `drift.Gap` with a reason: `missed`, `skipped`, or `failed` (a regular run job
+  that failed permanently; its last error goes in `detail`, cut to 300 characters). Failed
+  confirmation jobs are not gaps: confirmations are extra runs, not scheduled slots. If the
+  recorder returns an error the tick stops before enqueueing, so no slot moves on past an
+  unrecorded gap. `emctl schedule` appends each gap to the store's ledger and saves the ledger
+  before returning. Slots the ledger already records (the state file was lost after the ledger
+  was saved) are left out, so recording is idempotent. Gap entries are hash-chained like runs,
+  change no drift state, and are included in period packs (EVIDENCE_PACK_SPEC §12.5, check P05).
 - **Tenant exclusion.** Every job carries its stream's `lockKey`, so runs against one tenant never
   overlap, whichever worker leases them.
 - **Confirmation re-collection.** When a regular run reports at least one drift transition to

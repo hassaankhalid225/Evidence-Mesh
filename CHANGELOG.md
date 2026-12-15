@@ -31,8 +31,27 @@ versioning: [SemVer](https://semver.org/).
   from a period pack that verifies.
 - M4 job queue (ADR-0002, in memory with a state file) and scheduler: `emctl schedule` runs
   streams on a cadence and re-collects a suspected drift after `confirmDelay`.
+- Transport defect suite for any provider's list shape (`faults.GraphShape`), with a pagination
+  loop defect the collector must refuse and a throttling control without `Retry-After`; run
+  through the Graph collector.
+- Digest-statement signatures (ADR-0008): a signer with a message limit (for example a KMS) signs a
+  small statement naming the payload file's type, SHA-256 and size; verifiers accept both forms.
 - Microsoft Entra client-credentials token source with a certificate credential (PS256 client
   assertion) for Graph.
+- Gap entries in the drift ledger (FR-DRF-07): the scheduler records every scheduled slot without
+  a run (`missed`, `skipped`, `failed`); period packs list them (`gaps`, `gapSlots`), P05 checks
+  them, and the period report shows them.
+- Published ledger heads (ADR-0009, NFR-REL-01): `emctl heads` appends a signed, time-stamped
+  `{entries, headHash}` to `<store>/heads.jsonl`; `emverify --heads` and `emctl report --heads`
+  add check P11 (the pack's ledger extends every head published before it).
+- `emserver` and the read-only HTTP API v1 (`internal/api`): OpenAPI 3.1 contract; streams, runs,
+  run detail with verification checks, HTML report, drift events and issues, gaps; RFC 9457
+  errors; 503 when the ledger does not verify; security headers, Host allow-list, no CORS,
+  loopback by default.
+
+### Changed
+- After downtime the scheduler runs the latest due slot (not the oldest) and records the slots
+  before it as one missed gap.
 
 ### Fixed
 - Fixture loader: malformed second YAML document accepted; date-like text rewritten as a

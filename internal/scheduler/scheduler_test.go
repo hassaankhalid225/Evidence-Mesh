@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/queue"
@@ -124,13 +125,15 @@ func TestTickIdempotent(t *testing.T) {
 func TestMissedSlotsCoalesced(t *testing.T) {
 	r := &fakeRunner{}
 	s, q, _ := newTest(t, testSpec(stream("a", "t", time.Hour)), r)
+	gaps := recordGaps(s)
 	if _, err := s.Once(ctx, NewFakeClock(t0), LoopOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	// The scheduler was down for five hours and a half: one catch-up run, then back on the grid.
+	// The scheduler was down for five hours and a half: one run for the latest due slot (09+5h),
+	// the four slots before it are recorded as one missed gap, then back on the grid.
 	late := t0.Add(5*time.Hour + 30*time.Minute)
 	jobs, err := s.Tick(ctx, late)
-	if err != nil || len(jobs) != 1 || !jobs[0].RunAt.Equal(t0.Add(time.Hour)) {
+	if err != nil || len(jobs) != 1 || !jobs[0].RunAt.Equal(t0.Add(5*time.Hour)) {
 		t.Fatalf("catch-up tick: %v %v", ids(jobs), err)
 	}
 	if st := s.States()["a"]; !st.NextRun.Equal(t0.Add(6 * time.Hour)) {
@@ -138,6 +141,118 @@ func TestMissedSlotsCoalesced(t *testing.T) {
 	}
 	if n := len(q.Jobs()); n != 2 {
 		t.Errorf("%d jobs, want 2 (no burst of missed runs)", n)
+	}
+	want := []drift.Gap{{From: "2026-12-15T10:00:00Z", To: "2026-12-15T13:00:00Z", Slots: 4, Reason: drift.GapMissed,
+		Detail: "the scheduler was not running at these slot times"}}
+	if !reflect.DeepEqual(*gaps, want) {
+		t.Errorf("gaps %+v, want %+v", *gaps, want)
+	}
+}
+
+// recordGaps installs a recorder that collects the scheduler's gaps.
+func recordGaps(s *Scheduler) *[]drift.Gap {
+	var out []drift.Gap
+	s.cfg.Gaps = func(_ context.Context, _ StreamSpec, g drift.Gap) error {
+		out = append(out, g)
+		return nil
+	}
+	return &out
+}
+
+func TestOnTimeTicksRecordNoGap(t *testing.T) {
+	s, _, _ := newTest(t, testSpec(stream("a", "t", time.Hour)), &fakeRunner{})
+	gaps := recordGaps(s)
+	clock := NewFakeClock(t0)
+	for i := 0; i < 5; i++ {
+		if _, err := s.Once(ctx, clock, LoopOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(time.Hour + time.Second) // a little late, still within the slot
+	}
+	if len(*gaps) != 0 {
+		t.Errorf("gaps on an on-time schedule: %+v", *gaps)
+	}
+}
+
+func TestSkippedSlotGap(t *testing.T) {
+	s, _, _ := newTest(t, testSpec(stream("a", "t", time.Hour)), &fakeRunner{})
+	gaps := recordGaps(s)
+	if _, err := s.Tick(ctx, t0); err != nil {
+		t.Fatal(err)
+	}
+	// The 09:00 run never ran (still pending) when the 10:00 slot came: 10:00 is skipped.
+	if jobs, err := s.Tick(ctx, t0.Add(time.Hour)); err != nil || len(jobs) != 0 {
+		t.Fatalf("tick: %v %v", ids(jobs), err)
+	}
+	if len(*gaps) != 1 {
+		t.Fatalf("gaps %+v", *gaps)
+	}
+	g := (*gaps)[0]
+	if g.Reason != drift.GapSkipped || g.From != "2026-12-15T10:00:00Z" || g.To != g.From || g.Slots != 1 ||
+		!strings.Contains(g.Detail, "run:a:2026-12-15T09:00:00Z") {
+		t.Errorf("skipped gap %+v", g)
+	}
+}
+
+func TestFailedRunGap(t *testing.T) {
+	long := strings.Repeat("é", 400) // multi-byte: the detail must be cut on a rune boundary
+	r := &fakeRunner{errs: map[string]error{"a": queue.Permanent(errors.New("consent revoked " + long))}}
+	s, _, _ := newTest(t, testSpec(stream("a", "t", time.Hour)), r)
+	gaps := recordGaps(s)
+	if _, err := s.Once(ctx, NewFakeClock(t0), LoopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*gaps) != 1 {
+		t.Fatalf("gaps %+v", *gaps)
+	}
+	g := (*gaps)[0]
+	if g.Reason != drift.GapFailed || g.From != "2026-12-15T09:00:00Z" || g.Slots != 1 ||
+		!strings.HasPrefix(g.Detail, "failed permanently after 1 attempt(s):") || !strings.Contains(g.Detail, "consent revoked") {
+		t.Errorf("failed gap %+v", g)
+	}
+	if !utf8.ValidString(g.Detail) || utf8.RuneCountInString(g.Detail) > 400 {
+		t.Errorf("detail not truncated cleanly (%d runes)", utf8.RuneCountInString(g.Detail))
+	}
+	// The stream is free again: the next slot is enqueued normally.
+	if jobs, err := s.Tick(ctx, t0.Add(time.Hour)); err != nil || len(jobs) != 1 {
+		t.Errorf("next slot after a failed run: %v %v", ids(jobs), err)
+	}
+}
+
+func TestFailedConfirmationIsNotAGap(t *testing.T) {
+	r := &fakeRunner{script: map[string][]RunOutcome{"a": {suspected("a")}}}
+	s, q, _ := newTest(t, testSpec(stream("a", "t", 24*time.Hour)), r)
+	gaps := recordGaps(s)
+	if _, err := s.Once(ctx, NewFakeClock(t0), LoopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	r.errs = map[string]error{"a": queue.Permanent(errors.New("boom"))}
+	if _, err := s.Drain(ctx, NewFakeClock(t0.Add(time.Hour)), nil); err != nil {
+		t.Fatal(err)
+	}
+	var failed int
+	for _, j := range q.Jobs() {
+		if j.Kind == KindConfirm && j.State == queue.Failed {
+			failed++
+		}
+	}
+	if failed != 1 || len(*gaps) != 0 {
+		t.Errorf("failed confirmations %d, gaps %+v", failed, *gaps)
+	}
+}
+
+func TestGapRecorderErrorStopsTick(t *testing.T) {
+	s, q, _ := newTest(t, testSpec(stream("a", "t", time.Hour)), &fakeRunner{})
+	s.cfg.Gaps = func(context.Context, StreamSpec, drift.Gap) error { return errors.New("disk full") }
+	if _, err := s.Once(ctx, NewFakeClock(t0), LoopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Tick(ctx, t0.Add(3*time.Hour)); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("recorder error not returned: %v", err)
+	}
+	// Nothing was enqueued past the unrecorded gap: the next tick will try again.
+	if n := len(q.Jobs()); n != 1 {
+		t.Errorf("%d jobs after a failed gap record", n)
 	}
 }
 
@@ -439,17 +554,5 @@ func TestStateRoundTrip(t *testing.T) {
 	}
 	if st, _, err := LoadState(p, "test", queue.DefaultBackoff); err != nil || st == nil {
 		t.Errorf("state without streams: %v %v", st, err)
-	}
-}
-
-func TestNextSlot(t *testing.T) {
-	cases := []struct {
-		now  time.Duration
-		want time.Duration
-	}{{0, time.Hour}, {59 * time.Minute, time.Hour}, {time.Hour, 2 * time.Hour}, {150 * time.Minute, 3 * time.Hour}}
-	for _, c := range cases {
-		if got := nextSlot(t0, time.Hour, t0.Add(c.now)); !got.Equal(t0.Add(c.want)) {
-			t.Errorf("now +%s: next %s, want +%s", c.now, got.Sub(t0), c.want)
-		}
 	}
 }

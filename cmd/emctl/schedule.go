@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
@@ -64,7 +65,7 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
-	s, err := scheduler.New(scheduler.Config{Spec: spec, Queue: q, Runner: runner.run, Log: stdout}, prior)
+	s, err := scheduler.New(scheduler.Config{Spec: spec, Queue: q, Runner: runner.run, Gaps: runner.recordGap, Log: stdout}, prior)
 	if err != nil {
 		return err
 	}
@@ -216,3 +217,92 @@ func (r *storeRunner) run(ctx context.Context, st scheduler.StreamSpec) (schedul
 	}
 	return scheduler.RunOutcome{RunID: res.Outcome.Manifest.RunID, Verdict: string(res.Outcome.Result.Verdict), Events: res.Events}, nil
 }
+
+// streamID is the ledger stream of a schedule stream's runs (bundle.StreamOf of their manifests).
+func (r *storeRunner) streamID(st scheduler.StreamSpec) string {
+	set := r.sets[st.Name]
+	rec := simRecipe(set)
+	return bundle.StreamID(rec.Provider, set.Metadata.EvidenceType, set.Metadata.Name, rec.Name)
+}
+
+// recordGap appends a scheduler gap to the store's ledger and saves it before returning, so a
+// crash cannot lose it. Slots the ledger already records as gaps (the scheduler state was lost
+// after the ledger was saved) are left out rather than refused, so recording is idempotent.
+func (r *storeRunner) recordGap(_ context.Context, st scheduler.StreamSpec, g drift.Gap) error {
+	stream := r.streamID(st)
+	parts, err := uncoveredGaps(g, st.Interval, r.ledger.Gaps(stream))
+	if err != nil {
+		return err
+	}
+	if len(parts) == 0 {
+		fmt.Fprintf(r.stdout, "gap      %s..%s of %s is already in the ledger\n", g.From, g.To, stream)
+		return nil
+	}
+	for _, p := range parts {
+		if _, err := r.ledger.Append(drift.GapObservation(stream, ledgerNow(r.ledger, stream), p)); err != nil {
+			return err
+		}
+	}
+	return r.ledger.SaveFile(r.ledgerPath)
+}
+
+// ledgerNow is the wall-clock time for a new entry of stream, never before the stream's latest
+// entry (run entries carry the time-stamp authority's time, which may run slightly ahead). It is
+// cut to whole seconds like time-stamp tokens, or a run stamped later in the same second would
+// look older than the gap and be refused as a backfill.
+func ledgerNow(l *drift.Ledger, stream string) string {
+	now := time.Now().UTC().Truncate(time.Second)
+	for k := len(l.Entries) - 1; k >= 0; k-- {
+		if o := l.Entries[k].Observation; o.Stream == stream {
+			if t, err := time.Parse(time.RFC3339Nano, o.At); err == nil && t.After(now) {
+				now = t
+			}
+			break
+		}
+	}
+	return now.Format(time.RFC3339Nano)
+}
+
+// uncoveredGaps splits gap g (slots interval apart) into the runs of slots that no recorded gap
+// covers, keeping its reason and detail.
+func uncoveredGaps(g drift.Gap, interval time.Duration, recorded []drift.Gap) ([]drift.Gap, error) {
+	from, err := time.Parse(time.RFC3339, g.From)
+	if err != nil {
+		return nil, fmt.Errorf("gap: %w", err)
+	}
+	type span struct{ from, to time.Time }
+	var spans []span
+	for _, p := range recorded {
+		f, err1 := time.Parse(time.RFC3339, p.From)
+		t, err2 := time.Parse(time.RFC3339, p.To)
+		if err1 != nil || err2 != nil {
+			return nil, fmt.Errorf("ledger gap %+v is malformed", p)
+		}
+		spans = append(spans, span{f, t})
+	}
+	covered := func(t time.Time) bool {
+		for _, sp := range spans {
+			if !t.Before(sp.from) && !t.After(sp.to) {
+				return true
+			}
+		}
+		return false
+	}
+	var out []drift.Gap
+	var cur *drift.Gap
+	for i := 0; i < g.Slots; i++ {
+		t := from.Add(time.Duration(i) * interval)
+		if covered(t) {
+			cur = nil
+			continue
+		}
+		if cur == nil {
+			out = append(out, drift.Gap{From: stamp(t), Reason: g.Reason, Detail: g.Detail})
+			cur = &out[len(out)-1]
+		}
+		cur.To, cur.Slots = stamp(t), cur.Slots+1
+	}
+	return out, nil
+}
+
+func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }

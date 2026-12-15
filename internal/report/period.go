@@ -36,42 +36,57 @@ type PeriodStream struct {
 // PeriodData is everything the period report shows. It is built only from a period pack that
 // verified (P01–P09, and P10 when an earlier pack is given).
 type PeriodData struct {
-	GeneratedAt string
-	Index       bundle.Index
-	Verify      *bundle.Report
-	Warnings    []string
-	Streams     []PeriodStream
-	Runs        []PeriodRun
-	Events      []drift.Event
-	Open        []drift.Issue
-	Totals      bundle.StreamSummary
-	Continuity  string // P10 detail, empty when no earlier pack was checked
-	BundleTime  string
+	GeneratedAt  string
+	Index        bundle.Index
+	Verify       *bundle.Report
+	Warnings     []string
+	Streams      []PeriodStream
+	Runs         []PeriodRun
+	Events       []drift.Event
+	Open         []drift.Issue
+	Gaps         []bundle.GapRef // scheduled slots without a run, as recorded in the ledger
+	Totals       bundle.StreamSummary
+	Continuity   string // P10 detail, empty when no earlier pack was checked
+	Heads        string // P11 detail, empty when no published heads were checked
+	HeadsWarning bool   // P11 passed with a warning (no head older than the pack)
+	BundleTime   string
 }
 
 // ErrPeriodNotVerified is returned when a report is requested for a period pack that does not verify.
 var ErrPeriodNotVerified = errors.New("report: the period pack does not verify; a report is only produced for a verified period pack")
 
-// BuildPeriod verifies the period pack in dir (and its continuity with previous, if given) and
-// assembles the period report. Every number in it is taken from the verified index, which the
-// verifier recomputed from the ledger, or from the verified run manifests.
-func BuildPeriod(dir, previous string, opts evidence.VerifyOptions, now time.Time) (*PeriodData, error) {
+// PeriodChecks are the optional cross-checks of a period pack.
+type PeriodChecks struct {
+	Previous string // an earlier period pack (P10)
+	Heads    []byte // the publisher's published ledger heads (P11)
+}
+
+// BuildPeriod verifies the period pack in dir (with the optional cross-checks) and assembles the
+// period report. Every number in it is taken from the verified index, which the verifier
+// recomputed from the ledger, or from the verified run manifests.
+func BuildPeriod(dir string, checks PeriodChecks, opts evidence.VerifyOptions, now time.Time) (*PeriodData, error) {
 	rep := bundle.Verify(dir, opts)
-	if previous != "" {
-		rep = bundle.VerifyAfter(dir, previous, opts)
+	if checks.Previous != "" {
+		rep = bundle.VerifyAfter(dir, checks.Previous, opts)
+	}
+	if checks.Heads != nil {
+		rep.CheckPublishedHeads(dir, checks.Heads, opts)
 	}
 	if !rep.OK || rep.Index == nil {
 		return nil, fmt.Errorf("%w:\n%s", ErrPeriodNotVerified, rep.Text())
 	}
 	idx := *rep.Index
 	d := &PeriodData{GeneratedAt: now.UTC().Format(time.RFC3339), Index: idx, Verify: rep,
-		Events: idx.DriftEvents, Open: idx.OpenIssues, BundleTime: rep.Time.UTC().Format(time.RFC3339)}
+		Events: idx.DriftEvents, Open: idx.OpenIssues, Gaps: idx.Gaps, BundleTime: rep.Time.UTC().Format(time.RFC3339)}
 	for _, c := range rep.Checks {
 		if c.Warning {
 			d.Warnings = append(d.Warnings, c.ID+" "+c.Title+": "+c.Detail)
 		}
-		if c.ID == "P10" {
+		switch c.ID {
+		case "P10":
 			d.Continuity = c.Detail
+		case "P11":
+			d.Heads, d.HeadsWarning = c.Detail, c.Warning
 		}
 	}
 	openBy := map[string]int{}
@@ -86,6 +101,7 @@ func BuildPeriod(dir, previous string, opts evidence.VerifyOptions, now time.Tim
 		d.Totals.Warn += s.Warn
 		d.Totals.Fail += s.Fail
 		d.Totals.Inconclusive += s.Inconclusive
+		d.Totals.GapSlots += s.GapSlots
 	}
 	manifests := map[string]*evidence.Manifest{}
 	for _, rr := range rep.Runs {
@@ -140,10 +156,11 @@ func RenderPeriodHTML(d *PeriodData) ([]byte, error) {
 			}
 			return s
 		},
-		"join":  strings.Join,
-		"pct":   pct,
-		"day":   func(s string) string { return strings.Replace(strings.TrimSuffix(s, "Z"), "T", " ", 1) + " UTC" },
-		"label": func(s drift.Status) string { return strings.ToUpper(string(s)) },
+		"join":      strings.Join,
+		"pct":       pct,
+		"day":       func(s string) string { return strings.Replace(strings.TrimSuffix(s, "Z"), "T", " ", 1) + " UTC" },
+		"label":     func(s drift.Status) string { return strings.ToUpper(string(s)) },
+		"gapReason": gapReason,
 	}).ParseFS(templates, "templates/period.html.tmpl", "templates/style.tmpl")
 	if err != nil {
 		return nil, err
@@ -156,6 +173,19 @@ func RenderPeriodHTML(d *PeriodData) ([]byte, error) {
 		return nil, fmt.Errorf("report: forbidden wording in period report: %v", v)
 	}
 	return buf.Bytes(), nil
+}
+
+// gapReason explains a ledger gap reason in plain words.
+func gapReason(r string) string {
+	switch r {
+	case drift.GapMissed:
+		return "missed: the scheduler was not running"
+	case drift.GapSkipped:
+		return "skipped: the previous run had not finished"
+	case drift.GapFailed:
+		return "failed: the run failed after all its attempts"
+	}
+	return r
 }
 
 // pct formats part/whole as a whole percentage, or "–" when whole is 0.

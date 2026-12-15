@@ -68,6 +68,15 @@ you have no independent key, you may use these keys, but record a warning.
   decimal byte counts and `payload` is the base64-decoded bytes.
 - A signature is valid if its `keyid` names a trusted key and `Ed25519.Verify(key, PAE, sig)`
   holds.
+- **Digest statement form.** A key held in a KMS may only sign small messages, so a large plan or
+  manifest can be signed this way. The envelope's `payloadType` is then
+  `application/vnd.evidencemesh.digest-statement+json; version=1`, and its payload is the canonical
+  JSON `{"file","payloadType","sha256","size"}`. Verify that signature exactly as above. Then:
+  - the statement's `payloadType` must be the expected type;
+  - `file` must be a plain relative path inside the pack (`plan.json` or `manifest.json`);
+  - that file's byte length and SHA-256 must equal `size` and `sha256`.
+
+  The file's bytes are then the payload. See `EVIDENCE_PACK_SPEC.md` §4.4.
 - The payload must be canonical: re-canonicalising it with RFC 8785 must give identical bytes.
 
 **V04 TSA trust.** Decide which TSA roots you trust. If `tsa/tsa-root.pem` is present it must
@@ -188,11 +197,16 @@ time falls inside the period for the covered streams, and the list of covered st
 equal the index exactly. This is the FR-EVD-07 rule: **a run the ledger records cannot be left
 out of the pack**, whatever its verdict. When the pack covers all streams, every stream the ledger
 knows by the period end is covered, including streams that did not run in the period; they are
-shown with zero runs, so a test that was quietly stopped stays visible.
+shown with zero runs, so a test that was quietly stopped stays visible. The same applies to **gap
+entries**: scheduled slots the publisher's scheduler recorded as having no run (missed while the
+scheduler was down, skipped because the previous run had not finished, or failed for good; format:
+EVIDENCE_PACK_SPEC §12.5). The list of gaps recorded in the period must equal the index's `gaps`,
+and the per-stream count of their slots its `gapSlots`.
 
 **P06 Derived content.** Recompute the per-stream summary (runs and verdict counts), the drift
 events in the period, and the open drift issues at the period end (by replaying the ledger up to
-the period end). All three must equal the index.
+the period end). All three must equal the index. Gap entries change no drift state: the runs on
+either side of a gap still count as consecutive.
 
 **P07 Order.** The index time-stamp is not earlier than the last run in the period.
 
@@ -203,12 +217,6 @@ manifest time equals the ledger time, and its run ID and verdict equal the ledge
 **P09 Nothing unlisted.** No file or run directory exists in the pack beyond those the format
 defines and the index lists.
 
-### What a period pack does and does not prove
-
-It proves that the pack is exactly what the key holder signed, that every run the publisher's
-ledger recorded in the period is included and independently verifiable, and that the summary and
-drift history are recomputed from that ledger rather than written by hand.
-
 **P10 Continuity (optional, `--previous`).** Given an earlier period pack from the same
 publisher, which must itself verify with the same key and TSA root, every entry of its ledger
 must appear unchanged and in the same position at the start of this pack's ledger.
@@ -216,6 +224,23 @@ must appear unchanged and in the same position at the start of this pack's ledge
 ```
 emverify --key publisher.pub.pem --tsa-root tsa-root.pem --previous path/to/Q3-pack path/to/Q4-pack
 ```
+
+**P11 Published ledger heads (optional, `--heads`).** The publisher signs and time-stamps the
+head of its ledger every day (`{entries, headHash}`, ADR-0009) and publishes the file of heads.
+Obtain that file independently, as you obtain the root key. Every line must verify: a trusted
+key that was valid at the line's time-stamp (per the key history), a trusted TSA, canonical
+payload. For every head time-stamped no later than this pack's index, this pack's ledger must
+contain it: at least `entries` entries, entry number `entries` having hash `headHash`. Heads
+time-stamped after the pack are not applicable. If none is older than the pack, the check passes
+with a warning.
+
+```
+emverify --key publisher.pub.pem --tsa-root tsa-root.pem --heads heads.jsonl path/to/period-pack
+```
+
+A ledger rebuilt without a run fails P11 for anyone holding a head published after that run was
+recorded, even without an earlier period pack. A head that nobody saved before the publisher
+withdrew it protects nobody: save the heads file each time you fetch it.
 
 ### What a period pack does and does not prove
 
@@ -227,8 +252,14 @@ On its own it does **not** prove that the ledger was never rebuilt. A key holder
 whole ledger without an awkward run and sign a new pack that passes P01–P09. Keep every period
 pack you receive and verify each new one with `--previous`: P10 then fails if any run recorded in
 an earlier pack has disappeared or changed. Runs recorded only *after* your last pack, and never
-shown to anyone, cannot be checked this way. Publishing ledger heads daily (NFR-REL-01) would
-narrow that window; it is **planned, not built**. See `docs/architecture/THREAT_MODEL.md` §4 item 4.
+shown to anyone, cannot be checked this way; published ledger heads (P11, below) narrow that window
+to about a day. See `docs/architecture/THREAT_MODEL.md` §4 item 4.
+
+Gap entries are written by the publisher's own scheduler. A recorded gap shows that a slot had no
+run; the absence of gap entries does **not** prove that every slot ran, because a publisher who
+never recorded gaps (or whose scheduler did not run at all) leaves none. Compare the runs with the
+schedule you were told about: a stream with fewer runs than its schedule implies and no gap entries
+for the difference is a question to ask the publisher.
 
 ## Using the reference tool
 

@@ -615,3 +615,58 @@ func TestOversizeResponseIsAnError(t *testing.T) {
 		t.Fatalf("err = %v, want refusal to record a truncated body", err)
 	}
 }
+
+// The shared transport defect suite, driven through the Graph collector with Graph-shaped
+// responses ("value", "@odata.nextLink"): dropped pages and items are detected, a pagination loop
+// is refused, and throttling with or without Retry-After raises nothing but XPORT-001.
+func TestTransportDefectSuite(t *testing.T) {
+	r := newRig(t)
+	gt := r.seed(t)
+	clean, err := r.p.Collect(context.Background(), gt, recipe(), r.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := reconcile.Options{Limitations: Limitations()}
+	if res := reconcile.Reconcile(gt, clean, opts); res.Verdict != reconcile.Pass {
+		logFindings(t, res)
+		t.Fatalf("clean collection: %s", res.Verdict)
+	}
+	trials, err := faults.RunTransportSuite("m365-mail-core", gt, clean, faults.GraphShape, opts,
+		func(w provider.TransportWrapper) (*provider.Collection, error) {
+			p := *r.p
+			p.Client = &http.Client{Transport: w(r.hs.Client().Transport)}
+			return p.Collect(context.Background(), gt, recipe(), r.store)
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := faults.Summarise(trials)
+	t.Log("\n" + rep.Markdown())
+	ran := map[string]bool{}
+	for _, tr := range trials {
+		ran[tr.Defect] = true
+	}
+	for _, d := range faults.TransportDefects() {
+		if !ran[d.ID] {
+			t.Errorf("defect %s had no effect on the Graph fixture (needs a folder with several pages)", d.ID)
+		}
+	}
+	if rep.DetectionRate < 1 {
+		t.Errorf("detection rate %.2f%%, want 100%%", 100*rep.DetectionRate)
+	}
+	if rep.FalseAlarms > 0 {
+		t.Errorf("%d control false alarms", rep.FalseAlarms)
+	}
+	// The no-Retry-After control must have used the exponential backoff (100 ms, 200 ms here).
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	backoffs := 0
+	for _, d := range r.sleeps {
+		if d >= 100*time.Millisecond {
+			backoffs++
+		}
+	}
+	if backoffs < 2 {
+		t.Errorf("sleeps %v: the 429s without Retry-After did not back off", r.sleeps)
+	}
+}

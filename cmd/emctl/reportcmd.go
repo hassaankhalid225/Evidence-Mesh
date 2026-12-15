@@ -24,6 +24,7 @@ func cmdReport(_ context.Context, args []string, stdout, stderr io.Writer) error
 	pack := fs.String("pack", "", "run evidence pack directory")
 	period := fs.String("period", "", "period pack directory (from `emctl bundle`)")
 	previous := fs.String("previous", "", "with --period: the earlier period pack, to show continuity (P10)")
+	heads := fs.String("heads", "", "with --period: the publisher's published ledger heads (heads.jsonl), to show P11")
 	out := fs.String("out", "", "output HTML file (default: <pack>.report.html next to the pack)")
 	key := fs.String("key", "", "independently obtained publisher (root) public key (PEM)")
 	root := fs.String("tsa-root", "", "trusted TSA root certificate (PEM)")
@@ -31,8 +32,8 @@ func cmdReport(_ context.Context, args []string, stdout, stderr io.Writer) error
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if (*pack == "") == (*period == "") || (*previous != "" && *period == "") {
-		fmt.Fprintln(stderr, "give exactly one of --pack or --period (--previous only with --period)")
+	if (*pack == "") == (*period == "") || ((*previous != "" || *heads != "") && *period == "") {
+		fmt.Fprintln(stderr, "give exactly one of --pack or --period (--previous and --heads only with --period)")
 		fs.Usage()
 		return errUsage
 	}
@@ -48,7 +49,13 @@ func cmdReport(_ context.Context, args []string, stdout, stderr io.Writer) error
 	var html []byte
 	var summary string
 	if *period != "" {
-		d, err := report.BuildPeriod(*period, *previous, opts, time.Now())
+		checks := report.PeriodChecks{Previous: *previous}
+		if *heads != "" {
+			if checks.Heads, err = os.ReadFile(filepath.Clean(*heads)); err != nil {
+				return err
+			}
+		}
+		d, err := report.BuildPeriod(*period, checks, opts, time.Now())
 		if err != nil {
 			return err
 		}

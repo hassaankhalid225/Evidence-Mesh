@@ -120,6 +120,7 @@ are signed.
 |---|---|
 | `PayloadTypePlan` | `application/vnd.evidencemesh.test-plan+json; version=1` |
 | `PayloadTypeManifest` | `application/vnd.evidencemesh.run-manifest+json; version=1` |
+| `PayloadTypeDigestStatement` | `application/vnd.evidencemesh.digest-statement+json; version=1` (§4.4) |
 
 ### 4.2 Pre-Authentication Encoding (PAE)
 
@@ -143,6 +144,34 @@ A verifier MUST (`VerifyEnvelope`):
 
 Today the writer emits exactly one signature per envelope. The RFC 3161 timestamp covers the
 **first** signature (`SignatureBytes`, §7).
+
+### 4.4 Digest statements (ADR-0008)
+
+A signer may have a message limit. For example, AWS KMS `Sign` with Ed25519 accepts at most 4096
+bytes. When `PAE(type, payload)` is larger than the signer's limit, the writer signs a **digest
+statement** instead of the payload. The statement's envelope has
+`payloadType = application/vnd.evidencemesh.digest-statement+json; version=1`, and its payload
+is the canonical JSON
+
+```json
+{"file":"manifest.json","payloadType":"<the real payload type>","sha256":"<lowercase hex>","size":<bytes>}
+```
+
+The real payload is the pack file `file`, byte for byte (`plan.json`, `manifest.json` or
+`bundle.json`). Signers without a limit, such as the file key used offline, always sign inline,
+so both forms occur.
+
+Where the expected type is T, a verifier MUST (`VerifyEnvelopeResolved`):
+1. if `payloadType` is the digest-statement type, verify its signature as in §4.3 over
+   `PAE(digest-statement type, statement)`;
+2. require the statement to be canonical (§3), with exactly the four members above;
+3. require the statement's `payloadType` to equal T;
+4. require `file` to be a clean relative path inside the pack (no `..`, no leading `/`, no `\`);
+5. read that file and require its length to equal `size` and its SHA-256 to equal `sha256`;
+6. use the file's bytes as the payload from then on, including the canonical-JSON check and V15.
+
+Any failure is a signature failure for that envelope (V02, V03 or P02). The RFC 3161 token
+still covers the first signature's bytes (§7). Key-history events are always inline.
 
 ---
 
@@ -537,7 +566,8 @@ Payload type `application/vnd.evidencemesh.period-pack+json; version=1`; schema
 | `streams` | Covered streams, sorted. Default: every stream in the ledger with a run at or before `periodTo` |
 | `ledger` | `{sha256, entries, headHash}` of `ledger.jsonl` |
 | `runs` | `[{runId, stream, at, verdict, manifestSha256}]` in ledger order; `at` = verified manifest time-stamp |
-| `summary` | Per stream: runs, PASS/WARN/FAIL/INCONCLUSIVE counts, first and last run |
+| `summary` | Per stream: runs, PASS/WARN/FAIL/INCONCLUSIVE counts, first and last run, `gapSlots` (scheduled slots without a run, omitted when 0) |
+| `gaps` | `[{stream, recordedAt, from, to, slots, reason, detail}]`: the ledger's gap entries recorded in the period (§12.5), in ledger order; omitted when none |
 | `driftEvents` | Drift state transitions recorded by runs in the period |
 | `openIssuesAtPeriodEnd` | Drift issues open at `periodTo` (ledger replayed up to `periodTo`) |
 | `wording` | Fixed scope statement (validation evidence, not a certification) |
@@ -558,3 +588,44 @@ KMS (ADR-0006).
 
 P01–P09 (and P10 with `--previous`), specified in `docs/methodology/VERIFYING_EVIDENCE.md` ("Period Validation Evidence
 Packs"), together with that section's limits.
+
+### 12.5 Gap entries (FR-DRF-07, NFR-REL-01)
+
+A scheduled slot of a stream that got no run is recorded in the ledger as a **gap entry**: an
+ordinary hash-chained entry whose observation has a `gap` object and no run data (no `runId`,
+`verdict`, `manifestSha256`, `signatures`, `rules` or `config`).
+
+| Field | Meaning |
+|---|---|
+| `from`, `to` | First and last slot of the gap, RFC 3339 UTC (equal for one slot) |
+| `slots` | Number of scheduled slots in `[from, to]` |
+| `reason` | `missed` (the scheduler was not running), `skipped` (the stream's previous run had not finished), `failed` (the slot's run failed permanently) |
+| `detail` | Optional human-readable context, for example the last error of a failed run (at most 300 characters) |
+
+The observation's `at` is the publisher clock time the gap was recorded, in whole seconds, never
+before the stream's previous entry. Rules enforced on append and on replay: a gap is well formed,
+carries no run data, and shares no slot with an earlier gap of the same stream (gaps may arrive out
+of slot order: a run can fail for good after the next slot was skipped). Gaps change no drift
+state: the runs before and after a gap still count as consecutive for confirmation.
+
+Gaps are selected for a period pack by `at`, like runs. The index lists them (`gaps`) and counts
+their slots per stream (`gapSlots`); P05 recomputes both from the ledger, so a gap cannot be left
+out of a pack without verification failing. A gap entry's absence proves nothing by itself: it is
+written by the publisher's own scheduler (see VERIFYING_EVIDENCE.md, limits).
+
+## 13. Published ledger heads (`heads.jsonl`, ADR-0009)
+
+Not part of any pack: obtained independently and passed to `emverify --heads` (check P11).
+One line per head: `{"envelope": <DSSE envelope>, "timestamp": <base64 RFC 3161 token>}`.
+The envelope's payload type is `application/vnd.evidencemesh.ledger-head+json; version=1`; the
+payload is the RFC 8785 canonical JSON
+
+| Field | Meaning |
+|---|---|
+| `schema` | `https://evidencemesh.io/schemas/ledger-head/v1` |
+| `entries` | Number of ledger entries at the time of the head (≥ 1) |
+| `headHash` | `hash` of entry number `entries` (the last one), 64 hex |
+| `issuedAt` | Publisher clock, RFC 3339 UTC; informational (the trusted time is the token's) |
+
+The token is over SHA-256 of the first signature's bytes, as for every other envelope (§4).
+`emctl heads` writes `<store>/heads.jsonl` and refuses to append a head the ledger contradicts.

@@ -43,13 +43,19 @@ func clock() func() time.Time {
 
 type built struct {
 	dir    string
-	signer *evidence.FileSigner
+	signer evidence.Signer
 	tsa    *evidence.LocalTSA
 	out    *campaign.Outcome
 }
 
 // buildPack seeds sim-chat-core into a sim server with the given profile and produces a pack.
 func buildPack(t *testing.T, p sim.Profile, baseline []string) built {
+	t.Helper()
+	return buildPackSigned(t, p, baseline, fixedSigner(t))
+}
+
+// buildPackSigned is buildPack with a given signer (for example one with a message limit).
+func buildPackSigned(t *testing.T, p sim.Profile, baseline []string, signer evidence.Signer) built {
 	t.Helper()
 	_, file, _, _ := runtime.Caller(0)
 	set, err := fixture.LoadFile(filepath.Join(filepath.Dir(file), "..", "..", "fixtures", "sim", "sim-chat-core.yaml"))
@@ -70,7 +76,7 @@ func buildPack(t *testing.T, p sim.Profile, baseline []string) built {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := built{dir: t.TempDir(), signer: fixedSigner(t), tsa: tsa}
+	b := built{dir: t.TempDir(), signer: signer, tsa: tsa}
 	// The publisher's key history: the root key added (and so valid) before the run.
 	hpath := filepath.Join(t.TempDir(), "history.jsonl")
 	if err := evidence.AppendKeyEvent(context.Background(), hpath, evidence.AddKeyEvent(b.signer.Public(), "root"), b.signer, tsa, nil); err != nil {

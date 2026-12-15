@@ -14,9 +14,9 @@ diagram marks planned parts. Nothing here should be read as a claim that a plann
 | Providers | Plugin interfaces (`internal/provider`); **simulated provider** over real HTTP (`internal/provider/sim`) with 10 behaviour profiles; **Microsoft 365 mail** over Graph v1.0 with an Entra client-credentials certificate token source (`internal/provider/m365`), tested against a contract fake, not yet run live | Live M365 runs (need a tenant), Slack and Google Workspace connectors; seed read-back verification and settle window (FR-SEED-02) |
 | Capture store | Content-addressed SHA-256 store, memory and filesystem (`internal/capture`) | Object storage (S3-compatible) backend, retention enforcement |
 | Engine | Normalisers (`internal/normalize`), reconciliation rules `rs-1.0.0` (`internal/reconcile`), raw-schema fingerprint, defect injection suite (`internal/faults`), **drift state machine with a hash-chained ledger** (`internal/drift`) | Known-limitations registry with versions; drift ledger in Postgres |
-| Evidence | Pre-registered signed plan, signed manifest, DSSE + Ed25519, RFC 3161 (HTTP TSA client + local development TSA), sealed pack, offline verifier V01–V17 with a **signed publisher key history** (`internal/evidence`, ADR-0007); HTML validation reports for one run and for a period with FSR/ISO/SWGDE clause map and wording lint (`internal/report`); verification procedure (`docs/methodology/VERIFYING_EVIDENCE.md`); **period Validation Evidence Pack** over every run in a period with completeness check (`internal/bundle`) | KMS-backed signer, published key-history heads, per-item inclusion proofs in packs, PDF output, published daily ledger heads |
+| Evidence | Pre-registered signed plan, signed manifest, DSSE + Ed25519, RFC 3161 (HTTP TSA client + local development TSA), sealed pack, offline verifier V01–V17 with a **signed publisher key history** (`internal/evidence`, ADR-0007); HTML validation reports for one run and for a period with FSR/ISO/SWGDE clause map and wording lint (`internal/report`); verification procedure (`docs/methodology/VERIFYING_EVIDENCE.md`); **period Validation Evidence Pack** over every run in a period with completeness check, gap entries and **signed daily ledger heads** (P11, ADR-0009) (`internal/bundle`) | KMS-backed signer, published key-history heads, per-item inclusion proofs in packs, PDF output |
 | Orchestration | One run in-process: `campaign.Seed` + `campaign.Run`; **job queue** (ADR-0002, in memory with a state file, `internal/queue`) and **scheduler** with per-tenant exclusion, deterministic retries and confirmation re-collection (`internal/scheduler`, `docs/architecture/SCHEDULER.md`) | Postgres queue, checkpointed campaign steps, several workers per store, gap recording |
-| Interfaces | `emctl` (version, keygen, keys, fixtures validate, profiles, demo [--ledger \| --store], defects, schedule, bundle, drift, rules, report [--pack \| --period]), `emverify`, `scripts/demo.sh` | `emserver` HTTP API (OpenAPI 3.1), web app (ADR-0005), alerts, drift feed, change watcher |
+| Interfaces | `emctl` (version, keygen, keys, fixtures validate, profiles, demo [--ledger \| --store], defects, schedule, bundle, heads, drift, rules, report [--pack \| --period]), `emverify`, `scripts/demo.sh`; `emserver` read-only HTTP API v1 (OpenAPI 3.1, `docs/architecture/API.md`) | API authentication and write endpoints, web app (ADR-0005), alerts, drift feed, change watcher |
 | Deployment | Static Go binaries built with `CGO_ENABLED=0 -trimpath`; CI on GitHub Actions | Single binary + Postgres + object storage in a UK region with KMS (ADR-0006) |
 
 The engine is deliberately **offline-first**: every piece that decides a test result can run on a
@@ -35,7 +35,7 @@ tenants or customer data in v1 (PRD NFR-PRIV-01).
 flowchart LR
   subgraph EM["EvidenceMesh"]
     ENG["Engine + evidence service<br/>(built: CLI, offline)"]
-    SVC["emserver: API, scheduler, web app<br/>(PLANNED)"]
+    SVC["emserver: read-only API (built);<br/>scheduler role, web app (PLANNED)"]
   end
   OP["Operator<br/>(founder today)"] -->|emctl| ENG
   ENG -->|seed + collect via official APIs| PT["Provider test tenants<br/>M365 / Slack / Google<br/>(PLANNED; sim provider today)"]
@@ -118,7 +118,7 @@ flowchart TB
 | `internal/drift` | Drift state machine (§7) and hash-chained, replay-verified ledger | `Tracker.Observe`, `Ledger.Append`, `ReadJSONL` | Built |
 | `internal/bundle` | Period Validation Evidence Pack (FR-EVD-05/07): run store, signed index over every run in a period plus the drift ledger, verifier P01–P09, cross-pack continuity P10 | `Build`, `Verify`, `VerifyAfter`, `Store`, `Observation` | Built |
 | `internal/queue`, `internal/store` | Postgres job queue and persistence (ADR-0002) | — | Planned |
-| `internal/api`, `cmd/emserver` | HTTP API, OpenAPI 3.1 | — | Planned |
+| `internal/api`, `cmd/emserver` | Read-only HTTP API v1 over one run store, OpenAPI 3.1 | `Server`, `Options`, `New`, `Handler`, `HTTPServer`, `OpenAPI` | Built (read-only; auth planned) |
 | `internal/watcher` | Provider change watcher | — | Planned |
 | `internal/report` | HTML validation report from a verified pack; forbidden-terms lint (FR-EVD-12) | `Build`, `RenderHTML`, `LintText` | Built (PDF planned) |
 | `internal/provider/m365` | Microsoft Graph v1.0 mail connector: seeder (drafts in dedicated folders), collector ($top paging, nextLink verbatim, attachments hashed by us), injected `TokenSource`, https-only with same-origin check; tested against a contract fake only (`docs/providers/m365-mail.md`, 17 items UNVERIFIED until a live tenant exists) | `New`, `Seed`, `Collect`, `Catalogue` | Built (fake-tested) |

@@ -1,12 +1,20 @@
 package evidence
 
 import (
+	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strconv"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/canon"
 )
 
 // Envelope is a DSSE (Dead Simple Signing Envelope, as used by in-toto/Sigstore) envelope.
@@ -27,7 +35,38 @@ type Signature struct {
 const (
 	PayloadTypeManifest = "application/vnd.evidencemesh.run-manifest+json; version=1"
 	PayloadTypePlan     = "application/vnd.evidencemesh.test-plan+json; version=1"
+	// PayloadTypeDigestStatement is the payload type of a digest statement (ADR-0008).
+	PayloadTypeDigestStatement = "application/vnd.evidencemesh.digest-statement+json; version=1"
 )
+
+// DigestStatement is signed instead of a payload that is too large for the signer (ADR-0008): it
+// names the real payload's type, SHA-256 and size, and the pack file that holds it byte for byte.
+type DigestStatement struct {
+	File        string `json:"file"`
+	PayloadType string `json:"payloadType"`
+	SHA256      string `json:"sha256"`
+	Size        int    `json:"size"`
+}
+
+// MessageLimiter is implemented by signers that can sign at most MaxMessageSize bytes (for
+// example AWS KMS Sign with Ed25519: 4096 bytes). 0 means no limit.
+type MessageLimiter interface {
+	MaxMessageSize() int
+}
+
+// PayloadResolver returns the bytes of a pack file named by a digest statement.
+type PayloadResolver func(file string) ([]byte, error)
+
+// DirResolver resolves digest-statement files inside the pack directory dir. Only clean relative
+// paths inside the pack are accepted (no "..", no absolute paths, no backslashes).
+func DirResolver(dir string) PayloadResolver {
+	return func(file string) ([]byte, error) {
+		if !fs.ValidPath(file) || file == "." || bytes.ContainsRune([]byte(file), '\\') {
+			return nil, fmt.Errorf("evidence: digest statement names an invalid file path %q", file)
+		}
+		return os.ReadFile(filepath.Join(dir, filepath.FromSlash(file))) // #nosec G304 -- validated relative path inside the pack
+	}
+}
 
 // PAE is the DSSE Pre-Authentication Encoding:
 //
@@ -40,8 +79,34 @@ func PAE(payloadType string, payload []byte) []byte {
 	return append(out, payload...)
 }
 
-// SignEnvelope signs payload with s.
+// SignEnvelope signs payload with s. It fails if the payload is too large for s; use
+// SignEnvelopeFile when the payload is also stored as a pack file.
 func SignEnvelope(payloadType string, payload []byte, s Signer) (*Envelope, error) {
+	return SignEnvelopeFile(payloadType, payload, "", s)
+}
+
+// SignEnvelopeFile signs payload with s. If PAE(payloadType, payload) is larger than the signer's
+// MaxMessageSize, it signs a DigestStatement for the pack file `file` instead (ADR-0008); the
+// caller must store payload at that path byte for byte.
+func SignEnvelopeFile(payloadType string, payload []byte, file string, s Signer) (*Envelope, error) {
+	limit := 0
+	if l, ok := s.(MessageLimiter); ok {
+		limit = l.MaxMessageSize()
+	}
+	if limit > 0 && len(PAE(payloadType, payload)) > limit {
+		if file == "" {
+			return nil, fmt.Errorf("evidence: payload (%d bytes) exceeds the signer's %d-byte limit and is not stored as a file", len(payload), limit)
+		}
+		sum := sha256.Sum256(payload)
+		stmt, err := canon.Marshal(DigestStatement{File: file, PayloadType: payloadType, SHA256: hex.EncodeToString(sum[:]), Size: len(payload)})
+		if err != nil {
+			return nil, err
+		}
+		if len(PAE(PayloadTypeDigestStatement, stmt)) > limit {
+			return nil, fmt.Errorf("evidence: digest statement exceeds the signer's %d-byte limit", limit)
+		}
+		payloadType, payload = PayloadTypeDigestStatement, stmt
+	}
 	sig, err := s.Sign(PAE(payloadType, payload))
 	if err != nil {
 		return nil, fmt.Errorf("evidence: sign: %w", err)
@@ -57,8 +122,63 @@ func SignEnvelope(payloadType string, payload []byte, s Signer) (*Envelope, erro
 var ErrBadSignature = errors.New("evidence: no valid signature from a trusted key")
 
 // VerifyEnvelope checks that at least one signature verifies with a trusted key and that the
-// payload type is the expected one. It returns the payload bytes and the verifying key ID.
+// payload type is the expected one. It returns the payload bytes and the verifying key ID. A
+// digest-statement envelope is refused: use VerifyEnvelopeResolved with the pack's files.
 func VerifyEnvelope(env *Envelope, wantType string, trusted map[string]ed25519.PublicKey) ([]byte, string, error) {
+	return VerifyEnvelopeResolved(env, wantType, trusted, nil)
+}
+
+// VerifyEnvelopeResolved is VerifyEnvelope that also accepts a digest statement (ADR-0008): the
+// statement's signature is verified, then its payload type must be wantType, and the file it
+// names (read with resolve) must have exactly its size and SHA-256. The file's bytes are returned
+// as the payload. Any mismatch is a verification failure.
+func VerifyEnvelopeResolved(env *Envelope, wantType string, trusted map[string]ed25519.PublicKey, resolve PayloadResolver) ([]byte, string, error) {
+	if env.PayloadType == PayloadTypeDigestStatement && wantType != PayloadTypeDigestStatement {
+		stmtBytes, kid, err := verifyInline(env, PayloadTypeDigestStatement, trusted)
+		if err != nil {
+			return nil, "", err
+		}
+		if resolve == nil {
+			return nil, "", errors.New("evidence: digest-statement envelope, but the pack's files are not available to check it")
+		}
+		payload, err := checkStatement(stmtBytes, wantType, resolve)
+		if err != nil {
+			return nil, "", err
+		}
+		return payload, kid, nil
+	}
+	return verifyInline(env, wantType, trusted)
+}
+
+func checkStatement(stmtBytes []byte, wantType string, resolve PayloadResolver) ([]byte, error) {
+	c, err := canon.Canonicalize(stmtBytes)
+	if err != nil || !bytes.Equal(c, stmtBytes) {
+		return nil, errors.New("evidence: digest statement is not RFC 8785 canonical JSON")
+	}
+	dec := json.NewDecoder(bytes.NewReader(stmtBytes))
+	dec.DisallowUnknownFields()
+	var st DigestStatement
+	if err := dec.Decode(&st); err != nil {
+		return nil, fmt.Errorf("evidence: digest statement: %w", err)
+	}
+	if st.PayloadType != wantType {
+		return nil, fmt.Errorf("evidence: digest statement is for payload type %q, want %q", st.PayloadType, wantType)
+	}
+	payload, err := resolve(st.File)
+	if err != nil {
+		return nil, fmt.Errorf("evidence: digest statement file %q: %w", st.File, err)
+	}
+	if len(payload) != st.Size {
+		return nil, fmt.Errorf("evidence: %s is %d bytes; the signed digest statement says %d", st.File, len(payload), st.Size)
+	}
+	sum := sha256.Sum256(payload)
+	if hex.EncodeToString(sum[:]) != st.SHA256 {
+		return nil, fmt.Errorf("evidence: SHA-256 of %s does not match the signed digest statement", st.File)
+	}
+	return payload, nil
+}
+
+func verifyInline(env *Envelope, wantType string, trusted map[string]ed25519.PublicKey) ([]byte, string, error) {
 	if env.PayloadType != wantType {
 		return nil, "", fmt.Errorf("evidence: payload type %q, want %q", env.PayloadType, wantType)
 	}

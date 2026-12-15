@@ -332,3 +332,79 @@ func contains(xs []string, x string) bool {
 	}
 	return false
 }
+
+// limitedSigner declares a KMS-style message limit and refuses larger messages. The test uses a
+// limit below the size of a small period index (KMS: 4096 bytes).
+type limitedSigner struct {
+	*evidence.FileSigner
+	limit int
+}
+
+func (l limitedSigner) MaxMessageSize() int { return l.limit }
+
+func (l limitedSigner) Sign(msg []byte) ([]byte, error) {
+	if len(msg) > l.limit {
+		return nil, os.ErrInvalid
+	}
+	return l.FileSigner.Sign(msg)
+}
+
+// A period index larger than the signer's limit is signed via a digest statement (ADR-0008) and
+// still verifies; editing bundle.json then fails P02.
+func TestBundleIndexViaDigestStatement(t *testing.T) {
+	e := bundletest.Standard(t)
+	out := filepath.Join(t.TempDir(), "period")
+	from, to := bundletest.T0.Add(-time.Hour), bundletest.T0.Add(4*time.Hour)
+	e.Clock.T = to.Add(time.Minute)
+	if _, err := bundle.Build(context.Background(), bundle.BuildInput{
+		Store: e.Store, From: from, To: to, OutDir: out, Signer: limitedSigner{e.Signer, 1024}, TSA: e.TSA,
+		TSARootPEM: e.TSA.RootPEM, Now: e.Clock.T, KeyHistory: e.History,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	env, err := evidence.UnmarshalEnvelope(read(t, filepath.Join(out, bundle.FileIndexEnvelope)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.PayloadType != evidence.PayloadTypeDigestStatement {
+		t.Fatalf("index envelope type %q; the index should exceed the 1024-byte limit", env.PayloadType)
+	}
+	if rep := bundle.Verify(out, e.Strict()); !rep.OK {
+		t.Fatalf("period pack signed via a digest statement does not verify:\n%s", rep.Text())
+	}
+	idx := read(t, filepath.Join(out, bundle.FileIndex))
+	must(t, os.WriteFile(filepath.Join(out, bundle.FileIndex), bytes.Replace(idx, []byte(`"FAIL"`), []byte(`"PASS"`), 1), 0o600))
+	if rep := bundle.Verify(out, e.Strict()); rep.OK || !contains(failedChecks(rep), "P02") {
+		t.Fatalf("edited bundle.json verified:\n%s", rep.Text())
+	}
+}
+
+// Recorded gaps are listed in the period pack and counted per stream; a publisher who re-signs an
+// index without them fails P05, because the gaps are recomputed from the hash-chained ledger.
+func TestGapsInPeriodPack(t *testing.T) {
+	e := bundletest.Standard(t)
+	e.Gap(t, bundletest.T0.Add(210*time.Minute), drift.Gap{From: "2026-12-02T09:00:00Z", To: "2026-12-03T09:00:00Z", Slots: 2, Reason: drift.GapMissed})
+	dir, idx := e.Build(t, bundletest.T0.Add(-time.Hour), bundletest.T0.Add(4*time.Hour))
+	if len(idx.Gaps) != 1 || idx.Gaps[0].Slots != 2 || idx.Summary[0].GapSlots != 2 || len(idx.Runs) != 4 {
+		t.Fatalf("gaps %+v summary %+v runs %d", idx.Gaps, idx.Summary, len(idx.Runs))
+	}
+	rep := bundle.Verify(dir, e.Strict())
+	if !rep.OK || !strings.Contains(rep.Text(), "1 gap(s) (2 slot(s) without a run)") {
+		t.Fatalf("pack with a gap:\n%s", rep.Text())
+	}
+	// The key holder re-signs an index that leaves the gap out.
+	d := copyDir(t, dir)
+	idx.Gaps = nil
+	idx.Summary[0].GapSlots = 0
+	payload, _, err := evidence.CanonicalSHA256(idx)
+	must(t, err)
+	envJSON, tok, err := evidence.SignAndStampFile(context.Background(), e.Signer, e.TSA, bundle.PayloadType, payload, bundle.FileIndex)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(d, bundle.FileIndex), payload, 0o600))
+	must(t, os.WriteFile(filepath.Join(d, bundle.FileIndexEnvelope), envJSON, 0o600))
+	must(t, os.WriteFile(filepath.Join(d, bundle.FileIndexTS), tok, 0o600))
+	rep = bundle.Verify(d, e.Strict())
+	if rep.OK || !contains(failedChecks(rep), "P05") || !contains(failedChecks(rep), "P06") {
+		t.Fatalf("index without its gap verified:\n%s", rep.Text())
+	}
+}

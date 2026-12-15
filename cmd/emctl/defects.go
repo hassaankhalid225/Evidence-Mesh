@@ -15,6 +15,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/faults"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
 
 func cmdDefects(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -49,7 +50,7 @@ func cmdDefects(ctx context.Context, args []string, stdout, stderr io.Writer) er
 			return err
 		}
 		all = append(all, faults.RunItemSuite(name, gt, clean, *trials)...)
-		tt, err := faults.RunTransportSuite(name, gt, clean, faults.SimShape, func(w provider.TransportWrapper) (*provider.Collection, error) {
+		tt, err := faults.RunTransportSuite(name, gt, clean, faults.SimShape, reconcile.Options{}, func(w provider.TransportWrapper) (*provider.Collection, error) {
 			p := *env.prov
 			c := *env.prov.Client
 			c.Transport = w(transportOrDefault(c.Transport))

@@ -1,10 +1,17 @@
 package main
 
 import (
+	"context"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
+	"github.com/hassaankhalid225/evidence-mesh/internal/scheduler"
 )
 
 // writeSpec writes a one-or-more stream schedule whose fixture paths point into the repository.
@@ -122,5 +129,102 @@ func TestScheduleUntilSimulated(t *testing.T) {
 	}
 	if !strings.Contains(out, "2026-12-18T09:00:00Z") {
 		t.Errorf("next run not reported:\n%s", out)
+	}
+}
+
+const filesDaily = "{name: files, fixture: FIXTURES/sim/sim-files-core.yaml, provider: sim, interval: 24h, lockKey: t1}"
+
+// Downtime is recorded: after three days without a scheduler, the latest slot runs and the two
+// slots before it land in the store's ledger as one missed gap of the files stream.
+func TestScheduleRecordsMissedSlots(t *testing.T) {
+	dir := t.TempDir()
+	spec := writeSpec(t, dir, "files", filesDaily)
+	store := filepath.Join(dir, "store")
+	for _, now := range []string{"2026-12-15T09:00:00Z", "2026-12-18T09:00:00Z"} {
+		if code, out, e := runCLI("schedule", "--spec", spec, "--store", store, "--once", "--now", now); code != 0 || strings.Contains(out, "retry") {
+			t.Fatalf("schedule at %s: %s\n%s", now, e, out)
+		}
+	}
+	l, err := drift.LoadFile(filepath.Join(store, "ledger.jsonl"), drift.DefaultPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runs []string
+	var gaps []drift.Observation
+	for _, e := range l.Entries {
+		if e.Observation.Gap != nil {
+			gaps = append(gaps, e.Observation)
+		} else {
+			runs = append(runs, e.Observation.RunID)
+		}
+	}
+	if len(runs) != 2 || len(gaps) != 1 {
+		t.Fatalf("%d runs and %d gaps, want 2 and 1", len(runs), len(gaps))
+	}
+	g := gaps[0]
+	if g.Stream != l.Entries[0].Observation.Stream {
+		t.Errorf("gap filed under %q, runs under %q", g.Stream, l.Entries[0].Observation.Stream)
+	}
+	if want := (drift.Gap{From: "2026-12-16T09:00:00Z", To: "2026-12-17T09:00:00Z", Slots: 2, Reason: drift.GapMissed,
+		Detail: "the scheduler was not running at these slot times"}); *g.Gap != want {
+		t.Errorf("gap %+v, want %+v", *g.Gap, want)
+	}
+}
+
+// After a crash that lost the scheduler state but not the ledger, the same gap is reported again:
+// slots already in the ledger are left out instead of failing the scheduler.
+func TestRecordGapIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	spec, err := scheduler.LoadSpec(writeSpec(t, dir, "files", filesDaily))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := newStoreRunner(context.Background(), spec, filepath.Join(dir, "store"), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := spec.Streams[0]
+	first := drift.Gap{From: "2026-12-16T09:00:00Z", To: "2026-12-17T09:00:00Z", Slots: 2, Reason: drift.GapMissed}
+	again := drift.Gap{From: "2026-12-16T09:00:00Z", To: "2026-12-19T09:00:00Z", Slots: 4, Reason: drift.GapMissed}
+	for _, g := range []drift.Gap{first, first, again, again} {
+		if err := r.recordGap(context.Background(), st, g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, err := drift.LoadFile(r.ledgerPath, drift.DefaultPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := l.Gaps(r.streamID(st))
+	want := []drift.Gap{first, {From: "2026-12-18T09:00:00Z", To: "2026-12-19T09:00:00Z", Slots: 2, Reason: drift.GapMissed}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ledger gaps %+v, want %+v", got, want)
+	}
+}
+
+func TestUncoveredGaps(t *testing.T) {
+	day := 24 * time.Hour
+	g := drift.Gap{From: "2026-12-01T00:00:00Z", To: "2026-12-07T00:00:00Z", Slots: 7, Reason: drift.GapMissed, Detail: "d"}
+	recorded := []drift.Gap{
+		{From: "2026-12-02T00:00:00Z", To: "2026-12-03T00:00:00Z", Slots: 2},
+		{From: "2026-12-05T00:00:00Z", To: "2026-12-05T00:00:00Z", Slots: 1},
+	}
+	got, err := uncoveredGaps(g, day, recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []drift.Gap{
+		{From: "2026-12-01T00:00:00Z", To: "2026-12-01T00:00:00Z", Slots: 1, Reason: drift.GapMissed, Detail: "d"},
+		{From: "2026-12-04T00:00:00Z", To: "2026-12-04T00:00:00Z", Slots: 1, Reason: drift.GapMissed, Detail: "d"},
+		{From: "2026-12-06T00:00:00Z", To: "2026-12-07T00:00:00Z", Slots: 2, Reason: drift.GapMissed, Detail: "d"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	if _, err := uncoveredGaps(drift.Gap{From: "soon", Slots: 1}, day, nil); err == nil {
+		t.Error("malformed gap accepted")
+	}
+	if _, err := uncoveredGaps(g, day, []drift.Gap{{From: "x", To: "y"}}); err == nil {
+		t.Error("malformed ledger gap accepted")
 	}
 }

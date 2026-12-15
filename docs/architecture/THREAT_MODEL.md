@@ -154,7 +154,7 @@ service, **E**levation of privilege. Impact: H/M/L.
 | T | Webhook spoofing / replay | M | HMAC-SHA256 with timestamp and replay window (FR-ALR-03) |
 | I | API keys leaked | M | Scoped, expiring, revocable, shown once (FR-API-04) |
 | D | Abuse of pack generation | L | Idempotency keys (FR-API-03), rate limits |
-| T | Back-filling drift history | H | `internal/drift` ledger: hash-chained entries, replay on load, observations older than the stream's latest run rejected (`ErrOutOfOrder`); each entry names a signed, RFC 3161 time-stamped manifest. Planned: publish daily ledger heads (NFR-REL-01) |
+| T | Back-filling drift history | H | `internal/drift` ledger: hash-chained entries, replay on load, observations older than the stream's latest run rejected (`ErrOutOfOrder`); each entry names a signed, RFC 3161 time-stamped manifest; slots without a run are recorded as gap entries; daily signed ledger heads (ADR-0009, P11) |
 
 ### 3.9 Supply chain and CI — TB7
 
@@ -199,8 +199,11 @@ What it does **not** stop (residual):
    publisher's hash-chained ledger for the period must be in the pack, and streams that stopped
    running are shown with zero runs. A key holder who rebuilds the ledger without a run is caught by
    P10 (`emverify --previous`) against any earlier period pack the customer holds. Residual risk:
-   runs recorded after the customer's last pack and never shown can still be dropped. Planned:
-   published daily ledger heads (NFR-REL-01) and per-plan run sequence numbers.
+   runs recorded after the customer's last pack and never shown can still be dropped. Built:
+   daily signed, time-stamped ledger heads (ADR-0009, `emverify --heads`, P11), which catch such a
+   rebuild for anyone holding a later head, once the founder publishes the heads file. Residual:
+   the time between a run and the next head, and heads nobody saved. Planned: per-plan run
+   sequence numbers.
 5. **Plan registered after a private dry run.** Pre-registration proves order within one pack, not
    that no earlier unpublished attempt existed. Planned: public, timestamped plan index.
 

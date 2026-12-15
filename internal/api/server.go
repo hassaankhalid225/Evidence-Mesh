@@ -1,0 +1,289 @@
+package api
+
+import (
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+)
+
+// Store key directory files (written by `emctl demo --store`, `emctl schedule` and `emctl keys`).
+const (
+	DirStoreKeys     = "keys"
+	FileStoreRootKey = "root-key.pub.pem"
+	FileStoreHistory = "history.jsonl"
+	FileStoreTSARoot = "dev-tsa-root.pem"
+)
+
+// DefaultAddr is the default listen address: loopback only, because the API has no
+// authentication yet.
+const DefaultAddr = "127.0.0.1:8080"
+
+// Defaults for Options.
+const (
+	DefaultMaxLedgerBytes       = 256 << 20
+	DefaultMaxConcurrentVerify  = 4
+	defaultRunsLimit            = 50
+	maxRunsLimit                = 200
+	maxFilterLen                = 512
+	cspJSON                     = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox"
+	cspReport                   = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox"
+	mediaJSON                   = "application/json"
+	mediaHTML                   = "text/html; charset=utf-8"
+	mediaYAML                   = "application/yaml"
+	headerContentSecurityPolicy = "Content-Security-Policy"
+)
+
+// Options configures a Server. The zero value is usable.
+type Options struct {
+	// TrustedKeysPEM are publisher public keys obtained independently of the store (PEM). When
+	// empty, <store>/keys/root-key.pub.pem is read on every verification; when that is missing too,
+	// the verifier falls back to the keys shipped in each pack and says so (check V01 warning).
+	TrustedKeysPEM [][]byte
+	// TSARootsPEM are trusted RFC 3161 TSA root certificates (PEM). When empty,
+	// <store>/keys/dev-tsa-root.pem is used if present; otherwise the pack's own root (V04 warning).
+	TSARootsPEM [][]byte
+	// KeyHistory is the publisher key history obtained independently. When nil,
+	// <store>/keys/history.jsonl is used if present; otherwise the copy shipped in each pack.
+	KeyHistory []byte
+	// AllowedHosts, when non-empty, is the exact list of Host header values accepted (host:port
+	// as the client sends it). Other hosts get 403. This blocks DNS-rebinding attacks on a
+	// loopback listener. Empty = no Host check.
+	AllowedHosts []string
+	// MaxLedgerBytes caps the ledger file size read per request (default 256 MiB).
+	MaxLedgerBytes int64
+	// MaxConcurrentVerify caps concurrent pack verifications and report renderings (default 4).
+	MaxConcurrentVerify int
+	// Now is the clock used for report generation times (default time.Now).
+	Now func() time.Time
+	// Logger receives server-side error details that are not sent to clients (default: discard).
+	Logger *slog.Logger
+}
+
+// Server is the read-only HTTP API over one run store. It is safe for concurrent use.
+type Server struct {
+	store   bundle.Store
+	opts    Options
+	trusted []ed25519.PublicKey // operator-supplied keys, parsed at start
+	roots   *x509.CertPool      // operator-supplied TSA roots, parsed at start
+	log     *slog.Logger
+	verify  chan struct{} // semaphore for pack verification
+	routes  []route
+	mux     *http.ServeMux
+
+	mu    sync.Mutex
+	cache *snapshot // last verified ledger, keyed by the SHA-256 of the file bytes
+}
+
+type route struct {
+	Method  string
+	Pattern string // path pattern, as in the OpenAPI document ({name} wildcards)
+	Handler func(w http.ResponseWriter, r *http.Request) *Problem
+}
+
+// New returns a server for the run store at storeDir. The directory must exist. Operator-supplied
+// trust material in opts is parsed now; a malformed key or root is an error.
+func New(storeDir string, opts Options) (*Server, error) {
+	if storeDir == "" {
+		return nil, errors.New("api: store directory is required")
+	}
+	st, err := os.Stat(storeDir)
+	if err != nil {
+		return nil, fmt.Errorf("api: store: %w", err)
+	}
+	if !st.IsDir() {
+		return nil, fmt.Errorf("api: store %s is not a directory", storeDir)
+	}
+	if opts.MaxLedgerBytes <= 0 {
+		opts.MaxLedgerBytes = DefaultMaxLedgerBytes
+	}
+	if opts.MaxConcurrentVerify <= 0 {
+		opts.MaxConcurrentVerify = DefaultMaxConcurrentVerify
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	s := &Server{store: bundle.Store{Root: filepath.Clean(storeDir)}, opts: opts, log: opts.Logger,
+		verify: make(chan struct{}, opts.MaxConcurrentVerify)}
+	for i, b := range opts.TrustedKeysPEM {
+		k, err := evidence.ParsePublicKeyPEM(b)
+		if err != nil {
+			return nil, fmt.Errorf("api: trusted key %d: %w", i+1, err)
+		}
+		s.trusted = append(s.trusted, k)
+	}
+	if len(opts.TSARootsPEM) > 0 {
+		s.roots = x509.NewCertPool()
+		for i, b := range opts.TSARootsPEM {
+			if !s.roots.AppendCertsFromPEM(b) {
+				return nil, fmt.Errorf("api: TSA root %d is not a PEM certificate", i+1)
+			}
+		}
+	}
+	s.routes = []route{
+		{http.MethodGet, "/api/v1/health", s.handleHealth},
+		{http.MethodGet, "/api/v1/openapi.yaml", s.handleOpenAPI},
+		{http.MethodGet, "/api/v1/streams", s.handleStreams},
+		{http.MethodGet, "/api/v1/runs", s.handleRuns},
+		{http.MethodGet, "/api/v1/runs/{runId}", s.handleRun},
+		{http.MethodGet, "/api/v1/runs/{runId}/report", s.handleReport},
+		{http.MethodGet, "/api/v1/drift/events", s.handleDriftEvents},
+		{http.MethodGet, "/api/v1/drift/issues", s.handleDriftIssues},
+		{http.MethodGet, "/api/v1/gaps", s.handleGaps},
+	}
+	s.mux = http.NewServeMux()
+	for _, rt := range s.routes {
+		h := rt.Handler
+		s.mux.HandleFunc(rt.Method+" "+rt.Pattern, func(w http.ResponseWriter, r *http.Request) {
+			if p := h(w, r); p != nil {
+				writeProblem(w, p)
+			}
+		})
+	}
+	return s, nil
+}
+
+// Handler returns the HTTP handler: security headers, Host check, routing, and problem+json for
+// every error including unknown routes and wrong methods.
+func (s *Server) Handler() http.Handler {
+	return http.HandlerFunc(s.serveHTTP)
+}
+
+// HTTPServer returns an http.Server for addr with conservative timeouts and header limits.
+func (s *Server) HTTPServer(addr string) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      2 * time.Minute, // a large pack can take a while to verify
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    32 << 10,
+		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
+	}
+}
+
+// LoopbackHosts returns the Host header values a browser sends for a loopback listen address
+// (127.0.0.1, ::1 and localhost with the port). It returns nil when addr is not a loopback address.
+func LoopbackHosts(addr string) []string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil
+	}
+	ip := net.ParseIP(host)
+	if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return nil
+	}
+	out := []string{net.JoinHostPort("localhost", port), net.JoinHostPort("127.0.0.1", port), net.JoinHostPort("::1", port)}
+	if ip != nil && !ip.Equal(net.IPv4(127, 0, 0, 1)) && !ip.Equal(net.IPv6loopback) {
+		out = append(out, net.JoinHostPort(host, port))
+	}
+	return out
+}
+
+func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set(headerContentSecurityPolicy, cspJSON)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	defer func() {
+		if v := recover(); v != nil {
+			if v == http.ErrAbortHandler { //nolint:errorlint // sentinel compared by identity, as net/http does
+				panic(v)
+			}
+			s.log.Error("panic serving request", "path", r.URL.Path, "panic", fmt.Sprint(v))
+			writeProblem(w, internalError())
+		}
+	}()
+	if len(s.opts.AllowedHosts) > 0 && !s.hostAllowed(r.Host) {
+		writeProblem(w, newProblem(http.StatusForbidden, ProblemHostNotAllowed,
+			"the Host header is not one this server answers to (DNS-rebinding protection); see --allowed-host"))
+		return
+	}
+	// Refuse non-canonical paths outright instead of redirecting: "..", "." and empty segments
+	// never name a resource here.
+	if p := r.URL.Path; p == "" || p[0] != '/' || path.Clean(p) != p {
+		writeProblem(w, notFound("no such resource (the path is not in canonical form)"))
+		return
+	}
+	if _, pattern := s.mux.Handler(r); pattern == "" {
+		// Unknown route or wrong method: let the mux decide which (404 or 405 with Allow), then
+		// answer with problem+json instead of its text/plain body.
+		rec := &statusRecorder{header: http.Header{}}
+		s.mux.ServeHTTP(rec, r)
+		if allow := rec.header.Get("Allow"); allow != "" {
+			h.Set("Allow", allow)
+		}
+		if rec.status == http.StatusMethodNotAllowed {
+			writeProblem(w, newProblem(http.StatusMethodNotAllowed, ProblemMethodNotAllowed,
+				"this API is read-only; the resource supports: "+rec.header.Get("Allow")))
+			return
+		}
+		writeProblem(w, notFound("no such resource"))
+		return
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) hostAllowed(host string) bool {
+	for _, a := range s.opts.AllowedHosts {
+		if strings.EqualFold(a, host) {
+			return true
+		}
+	}
+	return false
+}
+
+// statusRecorder captures what the mux's own 404/405 handlers write.
+type statusRecorder struct {
+	header http.Header
+	status int
+}
+
+func (r *statusRecorder) Header() http.Header         { return r.header }
+func (r *statusRecorder) Write(b []byte) (int, error) { return len(b), nil }
+func (r *statusRecorder) WriteHeader(code int)        { r.status = code }
+
+// writeJSON writes v as compact JSON. Field order is fixed by the response structs and every slice
+// is sorted before it gets here, so equal store contents give byte-identical responses.
+func writeJSON(w http.ResponseWriter, v any) *Problem {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return internalError()
+	}
+	w.Header().Set("Content-Type", mediaJSON)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(append(b, '\n'))
+	return nil
+}
+
+// acquire takes a verification slot, or gives up when the client goes away.
+func (s *Server) acquire(r *http.Request) (func(), *Problem) {
+	select {
+	case s.verify <- struct{}{}:
+		return func() { <-s.verify }, nil
+	case <-r.Context().Done():
+		return nil, newProblem(http.StatusServiceUnavailable, ProblemBusy, "request cancelled while waiting for a verification slot")
+	}
+}

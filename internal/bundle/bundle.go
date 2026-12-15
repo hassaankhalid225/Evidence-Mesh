@@ -60,6 +60,16 @@ type StreamSummary struct {
 	Inconclusive int    `json:"inconclusive"`
 	FirstRun     string `json:"firstRun"`
 	LastRun      string `json:"lastRun"`
+	// GapSlots counts scheduled slots in the period with no run (recorded gaps).
+	GapSlots int `json:"gapSlots,omitempty"`
+}
+
+// GapRef lists one recorded gap in the bundle: scheduled slots of a stream with no run
+// (FR-DRF-07, FR-EVD-05 "anomalies … gaps"). RecordedAt is when the scheduler recorded it.
+type GapRef struct {
+	Stream     string `json:"stream"`
+	RecordedAt string `json:"recordedAt"`
+	drift.Gap
 }
 
 // LedgerRef pins the ledger shipped in the bundle.
@@ -82,7 +92,9 @@ type Index struct {
 	Summary     []StreamSummary `json:"summary"`
 	DriftEvents []drift.Event   `json:"driftEvents"`
 	OpenIssues  []drift.Issue   `json:"openIssuesAtPeriodEnd"`
-	Wording     string          `json:"wording"`
+	// Gaps are the recorded gaps in the period (absent when there are none).
+	Gaps    []GapRef `json:"gaps,omitempty"`
+	Wording string   `json:"wording"`
 }
 
 // Wording states what a period pack is.
@@ -163,12 +175,22 @@ func selectRuns(l *drift.Ledger, from, to time.Time, streams []string) ([]drift.
 	return out, streams, nil
 }
 
-// derive computes everything in the index that follows from the ledger: run list, summary, drift
-// events in the period and open issues at period end. The verifier calls it too.
-func derive(l *drift.Ledger, from, to time.Time, streams []string) ([]RunRef, []StreamSummary, []drift.Event, []drift.Issue, []string, error) {
+// derived is everything in the index that follows from the ledger.
+type derived struct {
+	Runs    []RunRef
+	Summary []StreamSummary
+	Events  []drift.Event
+	Open    []drift.Issue
+	Gaps    []GapRef // nil when the period has none
+	Streams []string
+}
+
+// derive computes everything in the index that follows from the ledger: run list, summary, gaps,
+// drift events in the period and open issues at period end. The verifier calls it too.
+func derive(l *drift.Ledger, from, to time.Time, streams []string) (*derived, error) {
 	entries, streams, err := selectRuns(l, from, to, streams)
 	if err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, err
 	}
 	want := map[string]bool{}
 	for _, s := range streams {
@@ -177,8 +199,15 @@ func derive(l *drift.Ledger, from, to time.Time, streams []string) ([]RunRef, []
 	sums := map[string]*StreamSummary{}
 	runs := []RunRef{}
 	events := []drift.Event{}
+	var gaps []GapRef
+	gapSlots := map[string]int{}
 	for _, e := range entries {
 		o := e.Observation
+		if o.Gap != nil {
+			gaps = append(gaps, GapRef{Stream: o.Stream, RecordedAt: o.At, Gap: *o.Gap})
+			gapSlots[o.Stream] += o.Gap.Slots
+			continue
+		}
 		runs = append(runs, RunRef{RunID: o.RunID, Stream: o.Stream, At: o.At, Verdict: o.Verdict, ManifestSHA256: o.ManifestSHA256})
 		s := sums[o.Stream]
 		if s == nil {
@@ -201,21 +230,22 @@ func derive(l *drift.Ledger, from, to time.Time, streams []string) ([]RunRef, []
 	}
 	summary := []StreamSummary{}
 	for _, st := range streams {
-		if s := sums[st]; s != nil {
-			summary = append(summary, *s)
-		} else {
-			summary = append(summary, StreamSummary{Stream: st})
+		s := StreamSummary{Stream: st}
+		if p := sums[st]; p != nil {
+			s = *p
 		}
+		s.GapSlots = gapSlots[st]
+		summary = append(summary, s)
 	}
 	// Replay the ledger up to the end of the period to get the state at period end.
 	replay, err := drift.NewLedger(l.Tracker.Policy)
 	if err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, err
 	}
 	for _, e := range l.Entries {
 		if ok, _ := inPeriod(e.Observation.At, time.Time{}, to); ok {
 			if _, err := replay.Append(e.Observation); err != nil {
-				return nil, nil, nil, nil, nil, err
+				return nil, err
 			}
 		}
 	}
@@ -225,7 +255,7 @@ func derive(l *drift.Ledger, from, to time.Time, streams []string) ([]RunRef, []
 			open = append(open, i)
 		}
 	}
-	return runs, summary, events, open, streams, nil
+	return &derived{Runs: runs, Summary: summary, Events: events, Open: open, Gaps: gaps, Streams: streams}, nil
 }
 
 // Build writes a bundle to in.OutDir (which must not exist) and returns its index.
@@ -243,10 +273,11 @@ func Build(ctx context.Context, in BuildInput) (*Index, error) {
 	if len(l.Entries) == 0 {
 		return nil, errors.New("bundle: the ledger is empty")
 	}
-	runs, summary, events, open, streams, err := derive(l, in.From.UTC(), in.To.UTC(), in.Streams)
+	d, err := derive(l, in.From.UTC(), in.To.UTC(), in.Streams)
 	if err != nil {
 		return nil, err
 	}
+	runs, summary, events, open, streams := d.Runs, d.Summary, d.Events, d.Open, d.Streams
 	if len(runs) == 0 {
 		return nil, errors.New("bundle: no runs in the selected period and streams")
 	}
@@ -273,13 +304,13 @@ func Build(ctx context.Context, in BuildInput) (*Index, error) {
 		Schema: Schema, BundleID: evidence.NewID("bundle_"), CreatedAt: in.Now.UTC().Format(time.RFC3339),
 		PeriodFrom: in.From.UTC().Format(time.RFC3339), PeriodTo: in.To.UTC().Format(time.RFC3339), Streams: streams,
 		Ledger: LedgerRef{Entries: len(l.Entries), HeadHash: l.Entries[len(l.Entries)-1].Hash, SHA256: hex.EncodeToString(sum[:])},
-		Runs:   runs, Summary: summary, DriftEvents: events, OpenIssues: open, Wording: Wording,
+		Runs:   runs, Summary: summary, DriftEvents: events, OpenIssues: open, Gaps: d.Gaps, Wording: Wording,
 	}
 	payload, _, err := evidence.CanonicalSHA256(idx)
 	if err != nil {
 		return nil, err
 	}
-	envJSON, tok, err := evidence.SignAndStamp(ctx, in.Signer, in.TSA, PayloadType, payload)
+	envJSON, tok, err := evidence.SignAndStampFile(ctx, in.Signer, in.TSA, PayloadType, payload, FileIndex)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +391,13 @@ func copyTree(src, dst string) error {
 // StreamOf names the stream a run belongs to: provider/evidenceType/fixture/recipe. Runs of the
 // same stream are compared with each other by the drift tracker.
 func StreamOf(m *evidence.Manifest) string {
-	return strings.Join([]string{m.Provider, m.EvidenceType, m.Fixture.Name, m.Recipe.Name}, "/")
+	return StreamID(m.Provider, m.EvidenceType, m.Fixture.Name, m.Recipe.Name)
+}
+
+// StreamID is the drift-ledger stream of runs with these coordinates. Gap recorders use it to
+// file gaps under the same stream as the runs (StreamOf) before any run exists.
+func StreamID(provider, evidenceType, fixture, recipe string) string {
+	return strings.Join([]string{provider, evidenceType, fixture, recipe}, "/")
 }
 
 // Observation builds the drift-ledger observation for a sealed and verified run. at must be the

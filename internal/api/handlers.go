@@ -1,0 +1,474 @@
+package api
+
+import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	_ "embed" // openapi.yaml is served by GET /api/v1/openapi.yaml
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
+	"github.com/hassaankhalid225/evidence-mesh/internal/report"
+	"github.com/hassaankhalid225/evidence-mesh/internal/version"
+)
+
+//go:embed openapi.yaml
+var openAPISpec []byte
+
+// OpenAPI returns the OpenAPI 3.1 document this server implements.
+func OpenAPI() []byte { return append([]byte(nil), openAPISpec...) }
+
+// runIDRE is the run ID format written by evidence.Seal (evidence.NewID("run_")). Path segments
+// are only joined into a file path after matching it.
+var runIDRE = regexp.MustCompile(`^run_[0-9a-f]{32}$`)
+
+var verdicts = map[string]bool{
+	string(reconcile.Pass): true, string(reconcile.Warn): true, string(reconcile.Fail): true, string(reconcile.Inconclusive): true,
+}
+
+// query validates the query string: only the named parameters, each at most once.
+func query(r *http.Request, allowed ...string) (url.Values, *Problem) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, badRequest("malformed query string")
+	}
+	keys := make([]string, 0, len(q))
+	for k := range q {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		ok := false
+		for _, a := range allowed {
+			ok = ok || k == a
+		}
+		if !ok {
+			return nil, badRequest(fmt.Sprintf("unknown query parameter %q (allowed: %s)", k, strings.Join(allowed, ", ")))
+		}
+		if len(q[k]) > 1 {
+			return nil, badRequest(fmt.Sprintf("query parameter %q given more than once", k))
+		}
+		if len(q[k][0]) > maxFilterLen {
+			return nil, badRequest(fmt.Sprintf("query parameter %q is too long", k))
+		}
+	}
+	return q, nil
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) *Problem {
+	if _, p := query(r); p != nil {
+		return p
+	}
+	return writeJSON(w, HealthResponse{Status: "ok", Version: version.Version, API: "v1"})
+}
+
+func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) *Problem {
+	if _, p := query(r); p != nil {
+		return p
+	}
+	w.Header().Set("Content-Type", mediaYAML)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(openAPISpec)
+	return nil
+}
+
+func (s *Server) handleStreams(w http.ResponseWriter, r *http.Request) *Problem {
+	if _, p := query(r); p != nil {
+		return p
+	}
+	snap, p := s.loadSnapshot()
+	if p != nil {
+		return p
+	}
+	return writeJSON(w, StreamsResponse{Ledger: snap.state, Streams: snap.streams})
+}
+
+// cursor is the position after the last run of a page: runs are ordered by (time, run ID)
+// descending, and the next page starts strictly after it. Inserting newer runs therefore never
+// shifts or repeats later pages.
+type cursor struct {
+	at    time.Time
+	runID string
+}
+
+func encodeCursor(at, runID string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(at + "|" + runID))
+}
+
+func decodeCursor(s string) (cursor, error) {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return cursor{}, errors.New("cursor is not base64url")
+	}
+	at, id, ok := strings.Cut(string(b), "|")
+	if !ok || !runIDRE.MatchString(id) {
+		return cursor{}, errors.New("cursor is malformed")
+	}
+	t, err := time.Parse(time.RFC3339Nano, at)
+	if err != nil {
+		return cursor{}, errors.New("cursor time is malformed")
+	}
+	return cursor{t, id}, nil
+}
+
+func parseTime(q url.Values, name string) (time.Time, *Problem) {
+	v := q.Get(name)
+	if v == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, v)
+	if err != nil {
+		return time.Time{}, badRequest(fmt.Sprintf("%s must be an RFC 3339 date-time such as 2026-12-01T00:00:00Z", name))
+	}
+	return t, nil
+}
+
+func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) *Problem {
+	q, p := query(r, "stream", "verdict", "from", "to", "limit", "cursor")
+	if p != nil {
+		return p
+	}
+	verdict := q.Get("verdict")
+	if verdict != "" && !verdicts[verdict] {
+		return badRequest("verdict must be one of PASS, WARN, FAIL, INCONCLUSIVE")
+	}
+	from, p := parseTime(q, "from")
+	if p != nil {
+		return p
+	}
+	to, p := parseTime(q, "to")
+	if p != nil {
+		return p
+	}
+	if !from.IsZero() && !to.IsZero() && to.Before(from) {
+		return badRequest("to must not be before from")
+	}
+	limit := defaultRunsLimit
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxRunsLimit {
+			return badRequest(fmt.Sprintf("limit must be an integer from 1 to %d", maxRunsLimit))
+		}
+		limit = n
+	}
+	var after *cursor
+	if v := q.Get("cursor"); v != "" {
+		c, err := decodeCursor(v)
+		if err != nil {
+			return badRequest(err.Error())
+		}
+		after = &c
+	}
+	snap, p := s.loadSnapshot()
+	if p != nil {
+		return p
+	}
+	stream := q.Get("stream")
+	resp := RunsResponse{Ledger: snap.state, Runs: []RunSummary{}}
+	for i, run := range snap.runs {
+		t := snap.times[i]
+		if after != nil && (t.After(after.at) || (t.Equal(after.at) && run.RunID >= after.runID)) {
+			continue
+		}
+		if (stream != "" && run.Stream != stream) || (verdict != "" && run.Verdict != verdict) ||
+			(!from.IsZero() && t.Before(from)) || (!to.IsZero() && t.After(to)) {
+			continue
+		}
+		if len(resp.Runs) == limit {
+			last := resp.Runs[len(resp.Runs)-1]
+			c := encodeCursor(last.At, last.RunID)
+			resp.NextCursor = &c
+			break
+		}
+		resp.Runs = append(resp.Runs, run)
+	}
+	return writeJSON(w, resp)
+}
+
+// runFromPath validates the run ID path segment and finds the run in the verified ledger.
+func (s *Server) runFromPath(r *http.Request) (*snapshot, RunSummary, *Problem) {
+	id := r.PathValue("runId")
+	if !runIDRE.MatchString(id) {
+		return nil, RunSummary{}, badRequest("run IDs have the form run_ followed by 32 lowercase hex digits")
+	}
+	snap, p := s.loadSnapshot()
+	if p != nil {
+		return nil, RunSummary{}, p
+	}
+	run, ok := snap.byRun[id]
+	if !ok {
+		return nil, RunSummary{}, notFound("the ledger has no run " + id)
+	}
+	return snap, run, nil
+}
+
+// verifyOptions resolves the verifier's trust inputs for this request (see TrustSources).
+// Store files are re-read every time so a key rotation recorded in the store's history is seen.
+func (s *Server) verifyOptions() (evidence.VerifyOptions, TrustSources, *Problem) {
+	opts := evidence.VerifyOptions{}
+	src := TrustSources{PublisherKey: "pack", TSARoot: "pack", KeyHistory: "pack"}
+	keys := filepath.Join(s.store.Root, DirStoreKeys)
+	readOpt := func(name string) ([]byte, *Problem) {
+		b, err := os.ReadFile(filepath.Join(keys, name))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			s.log.Error("reading store trust file", "file", name, "err", err)
+			return nil, newProblem(http.StatusServiceUnavailable, ProblemTrustUnavailable, "the store's "+name+" could not be read")
+		}
+		return b, nil
+	}
+	if len(s.trusted) > 0 {
+		opts.TrustedKeys, src.PublisherKey = append([]ed25519.PublicKey(nil), s.trusted...), "operator"
+	} else {
+		b, p := readOpt(FileStoreRootKey)
+		if p != nil {
+			return opts, src, p
+		}
+		if b != nil {
+			k, err := evidence.ParsePublicKeyPEM(b)
+			if err != nil {
+				return opts, src, newProblem(http.StatusServiceUnavailable, ProblemTrustUnavailable, "the store's "+FileStoreRootKey+" is not a valid public key")
+			}
+			opts.TrustedKeys, src.PublisherKey = []ed25519.PublicKey{k}, "store"
+		}
+	}
+	if s.roots != nil {
+		opts.TSARoots, src.TSARoot = s.roots, "operator"
+	} else {
+		b, p := readOpt(FileStoreTSARoot)
+		if p != nil {
+			return opts, src, p
+		}
+		if b != nil {
+			pool, err := evidence.PoolFromPEM(b)
+			if err != nil {
+				return opts, src, newProblem(http.StatusServiceUnavailable, ProblemTrustUnavailable, "the store's "+FileStoreTSARoot+" is not a valid certificate")
+			}
+			opts.TSARoots, src.TSARoot = pool, "store"
+		}
+	}
+	if s.opts.KeyHistory != nil {
+		opts.KeyHistory, src.KeyHistory = s.opts.KeyHistory, "operator"
+	} else {
+		b, p := readOpt(FileStoreHistory)
+		if p != nil {
+			return opts, src, p
+		}
+		if b != nil {
+			opts.KeyHistory, src.KeyHistory = b, "store"
+		}
+	}
+	return opts, src, nil
+}
+
+// packState hashes manifest.json on disk and compares it with the ledger.
+func (s *Server) packState(dir string, run RunSummary) PackState {
+	st, err := os.Stat(dir)
+	if err != nil || !st.IsDir() {
+		return PackState{}
+	}
+	ps := PackState{Present: true}
+	if b, err := os.ReadFile(filepath.Join(dir, evidence.FileManifest)); err == nil {
+		sum := sha256.Sum256(b)
+		ps.ManifestSHA256 = hex.EncodeToString(sum[:])
+		ps.MatchesLedger = ps.ManifestSHA256 == run.ManifestSHA256
+	}
+	return ps
+}
+
+func timePtr(t time.Time) *string {
+	if t.IsZero() {
+		return nil
+	}
+	v := t.UTC().Format(time.RFC3339Nano)
+	return &v
+}
+
+// redact removes the store's absolute location from verifier details (they can name files).
+func (s *Server) redact(detail string) string {
+	return strings.ReplaceAll(detail, s.store.Root+string(os.PathSeparator), "")
+}
+
+func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) *Problem {
+	if _, p := query(r); p != nil {
+		return p
+	}
+	snap, run, p := s.runFromPath(r)
+	if p != nil {
+		return p
+	}
+	opts, src, p := s.verifyOptions()
+	if p != nil {
+		return p
+	}
+	release, p := s.acquire(r)
+	if p != nil {
+		return p
+	}
+	defer release()
+	dir := s.store.RunDir(run.RunID)
+	out := RunDetail{Ledger: snap.state, Run: run, Pack: s.packState(dir, run), Trust: src}
+	// The verifier's outcome is data: a pack that fails verification is a 200 response whose
+	// verification.ok is false and whose checks say what failed.
+	rep := evidence.Verify(dir, opts)
+	out.Verification = Verification{OK: rep.OK, PlanTime: timePtr(rep.PlanTime), ManifestTime: timePtr(rep.ManifestTime), Checks: []Check{}}
+	if rep.Recomputed != nil {
+		v := string(rep.Recomputed.Verdict)
+		out.Verification.RecomputedVerdict = &v
+	}
+	for _, c := range rep.Checks {
+		out.Verification.Checks = append(out.Verification.Checks, Check{ID: c.ID, Title: c.Title, OK: c.OK, Warning: c.Warning, Detail: s.redact(c.Detail)})
+	}
+	if m := rep.Manifest; m != nil {
+		out.Manifest = manifestSummary(m)
+	}
+	return writeJSON(w, out)
+}
+
+func manifestSummary(m *evidence.Manifest) *ManifestSummary {
+	ms := &ManifestSummary{Schema: m.Schema, RunID: m.RunID, Provider: m.Provider, EvidenceType: m.EvidenceType, Tenant: m.Tenant,
+		Fixture: FixtureSummary{Name: m.Fixture.Name, Version: m.Fixture.Version}, Recipe: m.Recipe.Name, RuleSet: m.Versions.RuleSet,
+		EngineVersion: m.Versions.Engine, CollectorVersion: m.Versions.Collector,
+		CollectionStarted: m.CollectionStarted, CollectionEnded: m.CollectionEnded,
+		Counts: CountsSummary{ExpectedItems: m.Counts.ExpectedItems, CollectedItems: m.Counts.CollectedItems,
+			MatchedItems: m.Counts.MatchedItems, Requests: m.Counts.Requests, Captures: m.Counts.Captures},
+		Verdict: string(m.Results.Verdict), Findings: len(m.Results.Findings), FindingsByRule: []RuleCount{},
+		ResultHash: m.ResultHash, FingerprintSHA256: m.Fingerprint.SHA256, TSA: m.TSA, Wording: m.Wording}
+	for rule, n := range m.Results.Stats.FindingsByRule {
+		ms.FindingsByRule = append(ms.FindingsByRule, RuleCount{Rule: rule, Count: n})
+	}
+	sort.Slice(ms.FindingsByRule, func(i, j int) bool { return ms.FindingsByRule[i].Rule < ms.FindingsByRule[j].Rule })
+	return ms
+}
+
+func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) *Problem {
+	if _, p := query(r); p != nil {
+		return p
+	}
+	_, run, p := s.runFromPath(r)
+	if p != nil {
+		return p
+	}
+	opts, _, p := s.verifyOptions()
+	if p != nil {
+		return p
+	}
+	release, p := s.acquire(r)
+	if p != nil {
+		return p
+	}
+	defer release()
+	dir := s.store.RunDir(run.RunID)
+	ps := s.packState(dir, run)
+	switch {
+	case !ps.Present:
+		return newProblem(http.StatusConflict, ProblemPackNotVerified, "the ledger records this run but its pack is missing from the store")
+	case !ps.MatchesLedger:
+		return newProblem(http.StatusConflict, ProblemPackNotVerified, "the pack's manifest.json does not match the manifest hash recorded in the ledger")
+	}
+	d, err := report.Build(dir, opts, s.opts.Now())
+	if errors.Is(err, report.ErrNotVerified) {
+		return newProblem(http.StatusConflict, ProblemPackNotVerified,
+			"a report is only produced for a pack that verifies; GET /api/v1/runs/"+run.RunID+" lists the failing checks")
+	}
+	if err != nil {
+		s.log.Error("building report", "run", run.RunID, "err", err)
+		return internalError()
+	}
+	html, err := report.RenderHTML(d)
+	if err != nil {
+		s.log.Error("rendering report", "run", run.RunID, "err", err)
+		return internalError()
+	}
+	h := w.Header()
+	h.Set("Content-Type", mediaHTML)
+	// The report uses inline <style> and style attributes and no scripts, images, fonts or forms.
+	h.Set(headerContentSecurityPolicy, cspReport)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(html)
+	return nil
+}
+
+func (s *Server) handleDriftEvents(w http.ResponseWriter, r *http.Request) *Problem {
+	q, p := query(r, "stream")
+	if p != nil {
+		return p
+	}
+	snap, p := s.loadSnapshot()
+	if p != nil {
+		return p
+	}
+	resp := DriftEventsResponse{Ledger: snap.state, Events: []DriftEvent{}}
+	stream := q.Get("stream")
+	for _, e := range snap.events {
+		if stream == "" || e.Stream == stream {
+			resp.Events = append(resp.Events, e)
+		}
+	}
+	return writeJSON(w, resp)
+}
+
+var issueStatuses = map[string]bool{"open": true, "all": true, "suspected": true, "confirmed": true, "flaky": true, "resolved": true}
+
+func (s *Server) handleDriftIssues(w http.ResponseWriter, r *http.Request) *Problem {
+	q, p := query(r, "stream", "status")
+	if p != nil {
+		return p
+	}
+	status := q.Get("status")
+	if status == "" {
+		status = "open"
+	}
+	if !issueStatuses[status] {
+		return badRequest("status must be one of open, all, suspected, confirmed, flaky, resolved")
+	}
+	snap, p := s.loadSnapshot()
+	if p != nil {
+		return p
+	}
+	resp := DriftIssuesResponse{Ledger: snap.state, Issues: []DriftIssue{}}
+	stream := q.Get("stream")
+	for _, i := range snap.issues {
+		if stream != "" && i.Stream != stream {
+			continue
+		}
+		match := status == "all" || i.Status == status || (status == "open" && i.Status != "resolved")
+		if match {
+			resp.Issues = append(resp.Issues, i)
+		}
+	}
+	return writeJSON(w, resp)
+}
+
+func (s *Server) handleGaps(w http.ResponseWriter, r *http.Request) *Problem {
+	q, p := query(r, "stream")
+	if p != nil {
+		return p
+	}
+	snap, p := s.loadSnapshot()
+	if p != nil {
+		return p
+	}
+	resp := GapsResponse{Ledger: snap.state, Gaps: []GapEntry{}}
+	stream := q.Get("stream")
+	for _, g := range snap.gaps {
+		if stream == "" || g.Stream == stream {
+			resp.Gaps = append(resp.Gaps, g)
+		}
+	}
+	return writeJSON(w, resp)
+}

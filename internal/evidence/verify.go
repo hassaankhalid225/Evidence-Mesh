@@ -138,8 +138,8 @@ func Verify(dir string, opts VerifyOptions) *Report {
 	}
 
 	// 2. Plan and manifest signatures + canonical payloads.
-	planPayload, planEnv := verifyEnvelopeFile(rep, "V02", "Plan signature", read(FilePlanEnvelope), PayloadTypePlan, trusted)
-	manPayload, manEnv := verifyEnvelopeFile(rep, "V03", "Manifest signature", read(FileManifestEnvelope), PayloadTypeManifest, trusted)
+	planPayload, planEnv := verifyEnvelopeFile(rep, "V02", "Plan signature", read(FilePlanEnvelope), PayloadTypePlan, trusted, DirResolver(dir))
+	manPayload, manEnv := verifyEnvelopeFile(rep, "V03", "Manifest signature", read(FileManifestEnvelope), PayloadTypeManifest, trusted, DirResolver(dir))
 	var plan Plan
 	var man Manifest
 	if planPayload != nil {
@@ -333,7 +333,7 @@ func (r *Report) finish() {
 	sort.SliceStable(r.Checks, func(i, j int) bool { return r.Checks[i].ID < r.Checks[j].ID })
 }
 
-func verifyEnvelopeFile(rep *Report, id, title string, b []byte, typ string, trusted map[string]ed25519.PublicKey) ([]byte, *Envelope) {
+func verifyEnvelopeFile(rep *Report, id, title string, b []byte, typ string, trusted map[string]ed25519.PublicKey, resolve PayloadResolver) ([]byte, *Envelope) {
 	if b == nil {
 		return nil, nil
 	}
@@ -342,7 +342,7 @@ func verifyEnvelopeFile(rep *Report, id, title string, b []byte, typ string, tru
 		rep.add(id, title, false, err.Error())
 		return nil, nil
 	}
-	payload, kid, err := VerifyEnvelope(env, typ, trusted)
+	payload, kid, err := VerifyEnvelopeResolved(env, typ, trusted, resolve)
 	if err != nil {
 		rep.add(id, title, false, err.Error())
 		return nil, env
@@ -351,7 +351,11 @@ func verifyEnvelopeFile(rep *Report, id, title string, b []byte, typ string, tru
 		rep.add(id, title, false, "payload is not RFC 8785 canonical JSON")
 		return nil, env
 	}
-	rep.add(id, title, true, "Ed25519 signature valid, key "+short(kid))
+	form := ""
+	if env.PayloadType == PayloadTypeDigestStatement {
+		form = " (over a digest statement; file size and SHA-256 match, ADR-0008)"
+	}
+	rep.add(id, title, true, "Ed25519 signature valid, key "+short(kid)+form)
 	return payload, env
 }
 
