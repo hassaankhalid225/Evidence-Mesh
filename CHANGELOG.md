@@ -44,6 +44,9 @@ versioning: [SemVer](https://semver.org/).
 - Published ledger heads (ADR-0009, NFR-REL-01): `emctl heads` appends a signed, time-stamped
   `{entries, headHash}` to `<store>/heads.jsonl`; `emverify --heads` and `emctl report --heads`
   add check P11 (the pack's ledger extends every head published before it).
+- Alerts (`internal/alert`, `emctl alerts`, `emctl schedule --alerts | --alert-webhook`): drift
+  transitions and gaps from the ledger, delivered at least once with a cursor; text, JSON lines
+  and HMAC-signed webhook sinks.
 - `emserver` and the read-only HTTP API v1 (`internal/api`): OpenAPI 3.1 contract; streams, runs,
   run detail with verification checks, HTML report, drift events and issues, gaps; RFC 9457
   errors; 503 when the ledger does not verify; security headers, Host allow-list, no CORS,

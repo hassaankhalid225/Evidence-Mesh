@@ -151,7 +151,7 @@ service, **E**levation of privilege. Impact: H/M/L.
 | E | Cross-organisation access; role bypass | H | Server-side RBAC (FR-ADM-02), org isolation fuzz tests (FR-ADM-04) |
 | T | Failing runs hidden from a pack | H | **Built for the CLI path:** period pack (`internal/bundle`) includes every run the ledger records in the period, whatever its verdict; the verifier recomputes the run list from the hash-chained ledger and fails P05/P08 if any run is missing; streams that stopped running are listed with zero runs. Planned for the web app: the same builder behind the API |
 | R | User denies an action | M | Tamper-evident append-only audit log (FR-ADM-03) |
-| T | Webhook spoofing / replay | M | HMAC-SHA256 with timestamp and replay window (FR-ALR-03) |
+| T | Webhook spoofing / replay | M | **Built for alerts** (`internal/alert`): HMAC-SHA256 over `timestamp.body`, receiver-side tolerance window and constant-time compare (`alert.VerifySignature`), dedup by alert ID, https only, redirects not followed, secret only from an environment variable (FR-ALR-03) |
 | I | API keys leaked | M | Scoped, expiring, revocable, shown once (FR-API-04) |
 | D | Abuse of pack generation | L | Idempotency keys (FR-API-03), rate limits |
 | T | Back-filling drift history | H | `internal/drift` ledger: hash-chained entries, replay on load, observations older than the stream's latest run rejected (`ErrOutOfOrder`); each entry names a signed, RFC 3161 time-stamped manifest; slots without a run are recorded as gap entries; daily signed ledger heads (ADR-0009, P11) |
