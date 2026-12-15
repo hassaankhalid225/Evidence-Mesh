@@ -1,0 +1,171 @@
+// Package bundletest builds run stores and period packs for tests: a simulated tenant, real
+// campaigns, a signing key with a key history, and a development TSA on a controlled clock.
+// It is used by the bundle and report tests; it is not part of the product.
+package bundletest
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
+	"github.com/hassaankhalid225/evidence-mesh/internal/campaign"
+	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
+)
+
+// T0 is the time of the first run in Standard.
+var T0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+// Clock is shared by the sim server, campaign and TSA so the test controls every time.
+type Clock struct{ T time.Time }
+
+func (c *Clock) Now() time.Time { c.T = c.T.Add(time.Second); return c.T }
+
+// Env is a run store with its signing key, key history, TSA and clock.
+type Env struct {
+	Store   bundle.Store
+	Signer  *evidence.FileSigner
+	TSA     *evidence.LocalTSA
+	Clock   *Clock
+	Set     *fixture.Set
+	Runs    []string // run IDs in order
+	History []byte   // publisher key history (root key added before the first run)
+}
+
+// LoadSet loads fixtures/sim/<name>.yaml.
+func LoadSet(t *testing.T, name string) *fixture.Set {
+	t.Helper()
+	_, file, _, _ := runtime.Caller(0)
+	set, err := fixture.LoadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "fixtures", "sim", name+".yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return set
+}
+
+// New returns an empty store whose key history adds the signing key before T0.
+func New(t *testing.T) *Env {
+	t.Helper()
+	set := LoadSet(t, "sim-chat-core")
+	seed := sha256.Sum256([]byte("evidencemesh-bundle-test"))
+	signer, err := evidence.NewFileSignerFromSeed(seed[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Clock{T: T0}
+	tsa, err := evidence.NewLocalTSA(c.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &Env{Store: bundle.Store{Root: t.TempDir()}, Signer: signer, TSA: tsa, Clock: c, Set: set}
+	c.T = T0.Add(-30 * time.Minute) // after the test TSA certificate starts (T0-1h), before the first run
+	hp := filepath.Join(t.TempDir(), "history.jsonl")
+	if err := evidence.AppendKeyEvent(context.Background(), hp, evidence.AddKeyEvent(signer.Public(), "root"), signer, tsa, nil); err != nil {
+		t.Fatal(err)
+	}
+	if e.History, err = os.ReadFile(hp); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// Run performs one campaign at time at with the given provider profile, stores its pack in the
+// store and appends it to the store's ledger — exactly what `emctl demo --store` does.
+func (e *Env) Run(t *testing.T, at time.Time, p sim.Profile) {
+	t.Helper()
+	e.Clock.T = at
+	srv := sim.NewServer("tenant-b", sim.DefaultProfile(), at)
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	prov := &sim.Provider{BaseURL: hs.URL, Client: hs.Client(), Tenant: "tenant-b", MaxRetries: 3}
+	mem := capture.NewMemory()
+	ctx := context.Background()
+	_, gt, err := campaign.Seed(ctx, prov, e.Set, mem, e.Clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetProfile(p)
+	tmp := filepath.Join(e.Store.Root, bundle.DirRuns, ".pending")
+	out, err := campaign.Run(ctx, campaign.Config{
+		Provider: prov, GroundTruth: gt, Store: mem, Signer: e.Signer, TSA: e.TSA, TSARootPEM: e.TSA.RootPEM, KeyHistory: e.History,
+		PackDir: tmp, Now: e.Clock.Now,
+		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: e.Set.Metadata.EvidenceType, Method: "list",
+			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := e.Store.RunDir(out.Manifest.RunID)
+	if err := os.Rename(tmp, dir); err != nil {
+		t.Fatal(err)
+	}
+	rep := evidence.Verify(dir, e.Strict())
+	if !rep.OK {
+		t.Fatalf("run pack does not verify:\n%s", rep.Text())
+	}
+	mb, err := os.ReadFile(filepath.Join(dir, evidence.FileManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := drift.LoadFile(e.Store.LedgerPath(), drift.DefaultPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Append(bundle.Observation(out.Manifest, mb, rep.ManifestTime, out.Result)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SaveFile(e.Store.LedgerPath()); err != nil {
+		t.Fatal(err)
+	}
+	e.Runs = append(e.Runs, out.Manifest.RunID)
+}
+
+// Strict returns verify options with the signing key and TSA root supplied independently.
+func (e *Env) Strict() evidence.VerifyOptions {
+	pool, err := evidence.PoolFromPEM(e.TSA.RootPEM)
+	if err != nil {
+		panic(err)
+	}
+	return evidence.VerifyOptions{TrustedKeys: []ed25519.PublicKey{e.Signer.Public()}, TSARoots: pool}
+}
+
+// Build seals a period pack for [from, to] into a new temporary directory.
+func (e *Env) Build(t *testing.T, from, to time.Time) (string, *bundle.Index) {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "period")
+	e.Clock.T = to.Add(time.Minute)
+	idx, err := bundle.Build(context.Background(), bundle.BuildInput{
+		Store: e.Store, From: from, To: to, OutDir: out, Signer: e.Signer, TSA: e.TSA, TSARootPEM: e.TSA.RootPEM, Now: e.Clock.T,
+		KeyHistory: e.History,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out, idx
+}
+
+// Standard returns a store with one stream: baseline, drift ×2 (confirmed), baseline (resolved) — one hour apart.
+func Standard(t *testing.T) *Env {
+	t.Helper()
+	e := New(t)
+	drifted, ok := sim.NamedProfiles()["edit-flag-removed"]
+	if !ok {
+		t.Fatal("profile edit-flag-removed missing")
+	}
+	e.Run(t, T0, sim.DefaultProfile())
+	e.Run(t, T0.Add(1*time.Hour), drifted)
+	e.Run(t, T0.Add(2*time.Hour), drifted)
+	e.Run(t, T0.Add(3*time.Hour), sim.DefaultProfile())
+	return e
+}

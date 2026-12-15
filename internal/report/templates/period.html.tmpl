@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Period Validation Evidence Report — {{.Index.PeriodFrom}} to {{.Index.PeriodTo}}</title>
+<style>{{template "style"}}
+.timeline td.to{font-weight:600}
+.t-suspected{color:var(--warn)} .t-confirmed{color:var(--fail)} .t-resolved{color:var(--pass)} .t-flaky{color:var(--inc)}
+.quiet td{color:var(--muted);font-style:italic}
+.bar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--line);min-width:120px}
+.bar i{display:block} .b-pass{background:var(--pass)} .b-warn{background:var(--warn)} .b-fail{background:var(--fail)} .b-inc{background:var(--inc)}
+</style>
+</head>
+<body>
+<main>
+<h1>Period Validation Evidence Report</h1>
+<p class="sub">Repeated known-answer testing of cloud evidence collection · {{day .Index.PeriodFrom}} → {{day .Index.PeriodTo}} · Pack <code>{{.Index.BundleID}}</code></p>
+
+<div class="notice"><strong>What this report is.</strong> {{.Index.Wording}}
+Each run is a known-answer test with its own signed pack and its own report; this report summarises every run of the period.
+Any conclusion about fitness for purpose belongs to the recipient's own validation or verification process.</div>
+{{if .Warnings}}<div class="warnbox"><strong>Trust warnings from offline verification:</strong>
+<ul>{{range .Warnings}}<li>{{.}}</li>{{end}}</ul>
+Supply the publisher's root key, a trusted TSA root and the publisher's key history to <code>emverify</code> to remove these warnings.</div>{{end}}
+
+<div class="grid">
+ <div class="stat"><b>{{.Totals.Runs}}</b><span>runs in the period</span></div>
+ <div class="stat"><b>{{.Totals.Pass}} / {{.Totals.Warn}} / {{.Totals.Fail}} / {{.Totals.Inconclusive}}</b><span>pass / warn / fail / inconclusive</span></div>
+ <div class="stat"><b>{{len .Events}}</b><span>drift state changes</span></div>
+ <div class="stat"><b>{{len .Open}}</b><span>drift issues open at period end</span></div>
+</div>
+
+<h2>A. Completeness of this record</h2>
+<div class="sec"><div>
+<p>This pack contains <strong>every run</strong> recorded in the publisher's hash-chained drift ledger between {{day .Index.PeriodFrom}} and {{day .Index.PeriodTo}} for the streams below, whatever its result. The offline verifier recomputed the run list, the per-stream counts, the drift history and the open issues from the ledger itself (checks P05 and P06). A run cannot be left out of this pack without verification failing.</p>
+<p>Streams that did not run during the period are listed with zero runs, so a test that stopped is visible rather than missing.</p>
+{{if .Continuity}}<p><span class="ok">Continuity checked (P10):</span> {{.Continuity}}.</p>
+{{else}}<p class="todo">Continuity with an earlier period pack was not checked. Verify with <code>emverify --previous &lt;earlier pack&gt;</code> to show that no run recorded in an earlier pack has disappeared.</p>{{end}}
+</div><div class="clauses"><b>Clause map</b>SWGDE 18-Q-001 5.1.2.4<br>Per-run clause maps: see each run's report</div></div>
+
+<h2>B. Results by stream</h2>
+<div class="sec"><div>
+<p>A stream is one provider, evidence type, fixture set and collection recipe, tested repeatedly.</p>
+<table><tr><th>Stream</th><th class="num">Runs</th><th class="num">Pass</th><th class="num">Warn</th><th class="num">Fail</th><th class="num">Inconcl.</th><th>Distribution</th><th class="num">Open drift</th><th>First / last run</th></tr>
+{{range .Streams}}<tr{{if .Quiet}} class="quiet"{{end}}><td class="mono">{{.Stream}}</td><td class="num">{{.Runs}}</td><td class="num">{{.Pass}}</td><td class="num">{{.Warn}}</td><td class="num">{{.Fail}}</td><td class="num">{{.Inconclusive}}</td>
+<td>{{if .Quiet}}no run in this period{{else}}<div class="bar" title="{{pct .Pass .Runs}} pass"><i class="b-pass" style="width:{{pct .Pass .Runs}}"></i><i class="b-warn" style="width:{{pct .Warn .Runs}}"></i><i class="b-fail" style="width:{{pct .Fail .Runs}}"></i><i class="b-inc" style="width:{{pct .Inconclusive .Runs}}"></i></div>{{end}}</td>
+<td class="num">{{if .OpenIssues}}<span class="bad">{{.OpenIssues}}</span>{{else}}0{{end}}</td><td class="mono">{{if .Quiet}}–{{else}}{{day .FirstRun}}<br>{{day .LastRun}}{{end}}</td></tr>{{end}}
+</table>
+</div><div class="clauses"><b>Clause map</b>SWGDE 18-Q-001 5.1.2.4</div></div>
+
+<h2>C. Drift: provider behaviour changes detected</h2>
+<div class="sec"><div>
+<p>A difference that appears in one run is <em>suspected</em>; when it persists in consecutive runs it is <em>confirmed</em>; when it disappears it is <em>resolved</em>; a difference that keeps coming and going is <em>flaky</em>. Inconclusive runs are not counted. The state machine and its thresholds are recorded in the ledger.</p>
+{{if .Events}}<table class="timeline"><tr><th>Time</th><th>Stream</th><th>Rule</th><th>Subject</th><th>Change</th><th>Our configuration</th></tr>
+{{range .Events}}<tr><td class="mono">{{day .At}}</td><td class="mono">{{.Stream}}</td><td>{{.Rule}}</td><td class="mono">{{.Signature}}</td><td class="to">{{if .From}}<span class="t-{{.From}}">{{label .From}}</span> → {{end}}<span class="t-{{.To}}">{{label .To}}</span></td><td>{{if .ConfigChanged}}<span class="w">changed: {{join .ConfigChanged ", "}}</span>{{else}}unchanged{{end}}</td></tr>{{end}}
+</table>
+<p><small>"Our configuration: unchanged" means none of EvidenceMesh's own components (engine, rules, collector, fixture, recipe, environment) changed between the runs, so the change came from the provider side.</small></p>
+{{else}}<p>No drift state changes in this period.</p>{{end}}
+<h3>Open at the end of the period</h3>
+{{if .Open}}<table><tr><th>Stream</th><th>Rule</th><th>Subject</th><th>Status</th><th>First seen in run</th><th>Consecutive runs</th></tr>
+{{range .Open}}<tr><td class="mono">{{.Stream}}</td><td>{{.Rule}}</td><td class="mono">{{.Signature}}</td><td class="t-{{.Status}}">{{label .Status}}</td><td class="mono">{{.FirstSeen}}</td><td class="num">{{.Consecutive}}</td></tr>{{end}}
+</table>{{else}}<p>None: no drift issue was open at {{day .Index.PeriodTo}}.</p>{{end}}
+</div><div class="clauses"><b>Clause map</b>SWGDE 18-Q-001 5.1.2.4</div></div>
+
+<h2>D. Every run in the period</h2>
+<table><tr><th>Time (RFC 3161)</th><th>Stream</th><th>Run</th><th>Result</th><th class="num">Findings</th><th>Rules</th></tr>
+{{range .Runs}}<tr><td class="mono">{{day .At}}</td><td class="mono">{{.Stream}}</td><td class="mono">{{.RunID}}</td><td><span class="verdict v-{{.VerdictClass}}" style="font-size:12px;padding:2px 8px">{{.Verdict}}</span></td><td class="num">{{.Findings}}</td><td>{{.Rules}}</td></tr>{{end}}
+</table>
+<p><small>Each run's full results, raw provider responses and per-run report are in <code>runs/&lt;run&gt;/</code> of the period pack. Findings covered by documented provider limitations are not counted here.</small></p>
+
+<h2>E. Integrity of this period pack</h2>
+<p>The checks below were run offline when this report was generated. Anyone can repeat them with <code>emverify</code> or by following <code>docs/methodology/VERIFYING_EVIDENCE.md</code> (section "Period Validation Evidence Packs").</p>
+<table><tr><th>Check</th><th>Outcome</th><th>Detail</th></tr>
+{{range .Verify.Checks}}<tr><td>{{.ID}} {{.Title}}</td><td>{{if not .OK}}<span class="bad">FAIL</span>{{else if .Warning}}<span class="w">PASS with warning</span>{{else}}<span class="ok">PASS</span>{{end}}</td><td class="mono">{{.Detail}}</td></tr>{{end}}
+</table>
+<table>
+<tr><th>Index signed and time-stamped</th><td><code>{{day .BundleTime}}</code></td></tr>
+<tr><th>Ledger head</th><td><code>{{.Index.Ledger.HeadHash}}</code> ({{.Index.Ledger.Entries}} entries)</td></tr>
+<tr><th>Ledger SHA-256</th><td><code>{{.Index.Ledger.SHA256}}</code></td></tr>
+</table>
+
+<footer>Generated {{day .GeneratedAt}} by EvidenceMesh from a period pack that passed offline verification. This report is a readable view of the signed pack. Where they differ, the signed pack is authoritative.</footer>
+</main>
+</body>
+</html>
