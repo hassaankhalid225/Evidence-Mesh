@@ -232,7 +232,7 @@ Documented caveats **not** encoded as limitations, and why:
 | `totalItemCount` counts items "irrespective of their item types" | https://learn.microsoft.com/graph/api/resources/mailfolder?view=graph-rest-1.0 | A COMP-006 limitation cannot be scoped by kind (container findings have no item key), so it would hide real count drift. Seeded folders hold only seeded messages. |
 | List returns bodies "in only HTML format" unless the text preference applies | user-list-messages page | Reclassifying MEAN-001 on `body` would hide truncation. `preferenceApplied` is recorded instead. |
 | Default message IDs change on move | message resource (`id`) | Avoided by sending `Prefer: IdType="ImmutableId"` on every request. |
-| Message delta with `$filter` returns at most 5,000; `$search` "up to 1,000 results" | docs/research/02-provider-apis.md [M3][M10] | Not used by the `list` recipe. Future delta/search recipes need their own limitations. |
+| Message delta with `$filter` returns at most 5,000; `$search` "up to 1,000 results" | docs/research/02-provider-apis.md [M3][M10] | Not used by the `list` recipe. Registered as cap entries with probe fixtures (§7b); a cap reclassifies no finding. |
 | Outlook throttling: 10,000 requests per 10 minutes and 4 concurrent requests per app per mailbox | docs/research/02-provider-apis.md [M12] (https://learn.microsoft.com/graph/throttling-limits) | Transport behaviour (XPORT-001), not a content finding. The provider is sequential. |
 | Unsafe HTML is removed from HTML bodies unless `Prefer: outlook.allow-unsafe-html` | https://learn.microsoft.com/graph/outlook-create-send-messages | Bodies are seeded and read as text. |
 | Message MIME (`/$value`) is generated, not stored | docs/research/02-provider-apis.md [M9] | MIME is not collected by this recipe. |
@@ -246,6 +246,25 @@ stability re-read (`plan.stabilityReRead`); its COMP-001 drift is confirmed with
 set only from Microsoft Graph official documentation stating how soon a written message can be read back that
 way (URL and access date). None has been cited: **UNVERIFIED** whether such a statement exists.
 No value is assumed meanwhile.
+
+### 7b. Count caps (silent-cap probes, PRD F-FIX-04, FR-FIX-05)
+
+Registry entries of type `cap` (`Caps()` in `catalogue.go`; generated table in
+`docs/methodology/LIMITATIONS.md`). A cap reclassifies no finding: it states what a probe
+collection must return, and its probe fixture seeds cap−1, cap and cap+1 items into separate
+containers (`docs/architecture/FIXTURE_LANGUAGE.md` §5.1). **No probe has run against a live
+tenant yet**; each row is as documented, not as observed.
+
+| Cap ID | Request | Cap | Behaviour | Source (accessed 2026-12-15) | Probe | Status |
+|---|---|---|---|---|---|---|
+| `m365-mail-list-top` | list messages, `$top` | 1,000 | `page` | "within the range of 1 and 1000" — https://learn.microsoft.com/graph/api/user-list-messages?view=graph-rest-1.0 | `fixtures/probes/m365/m365-mail-cap-list-top.yaml` (999 / 1,000 / 1,001), collected at `pageSize: 1000` | Collector exists (`list`); needs a live tenant. Behaviour of `$top` > 1000 UNVERIFIED (§9 item 10) |
+| `m365-mail-delta-filter` | message delta with `$filter` | 5,000 | `listing` | research [M3] — https://learn.microsoft.com/en-us/graph/delta-query-messages | `fixtures/probes/m365/m365-mail-cap-delta-filter.yaml` (4,999 / 5,000 / 5,001) | No delta collector yet: defined, cannot run. That the cap is silent is an inference (UNVERIFIED) |
+| `m365-mail-search` | message `$search` | 1,000 | `listing` | research [M10] — https://learn.microsoft.com/en-us/graph/search-query-parameter | `fixtures/probes/m365/m365-mail-cap-search.yaml` (999 / 1,000 / 1,001, all matching `capprobe`) | No `$search` collector yet. A vendor's 275-per-subfolder figure (research [V1]) conflicts: UNVERIFIED until probed |
+
+Seeding the probes is about 3,000, 15,000 and 3,000 POSTs; plan them against the Outlook throttling
+limits (§7). Not registered (no kind catalogue yet): Teams chat delta limited to 8 months, Teams
+deleted messages readable for 21 days, OneDrive/SharePoint version limits (research [M15],
+[M16], [M18]).
 
 ## 8. What needs the founder
 

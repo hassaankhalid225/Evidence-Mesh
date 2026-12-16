@@ -275,7 +275,7 @@ drift. When a live workspace shows a caveat firing a rule, it will be added with
 | Deleted messages are not returned by history | message_deleted event page | Already expected absent (`deletedVisible=false`); no rule fires. |
 | Earlier text of edited messages is not available | message event page | Declared `editHistory=false`; no rule fires. |
 | Free workspaces: `is_limited` and limited history visibility; data over 1 year deleted (research: 90-day visible history) | conversations.history (`is_limited`); docs/research/02-provider-apis.md [S13][S17] | A limitation would hide every missing message. Seed and collect run minutes apart, well inside any window. A stale fixture would be re-seeded, not excused. |
-| Non-Marketplace (unlisted, distributed) apps created or newly installed after 2025-05-29: Tier 1 (1 request per minute) and at most 15 items per history/replies page | https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps | Transport behaviour, not content. The small pages are recorded (`pageSizeDeviates`); retries follow `Retry-After`. Internal apps are not affected, which is why §8 asks for an internal app. |
+| Non-Marketplace (unlisted, distributed) apps created or newly installed after 2025-05-29: Tier 1 (1 request per minute) and at most 15 items per history/replies page | https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps | Transport behaviour, not content. The small pages are recorded (`pageSizeDeviates`); retries follow `Retry-After`. Internal apps are not affected, which is why §8 asks for an internal app. Registered as cap `slack-history-non-marketplace` (§7b). |
 | "Fewer than the requested number of items may be returned" | conversations.history; pagination guide | Handled by `listOrder: unspecified` (no COMP-005 claim) and recorded as evidence. |
 | Reaction `users` "might not always contain all users" | reactions.get | `users` is not compared; `count` is ignored. |
 | "Your message may mutate" (chat.postMessage response) | chat.postMessage | A real change to stored text is exactly the drift this test must detect (MEAN-001). Link formatting is avoided with `parse=none`. |
@@ -292,6 +292,24 @@ stability re-read (`plan.stabilityReRead`); its COMP-001 drift is confirmed with
 set only from the Slack Web API official documentation stating how soon a written message can be read back that
 way (URL and access date). None has been cited: **UNVERIFIED** whether such a statement exists.
 No value is assumed meanwhile.
+
+### 7b. Count caps (silent-cap probes, PRD F-FIX-04, FR-FIX-05)
+
+Registry entries of type `cap` (`Caps()` in `catalogue.go`; generated table in
+`docs/methodology/LIMITATIONS.md`). A cap reclassifies no finding: it states what a probe
+collection must return, and its probe fixture seeds cap−1, cap and cap+1 items into separate
+containers (`docs/architecture/FIXTURE_LANGUAGE.md` §5.1). **No probe has run against a live
+tenant yet**; each row is as documented, not as observed.
+
+| Cap ID | Request | Cap | Behaviour | Source (accessed 2026-12-15) | Probe | Status |
+|---|---|---|---|---|---|---|
+| `slack-history-limit` | `conversations.history`, `limit` | 999 | `page` | "Maximum of 999" — https://docs.slack.dev/reference/methods/conversations.history | `fixtures/probes/slack/slack-messages-cap-history-limit.yaml` (998 / 999 / 1,000), collected at `pageSize: 999` | Collector exists (`history`); needs three more pre-provisioned channels (`cap-n998`, `cap-n999`, `cap-n1000`) and about 3,000 `chat.postMessage` calls |
+| `slack-history-non-marketplace` | `conversations.history` / `replies` per request | 15 | `page` | https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps | `fixtures/probes/slack/slack-messages-cap-non-marketplace.yaml` (14 / 15 / 16), collected at `pageSize: 15` | Internal apps (ours) are exempt, so with them this checks paging at a 15-item page; it reaches the cap only with a non-Marketplace distributed app |
+
+Since "Fewer than the requested number of items may be returned", a page cap probe checks the
+total returned by the listing, never the size of a page. Not registered: the 4,000 / 40,000
+character text limits (a size, not a count; the seeder refuses texts over 4,000 characters), and
+`conversations.replies` (no documented maximum beyond its default of 1,000).
 
 ## 8. What needs the founder
 

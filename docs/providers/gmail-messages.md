@@ -353,6 +353,22 @@ set only from the Gmail API official documentation stating how soon a written me
 way (URL and access date). None has been cited: **UNVERIFIED** whether such a statement exists.
 No value is assumed meanwhile.
 
+### 7b. Count caps (silent-cap probes, PRD F-FIX-04, FR-FIX-05)
+
+Registry entries of type `cap` (`Caps()` in `catalogue.go`; generated table in
+`docs/methodology/LIMITATIONS.md`). A cap reclassifies no finding: it states what a probe
+collection must return, and its probe fixture seeds cap−1, cap and cap+1 items into separate
+containers (`docs/architecture/FIXTURE_LANGUAGE.md` §5.1). **No probe has run against a live
+tenant yet**; each row is as documented, not as observed.
+
+| Cap ID | Request | Cap | Behaviour | Source (accessed 2026-12-15) | Probe | Status |
+|---|---|---|---|---|---|---|
+| `gmail-messages-list-max-results` | `users.messages.list`, `maxResults` | 500 | `page` | "The maximum allowed value for this field is 500." — https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list | `fixtures/probes/gmail/gmail-messages-cap-list.yaml` (499 / 500 / 501), collected at `pageSize: 500` | Collector exists (`list`); needs a live mailbox. Behaviour of `maxResults` > 500 UNVERIFIED (§9 item 10) |
+
+`history.list` (`maxResults` at most 500) is not a listing of messages and has no probe. Not
+registered (no kind catalogue yet): Drive `revisions.list` "might be incomplete … Older revisions
+might be omitted", Drive `files.export` 10 MB, Vault limits (research [G2], [G3], [G8]).
+
 ## 8. What needs the founder
 
 1. **A Google Workspace tenant used only for testing**, with one licensed test user mailbox that

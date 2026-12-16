@@ -236,6 +236,41 @@ re-read comes from the deterministic findings, so the verifier derives the same 
 5. **Re-seeding.** The engine does not re-seed by itself. The scheduled simulator runs seed a
    fresh tenant every run; for a long-lived tenant the operator re-seeds after the alert.
 
+## 3c. Silent-cap probes: what they show and what they do not
+
+PRD F-FIX-04 / FR-FIX-05: "Every documented silent cap in the known-limitations registry MUST
+have a probe fixture that crosses it", with "item counts at cap−1, cap, cap+1".
+
+**What is done.** Each documented count cap (at most N items per page or per listing) is a
+registry entry of type `cap` with its source, access date and anything `UNVERIFIED`
+(`LIMITATIONS.md`). Its probe fixture seeds cap−1, cap and cap+1 items into three containers.
+The probe collects them like any other fixture set and applies one deterministic count check per
+container: the collection must return exactly what the cap documents — every item for a `page`
+cap (the rest behind a continuation), the first N for a `listing` cap — and every item not
+returned must be a COMP-001 finding, with no other finding about the container. A silent cap is
+the case where items are missing and nothing in the response says so; only this count against
+ground truth shows it. On the simulator (`emctl probe caps`), under the behaviour whose 25-item
+cap the registry documents, the 24- and 25-item channels return everything and the 26-item
+channel returns 25 with one COMP-001 finding; with the cap absent the probe reports that the
+cap+1 channel returned more than documented; with the cap moved to 24 it reports a shortfall at
+the cap itself.
+
+**What it does not show:**
+
+1. **Live behaviour.** No provider probe has run against a live tenant yet. Every provider cap
+   is as documented on the access date, not as observed.
+2. **Caps without a collector.** The Graph delta `$filter` (5,000) and `$search` (1,000) probes
+   are defined but cannot run: no collector of this build sends those requests.
+3. **Expected classification.** A cap reclassifies no finding. Crossing a `listing` cap is still
+   one COMP-001 per item not returned, and the run is still FAIL under rule set `rs-1.3.0`; the
+   probe report and the registry entry explain it. Classing exactly the items beyond a cap as
+   `expected` (PRD FR-ENG-04) needs a limitation scoped to a position in a listing, which would
+   change reconciliation results and is left to a future rule set.
+4. **Which item is cut.** The check counts. It does not assert which items a cap keeps; on the
+   simulator they are the oldest, and COMP-001 names the ones not returned.
+5. **Caps not in the registry.** Caps on kinds without a catalogue yet (Teams, OneDrive, Drive,
+   Vault) and size caps on text are listed in the provider documents and not probed.
+
 ## 4. How we test the tester (error rates)
 
 A test that never fails proves nothing. We measure the detection ability of the engine itself,
@@ -294,7 +329,8 @@ Read these limits alongside any result:
 4. **Time.** A result describes the period of the run. Providers can change behaviour at any
    time, which is why tests repeat. The plan and manifest time-stamps bound when the test ran.
 5. **Known limitations.** Documented provider limits are listed in each plan and classed as
-   `expected`, not hidden. The versioned registry and its rules are in `LIMITATIONS.md`. A PASS with known limitations is still a PASS *only within them*.
+   `expected`, not hidden. The versioned registry and its rules are in `LIMITATIONS.md`, with
+   the documented count caps and their probes (§3c). A PASS with known limitations is still a PASS *only within them*.
 6. **Seeding honesty.** The publisher seeds the tenant. Raw seeding responses are in the pack, and
    so are the raw seed read-back responses taken just before collection (§3a) and the stability
    re-read responses taken after it (§3b), so a reviewer can

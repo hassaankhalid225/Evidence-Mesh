@@ -203,6 +203,52 @@ fields (provider IDs, server times), content hashes, and the seeding log. In evi
 `P+offset` items, plus optional `manyPages: N` (N×P + 1 items). Collectors must request page size P
 (recorded in the recipe), so boundary loss shows up as missing items at positions `k·P`.
 
+### 5.1 `caps`: silent-cap probes (PRD F-FIX-04, FR-FIX-05)
+
+A provider may document a **count cap**: at most N items per page (`page`: the rest follows
+behind a next link, page token or cursor) or per listing (`listing`: the rest is not returned).
+A cap that cuts a listing short without signalling it is a **silent cap**; only a count against
+ground truth shows it. Each documented cap is a registry entry of type `cap`
+(`docs/methodology/LIMITATIONS.md`), and each has a probe fixture under
+`fixtures/probes/<provider>/` built with the `caps` generator:
+
+```yaml
+generators:
+  - key: cap
+    kind: chat.message
+    containerKind: chat.channel
+    caps: { cap: sim-chat-listing-cap, items: 25, offsets: [-1, 0, 1] }   # channels of 24, 25, 26
+    template: { text: "Cap probe {{index}}: {{sentence}}", author: bulk }
+```
+
+- One container per offset, keyed and named `<generator key>-n<count>` (a name every provider
+  accepts for a folder, label or channel), holding `items + offset` items keyed
+  `<container>-<nnnn>`. `containerKind` is required and `container` is not allowed.
+- `cap` is the registry ID and `items` its number. The loader checks the shape (an ID made of
+  lower-case words joined by `-`; `items` 1–10,000; distinct offsets; every container 0–10,000
+  items, so one past Graph's 5,000-message delta cap is reachable). `emctl fixtures validate`
+  also refuses a probe whose cap is unknown, belongs to another provider, or has another kind,
+  container kind or number (`limits.CheckProbeSet`), so a probe cannot drift from the cap it
+  claims to cross.
+- `emctl probe caps --coverage` and a test (so CI) fail unless every registry cap has a probe with
+  containers of exactly cap−1, cap and cap+1 items.
+- **Page size.** A `page` cap is probed with the recipe page size equal to the cap
+  (`model.CountCap.ProbePageSize`), so the cap container fills exactly one page and the cap+1
+  item must come from the continuation. A `listing` cap is probed with the recipe's own page size.
+- **The check** (`limits.EvaluateProbe`, deterministic): each probe container must return exactly
+  `ExpectedCount(seeded)` items — all of them for `page`, `min(seeded, cap)` for `listing` — and
+  every item not returned must be a COMP-001 finding, with no other finding about the container.
+  It changes no finding and no verdict. `emctl probe caps` runs the simulator's probes offline:
+  under the `silent-listing-cap` profile, cap−1 and cap return everything and cap+1 returns 25
+  with one COMP-001; under the baseline the cap+1 container returns 26, which the probe reports as
+  a difference from the registry (exit status 1).
+
+Probe fixtures today: `fixtures/probes/sim/sim-chat-listing-cap.yaml` (runs offline);
+`fixtures/probes/m365/` (`$top` 1,000, delta `$filter` 5,000, `$search` 1,000);
+`fixtures/probes/gmail/` (`maxResults` 500); `fixtures/probes/slack/` (`limit` 999, the 15-object
+non-Marketplace page). The provider probes need a live test tenant and are not yet run; the delta
+and `$search` probes have no collector yet. Sources and `UNVERIFIED` notes are in the registry.
+
 ## 6. Built-in corpora
 
 | Generator | Purpose |
@@ -211,6 +257,7 @@ fields (provider IDs, server times), content hashes, and the seeding log. In evi
 | `dst` | Timestamps on EU/US DST transitions, leap day, year boundary, ±14h offsets |
 | `count` | Many items from a template, for throttling and paging behaviour |
 | `sizes` | Content (an item's own, or one attachment-like child) at size thresholds declared per provider kind (e.g. single-request vs upload-session limits); §6.1 |
+| `caps` | Containers of cap−1, cap and cap+1 items around a registered count cap (silent-cap probes); §5.1 |
 
 ### 6.1 `sizes`: content at documented size thresholds (PRD F-FIX-02)
 

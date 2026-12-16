@@ -5,6 +5,27 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- Silent-cap probes (PRD F-FIX-04, FR-FIX-05): registry entries of type **cap**
+  (`model.CountCap`, `Caps()` next to each provider catalogue) with request, number, behaviour
+  (`page`: the rest follows behind a continuation; `listing`: the rest is not returned), the
+  collector that reaches the request, source URL and access date, and what is `UNVERIFIED`. The
+  known-limitations registry is now **`lr-1.1.0`**: its hash covers the caps, and
+  `LIMITATIONS.md` and `emctl limitations --json` list them. Entries: Graph `$top` 1,000,
+  message delta `$filter` 5,000 and `$search` 1,000 (both without a collector yet); Gmail
+  `maxResults` 500; Slack `limit` 999 and the 15-object non-Marketplace page; the simulator's own
+  25-item silent listing cap. A cap reclassifies no finding and no rule changed (rule set stays
+  `rs-1.3.0`).
+- Fixture `caps` generator (FIXTURE_LANGUAGE §5.1): containers of cap−1, cap and cap+1 items around
+  a named registry cap (up to 10,000 items per container). Probe fixtures for every cap under
+  `fixtures/probes/`. `emctl fixtures validate` refuses a probe whose cap is unknown or whose
+  number, kind or provider differ from the registry.
+- `emctl probe caps`: runs the simulator's cap probes offline and applies the deterministic count
+  check (`limits.EvaluateProbe`: exactly the documented count per container, the rest COMP-001
+  findings and nothing else); exit status 1 when a probe differs from the registry. `--coverage`
+  fails unless every cap has a probe crossing it (also a test, so CI).
+- Simulator knob `SilentListingCap` and profile `silent-listing-cap`: a listing returns at most 25
+  items with no next cursor and an agreeing total. `emctl demo --fixtures fixtures/probes/sim
+  --drift silent-listing-cap` seals a verifiable FAIL pack with one COMP-001 finding.
 - Finding traceability (PRD FR-ENG-06, NFR-AUD-01), rule set **`rs-1.3.0`** (switch
   `FindingTrace`; same 20 rules and catalogue hash, no verdict changes): every finding carries
   its rule's error-taxonomy `category` and `requests`, the sequence numbers of the request rows in
