@@ -571,10 +571,18 @@ func (TextSink) Name() string { return "text" }
 
 func (TextSink) local() {}
 
-// Send implements Sink.
+// Send implements Sink. It refuses an alert whose text breaks the wording rules (Lint).
 func (t TextSink) Send(_ context.Context, a Alert) error {
-	_, err := fmt.Fprintf(t.W, "ALERT %-6s %-5s %s  %s  [id %s, ledger entry %d]\n", a.Severity, a.Kind, a.Stream, a.Summary, a.ID, a.LedgerSeq)
+	if err := checkWording(a, ChannelText); err != nil {
+		return err
+	}
+	_, err := io.WriteString(t.W, textLine(a))
 	return err
+}
+
+// textLine is the TextSink's line for an alert.
+func textLine(a Alert) string {
+	return fmt.Sprintf("ALERT %-6s %-5s %s  %s  [id %s, ledger entry %d]\n", a.Severity, a.Kind, a.Stream, a.Summary, a.ID, a.LedgerSeq)
 }
 
 // JSONLSink writes each alert as one canonical JSON line (for example to an append-only file).
@@ -585,8 +593,11 @@ func (JSONLSink) Name() string { return "jsonl" }
 
 func (JSONLSink) local() {}
 
-// Send implements Sink.
+// Send implements Sink. It refuses an alert whose text breaks the wording rules (Lint).
 func (j JSONLSink) Send(_ context.Context, a Alert) error {
+	if err := checkWording(a, ChannelJSON); err != nil {
+		return err
+	}
 	b, err := canon.Marshal(a)
 	if err != nil {
 		return err

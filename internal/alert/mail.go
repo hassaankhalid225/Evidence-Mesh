@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/wording"
 )
 
 // Attachment is a file attached to a Mail.
@@ -44,8 +46,13 @@ var (
 // text part, then one base64 part per attachment, CRLF line ends. The output depends only on its
 // inputs (the MIME boundary is derived from the content), so the same report and time give the
 // same bytes. The boundary starts with "=_", which can occur in neither quoted-printable nor
-// base64 text (RFC 2045 §6.7, RFC 2046 §5.1.1), so it never collides with a part's content.
+// base64 text (RFC 2045 §6.7, RFC 2046 §5.1.1), so it never collides with a part's content. It
+// refuses a subject or text that breaks the wording rules (FR-EVD-12); attachments are the
+// renderers' own outputs and are linted there.
 func MailMessage(m Mail, from string, to []string, now time.Time) ([]byte, error) {
+	if err := wording.Check("alert: mail", wording.LintText(m.Subject+"\n\n"+m.Text)); err != nil {
+		return nil, err
+	}
 	if !mailTokenRE.MatchString(m.ID) {
 		return nil, fmt.Errorf("%w: message ID %q: letters, digits, '.', '_' and '-' only", errMailFields, m.ID)
 	}

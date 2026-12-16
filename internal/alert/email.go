@@ -184,9 +184,13 @@ func (e *Email) deliver(ctx context.Context, msg []byte) error {
 
 // EmailMessage renders an alert as an RFC 5322 message: a Q-encoded subject, a Message-ID
 // derived from the alert ID, and a quoted-printable UTF-8 plain-text body with CRLF line ends.
+// It refuses an alert whose text breaks the wording rules (Lint).
 func EmailMessage(a Alert, from string, to []string, now time.Time) ([]byte, error) {
+	if err := checkWording(a, ChannelEmail); err != nil {
+		return nil, err
+	}
 	domain := from[strings.LastIndexByte(from, '@')+1:]
-	subject := fmt.Sprintf("[EvidenceMesh] %s %s alert: %s", strings.ToUpper(a.Severity), a.Kind, oneLine(clip(a.Stream)))
+	subject, body := emailText(a)
 	var h bytes.Buffer
 	for _, kv := range [][2]string{
 		{"From", from},
@@ -204,20 +208,26 @@ func EmailMessage(a Alert, from string, to []string, now time.Time) ([]byte, err
 	}
 	h.WriteString("\r\n")
 
-	var text strings.Builder
-	fmt.Fprintf(&text, "EvidenceMesh %s %s alert\n\n%s\n\n", strings.ToUpper(a.Severity), a.Kind, clip(a.Summary))
-	for _, f := range facts(a) {
-		fmt.Fprintf(&text, "%s: %s\n", f[0], f[1])
-	}
-	text.WriteString("\n" + a.Note + "\n")
 	qp := quotedprintable.NewWriter(&h)
-	if _, err := qp.Write([]byte(strings.ReplaceAll(text.String(), "\n", "\r\n"))); err != nil {
+	if _, err := qp.Write([]byte(strings.ReplaceAll(body, "\n", "\r\n"))); err != nil {
 		return nil, err
 	}
 	if err := qp.Close(); err != nil {
 		return nil, err
 	}
 	return h.Bytes(), nil
+}
+
+// emailText is an alert's email subject and plain-text body (\n line ends).
+func emailText(a Alert) (subject, body string) {
+	subject = fmt.Sprintf("[EvidenceMesh] %s %s alert: %s", strings.ToUpper(a.Severity), a.Kind, oneLine(clip(a.Stream)))
+	var text strings.Builder
+	fmt.Fprintf(&text, "EvidenceMesh %s %s alert\n\n%s\n\n", strings.ToUpper(a.Severity), a.Kind, clip(a.Summary))
+	for _, f := range facts(a) {
+		fmt.Fprintf(&text, "%s: %s\n", f[0], f[1])
+	}
+	text.WriteString("\n" + a.Note + "\n")
+	return subject, text.String()
 }
 
 // oneLine removes CR and LF so a value cannot start a new header.

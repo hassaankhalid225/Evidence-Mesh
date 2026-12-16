@@ -77,8 +77,12 @@ func (c *Chat) Name() string {
 
 // Send implements Sink. It spaces messages to stay within the chat tool's documented rate
 // limit. A refused or throttled message (for example HTTP 429) is an error; the dispatcher
-// retries a throttled one after its Retry-After (delivery.go).
+// retries a throttled one after its Retry-After (delivery.go). An alert whose text breaks the
+// wording rules (Lint) is refused before anything is sent.
 func (c *Chat) Send(ctx context.Context, a Alert) error {
+	if err := checkWording(a, c.format); err != nil {
+		return err
+	}
 	var body []byte
 	var err error
 	switch c.format {

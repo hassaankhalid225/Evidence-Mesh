@@ -129,8 +129,12 @@ func VerifySignature(secret []byte, ts, sig string, body []byte, now time.Time, 
 	return nil
 }
 
-// Send implements Sink. Any 2xx status is success.
+// Send implements Sink. Any 2xx status is success. An alert whose text breaks the wording rules
+// (Lint) is refused before anything is sent.
 func (w *Webhook) Send(ctx context.Context, a Alert) error {
+	if err := checkWording(a, ChannelJSON); err != nil {
+		return err
+	}
 	body, err := canon.Marshal(a)
 	if err != nil {
 		return Permanent(err)
