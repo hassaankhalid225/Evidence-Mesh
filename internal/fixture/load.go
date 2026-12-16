@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -98,6 +99,15 @@ func ParseWithPolicy(b []byte, p Policy) (*Set, error) {
 	// time.Time and a string field would be silently rewritten to "2026-01-01T00:00:00Z".
 	// Time-typed fields are still parsed and canonicalised from that text by Expand.
 	keepTimestampLiterals(&root)
+	// No implicit conversions: yaml.v3 would decode `name: 123` or `name: true` into a string
+	// field as its text, and an empty value (null) as the zero value. Both are refused, so a value
+	// means what its YAML type says and the JSON Schema (fdl-v1.schema.json) accepts what the
+	// loader accepts.
+	if len(root.Content) == 1 {
+		if err := checkTypes(root.Content[0], reflect.TypeOf(Set{}), ""); err != nil {
+			return nil, err
+		}
+	}
 	// Structure first, then content: a file that is not plain FDL gets its structural code.
 	if err := synth.checkNode(&root, false); err != nil {
 		return nil, err
@@ -117,6 +127,75 @@ func keepTimestampLiterals(n *yaml.Node) {
 	for _, c := range n.Content {
 		keepTimestampLiterals(c)
 	}
+}
+
+// checkTypes refuses a null where a key of the FDL schema expects a value, and a scalar that is
+// not a string (an integer or boolean) where it expects a string. t is the Go type the node
+// decodes into; path names the key for the message. Values of free-form fields (an item's or
+// operation's fields) are typed by the provider catalogue and checked by Expand, so they are not
+// looked at here.
+func checkTypes(n *yaml.Node, t reflect.Type, path string) error {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() == reflect.Interface {
+		return nil
+	}
+	if n.Kind == yaml.ScalarNode && n.Tag == "!!null" {
+		return &LoadError{Code: CodeType, Line: n.Line, Msg: fmt.Sprintf("%s: empty value (null); leave the key out or give a value", path)}
+	}
+	switch t.Kind() {
+	case reflect.String:
+		if n.Kind == yaml.ScalarNode && n.Tag != "!!str" {
+			return &LoadError{Code: CodeType, Line: n.Line, Msg: fmt.Sprintf("%s: %s %q where a string is expected (quote it if it is text)", path, strings.TrimPrefix(n.Tag, "!!"), n.Value)}
+		}
+	case reflect.Slice:
+		if n.Kind == yaml.SequenceNode {
+			for i, c := range n.Content {
+				if err := checkTypes(c, t.Elem(), fmt.Sprintf("%s[%d]", path, i)); err != nil {
+					return err
+				}
+			}
+		}
+	case reflect.Map:
+		if n.Kind == yaml.MappingNode {
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				if err := checkTypes(n.Content[i+1], t.Elem(), path+"."+n.Content[i].Value); err != nil {
+					return err
+				}
+			}
+		}
+	case reflect.Struct:
+		if n.Kind != yaml.MappingNode {
+			return nil // the decoder reports the wrong node kind
+		}
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			key := n.Content[i].Value
+			f, ok := yamlField(t, key)
+			if !ok {
+				continue // the strict decoder reports unknown keys
+			}
+			p := key
+			if path != "" {
+				p = path + "." + key
+			}
+			if err := checkTypes(n.Content[i+1], f.Type, p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// yamlField returns the field of struct type t whose yaml tag names key.
+func yamlField(t reflect.Type, key string) (reflect.StructField, bool) {
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if name, _, _ := strings.Cut(f.Tag.Get("yaml"), ","); name == key {
+			return f, true
+		}
+	}
+	return reflect.StructField{}, false
 }
 
 func checkPlainYAML(n *yaml.Node) error {

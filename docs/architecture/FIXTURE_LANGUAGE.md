@@ -23,7 +23,8 @@ Design goals:
 YAML (a JSON-compatible subset; anchors, aliases, custom tags, floats, duplicate keys and
 multiple documents are rejected). Validation is strict and done in code (`internal/fixture`:
 unknown keys are errors, and every expansion problem is reported at once). `emctl fixtures
-validate PATH` runs it, including the synthetic-content check (§1.2). A JSON Schema for editor support is planned.
+validate PATH` runs it, including the synthetic-content check (§1.2). A JSON Schema for editors
+and other tools describes the same structure (§1.3).
 
 ### 1.1 Loader error codes (PRD FR-FIX-02)
 
@@ -40,7 +41,7 @@ message), e.g. `FDL-FLOAT: yaml line 18: float "1.50" not allowed`:
 | `FDL-UNKNOWN-FIELD` | a key the FDL v1 schema does not define | a misspelt key (`lifecyle:`) would otherwise be ignored silently |
 | `FDL-DUPLICATE-KEY` | the same key twice in one mapping | which value wins would be invisible |
 | `FDL-MULTIPLE-DOCS` | a second YAML document (`---`) | a reader stopping at the first would see a different set |
-| `FDL-TYPE` | a value of the wrong YAML type for its key (`seed: forty-two`) | |
+| `FDL-TYPE` | a value of the wrong YAML type for its key (`seed: forty-two`); an integer or boolean where a string is expected (`name: 123`, `template: {text: 5}`: no conversion to its text); an empty value (`description:`, `seed: ~`) | the value would mean something other than its YAML type says; leave an optional key out instead of leaving it empty. Values inside `fields` are typed by the provider catalogue and checked at expansion |
 | `FDL-SYNTAX` | YAML that is not well formed | |
 
 Negative fixtures for every code are in `internal/fixture/testdata/invalid/` (file name
@@ -105,13 +106,56 @@ RFC 6761 <https://www.rfc-editor.org/rfc/rfc6761.html>; RFC 5737
 <https://www.rfc-editor.org/rfc/rfc5737.html>; RFC 3849 <https://www.rfc-editor.org/rfc/rfc3849.html>.
 Negative fixtures for each code are in `internal/fixture/testdata/invalid/`.
 
+### 1.3 JSON Schema (PRD F-FIX-01)
+
+`internal/fixture/fdl-v1.schema.json` is a JSON Schema (draft 2020-12, `$id`
+`https://evidencemesh.io/schemas/fdl/v1`) of a fixture set. `emctl fixtures schema` prints it. An
+editor with a YAML language server can use it, e.g. with a first line
+`# yaml-language-server: $schema=<path to fdl-v1.schema.json>`.
+
+It describes the structure: every key and its type, closed objects (unknown keys refused), key,
+kind, version, name and cap-ID patterns, the expectation modes and lifecycle operations, what each
+operation needs (`move` a `to`, `edit` at least one field, `react` and `addVersion` a `child`,
+`unreact` a `childKey`), exactly one generator mode, `containerKind` for `pageEdges` and `caps`,
+no `container` with `caps`, no `content` in a `sizes` template, and the numeric bounds that do not
+depend on the catalogue (`count` ≤ 5,000, `caps.items` 1–10,000, the seed within ±(2^53−1)).
+
+**The loader is the authority; the schema is never stricter.** A file the schema refuses is also
+refused by `emctl fixtures validate`. The loader checks more than a schema can:
+- YAML presentation, invisible in JSON: anchors, aliases, custom tags, duplicate keys, several
+  documents (§1.1);
+- a float with no fraction (`1e3`, `42.0`, `!!float 3`): JSON has one number type and JSON Schema
+  counts these as integers, so only the loader's `FDL-FLOAT` refuses them;
+- synthetic content (§1.2);
+- references (containers, parents, children, `move` targets), unique keys, and the provider's kind
+  catalogue: which kinds exist, their field names and types, which lifecycle operations they
+  allow, declared size thresholds and registered caps;
+- bounds that are sums (`pageSize + offset`, all `sizes` content together).
+
+**Kept in step by tests** (`internal/fixture/schema_test.go`, no JSON Schema library: the module
+has none and adds none; the test's validator implements the keywords the schema uses and fails on
+any other, like the API contract test):
+- every shipped fixture set, probes included, and two "kitchen sink" sets that use every construct
+  validate against the schema;
+- mutation test: thousands of changes to valid sets (each key removed, an unknown key added, each
+  value replaced by an integer, boolean, float, null, string, mapping or list, lists emptied or
+  repeated): whatever the schema refuses, the loader refuses; whatever the loader refuses with
+  `FDL-UNKNOWN-FIELD`, `FDL-TYPE` or `FDL-FLOAT`, the schema refuses. Under `-race` only the kitchen
+  sinks are mutated; CI job `fixture-golden` runs the full set on four platforms;
+- the negative files of `testdata/invalid` with those codes are refused by the schema (the two
+  integral floats excepted, as above);
+- the schema's properties are exactly the YAML keys of the Go types, every object is closed, and
+  its kind pattern and provider list match the provider catalogues.
+
+### 1.4 Example
+
 ```yaml
 apiVersion: evidencemesh.io/v1
 kind: FixtureSet
 metadata:
   name: sim-mail-core          # [a-z0-9-]+, unique
   version: 1.0.0               # SemVer; any change to items = new version
-  provider: sim                # sim | m365 | google | slack
+  provider: sim                # sim | m365 | slack | gmail
   evidenceType: mail           # provider-specific evidence type
   description: Core mailbox behaviours
 spec:
@@ -303,5 +347,40 @@ kind's content and reachable by the seeder (Gmail's 150 MB insert limit applies 
 RFC 5322 message, not to one attachment's content).
 
 ## 7. Versioning rules
-- Any change to items, generators or expectations → bump `metadata.version`.
-- Fixture sets are immutable once used in a signed run; the set's canonical hash is in every manifest.
+- Any change to items, generators or expectations → bump `metadata.version` (PRD FR-FIX-03).
+- Fixture sets are immutable once used in a signed run (PRD FR-FIX-04); the set's canonical hash
+  (`sourceHash`) and the hash of its expanded expected state (`expectedHash`) are in every
+  manifest (`fixture` in the plan and the run manifest).
+
+How this is enforced:
+
+1. **Golden pins** (`internal/fixture/golden_test.go`). Every fixture set shipped under
+   `fixtures/` (simulator, M365, Slack, Gmail and the probes) is pinned by name to its version,
+   `sourceHash`, `expectedHash` and item and step counts. A change to a set that keeps its
+   version fails with "needs a new metadata.version"; a new version without a new pin fails too,
+   and so does a pin without a file. Comments and formatting do not change `sourceHash` (it is
+   the hash of the canonical JSON of the parsed set). A change in a provider catalogue that
+   changes what the same content expands to changes `expectedHash`, so it also needs a new
+   version.
+2. **Different OS and architectures** (PRD FR-FIX-01). The CI job `fixture-golden` runs the
+   golden, determinism and schema tests on Linux amd64, Linux 386 (32-bit), macOS and Windows,
+   with `core.autocrlf` off so Windows checks out the same bytes.
+3. **The fixture registry** (`internal/fixture/registry`). A run store keeps
+   `<store>/fixtures.jsonl`: one line per registered set version, `{name, version, provider,
+   evidenceType, sourceHash, expectedHash}`. Registering the same name and version with the same
+   hashes is a no-op; with different hashes it is refused as **immutable** (the HTTP vocabulary
+   of FR-FIX-04 is `409 immutable`), with both hash pairs in the message. `emctl demo --store`
+   and `emctl schedule` register every set they use before the first run, so a changed set under
+   an old version stops the run before anything is signed. `emctl fixtures register --store
+   <dir> <paths>` registers by hand; `emctl fixtures list --store <dir> [--json]` lists, and
+   `GET /api/v1/fixtures` serves the same list (read only). The registry file is checked
+   strictly on every read (complete lines, known fields, valid hashes, unique name and version);
+   a file that fails is refused by every operation, not repaired. Writes take the store's file
+   lock (ADR-0014) and replace the file atomically. A PostgreSQL implementation
+   (`internal/fixture/registry/pgregistry`, table `fixture_registry` with triggers that refuse
+   `UPDATE`, `DELETE` and `TRUNCATE`) passes the same conformance tests and is reachable with
+   `emctl fixtures register|list --registry-dsn-env <VAR>`; runs do not use it yet (they use the
+   store's file).
+
+The registry guards against reusing a version for other content. It is not evidence: the signed
+manifest is, and a verifier checks the hashes there.

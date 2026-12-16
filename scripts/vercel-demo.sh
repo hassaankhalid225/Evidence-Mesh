@@ -77,7 +77,7 @@ rm -rf "$OUT/internal/webui/dist" # the demo embeds its own copy; emserver's bui
 cp -r deploy/vercel/server "$OUT/cmd/server"
 D="$OUT/cmd/server/demo"
 mkdir -p "$D/store/keys" "$D/web"
-cp "$S/ledger.jsonl" "$D/store/"
+cp "$S/ledger.jsonl" "$S/fixtures.jsonl" "$D/store/"
 cp -r "$S/runs" "$D/store/runs"
 find "$D/store/runs" -name '.pending-*' -prune -exec rm -rf {} + # never a half-written pack
 for k in root-key.pub.pem dev-tsa-root.pem history.jsonl; do cp "$S/keys/$k" "$D/store/keys/"; done

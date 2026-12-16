@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://evidencemesh.io/schemas/fdl/v1",
+  "title": "EvidenceMesh Fixture Definition Language v1",
+  "description": "A fixture set (docs/architecture/FIXTURE_LANGUAGE.md), for editor support and tooling. A file this schema refuses is also refused by `emctl fixtures validate`. The validator also checks what a schema cannot express: YAML anchors, aliases, custom tags and duplicate keys (FDL-* loader codes), synthetic content (FIXTURE_LANGUAGE.md §1.2), referential integrity (containers, parents, children), the provider's kind catalogue (kinds, field names and types, lifecycle operations) and generator bounds that depend on the catalogue or on sums.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "metadata"],
+  "properties": {
+    "apiVersion": {"const": "evidencemesh.io/v1"},
+    "kind": {"const": "FixtureSet"},
+    "metadata": {"$ref": "#/$defs/metadata"},
+    "spec": {"$ref": "#/$defs/spec"}
+  },
+  "$defs": {
+    "key": {
+      "description": "A stable logical identifier chosen by the fixture author. Never sent to the provider as an ID.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "keyRef": {
+      "description": "A key defined elsewhere in the set; an empty string means not set.",
+      "type": "string",
+      "pattern": "^([a-z0-9][a-z0-9-]{0,62})?$"
+    },
+    "kindName": {
+      "description": "<domain>.<type>, e.g. mail.message. The provider's kind catalogue says which kinds exist.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*\\.[a-z][a-z0-9]*$"
+    },
+    "offsets": {
+      "type": "array",
+      "items": {"type": "integer"}
+    },
+    "template": {
+      "description": "Field name to template text. Placeholders: {{index}} {{word}} {{sentence}} {{unicode}} {{time}}, and {{size}} for the sizes generator.",
+      "type": "object",
+      "additionalProperties": {"type": "string"}
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "provider", "evidenceType"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"},
+        "version": {
+          "description": "MAJOR.MINOR.PATCH. Any change to items, generators or expectations needs a new version (PRD FR-FIX-03).",
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "provider": {"enum": ["gmail", "m365", "sim", "slack"]},
+        "evidenceType": {"type": "string", "minLength": 1},
+        "description": {"type": "string"}
+      }
+    },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seed": {
+          "description": "Deterministic generator seed; within the canonical JSON integer range.",
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "containers": {"type": "array", "items": {"$ref": "#/$defs/container"}},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+        "generators": {"type": "array", "items": {"$ref": "#/$defs/generator"}}
+      }
+    },
+    "container": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "kind"],
+      "properties": {
+        "key": {"$ref": "#/$defs/key"},
+        "kind": {"$ref": "#/$defs/kindName"},
+        "name": {"description": "Display name; defaults to the key.", "type": "string"}
+      }
+    },
+    "fieldValue": {
+      "description": "A canonical field value: string (also an RFC 3339 timestamp), integer, boolean or list of strings. FDL has no floats and no null.",
+      "oneOf": [
+        {"type": ["string", "integer", "boolean"]},
+        {"type": "array", "items": {"type": "string"}}
+      ]
+    },
+    "fields": {
+      "description": "Field name to value. The pseudo-field content becomes sha256 and size for kinds that have them.",
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/fieldValue"}
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "kind"],
+      "properties": {
+        "key": {"$ref": "#/$defs/key"},
+        "kind": {"$ref": "#/$defs/kindName"},
+        "container": {"$ref": "#/$defs/keyRef"},
+        "parent": {"$ref": "#/$defs/keyRef"},
+        "fields": {"$ref": "#/$defs/fields"},
+        "expect": {
+          "description": "Field name to expectation mode, overriding the kind catalogue's default.",
+          "type": "object",
+          "additionalProperties": {"enum": ["exact", "normalized", "captured", "tolerance", "presence", "ignore"]}
+        },
+        "children": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+        "lifecycle": {"type": "array", "items": {"$ref": "#/$defs/op"}}
+      }
+    },
+    "op": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": {"enum": ["edit", "delete", "restore", "move", "react", "unreact", "addVersion"]},
+        "fields": {"$ref": "#/$defs/fields"},
+        "to": {"$ref": "#/$defs/keyRef"},
+        "child": {"$ref": "#/$defs/item"},
+        "childKey": {"$ref": "#/$defs/keyRef"}
+      },
+      "allOf": [
+        {
+          "if": {"required": ["op"], "properties": {"op": {"const": "edit"}}},
+          "then": {"required": ["fields"], "properties": {"fields": {"minProperties": 1}}}
+        },
+        {
+          "if": {"required": ["op"], "properties": {"op": {"const": "move"}}},
+          "then": {"required": ["to"], "properties": {"to": {"$ref": "#/$defs/key"}}}
+        },
+        {
+          "if": {"required": ["op"], "properties": {"op": {"enum": ["react", "addVersion"]}}},
+          "then": {"required": ["child"]}
+        },
+        {
+          "if": {"required": ["op"], "properties": {"op": {"const": "unreact"}}},
+          "then": {"required": ["childKey"], "properties": {"childKey": {"$ref": "#/$defs/key"}}}
+        }
+      ]
+    },
+    "generator": {
+      "description": "Produces many items deterministically. Exactly one mode: count (> 0), pageEdges, corpus, sizes or caps.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "kind", "template"],
+      "properties": {
+        "key": {"$ref": "#/$defs/key"},
+        "kind": {"$ref": "#/$defs/kindName"},
+        "container": {"$ref": "#/$defs/keyRef"},
+        "containerKind": {"type": "string"},
+        "count": {"description": "Number of items (mode count when > 0); at most 5,000.", "type": "integer", "maximum": 5000},
+        "pageEdges": {"$ref": "#/$defs/pageEdges"},
+        "corpus": {"description": "A built-in corpus (mode corpus when not empty).", "enum": ["", "unicode", "dst"]},
+        "sizes": {"$ref": "#/$defs/sizes"},
+        "caps": {"$ref": "#/$defs/caps"},
+        "template": {"$ref": "#/$defs/template", "minProperties": 1},
+        "baseTime": {"description": "RFC 3339 start for {{time}}.", "type": "string"},
+        "stepSeconds": {"description": "Seconds added to baseTime per item.", "type": "integer"}
+      },
+      "oneOf": [
+        {"required": ["count"], "properties": {"count": {"minimum": 1}}},
+        {"required": ["pageEdges"]},
+        {"required": ["corpus"], "properties": {"corpus": {"minLength": 1}}},
+        {"required": ["sizes"]},
+        {"required": ["caps"]}
+      ],
+      "allOf": [
+        {
+          "if": {"required": ["pageEdges"]},
+          "then": {"required": ["containerKind"], "properties": {"containerKind": {"minLength": 1}}}
+        },
+        {
+          "if": {"required": ["caps"]},
+          "then": {
+            "required": ["containerKind"],
+            "properties": {"containerKind": {"minLength": 1}, "container": {"maxLength": 0}}
+          }
+        },
+        {
+          "if": {"required": ["sizes"]},
+          "then": {"properties": {"template": {"not": {"required": ["content"]}}}}
+        }
+      ]
+    },
+    "pageEdges": {
+      "description": "One container per offset holding pageSize+offset items, plus one with manyPages*pageSize+1 items when manyPages > 0 (FIXTURE_LANGUAGE.md §5).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pageSize"],
+      "properties": {
+        "pageSize": {"type": "integer", "minimum": 1},
+        "offsets": {"$ref": "#/$defs/offsets"},
+        "manyPages": {"type": "integer"}
+      }
+    },
+    "caps": {
+      "description": "A silent-cap probe: one container per offset holding items+offset items around a registered count cap (FIXTURE_LANGUAGE.md §5.1).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cap", "items", "offsets"],
+      "properties": {
+        "cap": {"description": "The known-limitations registry ID of the cap.", "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)+$"},
+        "items": {"type": "integer", "minimum": 1, "maximum": 10000},
+        "offsets": {"$ref": "#/$defs/offsets", "minItems": 1, "uniqueItems": true}
+      }
+    },
+    "sizes": {
+      "description": "One item per offset whose content is exactly threshold+offset bytes, around a size threshold the kind catalogue declares (FIXTURE_LANGUAGE.md §6.1).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["threshold", "offsets"],
+      "properties": {
+        "threshold": {"type": "string", "minLength": 1},
+        "offsets": {"$ref": "#/$defs/offsets", "minItems": 1, "uniqueItems": true},
+        "child": {"$ref": "#/$defs/sizedChild"}
+      }
+    },
+    "sizedChild": {
+      "description": "The child that carries the sized content (key \"content\").",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/kindName"},
+        "template": {"$ref": "#/$defs/template", "not": {"required": ["content"]}}
+      }
+    }
+  }
+}
