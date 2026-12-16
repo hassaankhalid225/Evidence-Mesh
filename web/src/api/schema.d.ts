@@ -276,10 +276,50 @@ export interface paths {
          *     The issue, events and fingerprints come from the verified ledger. Findings and records
          *     come from the run packs, each verified on this request (the same checks as
          *     `GET /api/v1/runs/{runId}`); a pack that is missing, does not match the ledger or does
-         *     not verify contributes nothing, and its `pack.state` says why. Nothing is inferred: no
-         *     recommended action, no provider change links and no raw response bodies.
+         *     not verify contributes nothing, and its `pack.state` says why. Nothing is inferred and
+         *     there are no raw response bodies. The recommended action is in the Change Event
+         *     (`GET /api/v1/drift/issues/change-event`).
          */
         get: operations["getDriftIssue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/drift/issues/change-event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Change Event of one drift issue (JSON or HTML download)
+         * @description The Change Event of one tracked issue (PRD FR-DRF-08), for the customer's own change impact
+         *     assessment: what changed (rule ID, name and "fires when" text), the affected stream,
+         *     evidence type, recipe and assertion, severity, class and error category, the status, open
+         *     since and age (measured against the newest run time-stamp in the ledger, never a server
+         *     clock), the full state history with ledger entry numbers and run IDs, whether our
+         *     configuration fingerprint changed, the verified run packs, the provider change entries a
+         *     person linked to the issue (linker and rationale verbatim), one fixed non-prescriptive
+         *     recommended action per rule, and the customer-decision fields, which are always `null`.
+         *     Format `change-event/v1`; the JSON Schema is `internal/changeevent/change-event-v1.schema.json`
+         *     (the same as `components/schemas/ChangeEvent` here).
+         *
+         *     Built only from verified input: the ledger (as every ledger route), the run pack of every
+         *     run that recorded a transition of the issue (verified on this request and matched to the
+         *     ledger; otherwise `409 pack-not-verified`, and no Change Event) and, when the server has a
+         *     watch directory, the change watcher's change log and link log (otherwise
+         *     `503 watch-log-unverified`). The response is the same bytes `emctl changeevent --store`
+         *     writes for the same inputs and trust material, and carries a strong `ETag` (SHA-256 of the
+         *     body). Sent as an attachment. `format=html` is the same data as a print-ready page with no
+         *     scripts (inline styles only). Needs `read`: the export renders data a reader can already
+         *     see and signs, stores and records nothing (ADR-0013 §7).
+         */
+        get: operations["getChangeEvent"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1496,6 +1536,222 @@ export interface components {
             /** @description Whether a change log was read. */
             changeWatcher: boolean;
         };
+        /** @description change-event/v1: one drift issue exported for the customer's own change impact assessment (PRD FR-DRF-08). Test results, not a statement that any method is fit for purpose. Built only from a verified drift ledger (and, from a run store, verified run packs and verified change watcher logs); deterministic: the same inputs give the same bytes. */
+        ChangeEvent: {
+            /** @enum {string} */
+            schema: "https://evidencemesh.io/schemas/change-event/v1";
+            /** @description Identifies the drift issue (stream and signature): the same for every export of it. source.ledger identifies the state exported. */
+            id: string;
+            notice: string;
+            source: components["schemas"]["ChangeEventSource"];
+            /** @description What changed: the rule that fired and the signature. */
+            whatChanged: {
+                signature: string;
+                rule: components["schemas"]["ChangeEventRule"];
+            };
+            /** @description What the issue concerns. Provider, evidence type, fixture and recipe are the parts of the stream ID (empty when it is not in that form). */
+            affected: {
+                stream: string;
+                provider: string;
+                evidenceType: string;
+                fixture: string;
+                recipe: string;
+                assertions: components["schemas"]["ChangeEventAssertion"][];
+            };
+            /** @description From the rule catalogue; empty when the rule is not in it. */
+            classification: {
+                /** @enum {string} */
+                severity: "" | "critical" | "major" | "minor" | "info";
+                class: string;
+                errorCategory: string;
+            };
+            /** @description The issue's state at the end of the ledger and how long it has been open. */
+            status: {
+                current: components["schemas"]["ChangeEventStatusName"];
+                meaning: string;
+                firstSeenRun: string;
+                lastSeenRun: string;
+                /** @description Empty when never confirmed. */
+                confirmedInRun: string;
+                /**
+                 * Format: date-time
+                 * @description Time of the transition that opened the current (or, when resolved, the last) episode.
+                 */
+                openSince: string;
+                /**
+                 * Format: date-time
+                 * @description null unless the issue is resolved.
+                 */
+                resolvedAt: string | null;
+                /** @description From openSince to resolvedAt when resolved, otherwise to source.ledger.time. */
+                ageSeconds: number;
+                /** @description ageSeconds in words, to the minute. */
+                age: string;
+                /** @enum {string} */
+                ageTo: "ledger-time" | "resolved-at";
+            };
+            /** @description Every recorded transition of the issue, in ledger order. */
+            history: components["schemas"]["ChangeEventTransition"][];
+            /** @description Did our configuration change? The fingerprint of the stream's last PASS run before the issue first appeared (baseline) against the run that first saw it. */
+            configuration: {
+                question: string;
+                /** @enum {string} */
+                answer: "no" | "yes" | "not-compared";
+                detail: string;
+                baseline: components["schemas"]["ChangeEventConfigSide"] | null;
+                firstSeen: components["schemas"]["ChangeEventConfigSide"];
+                changed: string[];
+            };
+            /** @description The run pack of every run that recorded a transition, in ledger order; empty when source.runPacks.verified is false. */
+            runs: components["schemas"]["ChangeEventRun"][];
+            /** @description Change entries linked to the issue in the change watcher's verified link log. */
+            providerChanges: {
+                /** @enum {string} */
+                state: "verified" | "not-supplied";
+                detail: string;
+                links: components["schemas"]["ChangeEventLink"][];
+            };
+            /** @description A fixed, non-prescriptive suggestion per rule ID. */
+            recommendedAction: {
+                rule: string;
+                text: string;
+                note: string;
+            };
+            /** @description Supplied by the customer (FSR Code of Practice v2, 24.9.18-24.9.19): always present, always null here. */
+            customerDecisions: {
+                note: string;
+                potentialToInfluenceResults: components["schemas"]["ChangeEventCustomerField"];
+                impactDecision: components["schemas"]["ChangeEventCustomerField"];
+                riskAssessment: components["schemas"]["ChangeEventCustomerField"];
+                verificationAgainstOriginalValidation: components["schemas"]["ChangeEventCustomerField"];
+                revalidationOrReverification: components["schemas"]["ChangeEventCustomerField"];
+                actions: components["schemas"]["ChangeEventCustomerField"];
+                assessedBy: components["schemas"]["ChangeEventCustomerField"];
+                authorisedBy: components["schemas"]["ChangeEventCustomerField"];
+            };
+        };
+        /** @description The verified records the event was built from. */
+        ChangeEventSource: {
+            ledger: components["schemas"]["ChangeEventLedger"];
+            /** @description Whether the run pack of every run that recorded a transition was verified. */
+            runPacks: {
+                /** @description true when built from a run store: every such pack verified and matches its ledger entry. false when built from a ledger file alone; runs is then empty. */
+                verified: boolean;
+                detail: string;
+            };
+            /** @description Rule catalogue version of the build that produced the event (whatChanged.rule comes from it). */
+            ruleSet: string;
+        };
+        /** @description The drift ledger state the event was computed from (verified: hash chain, sequence, policy and replay). */
+        ChangeEventLedger: {
+            entries: number;
+            /** @description Hash of the last ledger entry. */
+            headHash: string;
+            /** @description SHA-256 of the ledger file bytes that verified. */
+            sha256: string;
+            /** @description The drift policy recorded in the ledger. */
+            policy: {
+                confirmations: number;
+                flakyWindow: number;
+                flakyFlips: number;
+            };
+            /**
+             * Format: date-time
+             * @description The newest run time-stamp (RFC 3161, from the run's manifest) in the ledger: the 'now' of the export. No other clock is used.
+             */
+            time: string;
+            verification: string;
+        };
+        /** @description The rule that fired, from the rule catalogue. When inCatalogue is false the ledger names a rule ID this build does not know, and name and firesWhen are empty. */
+        ChangeEventRule: {
+            id: string;
+            name: string;
+            /** @description The rule's "fires when" text, verbatim from the catalogue. */
+            firesWhen: string;
+            inCatalogue: boolean;
+        };
+        /** @description A rule applied to one scope of the fixture: the drift signature split into its parts. */
+        ChangeEventAssertion: {
+            /** @description The drift signature, rule|container|key|childKey|field. */
+            id: string;
+            rule: string;
+            container: string;
+            itemKey: string;
+            childKey: string;
+            field: string;
+        };
+        /** @enum {string} */
+        ChangeEventStatusName: "suspected" | "confirmed" | "resolved" | "flaky";
+        /** @description One recorded status transition, in ledger order. */
+        ChangeEventTransition: {
+            /** @description The ledger entry (seq) that recorded the transition. */
+            ledgerEntry: number;
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            from: "none" | "suspected" | "confirmed" | "resolved" | "flaky";
+            to: components["schemas"]["ChangeEventStatusName"];
+            runId: string;
+            /** @description Manifest hash recorded in the ledger entry; empty when the entry records another run. */
+            manifestSha256: string;
+            /** @description Components of our configuration fingerprint that differ from the stream's previous conclusive run. */
+            configChanged: string[];
+        };
+        /** @description One run's configuration fingerprint, as the ledger records it. */
+        ChangeEventConfigSide: {
+            runId: string;
+            recorded: boolean;
+            sha256: string;
+            components: {
+                [key: string]: string;
+            };
+        };
+        /** @description The verified run pack of a run that recorded a transition of the issue. */
+        ChangeEventRun: {
+            runId: string;
+            ledgerEntry: number;
+            /** @enum {string} */
+            verdict: "PASS" | "WARN" | "FAIL" | "INCONCLUSIVE";
+            /** Format: date-time */
+            manifestTime: string;
+            manifestSha256: string;
+            fingerprintSha256: string;
+            /** @description Verifier checks that passed with a caveat, quoted verbatim. */
+            trustWarnings: string[];
+        };
+        /** @description A change watcher entry. title is verbatim from the provider's changelog or API description. */
+        ChangeEventChange: {
+            id: string;
+            source: string;
+            providers: string[];
+            kind: string;
+            title: string;
+            link: string;
+            published: string;
+            observedAt: string;
+        };
+        /** @description A link a person recorded between a change entry and the issue. linker and rationale are verbatim; a link decides nothing. */
+        ChangeEventLink: {
+            changeId: string;
+            /** @enum {string} */
+            type: "documented" | "undocumented" | "candidate";
+            linker: string;
+            rationale: string;
+            /** Format: date-time */
+            at: string;
+            fromSuggestion: boolean;
+            change: components["schemas"]["ChangeEventChange"];
+        };
+        /** @description A field only the customer fills in. In a Change Event its value is always null. */
+        ChangeEventCustomerField: {
+            label: string;
+            /** @description The clause the field relates to, or empty. */
+            reference: string;
+            /** @enum {string} */
+            suppliedBy: "customer";
+            /** @description Always null: supplied by the customer, never by EvidenceMesh. */
+            value: null;
+        };
     };
     responses: {
         /**
@@ -1660,7 +1916,7 @@ export interface components {
          *     (`sha-256=:<base64>:`). The same digest as the `ETag`, in another encoding.
          */
         ReprDigest: string;
-        /** @description `attachment; filename="<name>"` with an ASCII file name: `<runId>.zip`, `<runId>-report.pdf` or `weekly-<week>.pdf`. */
+        /** @description `attachment; filename="<name>"` with an ASCII file name: `<runId>.zip`, `<runId>-report.pdf`, `weekly-<week>.pdf` or `change-event-<id>.json` / `.html`. */
         ContentDisposition: string;
         /** @description Set on every response. JSON responses allow nothing; the report allows inline styles only. */
         ContentSecurityPolicy: string;
@@ -2127,6 +2383,75 @@ export interface operations {
                 };
             };
             503: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getChangeEvent: {
+        parameters: {
+            query: {
+                /** @description The issue's stream (exact match). */
+                stream: string;
+                /** @description The issue's signature, `rule|container|key|childKey|field` (exact match). */
+                signature: string;
+                /** @description `json` (default): the canonical change-event/v1 JSON. `html`: the same data as a page. */
+                format?: "json" | "html";
+            };
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Change Event, as an attachment named `change-event-<id>.json` or `.html`. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Content-Disposition": components["headers"]["ContentDisposition"];
+                    "Content-Security-Policy": components["headers"]["ContentSecurityPolicy"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeEvent"];
+                    "text/html": string;
+                };
+            };
+            304: components["responses"]["NotModified"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description The ledger has no such stream, or tracks no issue with this signature in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description The pack of a run that recorded a transition of the issue is missing, does not match the
+             *     ledger or does not verify (problem type `pack-not-verified`). No Change Event is produced.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The ledger or the change watcher's logs do not verify, the store's trust files are unreadable, or no verification slot was free. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };

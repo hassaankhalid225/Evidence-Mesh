@@ -545,6 +545,47 @@ describe("Drift issue detail", () => {
     }
   });
 
+  it("offers the Change Event as JSON and HTML downloads, and none when its input does not verify", async () => {
+    const d = fx.issueDetail();
+    const { container, unmount } = (mockApi(withDetail(d)), renderApp(issuePath));
+    const section = await screen.findByRole("region", { name: "Export Change Event" });
+    for (const [name, format] of [
+      [/Download Change Event \(JSON\)/, "json"],
+      [/Download Change Event \(HTML\)/, "html"],
+    ] as const) {
+      const link = within(section).getByRole("link", { name });
+      expect(link).toHaveAttribute("download");
+      const href = new URL(link.getAttribute("href") ?? "", "http://localhost");
+      expect(href.pathname).toBe("/api/v1/drift/issues/change-event");
+      expect(href.searchParams.get("stream")).toBe(d.issue.stream);
+      expect(href.searchParams.get("signature")).toBe(d.issue.signature);
+      expect(href.searchParams.get("format")).toBe(format);
+    }
+    expect(within(section).getByText(/potential to influence results\?/)).toBeInTheDocument();
+    expect(screen.queryByText(/not shown on this page yet/)).toBeNull();
+    await expectNoAxeViolations(container);
+    unmount();
+
+    // A run pack that does not verify, or change watcher logs that do not verify: no download.
+    const unverifiedPack = fx.issueDetail();
+    unverifiedPack.lastSeenRun = {
+      ...unverifiedPack.lastSeenRun,
+      pack: { state: "unverified", detail: "the pack does not verify" },
+    };
+    const unverifiedLinks = fx.issueDetail();
+    unverifiedLinks.changeLinks = { state: "unverified", detail: "the link log does not verify", links: [] };
+    for (const [e, text] of [
+      [unverifiedPack, /run pack of a run that recorded a transition/],
+      [unverifiedLinks, /change watcher's logs do not verify/],
+    ] as const) {
+      const r = (mockApi(withDetail(e)), renderApp(issuePath));
+      const s = await screen.findByRole("region", { name: "Export Change Event" });
+      expect(within(s).getByText(text)).toBeInTheDocument();
+      expect(within(s).queryByRole("link", { name: /Download Change Event/ })).toBeNull();
+      r.unmount();
+    }
+  });
+
   it("shows the server's 404 problem and asks for an issue when none is selected", async () => {
     const fetchMock = mockApi(
       withDetail(fx.problem("not-found", 404, "the ledger tracks no drift issue with this signature"), 404),

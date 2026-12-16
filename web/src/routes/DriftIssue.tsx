@@ -10,6 +10,7 @@ import type {
   IssueRun,
   ItemSnapshot,
 } from "../api/client";
+import { changeEventUrl } from "../api/client";
 import { driftIssueQuery } from "../api/queries";
 import { Badge, DriftStatusBadge, VerdictBadge } from "../components/Badge";
 import { Hash } from "../components/Hash";
@@ -693,6 +694,48 @@ function LinkedChanges({ d }: { d: DriftIssueDetail }) {
   );
 }
 
+// ---- Change Event export (FR-DRF-08, UJ-2 step 8) ----------------------------------------------
+
+function ExportChangeEvent({ d }: { d: DriftIssueDetail }) {
+  const q = { stream: d.issue.stream, signature: d.issue.signature };
+  // The server builds a Change Event only from verified input; say so up front when this page
+  // already shows that something it needs does not verify.
+  const blocked =
+    d.firstSeenRun.pack.state !== "verified" || d.lastSeenRun.pack.state !== "verified"
+      ? "the run pack of a run that recorded a transition of this issue does not verify (see the runs above)"
+      : d.changeLinks.state === "unverified"
+        ? "the change watcher's logs do not verify"
+        : null;
+  return (
+    <Section title="Export Change Event" id="export-heading">
+      <p className="mb-3 max-w-3xl text-sm">
+        The Change Event holds this issue&apos;s facts for your own change impact assessment: what changed, severity
+        and error category, open since and age, the state history with ledger entries and runs, whether our
+        configuration changed, linked provider changes and a recommended action. Every assessment and decision field in
+        it, such as &ldquo;potential to influence results?&rdquo;, is empty: those are yours to fill in.
+      </p>
+      {blocked ? (
+        <Empty>No Change Event can be exported: {blocked}. The server builds it only from verified input.</Empty>
+      ) : (
+        <div className="flex flex-wrap gap-x-6 gap-y-2">
+          <a href={changeEventUrl({ ...q, format: "json" })} download className="font-semibold">
+            Download Change Event (JSON)
+          </a>
+          <a href={changeEventUrl({ ...q, format: "html" })} download className="font-semibold">
+            Download Change Event (HTML)
+          </a>
+        </div>
+      )}
+      <p className="mt-3 max-w-3xl text-xs text-muted">
+        The JSON follows the change-event/v1 schema. The server verifies the ledger, the run pack of every run that
+        recorded a transition of this issue and the change watcher&apos;s logs again for each download, and refuses the
+        export if any of them does not verify. The same inputs always give the same file; it is unsigned, and{" "}
+        <code className="font-mono">emctl changeevent</code> produces the same bytes from the run store.
+      </p>
+    </Section>
+  );
+}
+
 // ---- State history ----------------------------------------------------------------------------
 
 function History({ events }: { events: DriftEvent[] }) {
@@ -756,7 +799,6 @@ function History({ events }: { events: DriftEvent[] }) {
       )}
       <p className="mt-3 max-w-3xl text-xs text-muted">
         &ldquo;Our configuration changed&rdquo; compares each run with the stream&apos;s previous conclusive run.
-        Recommended actions and change-event export are not shown on this page yet.
       </p>
     </Section>
   );
@@ -798,6 +840,7 @@ export function DriftIssuePage() {
               <OurConfiguration d={d} />
               <LinkedChanges d={d} />
               <History events={d.events} />
+              <ExportChangeEvent d={d} />
             </>
           )}
         </QueryView>

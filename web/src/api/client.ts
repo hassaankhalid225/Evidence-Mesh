@@ -49,6 +49,7 @@ export type DriftIssuesQuery = QueryOf<"listDriftIssues">;
 export type DriftEventsQuery = QueryOf<"listDriftEvents">;
 export type GapsQuery = QueryOf<"listGaps">;
 export type DriftIssueQuery = QueryOf<"getDriftIssue">;
+export type ChangeEventQuery = QueryOf<"getChangeEvent">;
 /** The filters of a paginated list: its query without the page parameters (limit and cursor). */
 export type PageFilters<Q> = Omit<Q, "limit" | "cursor">;
 export type ChangesQuery = QueryOf<"listChanges">;
@@ -189,6 +190,8 @@ export const weeklyReportUrl = (week: string) => apiUrl("/weekly/report", { week
 export const packUrl = (runId: string) => `${API_BASE}/runs/${encodeURIComponent(runId)}/pack`;
 export const reportPdfUrl = (runId: string) => `${API_BASE}/runs/${encodeURIComponent(runId)}/report.pdf`;
 export const weeklyPdfUrl = (week: string) => apiUrl("/weekly/report.pdf", { week });
+/** The Change Event of one drift issue: change-event/v1 JSON, or the same data as an HTML page. */
+export const changeEventUrl = (q: ChangeEventQuery) => apiUrl("/drift/issues/change-event", q);
 export const FEED_URL = `${API_BASE}/feed.atom`;
 /** The same drift feed items as JSON Feed 1.1 (application/feed+json). */
 export const JSON_FEED_URL = `${API_BASE}/feed.json`;
