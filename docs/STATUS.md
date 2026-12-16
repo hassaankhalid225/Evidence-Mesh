@@ -163,8 +163,10 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   the issues open at week end, missed slots, and the provider changes flagged as drift candidates
   that week. Rebuilt by replaying the verified ledger, so the same ledger always gives the same
   JSON. `emctl weekly`, or `emctl schedule --weekly-out DIR` to write last week's report once
-  each Monday; `GET /api/v1/weekly` serves it as JSON or HTML. Delivery (email) is not built
-  yet.
+  each Monday; `GET /api/v1/weekly` serves it as JSON or HTML. It can be emailed with the PDF and JSON
+  attached (`emctl weekly --email-to`, `emctl schedule --weekly-email-to`): the scheduler sends
+  each week once and writes `weekly-<week>.sent.json` (hashes, recipient count); a PDF that does
+  not render from the JSON is never sent (`docs/architecture/WEEKLY_REPORT.md` §6).
 - **PDF reports** (F-EVD-05, FR-ALR-04, ADR-0011, `internal/report/pdf`): the run, period and
   weekly reports also render as PDF with a small writer built on the Go standard library
   (A4, clause-map margin, header rows repeated across pages, "Page N of M"). The same data gives
@@ -223,7 +225,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 3. Postgres queue and checkpointed campaign steps (ADR-0002), and M365 streams in `emctl schedule`
    once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
-5. Alerts and the weekly report: per-stream routing, PDF/A (embedded font, XMP, veraPDF in CI), PDFs over the API, the weekly report by email;
+5. Alerts and the weekly report: per-stream routing, PDF/A (embedded font, XMP, veraPDF in CI), PDFs over the API, the weekly report to chat;
    a first live Slack, Teams or email delivery. API: period-pack endpoints, write endpoints, token
    scopes; more web app pages on the OpenAPI contract. Change watcher: an OpenAPI YAML
    differ if ever needed.

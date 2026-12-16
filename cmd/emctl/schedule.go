@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hassaankhalid225/evidence-mesh/internal/alert"
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
@@ -38,12 +39,16 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	watchDir := fs.String("watch-dir", "", "change watcher directory (default <store>/watch)")
 	watchInterval := fs.Duration("watch-interval", 24*time.Hour, "minimum time between change-watcher polls")
 	weeklyOut := fs.String("weekly-out", "", "after jobs, write the Weekly Drift Report of the last complete ISO week into this directory once (see emctl weekly)")
+	weeklyEmailTo := fs.String("weekly-email-to", "", "email each weekly report once to these comma-separated addresses (needs --weekly-out; uses the --alert-email-from and --alert-smtp-* settings)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *specPath == "" || *storeDir == "" || fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339] [--alerts] [--alert-webhook URL] [--alert-chat slack|teams] [--alert-email-to ADDRS]")
+		fmt.Fprintln(stderr, "usage: emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339] [--alerts] [--alert-webhook URL] [--alert-chat slack|teams] [--alert-email-to ADDRS] [--weekly-out DIR [--weekly-email-to ADDRS]]")
 		return errUsage
+	}
+	if *weeklyEmailTo != "" && *weeklyOut == "" {
+		return errors.New("--weekly-email-to needs --weekly-out")
 	}
 	if *once && *until != 0 {
 		return errors.New("use either --once or --until, not both")
@@ -84,6 +89,12 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 			return err
 		}
 	}
+	var weeklyMail *alert.Email
+	if *weeklyEmailTo != "" {
+		if weeklyMail, err = alertCfg.smtp.email(*weeklyEmailTo); err != nil {
+			return fmt.Errorf("weekly email: %w", err)
+		}
+	}
 	var al *alerter
 	if *alerts || alertCfg.enabled() {
 		if al, err = newAlerter(*storeDir, alertCfg, stdout); err != nil {
@@ -105,7 +116,7 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 			wp.maybePoll(ctx, clock.Now()) // best effort, like alerts: never stops collection
 		}
 		if *weeklyOut != "" {
-			maybeWeekly(*storeDir, *watchDir, *weeklyOut, clock.Now(), stdout) // best effort too
+			maybeWeekly(ctx, *storeDir, *watchDir, *weeklyOut, clock.Now(), weeklyMail, stdout) // best effort too
 		}
 		return nil
 	}

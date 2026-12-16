@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/hassaankhalid225/evidence-mesh/internal/alert"
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/report"
@@ -21,7 +22,7 @@ import (
 // cmdWeekly writes the Weekly Drift Report (FR-ALR-04) for one ISO week: per-stream status, drift
 // transitions, open issues, gaps and the provider changes the watcher flagged that week. The
 // ledger (and the change log, when there is one) is verified before anything is written.
-func cmdWeekly(_ context.Context, args []string, stdout, stderr io.Writer) error {
+func cmdWeekly(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("weekly", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	store := flags.String("store", ".em/store", "run store whose drift ledger is reported")
@@ -29,12 +30,21 @@ func cmdWeekly(_ context.Context, args []string, stdout, stderr io.Writer) error
 	week := flags.String("week", "", "ISO week, e.g. 2026-W50 (default: the last complete week, UTC)")
 	watchDir := flags.String("watch-dir", "", "change watcher directory (default: <store>/watch when it exists)")
 	out := flags.String("out", ".", "directory for weekly-<week>.html, .json and .pdf")
+	emailTo := flags.String("email-to", "", "also email the report (PDF and JSON attached) to these comma-separated addresses (needs --email-from and --smtp-addr)")
+	smtp := addSMTPFlags(flags, "", "the report email")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl weekly [--store DIR | --ledger FILE] [--week YYYY-Www] [--watch-dir DIR] [--out DIR]")
+		fmt.Fprintln(stderr, "usage: emctl weekly [--store DIR | --ledger FILE] [--week YYYY-Www] [--watch-dir DIR] [--out DIR] [--email-to ADDRS --email-from ADDR --smtp-addr HOST:PORT]")
 		return errUsage
+	}
+	var em *alert.Email
+	if *emailTo != "" {
+		var err error
+		if em, err = smtp.email(*emailTo); err != nil {
+			return err
+		}
 	}
 	if *week == "" {
 		*week = report.LastCompleteWeek(time.Now())
@@ -62,6 +72,14 @@ func cmdWeekly(_ context.Context, args []string, stdout, stderr io.Writer) error
 	fmt.Fprintf(stdout, "weekly drift report %s: %d stream(s): %d drift detected, %d under confirmation, %d pass, %d inconclusive, %d not tested; %d provider change(s)\n",
 		w.Week, s.Streams, s.DriftDetected, s.UnderConfirmation, s.Pass, s.Inconclusive, s.NotTested, len(w.Changes))
 	fmt.Fprintf(stdout, "wrote %s.html, %s.json and %s.pdf\n", base, base, base)
+	if em != nil {
+		// An explicit command sends every time it is run; the scheduler sends each week once.
+		id, err := sendWeekly(ctx, em, base, time.Now())
+		if err != nil {
+			return fmt.Errorf("report written, email not sent: %w", err)
+		}
+		fmt.Fprintf(stdout, "emailed to %d recipient(s), Message-ID <%s@...>; record in %s\n", em.Recipients(), id, sentPath(base))
+	}
 	return nil
 }
 
@@ -134,13 +152,35 @@ func writeWeekly(ledgerPath, watchDir, week, out string) (*report.Weekly, string
 
 // maybeWeekly writes the report of the last complete week (UTC) into out unless it is already
 // there: run from `emctl schedule --weekly-out`, it produces one report each Monday (FR-ALR-04).
-// Failures are printed and retried after the next job; they never stop test collection.
-func maybeWeekly(store, watchDir, out string, now time.Time, stdout io.Writer) bool {
+// With em it then emails that report once (`--weekly-email-to`). Failures are printed and retried
+// after the next job; they never stop test collection.
+func maybeWeekly(ctx context.Context, store, watchDir, out string, now time.Time, em *alert.Email, stdout io.Writer) {
 	week := report.LastCompleteWeek(now)
 	base := filepath.Join(out, "weekly-"+week)
+	if !ensureWeekly(store, watchDir, out, week, base, stdout) || em == nil {
+		return
+	}
+	switch _, err := os.Stat(sentPath(base)); {
+	case err == nil:
+		return // already sent
+	case !errors.Is(err, fs.ErrNotExist):
+		fmt.Fprintf(stdout, "weekly   %s email not sent (will retry): %v\n", week, err)
+		return
+	}
+	id, err := sendWeekly(ctx, em, base, now)
+	if err != nil {
+		fmt.Fprintf(stdout, "weekly   %s email not sent (will retry): %v\n", week, err)
+		return
+	}
+	fmt.Fprintf(stdout, "weekly   %s: emailed to %d recipient(s), Message-ID <%s@...>\n", week, em.Recipients(), id)
+}
+
+// ensureWeekly makes sure <base>.json and <base>.pdf exist for week, writing them when needed.
+// It reports whether both are there.
+func ensureWeekly(store, watchDir, out, week, base string, stdout io.Writer) bool {
 	if _, err := os.Stat(base + ".json"); err == nil {
 		if _, err := os.Stat(base + ".pdf"); err == nil {
-			return false
+			return true
 		}
 		// The JSON is there but the PDF is not (an interrupted write, or a report written before
 		// PDF output existed): render the PDF from that JSON, so the two always agree.

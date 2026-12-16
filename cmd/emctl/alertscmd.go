@@ -33,8 +33,41 @@ const defaultSMTPPasswordEnv = "EVIDENCEMESH_SMTP_PASSWORD" // #nosec G101 -- th
 type alertConfig struct {
 	webhook, secretEnv, minSeverity *string
 	chat, chatURLEnv                *string
-	emailTo, emailFrom, smtpAddr    *string
-	smtpTLS, smtpUser, smtpPassEnv  *string
+	emailTo                         *string
+	smtp                            smtpFlags
+}
+
+// smtpFlags configure an SMTP server and a sender, shared by alert email and the weekly report.
+type smtpFlags struct {
+	from, addr, tls, user, passEnv *string
+}
+
+func addSMTPFlags(fs *flag.FlagSet, prefix, what string) smtpFlags {
+	return smtpFlags{
+		from:    fs.String(prefix+"email-from", "", "sender address of "+what),
+		addr:    fs.String(prefix+"smtp-addr", "", "SMTP server host:port"),
+		tls:     fs.String(prefix+"smtp-tls", alert.TLSStartTLS, "SMTP TLS: starttls (port 587) or implicit (port 465); plain text is never used except to loopback"),
+		user:    fs.String(prefix+"smtp-user", "", "SMTP user name (empty: no authentication)"),
+		passEnv: fs.String(prefix+"smtp-password-env", defaultSMTPPasswordEnv, "environment variable holding the SMTP password"),
+	}
+}
+
+// email builds an email sender for the comma-separated recipients in to. The password comes
+// only from the environment, never from a flag.
+func (f smtpFlags) email(to string) (*alert.Email, error) {
+	var rcpts []string
+	for _, r := range strings.Split(to, ",") {
+		if r = strings.TrimSpace(r); r != "" {
+			rcpts = append(rcpts, r)
+		}
+	}
+	cfg := alert.EmailConfig{Addr: *f.addr, TLS: *f.tls, From: *f.from, To: rcpts, Username: *f.user}
+	if cfg.Username != "" {
+		if cfg.Password = os.Getenv(*f.passEnv); cfg.Password == "" {
+			return nil, fmt.Errorf("SMTP authentication needs the password in the environment variable %s", *f.passEnv)
+		}
+	}
+	return alert.NewEmail(cfg)
 }
 
 // enabled reports whether any remote sink is configured.
@@ -48,11 +81,7 @@ func addAlertFlags(fs *flag.FlagSet, prefix string) alertConfig {
 		chat:        fs.String(prefix+"chat", "", "also post alerts to a chat webhook: slack (incoming webhook) or teams (Workflows webhook)"),
 		chatURLEnv:  fs.String(prefix+"chat-url-env", defaultChatURLEnv, "environment variable holding the chat webhook URL (it is a credential)"),
 		emailTo:     fs.String(prefix+"email-to", "", "also email alerts to these comma-separated addresses (needs --"+prefix+"email-from and --"+prefix+"smtp-addr)"),
-		emailFrom:   fs.String(prefix+"email-from", "", "sender address of alert emails"),
-		smtpAddr:    fs.String(prefix+"smtp-addr", "", "SMTP server host:port"),
-		smtpTLS:     fs.String(prefix+"smtp-tls", alert.TLSStartTLS, "SMTP TLS: starttls (port 587) or implicit (port 465); plain text is never used except to loopback"),
-		smtpUser:    fs.String(prefix+"smtp-user", "", "SMTP user name (empty: no authentication)"),
-		smtpPassEnv: fs.String(prefix+"smtp-password-env", defaultSMTPPasswordEnv, "environment variable holding the SMTP password"),
+		smtp:        addSMTPFlags(fs, prefix, "alert emails"),
 	}
 }
 
@@ -94,19 +123,7 @@ func newAlerter(store string, c alertConfig, out io.Writer) (*alerter, error) {
 		a.sinks = append(a.sinks, ch)
 	}
 	if *c.emailTo != "" {
-		var to []string
-		for _, r := range strings.Split(*c.emailTo, ",") {
-			if r = strings.TrimSpace(r); r != "" {
-				to = append(to, r)
-			}
-		}
-		cfg := alert.EmailConfig{Addr: *c.smtpAddr, TLS: *c.smtpTLS, From: *c.emailFrom, To: to, Username: *c.smtpUser}
-		if cfg.Username != "" {
-			if cfg.Password = os.Getenv(*c.smtpPassEnv); cfg.Password == "" {
-				return nil, fmt.Errorf("SMTP authentication needs the password in the environment variable %s", *c.smtpPassEnv)
-			}
-		}
-		em, err := alert.NewEmail(cfg)
+		em, err := c.smtp.email(*c.emailTo)
 		if err != nil {
 			return nil, err
 		}

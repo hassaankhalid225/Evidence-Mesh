@@ -8,8 +8,9 @@ The report contains **test results**. It is not a statement that any method or t
 purpose and not a statement about any provider's product quality; every report carries that note.
 
 Code: `internal/report/weekly.go`, `internal/report/templates/weekly.html.tmpl`,
-`internal/report/pdfreport.go` (PDF, ADR-0011); commands: `emctl weekly`, `emctl schedule
---weekly-out DIR`; API: `GET /api/v1/weekly` (JSON) and `GET /api/v1/weekly/report` (HTML),
+`internal/report/pdfreport.go` (PDF, ADR-0011), `internal/report/weeklymail.go` and
+`cmd/emctl/weeklymail.go` (email, §6); commands: `emctl weekly`, `emctl schedule
+--weekly-out DIR [--weekly-email-to ADDRS]`; API: `GET /api/v1/weekly` (JSON) and `GET /api/v1/weekly/report` (HTML),
 computed on each request (`docs/architecture/API.md`).
 
 ## 1. What goes in
@@ -109,12 +110,56 @@ week reported before PDF output existed), the PDF is rendered from that JSON
 (`weekly   2026-W50 not written (will retry)`, or `… PDF not written (will retry)`) and retried
 after the next job; they never stop test collection.
 
-## 6. Not built yet
+## 6. Email
+
+The report can be emailed, with the PDF (for people) and the JSON (for tools) attached:
+
+```
+# once, now: write the report and email it (every run sends again)
+export EVIDENCEMESH_SMTP_PASSWORD=...        # only with --smtp-user
+bin/emctl weekly --store .em/store --out .em/weekly \
+  --email-to dfir@lab.example,qa@lab.example --email-from reports@lab.example \
+  --smtp-addr smtp.lab.example:587 --smtp-user reports
+# from the scheduler: each week's report is emailed once, after it is written
+bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store --weekly-out .em/weekly \
+  --weekly-email-to dfir@lab.example --alert-email-from reports@lab.example --alert-smtp-addr smtp.lab.example:587
+```
+
+The scheduler uses the alert SMTP settings (`--alert-email-from`, `--alert-smtp-*`); the
+recipients of the weekly report (`--weekly-email-to`) need not be the alert recipients. Transport
+rules are those of alert email (`ALERTS.md` §3): STARTTLS or implicit TLS, TLS 1.2+, certificates
+checked, plain text only to a loopback address, the password only from an environment variable.
+
+What is sent:
+
+- **Subject:** `[EvidenceMesh] Weekly Drift Report 2026-W50: 1 drift detected, 0 under
+  confirmation, 0 not tested`.
+- **Text:** the week (first and last day, UTC), the status counts, the number of provider changes
+  flagged (or that the change watcher was not configured), the streams that did not pass with
+  their open issues and missed slots, the ledger entry count and head hash, the scope note, and the
+  SHA-256 of each attachment. It summarises the report and states nothing the report does not.
+- **Attachments:** `weekly-<week>.pdf` and `weekly-<week>.json`, the files on disk byte for byte.
+  The HTML is not attached (mail filters often hold HTML attachments); it is in the report
+  directory.
+- **Headers:** `Message-ID: <weekly-<week>-<first 16 hex digits of SHA-256(JSON)>@<sender domain>>`,
+  `Auto-Submitted: auto-generated`, `X-EvidenceMesh-Weekly-Report: <week>`. The MIME boundary is
+  derived from the content, so the message depends only on the report and the send time.
+
+The mail is built from the files on disk, and the PDF must be the one the JSON renders to; if it is
+not (edited, truncated), nothing is sent and the error says so. After a send, the scheduler writes
+`weekly-<week>.sent.json` (send time, Message-ID, number of recipients, SHA-256 of each attachment;
+not the addresses, because the report directory may be shared more widely than the mailing list)
+and does not send that week again. Delivery is at least once: if the server accepted the mail but
+the record could not be written, the next job sends again with the same Message-ID. Failures are
+printed (`weekly   2026-W50 email not sent (will retry)`) and retried after the next job; they never
+stop test collection. `emctl weekly --email-to` sends every time it is run and also writes the
+record.
+
+## 7. Not built yet
 
 - **PDF/A.** The PDF (built, ADR-0011) does not embed its fonts and has no XMP metadata or
   output intent, so it is not PDF/A; that is a documented follow-up.
 - **PDF from the API.** `GET /api/v1/weekly` serves JSON and HTML only.
-- **Delivery.** The report is written to files. Sending it (email, chat, API) is future work, as
-  for alerts (`ALERTS.md` §5).
+- **Chat delivery.** The report is emailed (§6), not posted to Slack or Teams.
 - **Per-subscription reports.** v1 has one run store per customer; per-subscription filtering
   (FR-ALR-04 "per subscription") comes with multi-tenant storage.
