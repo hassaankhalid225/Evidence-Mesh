@@ -598,7 +598,7 @@ func (r *Report) Text() string {
 			r.Manifest.Results.Verdict, len(r.Manifest.Results.Findings), r.Manifest.Provider, r.Manifest.EvidenceType,
 			r.Manifest.Fixture.Name, r.Manifest.Fixture.Version)
 		if a := r.Manifest.CriteriaAssessment; a != nil {
-			b.WriteString(a.Summary() + "\n")
+			fmt.Fprintf(&b, "Acceptance criteria (%s): %s\n", a.Version, a.Summary())
 		}
 		if sc := r.Manifest.Results.SeedCheck; sc != nil && !sc.Complete() {
 			fmt.Fprintf(&b, "Seed verification: %d of %d seeded items not proven present as planted (%s); "+

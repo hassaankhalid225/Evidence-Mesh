@@ -35,6 +35,11 @@ func RenderPDF(d *Data) ([]byte, error) {
 	warningsBox(doc, d.Warnings, "Supply the publisher's key and a trusted TSA root to ")
 	verdict := string(m.Results.Verdict)
 	doc.Badge(pdf.Plain("Recorded test result:"), verdict, verdictColor(d.VerdictClass))
+	crit := d.CriteriaSummary
+	if len(d.Criteria) > 0 {
+		crit += " Criterion by criterion in section E."
+	}
+	doc.Para(pdf.Line(pdf.B("Assessment of compliance with acceptance criteria: "), pdf.T(crit)))
 	st := m.Results.Stats
 	findings := strconv.Itoa(len(d.Findings))
 	label := "findings"
@@ -89,6 +94,30 @@ func RenderPDF(d *Data) ([]byte, error) {
 		pdf.T(", before any result existed. Offline check V07 confirms the order.")))
 	doc.List(plainList(d.Plan.Acceptance), true)
 	doc.Para(pdf.Plain("A 100% criterion is used because the dataset is purpose-built with known ground truth."))
+	doc.Heading(pdf.Plain("Per-assertion acceptance criteria"))
+	if len(d.Criteria) > 0 {
+		doc.Para(pdf.Line(pdf.T("One explicit criterion per assertion, pre-registered in the signed plan (criteria version "),
+			pdf.M(d.Plan.AssertionCriteria.Version), pdf.T("), derived from the fixture, the recipe, the rule catalogue and the customer "+
+				"requirement profile below. A finding covered by a documented known limitation does not count against a criterion. "+
+				"The verdict above follows the verdict policy; the criteria never change it.")))
+		doc.Small(pdf.Plain(evidence.PurposeBuiltNote))
+		doc.Para(pdf.Plain("Customer requirement profile: " + d.CriteriaProfile))
+		ct := pdf.Table{Columns: []pdf.Column{{Header: "ID", Width: 1.5}, {Header: "Criterion", Width: 4}, {Header: "Applies to", Width: 1.2},
+			{Header: "Source", Width: 1.1}}}
+		for _, c := range d.Criteria {
+			text := pdf.Line(pdf.T(c.Text))
+			if c.PurposeBuilt {
+				text = append(text, pdf.T(" (100% criterion: purpose-built dataset)").In(pdf.Muted))
+			}
+			if c.Requirement != "" {
+				text = append(text, pdf.T("\nCustomer requirement: "+c.Requirement).In(pdf.Muted))
+			}
+			ct.Rows = append(ct.Rows, []pdf.Text{pdf.Line(pdf.M(c.ID)), text, pdf.Plain(c.Population), pdf.Plain(c.Source)})
+		}
+		doc.Table(ct)
+	} else {
+		doc.Para(pdf.Plain(d.CriteriaSummary))
+	}
 	doc.Heading(pdf.Plain("Error categories covered by the rules"))
 	cats := pdf.Table{Columns: []pdf.Column{{Header: "Category", Width: 1}, {Header: "Rules", Width: 2}}}
 	for _, c := range d.Categories {
@@ -127,13 +156,32 @@ func RenderPDF(d *Data) ([]byte, error) {
 	doc.Box(pdf.ToDo, pdf.Line(pdf.B("To be completed by the recipient: "), pdf.T("end-user requirements this test is used against; "+
 		"person(s) reviewing these results; independent review and sign-off. EvidenceMesh does not fill these in.")))
 
-	doc.Section("E. Results", []string{"FSR Code 24.12.2 g, i, j", "ISO/IEC 17025 7.2.2.4 c", "SWGDE 18-Q-001 §6"})
+	doc.Section("E. Results", []string{"FSR Code 24.12.2 g, i, j", "FSR Code 24.3.8 h", "ISO/IEC 17025 7.2.2.4 c, d", "SWGDE 18-Q-001 §6"})
 	doc.KeyValues([]pdf.KV{
 		{Key: "Verdict", Value: pdf.Line(pdf.B(verdict).In(verdictColor(d.VerdictClass)))},
 		{Key: "Items expected / collected / matched", Value: pdf.Plain(fmt.Sprintf("%d / %d / %d", st.ExpectedItems, st.CollectedItems, st.MatchedItems))},
 		{Key: "Child objects expected / matched", Value: pdf.Plain(fmt.Sprintf("%d / %d", st.ExpectedChildren, st.MatchedChildren))},
 		{Key: "API requests", Value: pdf.Plain(strconv.Itoa(m.Counts.Requests))},
 	})
+	doc.Heading(pdf.Plain("Assessment of compliance with acceptance criteria"))
+	doc.Para(pdf.Plain(d.CriteriaSummary))
+	if len(d.Criteria) > 0 {
+		at := pdf.Table{Columns: []pdf.Column{{Header: "ID", Width: 1.5}, {Header: "Assertion", Width: 3.4}, {Header: "Threshold", Width: 0.9},
+			{Header: "Findings outside limitations", Width: 0.9, Align: pdf.Right}, {Header: "Covered by limitations", Width: 0.9, Align: pdf.Right},
+			{Header: "Outcome", Width: 1}}}
+		for _, c := range d.Criteria {
+			assertion := pdf.Line(pdf.T(c.Assertion))
+			if len(c.Subjects) > 0 {
+				assertion = append(assertion, pdf.T("\n"), pdf.M(strings.Join(c.Subjects, "; ")).In(pdf.Muted))
+			}
+			at.Rows = append(at.Rows, []pdf.Text{pdf.Line(pdf.M(c.ID)), assertion, pdf.Plain(c.Threshold), pdf.Plain(strconv.Itoa(c.Findings)),
+				pdf.Plain(strconv.Itoa(c.Covered)), pdf.Line(criterionSpan(c.Status))})
+		}
+		doc.Table(at)
+		doc.Small(pdf.Plain("Computed from the results by the explicit rules of criteria version " + d.Plan.AssertionCriteria.Version +
+			" and recomputed offline by check V19. A criterion is met when its findings outside documented known limitations do not exceed " +
+			"its threshold; when the seeded ground truth is not proven intact (SEED_INCOMPLETE), no criterion is assessed."))
+	}
 	if d.Seed != "" {
 		doc.Heading(pdf.Plain("Seed verification"))
 		doc.Para(pdf.Plain(d.Seed))
@@ -391,6 +439,17 @@ func verdictColor(class string) pdf.Color {
 		return pdf.Fail
 	}
 	return pdf.Inc
+}
+
+// criterionSpan shows a criterion status as the HTML does (coloured).
+func criterionSpan(s string) pdf.Span {
+	switch s {
+	case evidence.CriterionMet:
+		return pdf.B(StatusLabel(s)).In(pdf.Pass)
+	case evidence.CriterionNotMet:
+		return pdf.B(StatusLabel(s)).In(pdf.Fail)
+	}
+	return pdf.B(StatusLabel(s)).In(pdf.Warn)
 }
 
 func severitySpan(s reconcile.Severity) pdf.Span {

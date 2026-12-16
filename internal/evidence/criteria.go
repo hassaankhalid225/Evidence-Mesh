@@ -685,13 +685,14 @@ func checkCriteria(plan *Plan, man *Manifest, rs reconcile.RuleSet, res *reconci
 }
 
 // Summary states the assessment in one sentence, for terminals and reports.
+// It does not name the criteria version; callers that need it add it.
 func (a *CriteriaAssessment) Summary() string {
 	n := len(a.Criteria)
 	switch a.Outcome {
 	case OutcomeAllMet:
-		return fmt.Sprintf("Acceptance criteria (%s): all %d pre-registered criteria met.", a.Version, n)
+		return fmt.Sprintf("All %d pre-registered criteria met.", n)
 	case OutcomeNotAssessed:
-		return fmt.Sprintf("Acceptance criteria (%s): none of the %d pre-registered criteria assessed, because the seeded ground truth is not proven intact (SEED_INCOMPLETE).", a.Version, n)
+		return fmt.Sprintf("None of the %d pre-registered criteria assessed, because the seeded ground truth is not proven intact (SEED_INCOMPLETE).", n)
 	}
 	var ids []string
 	for _, c := range a.Criteria {
@@ -699,7 +700,7 @@ func (a *CriteriaAssessment) Summary() string {
 			ids = append(ids, c.ID)
 		}
 	}
-	s := fmt.Sprintf("Acceptance criteria (%s): %d of %d pre-registered criteria not met", a.Version, a.NotMet, n)
+	s := fmt.Sprintf("%d of %d pre-registered criteria not met", a.NotMet, n)
 	if len(ids) > 0 {
 		s += " (" + strings.Join(ids, ", ") + ")"
 	}
