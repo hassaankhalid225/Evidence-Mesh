@@ -43,3 +43,24 @@ export function safeHttpUrl(raw: string | undefined): string | null {
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
+
+/**
+ * How long ago an RFC 3339 time was, at nowMs, in the two largest whole units ("3 days 4 hours",
+ * "25 minutes"). "" when the time is not valid; "less than a minute" for future or very recent
+ * times (clocks differ; never a negative age).
+ */
+export function formatAge(iso: string | null | undefined, nowMs: number): string {
+  if (!iso) return "";
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return "";
+  const s = Math.floor((nowMs - t) / 1000);
+  if (s < 60) return "less than a minute";
+  const counts: [number, string][] = [
+    [Math.floor(s / 86400), "day"],
+    [Math.floor((s % 86400) / 3600), "hour"],
+    [Math.floor((s % 3600) / 60), "minute"],
+  ];
+  const first = counts.findIndex(([n]) => n > 0);
+  const parts = counts.slice(first, first + 2).filter(([n]) => n > 0);
+  return parts.map(([n, name]) => plural(n, name)).join(" ");
+}

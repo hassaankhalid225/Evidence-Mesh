@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatUTC, safeHttpUrl, splitStream } from "./format";
+import { formatAge, formatUTC, safeHttpUrl, splitStream } from "./format";
 import { nonNegInt, parseSearch, stringifySearch } from "./search";
 
 describe("formatUTC", () => {
@@ -49,5 +49,21 @@ describe("search params", () => {
     expect(nonNegInt("12")).toBe(12);
     expect(nonNegInt("-1")).toBeUndefined();
     expect(nonNegInt("1e3")).toBeUndefined();
+  });
+});
+
+describe("formatAge", () => {
+  const now = Date.parse("2026-12-16T12:00:00Z");
+  it("uses the two largest whole units", () => {
+    expect(formatAge("2026-12-13T08:00:00Z", now)).toBe("3 days 4 hours");
+    expect(formatAge("2026-12-15T12:00:00Z", now)).toBe("1 day");
+    expect(formatAge("2026-12-16T10:35:10Z", now)).toBe("1 hour 24 minutes");
+    expect(formatAge("2026-12-16T11:35:00Z", now)).toBe("25 minutes");
+  });
+  it("never shows a negative age and says nothing for an invalid time", () => {
+    expect(formatAge("2026-12-16T11:59:30Z", now)).toBe("less than a minute");
+    expect(formatAge("2026-12-17T00:00:00Z", now)).toBe("less than a minute");
+    expect(formatAge("not a date", now)).toBe("");
+    expect(formatAge(null, now)).toBe("");
   });
 });

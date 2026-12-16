@@ -329,6 +329,151 @@ describe("Drift and gaps", () => {
   });
 });
 
+/** The first element; fails the test when there is none (no non-null assertions). */
+function first<T>(list: readonly T[]): T {
+  const v = list[0];
+  if (v === undefined) throw new Error("empty list");
+  return v;
+}
+
+describe("Drift issue detail", () => {
+  const issuePath = `/drift/issue?stream=${encodeURIComponent(fx.issueDetail().issue.stream)}&signature=${encodeURIComponent(
+    fx.issueDetail().issue.signature,
+  )}`;
+  const withDetail =
+    (detail: unknown, status = 200) =>
+    (url: URL) =>
+      url.pathname === "/api/v1/drift/issues/detail" ? { status, body: detail } : defaultRoutes(url);
+
+  it("is linked from the drift page's issues and events", async () => {
+    mockApi(defaultRoutes);
+    renderApp("/drift");
+    const issues = await screen.findByRole("table", { name: /tracked drift issues/i });
+    const link = within(issues).getByRole("link", { name: first(fx.issues.issues).signature });
+    const href = new URL(link.getAttribute("href") ?? "", "http://localhost");
+    expect(href.pathname).toBe("/drift/issue");
+    expect(href.searchParams.get("stream")).toBe(first(fx.issues.issues).stream);
+    expect(href.searchParams.get("signature")).toBe(first(fx.issues.issues).signature);
+    const events = await screen.findByRole("table", { name: /drift status transitions/i });
+    expect(within(events).getByRole("link", { name: first(fx.events.events).signature })).toHaveAttribute(
+      "href",
+      link.getAttribute("href"),
+    );
+  });
+
+  it("shows what changed, since when, before / after and our configuration", async () => {
+    const fetchMock = mockApi(withDetail(fx.issueDetail()));
+    const { container } = renderApp(issuePath);
+    expect(
+      await screen.findByText(
+        "Fires when: The edit flag or prior versions the provider is declared to expose are missing or wrong.",
+      ),
+    ).toBeInTheDocument();
+    const call = fetchMock.mock.calls
+      .map((c) => new URL(String(c[0]), "http://localhost"))
+      .find((u) => u.pathname === "/api/v1/drift/issues/detail");
+    expect(call?.searchParams.get("signature")).toBe("MEAN-002|general|m-edited||edited");
+    expect(call?.searchParams.get("stream")).toBe("sim/chat/sim-chat-core/sim-list-all");
+
+    // Header: status in words, open since with an age.
+    expect(screen.getByText("Open since")).toBeInTheDocument();
+    expect(screen.getAllByText("2026-12-15 22:51:59 UTC").length).toBeGreaterThan(0);
+    expect(screen.getByText(/\(\d+ (day|hour|minute)s? .*ago\)|\(\d+ (day|hour|minute)s? ago\)/)).toBeInTheDocument();
+    expect(screen.getByText("critical, meaning")).toBeInTheDocument();
+
+    // Runs compared and findings.
+    const runs = screen.getByRole("table", { name: /runs this page compares/i });
+    expect(within(runs).getAllByText("pack verified")).toHaveLength(3);
+    const findings = screen.getByRole("table", { name: /findings with this signature/i });
+    expect(within(findings).getAllByText(/collection does not show it as edited/)).toHaveLength(1);
+    const items = screen.getByRole("table", { name: /items the issue names/i });
+    expect(within(items).getByText("EM1-ae843708-m-edited")).toBeInTheDocument();
+
+    // Before / after: changed lines carry - and + as text, and words for screen readers.
+    const diff = screen.getByRole("table", { name: /canonical record of item m-edited/i });
+    const cells = within(diff).getAllByRole("cell");
+    const removed = cells.filter((c) => c.textContent?.includes('"edited": true'));
+    const added = cells.filter((c) => c.textContent?.includes('"edited": false'));
+    expect(removed).toHaveLength(1);
+    expect(added).toHaveLength(1);
+    expect(first(removed).textContent?.startsWith("-")).toBe(true);
+    expect(first(added).textContent?.startsWith("+")).toBe(true);
+    expect(first(removed).textContent).toContain("removed:");
+    expect(first(added).textContent).toContain("added:");
+    expect(screen.getByText("2 lines removed, 2 lines added (marked - and +).")).toBeInTheDocument();
+    expect(screen.getByText("GET /api/containers/c_1/items?limit=10")).toBeInTheDocument();
+
+    // Our configuration: plainly says nothing on our side changed.
+    expect(screen.getByText("No change on our side")).toBeInTheDocument();
+    const config = screen.getByRole("table", { name: /configuration fingerprint components/i });
+    expect(within(config).getAllByText("same")).toHaveLength(9);
+
+    // State history.
+    const history = screen.getByRole("table", { name: /status transitions of this issue/i });
+    expect(within(history).getByText("new")).toBeInTheDocument();
+    expect(within(history).getAllByText("confirmed").length).toBeGreaterThan(0);
+    await expectNoAxeViolations(container);
+  });
+
+  it("says when our configuration changed", async () => {
+    const d = fx.issueDetail();
+    d.configuration.firstSeen = { ...d.configuration.firstSeen, sha256: "d6".repeat(32) };
+    d.configuration.firstSeen.components = { ...d.configuration.firstSeen.components, collector: "c9".repeat(32) };
+    d.configuration.changed = ["collector"];
+    mockApi(withDetail(d));
+    renderApp(issuePath);
+    const section = await screen.findByRole("region", { name: "Our configuration" });
+    expect(within(section).getByText("Our configuration changed")).toBeInTheDocument();
+    expect(within(section).getByText(/may come from our side/)).toBeInTheDocument();
+    const config = within(section).getByRole("table", { name: /configuration fingerprint components/i });
+    const row = within(config).getByRole("row", { name: /collector/ });
+    expect(within(row).getByText("changed")).toBeInTheDocument();
+  });
+
+  it("shows nothing it cannot back: no baseline, an unverified pack, a resolved issue", async () => {
+    const d = fx.issueDetail();
+    d.issue.status = "resolved";
+    d.openSince = null;
+    d.resolvedAt = "2026-12-16T01:00:00Z";
+    d.baseline = null;
+    d.configuration = { baseline: null, firstSeen: d.configuration.firstSeen, compared: false, changed: [] };
+    d.firstSeenRun = {
+      ...d.firstSeenRun,
+      pack: { state: "unverified", detail: "the pack does not verify (failed: V12 Collection integrity)" },
+      findings: [],
+    };
+    d.lastSeenRun = d.firstSeenRun;
+    d.items = [{ ...first(d.items), before: null, after: null }];
+    d.rule = null;
+    const { container } = (mockApi(withDetail(d)), renderApp(issuePath));
+    expect(await screen.findByText("Resolved")).toBeInTheDocument();
+    expect(screen.queryByText("Open since")).toBeNull();
+    expect(screen.getByText(/rule catalogue has no rule/)).toBeInTheDocument();
+    const runs = screen.getByRole("table", { name: /runs this page compares/i });
+    expect(within(runs).getByText(/none: the stream has no PASS run/)).toBeInTheDocument();
+    expect(within(runs).getAllByText("pack does not verify")).toHaveLength(2);
+    expect(screen.getByText(/no pack of a run that saw the issue verified/i)).toBeInTheDocument();
+    expect(screen.getByText(/No record to compare/)).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: /canonical record/i })).toBeNull();
+    expect(screen.getByText(/Not compared: there is no baseline run/)).toBeInTheDocument();
+    expect(screen.queryByText("No change on our side")).toBeNull();
+    await expectNoAxeViolations(container);
+  });
+
+  it("shows the server's 404 problem and asks for an issue when none is selected", async () => {
+    const fetchMock = mockApi(
+      withDetail(fx.problem("not-found", 404, "the ledger tracks no drift issue with this signature"), 404),
+    );
+    const { unmount } = renderApp(issuePath);
+    expect(await screen.findByText("the ledger tracks no drift issue with this signature")).toBeInTheDocument();
+    unmount();
+    fetchMock.mockClear();
+    renderApp("/drift/issue");
+    expect(await screen.findByText(/No issue selected/)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.map((c) => String(c[0])).some((u) => u.includes("/drift/issues/detail"))).toBe(false);
+  });
+});
+
 describe("Provider changes", () => {
   it("says when no change watcher is configured (404)", async () => {
     mockApi((url) =>

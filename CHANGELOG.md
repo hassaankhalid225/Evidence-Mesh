@@ -150,6 +150,17 @@ versioning: [SemVer](https://semver.org/).
   authorisation field, and a validity-language lint extends the forbidden-terms lint. Output is
   byte-identical for the same inputs. `internal/templates`, `docs/user-guide/TEMPLATES.md`;
   demo step 9.
+- Drift issue detail (PRD F-WEB-02, UJ-2): `GET /api/v1/drift/issues/detail?stream=&signature=`
+  returns one issue with its transitions, open since / resolved at, the rule's catalogue
+  description, the findings of its signature in the first and last runs that saw it, the
+  affected item's canonical record before (last PASS run before the issue appeared) and after
+  (first run that saw it) with the recorded request, and the configuration fingerprint
+  comparison. Packs are verified on the request; one that is missing, mismatched or unverified
+  contributes nothing and says why. `ETag`/`304` like the lists. Web app: `/drift/issue` page
+  (header, what changed, side-by-side JSON line diff marked with -/+ text, our configuration,
+  state history), linked from the Drift page's issues and events and the Weekly page's open
+  issues. Not yet: raw response bodies, page tokens, linked provider changes, recommended action
+  and change-event export.
 
 ### Changed
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots

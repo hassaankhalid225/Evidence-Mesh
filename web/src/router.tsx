@@ -5,6 +5,7 @@ import { OverviewPage } from "./routes/Overview";
 import { RunsPage } from "./routes/Runs";
 import { RunPage } from "./routes/Run";
 import { DriftPage } from "./routes/Drift";
+import { DriftIssuePage } from "./routes/DriftIssue";
 import { GapsPage } from "./routes/Gaps";
 import { ChangesPage } from "./routes/Changes";
 import { WeeklyPage } from "./routes/Weekly";
@@ -22,6 +23,10 @@ export interface RunsSearch {
 export interface DriftSearch {
   status?: (typeof ISSUE_STATUSES)[number] | undefined;
   stream?: string | undefined;
+}
+export interface DriftIssueSearch {
+  stream?: string | undefined;
+  signature?: string | undefined;
 }
 export interface StreamSearch {
   stream?: string | undefined;
@@ -63,6 +68,16 @@ const driftRoute = createRoute({
   component: DriftPage,
 });
 
+const driftIssueRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/drift/issue",
+  validateSearch: (s: Record<string, unknown>): DriftIssueSearch => ({
+    stream: str(s["stream"]),
+    signature: str(s["signature"]),
+  }),
+  component: DriftIssuePage,
+});
+
 const gapsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/gaps",
@@ -96,6 +111,7 @@ const routeTree = rootRoute.addChildren([
   runsRoute,
   runRoute,
   driftRoute,
+  driftIssueRoute,
   gapsRoute,
   weeklyRoute,
   changesRoute,
