@@ -3,7 +3,7 @@ import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { healthQuery, meQuery } from "../api/queries";
 import { signOut } from "../lib/auth";
-import { FEED_URL, OPENAPI_URL } from "../api/client";
+import { FEED_URL, JSON_FEED_URL, OPENAPI_URL } from "../api/client";
 import {
   applyTheme,
   readThemePreference,
@@ -164,6 +164,7 @@ export function Layout({ children }: { children?: ReactNode }) {
           <a href={FEED_URL} className="inline-flex items-center gap-1">
             <FeedIcon /> Atom drift feed
           </a>
+          <a href={JSON_FEED_URL}>JSON drift feed</a>
           <a href={OPENAPI_URL}>API contract (OpenAPI)</a>
           <ServerVersion />
         </div>

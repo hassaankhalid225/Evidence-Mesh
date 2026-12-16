@@ -415,6 +415,8 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	brokenWD := newWatchDir(t)
 	flipByte(t, filepath.Join(brokenWD, "changes.jsonl"), `"title":"`)
 	brokenWatch := newServer(t, ts.root, Options{WatchDir: brokenWD})
+	public := newServer(t, ts.root, Options{WatchDir: wd, PublicURL: "https://em.example.test"})
+	publicBad := newServer(t, badLedger, Options{PublicURL: "https://em.example.test"})
 
 	headsGood, headsRolledBack, headsTampered := headStores(t, ts)
 	withHeads, rolledBack, badHeads := newServer(t, headsGood, Options{}), newServer(t, headsRolledBack, Options{}), newServer(t, headsTampered, Options{})
@@ -531,6 +533,10 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{watched, "/api/v1/changes?before=-1", 400}, {brokenWatch, "/api/v1/changes", 503}},
 		"GET /api/v1/feed.atom": {{watched, "/api/v1/feed.atom", 200}, {good, "/api/v1/feed.atom", 200}, {good, "/api/v1/feed.atom?x=1", 400},
 			{bad, "/api/v1/feed.atom", 503}, {brokenWatch, "/api/v1/feed.atom", 503}},
+		"GET /api/v1/feed.json": {{watched, "/api/v1/feed.json", 200}, {good, "/api/v1/feed.json", 200}, {good, "/api/v1/feed.json?x=1", 400},
+			{bad, "/api/v1/feed.json", 503}, {brokenWatch, "/api/v1/feed.json", 503}, {public, "/api/v1/feed.json", 200}},
+		"GET /api/v1/feed.rss": {{public, "/api/v1/feed.rss", 200}, {good, "/api/v1/feed.rss", 404}, {public, "/api/v1/feed.rss?x=1", 400},
+			{good, "/api/v1/feed.rss?x=1", 400}, {publicBad, "/api/v1/feed.rss", 503}},
 		"GET /api/v1/weekly": {{watched, "/api/v1/weekly?week=2026-W49", 200}, {gapped, "/api/v1/weekly?week=2026-W49", 200},
 			{good, "/api/v1/weekly", 200}, {good, "/api/v1/weekly?week=2026-W60", 400}, {good, "/api/v1/weekly?x=1", 400},
 			{bad, "/api/v1/weekly", 503}, {brokenWatch, "/api/v1/weekly", 503}},
@@ -606,7 +612,7 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			t.Errorf("%s %d: media type %s not declared", label, resp.StatusCode, mt)
 			return
 		}
-		if mt != mediaJSON && mt != "application/problem+json" {
+		if mt != mediaJSON && mt != "application/problem+json" && mt != mediaJSONFeed {
 			// The HTML reports and the YAML document are string bodies; the ZIP and the PDFs are
 			// binary bodies, and declare the RFC 9530 digest of their bytes.
 			if decl, ok := headers[headerReprDigest].(map[string]any); ok {

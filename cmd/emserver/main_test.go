@@ -178,6 +178,7 @@ func TestAuthFlagErrors(t *testing.T) {
 		"bad allow email":     {append(append([]string(nil), oidcArgs...), "--oidc-allow-email", "nobody"), "not an email address"},
 		"malformed tokens":    {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--api-tokens", badTokens}, "line 1"},
 		"proxy flag and auth": {[]string{"--store", dir, "--api-tokens", badTokens, "--no-auth-behind-proxy"}, "cannot be combined"},
+		"bad public url":      {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--public-url", "ftp://em.example.test"}, "public URL"},
 	} {
 		var stderr bytes.Buffer
 		code := run(context.Background(), c.args, io.Discard, &stderr, nil)

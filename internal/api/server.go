@@ -21,6 +21,7 @@ import (
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/watch"
 )
 
 // Store key directory files (written by `emctl demo --store`, `emctl schedule` and `emctl keys`).
@@ -78,6 +79,10 @@ type Options struct {
 	Now func() time.Time
 	// Logger receives server-side error details that are not sent to clients (default: discard).
 	Logger *slog.Logger
+	// PublicURL is the server's absolute public base URL (https://host[:port][/prefix]), from
+	// configuration and never from a request. The RSS feed needs it (RSS requires an absolute
+	// channel link) and answers 404 without it; the JSON feed then names its home page and own URL.
+	PublicURL string
 	// WatchDir is the change watcher's directory (emctl watch --dir). When empty, /api/v1/changes
 	// answers 404 and the drift feed carries drift events only.
 	WatchDir string
@@ -135,6 +140,12 @@ func New(storeDir string, opts Options) (*Server, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	if opts.PublicURL != "" {
+		if err := watch.CheckFeedURL(opts.PublicURL); err != nil {
+			return nil, fmt.Errorf("api: public URL: %w", err)
+		}
+		opts.PublicURL = strings.TrimRight(opts.PublicURL, "/")
+	}
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -177,6 +188,8 @@ func New(storeDir string, opts Options) (*Server, error) {
 		{http.MethodGet, "/api/v1/heads", s.handleHeads},
 		{http.MethodGet, "/api/v1/changes", s.handleChanges},
 		{http.MethodGet, "/api/v1/feed.atom", s.handleFeed},
+		{http.MethodGet, "/api/v1/feed.json", s.handleJSONFeed},
+		{http.MethodGet, "/api/v1/feed.rss", s.handleRSSFeed},
 		{http.MethodGet, "/api/v1/weekly", s.handleWeekly},
 		{http.MethodGet, "/api/v1/weekly/report", s.handleWeeklyReport},
 		{http.MethodGet, "/api/v1/weekly/report.pdf", s.handleWeeklyReportPDF},

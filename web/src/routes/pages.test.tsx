@@ -572,6 +572,7 @@ describe("Provider changes", () => {
     renderApp("/changes");
     expect(await screen.findByRole("heading", { name: /no change watcher configured/i })).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: /atom drift feed/i })[0]).toHaveAttribute("href", "/api/v1/feed.atom");
+    expect(screen.getByRole("link", { name: /json feed version/i })).toHaveAttribute("href", "/api/v1/feed.json");
   });
 
   it("never renders a non-http link and pages with nextBefore", async () => {

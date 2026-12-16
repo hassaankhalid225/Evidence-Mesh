@@ -163,7 +163,17 @@ candidate is something for a person to read, not a finding.
 
 ## 6. Drift feed (FR-DRF-07)
 
-`emctl watch feed --ledger L --out feed.xml` writes an Atom feed.
+`emctl watch feed --ledger L --out feed.xml` writes an Atom 1.0 feed. With `--format json` it
+writes the same items as a JSON Feed 1.1 document, and with `--format rss --link URL` as an RSS
+2.0 feed (F-FEED-02, FR-FEED-02). `emserver` serves all three: `GET /api/v1/feed.atom`,
+`GET /api/v1/feed.json` (`application/feed+json`) and `GET /api/v1/feed.rss`
+(`application/rss+xml`).
+
+RSS requires the channel `<link>` to be the absolute URL of the web site the feed belongs to.
+The server never takes it from the request's `Host` header. It comes from configuration: `emserver
+--public-url https://host[/prefix]` (or `emctl watch feed --link URL`). Without it,
+`/api/v1/feed.rss` answers 404 and says why. The same setting gives the JSON feed its
+`home_page_url` and `feed_url`, and the RSS feed its `<atom:link rel="self">`.
 
 **Included:**
 - drift events that reached `confirmed`, `flaky` or `resolved`. Suspected events are left out,
@@ -177,6 +187,44 @@ The feed is deterministic. The same inputs give the same bytes: items are sorted
 ID, and the feed's `updated` value is the newest item's time, not the clock. Every summary starts
 with the fixed note "Test results from EvidenceMesh known-answer testing of evidence collection."
 
+**The two formats hold the same items.** One function builds the entries, and both renderers
+write them out, so an item has the same ID, title, time and text in either feed, in the same order.
+In the JSON feed (spec: https://www.jsonfeed.org/version/1.1/, accessed 2026-12-16):
+
+| JSON Feed field | Value |
+|---|---|
+| `version` | `https://jsonfeed.org/version/1.1` |
+| `title`, `description`, `authors`, `language` | Feed name, the scope note, "EvidenceMesh", `en` |
+| item `id` | The Atom entry ID (`urn:evidencemesh:drift:…` or `urn:evidencemesh:change:…`), stable |
+| item `title`, `content_text` | The Atom title and summary |
+| item `date_published` | The Atom `updated` time (RFC 3339) |
+| item `tags` | The Atom categories |
+| item `url` | Change entries only, and only for an `http(s)` link from the change log |
+| `_evidencemesh` (feed) | `feedId` (the Atom feed ID) and `updated` (newest item, or the epoch when empty) |
+| `_evidencemesh` (item) | `kind` (`drift` or `change`); for drift: stream, signature, rule, state, run, configuration changes, linked change IDs; for changes: change ID, providers, the rules that flagged it |
+
+The spec allows extension keys that start with an underscore. A reader that does not know
+`_evidencemesh` ignores it. Programs can read the structured fields instead of parsing the text.
+
+In the RSS feed (spec: https://www.rssboard.org/rss-specification, version 2.0.11, accessed
+2026-12-16; RSS Best Practices Profile https://www.rssboard.org/rss-profile):
+
+| RSS element | Value |
+|---|---|
+| channel `title`, `link`, `description`, `language` | Feed name, the public site URL, the scope note, `en` |
+| channel `lastBuildDate` | The newest item's time (the epoch when empty), never the clock |
+| channel `atom:link rel="self"` | The feed's own URL, with `xmlns:atom` declared on `<rss>`, as the W3C feed validator's documentation shows (https://validator.w3.org/feed/docs/warning/MissingAtomSelfLink.html) |
+| item `title`, `description` | The Atom title and summary |
+| item `guid isPermaLink="false"` | The Atom entry ID: a URN, so it is not a permalink (the spec's default is `true`) |
+| item `pubDate` | RFC 822 with a four-digit year and `+0000`, e.g. `Tue, 15 Dec 2026 09:10:00 +0000` |
+| item `category` | The Atom categories |
+| item `link` | Change entries only, and only for an `http(s)` link from the change log |
+
+The RSS specification names no media type for feeds. The server uses `application/rss+xml`,
+the type in the profile's `atom:link` example. The feeds have not yet been run through an
+external feed validator (`UNVERIFIED` against FR-FEED-02's acceptance test). The tests check the
+spec's required elements and the date format.
+
 
 ## 7. CLI
 
@@ -185,7 +233,7 @@ emctl watch poll    [--sources fixtures/watch/sources.yaml] [--dir .em/watch] [-
 emctl watch list    [--dir D] [--candidates]
 emctl watch suggest --ledger L [--dir D] [--window 168h]
 emctl watch link    --change ID --stream S --signature SIG --type T --linker NAME --rationale TEXT [--from-suggestion]
-emctl watch feed    --ledger L --out FILE [--name N]
+emctl watch feed    --ledger L --out FILE [--name N] [--format atom|json|rss] [--link URL] [--self URL]
 
 # or, as part of the scheduler: poll after jobs, at most every --watch-interval
 emctl schedule --spec S --store DIR --watch-sources fixtures/watch/sources.yaml [--watch-dir DIR/watch] [--watch-interval 24h]

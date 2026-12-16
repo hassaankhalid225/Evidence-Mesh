@@ -185,4 +185,6 @@ export const packUrl = (runId: string) => `${API_BASE}/runs/${encodeURIComponent
 export const reportPdfUrl = (runId: string) => `${API_BASE}/runs/${encodeURIComponent(runId)}/report.pdf`;
 export const weeklyPdfUrl = (week: string) => apiUrl("/weekly/report.pdf", { week });
 export const FEED_URL = `${API_BASE}/feed.atom`;
+/** The same drift feed items as JSON Feed 1.1 (application/feed+json). */
+export const JSON_FEED_URL = `${API_BASE}/feed.json`;
 export const OPENAPI_URL = `${API_BASE}/openapi.yaml`;

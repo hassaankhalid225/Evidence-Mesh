@@ -19,7 +19,7 @@ const watchUsage = `usage:
   emctl watch list    [--dir DIR] [--candidates]
   emctl watch suggest [--dir DIR] --ledger FILE [--window 168h]
   emctl watch link    [--dir DIR] --change ID --stream S --signature SIG --type documented|undocumented|candidate --linker NAME --rationale TEXT
-  emctl watch feed    [--dir DIR] --ledger FILE --out FILE [--name NAME]`
+  emctl watch feed    [--dir DIR] --ledger FILE --out FILE [--name NAME] [--format atom|json|rss] [--link URL] [--self URL]`
 
 // cmdWatch is the change watcher (M6): poll provider change publications, list change entries,
 // suggest and record links to drift, and render the drift feed.
@@ -134,10 +134,34 @@ func cmdWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return nil
 	case "feed":
 		ledger := fs.String("ledger", "", "drift ledger")
-		out := fs.String("out", "", "Atom file to write")
+		out := fs.String("out", "", "feed file to write")
 		name := fs.String("name", "default", "feed name (part of its ID)")
+		format := fs.String("format", "atom", "atom (Atom 1.0), json (JSON Feed 1.1) or rss (RSS 2.0); all hold the same items")
+		var site watch.FeedSite
+		fs.StringVar(&site.Home, "link", "", "absolute URL of the web site the feed belongs to (required for rss)")
+		fs.StringVar(&site.Self, "self", "", "absolute URL the feed will be published at (json and rss)")
 		if err := parseNoArgs(fs, args[1:], stderr); err != nil {
 			return err
+		}
+		var render func(string, []drift.Event, []watch.Change, []watch.Link) ([]byte, error)
+		switch *format {
+		case "atom":
+			render = watch.RenderDriftFeed
+		case "json":
+			render = func(n string, ev []drift.Event, ch []watch.Change, l []watch.Link) ([]byte, error) {
+				return watch.RenderDriftJSONFeed(n, site, ev, ch, l)
+			}
+		case "rss":
+			if site.Home == "" {
+				fmt.Fprintln(stderr, "--format rss needs --link (RSS requires the web site's URL)")
+				return errUsage
+			}
+			render = func(n string, ev []drift.Event, ch []watch.Change, l []watch.Link) ([]byte, error) {
+				return watch.RenderDriftRSS(n, site, ev, ch, l)
+			}
+		default:
+			fmt.Fprintf(stderr, "unknown --format %q (atom, json or rss)\n", *format)
+			return errUsage
 		}
 		if *out == "" {
 			fmt.Fprintln(stderr, watchUsage)
@@ -151,14 +175,14 @@ func cmdWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		if err != nil {
 			return err
 		}
-		b, err := watch.RenderDriftFeed(*name, events, changes, links)
+		b, err := render(*name, events, changes, links)
 		if err != nil {
 			return err
 		}
 		if err := os.WriteFile(*out, b, 0o600); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "drift feed written to %s (%d bytes)\n", *out, len(b))
+		fmt.Fprintf(stdout, "drift feed (%s) written to %s (%d bytes)\n", *format, *out, len(b))
 		return nil
 	}
 	fmt.Fprintln(stderr, watchUsage)
