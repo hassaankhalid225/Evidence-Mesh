@@ -181,7 +181,7 @@ func TestSeedVerdict(t *testing.T) {
 			if tc.lose {
 				readOf(col.SeedReadBack, "m1").Found = false
 			}
-			e := &engine{gt: gt, col: col}
+			e := &engine{rs: CurrentRuleSet(), gt: gt, col: col}
 			for _, r := range tc.rules {
 				e.add(Finding{Rule: r, Key: "k"})
 			}

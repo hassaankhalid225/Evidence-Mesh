@@ -68,9 +68,11 @@ type Rule struct {
 	Category  ErrorCategory `json:"category"`
 }
 
-// RuleSetVersion identifies this rule catalogue. Bump it whenever a rule's behaviour changes;
-// it is recorded in every manifest. rs-1.1.0 added the SEED_INCOMPLETE verdict (seed
-// verification, PRD FR-SEED-02); the 20 rules are unchanged.
+// RuleSetVersion identifies the rule set this build seals new packs with. Bump it whenever a
+// rule's behaviour, the verdict policy or the catalogue text changes; it is recorded in every
+// manifest. It must be the last entry of the released rule-set registry (rulesets.go), which keeps
+// every earlier rule set so older packs still verify. rs-1.1.0 added the SEED_INCOMPLETE verdict
+// (seed verification, PRD FR-SEED-02); the 20 rules are unchanged.
 const RuleSetVersion = "rs-1.1.0"
 
 var rules = []Rule{

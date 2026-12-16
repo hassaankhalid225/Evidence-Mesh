@@ -1,0 +1,191 @@
+package reconcile
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/canon"
+)
+
+// RuleSet is one released rule set: the frozen rule catalogue and the verdict semantics that the
+// results of every pack sealed under it were computed with. A verifier recomputes a pack's results
+// under the rule set the pack names (plan.ruleSet), never under a newer one, so a pack stays
+// verifiable after the engine moves on (PRD F-ENG-07, NFR-LTV-01).
+//
+// A released entry never changes. A change in rule behaviour, verdict policy or catalogue text is
+// a new entry with a new ID, appended to the registry below, and the new behaviour is switched on
+// by a field of RuleSet that the old entries leave off. The procedure is in
+// docs/architecture/EVIDENCE_PACK_SPEC.md §10 ("Adding a rule set").
+type RuleSet struct {
+	// ID is the rule-set version recorded in plan.ruleSet, results.ruleSet and
+	// manifest.versions.ruleSet: "rs-MAJOR.MINOR.PATCH".
+	ID string
+	// CatalogueSHA256 is the frozen hex SHA-256 of the RFC 8785 canonical JSON of the rule
+	// catalogue, as recorded in plan.ruleCatalogueHash of every pack sealed under this rule set.
+	// A test recomputes it from the catalogue, so a released catalogue cannot change unnoticed.
+	CatalogueSHA256 string
+	// SeedCheck: seed verification is part of the rule set (results.seedCheck, the
+	// SEED_INCOMPLETE verdict, plan.seedVerification). Since rs-1.1.0.
+	SeedCheck bool
+	// Summary says, in one sentence, what the rule set is or what it changed.
+	Summary string
+
+	catalogue []Rule    // the rule catalogue, in ID order; never modified
+	verdicts  []Verdict // every verdict the rule set can give
+}
+
+// Rules returns a copy of the rule set's catalogue.
+func (rs RuleSet) Rules() []Rule { return append([]Rule(nil), rs.catalogue...) }
+
+// Rule returns the rule of this rule set with the given ID.
+func (rs RuleSet) Rule(id string) (Rule, bool) {
+	for _, r := range rs.catalogue {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return Rule{}, false
+}
+
+// Verdicts returns the verdicts this rule set can give, in report order.
+func (rs RuleSet) Verdicts() []Verdict { return append([]Verdict(nil), rs.verdicts...) }
+
+// Gives reports whether v is a verdict this rule set can give.
+func (rs RuleSet) Gives(v Verdict) bool { return slices.Contains(rs.verdicts, v) }
+
+// ComputeCatalogueSHA256 hashes the rule set's catalogue as plan.ruleCatalogueHash does: hex
+// SHA-256 of its RFC 8785 canonical JSON.
+func (rs RuleSet) ComputeCatalogueSHA256() (string, error) { return CatalogueSHA256(rs.catalogue) }
+
+// CatalogueSHA256 is the hex SHA-256 of the RFC 8785 canonical JSON of a rule catalogue.
+func CatalogueSHA256(catalogue []Rule) (string, error) {
+	b, err := canon.Marshal(catalogue)
+	if err != nil {
+		return "", err
+	}
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:]), nil
+}
+
+// catalogueRS1SHA256 is the hash of the 20-rule catalogue shared by rs-1.0.0 and rs-1.1.0. It is
+// the plan.ruleCatalogueHash of packs sealed by the builds that used those rule sets.
+const catalogueRS1SHA256 = "36431f61edcd9ad511b896fa8ad06652af0da68e29ed58615a94cdc7b03f226d"
+
+// released is the registry of released rule sets, oldest first. The last entry is the rule set
+// this build seals new packs with (RuleSetVersion). Entries are append-only and never edited:
+// packs that name them exist.
+//
+// To add a rule set (EVIDENCE_PACK_SPEC.md §10): (1) if the catalogue changes, freeze the current
+// `rules` as a new named variable for the older entries and edit `rules`; (2) add a field to
+// RuleSet for the new behaviour, gate the new code on it (e.rs.<Field>), and leave it off in every
+// older entry; (3) append the entry with its new ID, catalogue hash, verdicts and summary;
+// (4) bump RuleSetVersion; (5) add a frozen test pack (internal/evidence/testdata/rulesets).
+var released = []RuleSet{
+	{
+		ID: "rs-1.0.0", CatalogueSHA256: catalogueRS1SHA256, catalogue: rules,
+		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive},
+		Summary:  "The 20-rule catalogue; the verdict follows from the findings only (FAIL, INCONCLUSIVE, WARN or PASS).",
+	},
+	{
+		ID: "rs-1.1.0", CatalogueSHA256: catalogueRS1SHA256, catalogue: rules,
+		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}, SeedCheck: true,
+		Summary: "rs-1.0.0 plus seed verification (results.seedCheck): SEED_INCOMPLETE, which takes precedence over " +
+			"every other verdict, when a seeded item is not proven present as planted. Same 20 rules and catalogue hash.",
+	},
+}
+
+// ReleasedRuleSets returns every released rule set, oldest first.
+func ReleasedRuleSets() []RuleSet { return append([]RuleSet(nil), released...) }
+
+// ReleasedRuleSetIDs returns the IDs of every released rule set, oldest first.
+func ReleasedRuleSetIDs() []string {
+	ids := make([]string, len(released))
+	for i, rs := range released {
+		ids[i] = rs.ID
+	}
+	return ids
+}
+
+// UnknownRuleSetError is returned for a rule set this build does not have. Newer is set when its
+// version is above every released rule set this build knows: the pack was made by a newer engine
+// and needs a newer verifier.
+type UnknownRuleSetError struct {
+	ID    string
+	Newer bool
+	Known []string
+}
+
+func (e *UnknownRuleSetError) Error() string {
+	known := strings.Join(e.Known, ", ")
+	if e.Newer {
+		return fmt.Sprintf("rule set %q is newer than this verifier, which knows %s: use an emverify release that "+
+			"includes %s (listed by `emverify --rule-sets`); results cannot be recomputed under a rule set this build does not have",
+			e.ID, known, e.ID)
+	}
+	return fmt.Sprintf("rule set %q is not a released rule set (this verifier knows %s)", e.ID, known)
+}
+
+// LookupRuleSet returns the released rule set with the given ID, or an *UnknownRuleSetError.
+func LookupRuleSet(id string) (RuleSet, error) {
+	for _, rs := range released {
+		if rs.ID == id {
+			return rs, nil
+		}
+	}
+	e := &UnknownRuleSetError{ID: id, Known: ReleasedRuleSetIDs()}
+	if v, ok := parseRuleSetID(id); ok {
+		latest, _ := parseRuleSetID(released[len(released)-1].ID)
+		e.Newer = compareVersions(v, latest) > 0
+	}
+	return RuleSet{}, e
+}
+
+// CurrentRuleSet returns the rule set this build seals new packs with (RuleSetVersion). It panics
+// if RuleSetVersion is not registered, which a test prevents.
+func CurrentRuleSet() RuleSet {
+	rs, err := LookupRuleSet(RuleSetVersion)
+	if err != nil {
+		panic("reconcile: RuleSetVersion " + RuleSetVersion + " is not in the released rule-set registry (rulesets.go)")
+	}
+	return rs
+}
+
+// parseRuleSetID parses "rs-MAJOR.MINOR.PATCH" (decimal, no leading zeros, no sign).
+func parseRuleSetID(id string) ([3]int, bool) {
+	var v [3]int
+	rest, ok := strings.CutPrefix(id, "rs-")
+	if !ok {
+		return v, false
+	}
+	parts := strings.Split(rest, ".")
+	if len(parts) != 3 {
+		return v, false
+	}
+	for i, p := range parts {
+		if p == "" || (len(p) > 1 && p[0] == '0') || strings.TrimLeft(p, "0123456789") != "" {
+			return v, false
+		}
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return v, false
+		}
+		v[i] = n
+	}
+	return v, true
+}
+
+func compareVersions(a, b [3]int) int {
+	for i := range a {
+		if a[i] != b[i] {
+			if a[i] < b[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}

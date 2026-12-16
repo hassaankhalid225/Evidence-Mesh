@@ -108,6 +108,7 @@ type Options struct {
 }
 
 type engine struct {
+	rs       RuleSet // the rule set whose catalogue and verdict semantics apply
 	gt       *provider.GroundTruth
 	col      *provider.Collection
 	opts     Options
@@ -119,17 +120,28 @@ type engine struct {
 }
 
 func (e *engine) add(f Finding) {
-	r, ok := RuleByID(f.Rule)
+	r, ok := e.rs.Rule(f.Rule)
 	if !ok {
+		if _, current := RuleByID(f.Rule); current {
+			return // a rule added after e.rs: it cannot fire under that rule set
+		}
 		panic("reconcile: unknown rule " + f.Rule)
 	}
 	f.Class, f.Severity = r.Class, r.Severity
 	e.findings = append(e.findings, f)
 }
 
-// Reconcile runs every rule. It is a pure function of its inputs.
+// Reconcile runs every rule of the current rule set (RuleSetVersion). It is a pure function of
+// its inputs.
 func Reconcile(gt *provider.GroundTruth, col *provider.Collection, opts Options) *Result {
-	e := &engine{gt: gt, col: col, opts: opts, createSeq: map[string]int{}, keyByPID: map[string]string{}}
+	return ReconcileUnder(CurrentRuleSet(), gt, col, opts)
+}
+
+// ReconcileUnder runs every rule of the released rule set rs with that rule set's verdict
+// semantics, as the engine that sealed a pack under rs did. The verifier uses it to recompute a
+// pack's results under the rule set the pack names. It is a pure function of its inputs.
+func ReconcileUnder(rs RuleSet, gt *provider.GroundTruth, col *provider.Collection, opts Options) *Result {
+	e := &engine{rs: rs, gt: gt, col: col, opts: opts, createSeq: map[string]int{}, keyByPID: map[string]string{}}
 	for _, l := range gt.Log {
 		if l.Action == "create" {
 			e.createSeq[l.Key] = l.Seq
@@ -726,12 +738,14 @@ func (e *engine) result() *Result {
 	if e.findings == nil {
 		e.findings = []Finding{}
 	}
-	res := &Result{RuleSet: RuleSetVersion, Verdict: e.verdict(), Stats: e.stats, Findings: e.findings}
+	res := &Result{RuleSet: e.rs.ID, Verdict: e.verdict(), Stats: e.stats, Findings: e.findings}
 	var rb *provider.SeedReadBack
 	if e.col != nil {
 		rb = e.col.SeedReadBack
 	}
-	if e.opts.SeedVerification || rb != nil {
+	// Seed verification is part of the rule set since rs-1.1.0; under an earlier rule set a
+	// read-back is not part of the method, so it changes nothing.
+	if e.rs.SeedCheck && (e.opts.SeedVerification || rb != nil) {
 		res.SeedCheck = CheckSeed(e.gt, rb)
 		if !res.SeedCheck.Complete() {
 			res.Verdict = SeedIncomplete

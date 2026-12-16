@@ -1020,7 +1020,7 @@ func TestVerdictPrecedence(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			e := &engine{gt: &provider.GroundTruth{Provider: "sim"}}
+			e := &engine{rs: CurrentRuleSet(), gt: &provider.GroundTruth{Provider: "sim"}}
 			for _, r := range tc.rules {
 				e.add(Finding{Rule: r, Key: "k-" + strings.ToLower(r)})
 			}
