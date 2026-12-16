@@ -137,7 +137,7 @@ function PeriodForm({ search }: { search: PacksSearch }) {
   return (
     <form
       aria-labelledby="pack-form-heading"
-      className="mb-6 space-y-4 rounded-md border border-border bg-surface p-4"
+      className="em-no-print mb-6 space-y-4 rounded-lg border border-border bg-bg p-4 shadow-card"
       onSubmit={(e) => {
         e.preventDefault();
         const form = e.currentTarget;
@@ -205,9 +205,9 @@ function Tiles({ p }: { p: PackPreview }) {
   return (
     <dl className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
       {tiles.map((t) => (
-        <div key={t.label} className="rounded-md border border-border bg-surface p-3">
+        <div key={t.label} className="rounded-lg border border-border bg-bg p-4 shadow-card">
           <dt className="text-xs font-medium text-muted">{t.label}</dt>
-          <dd className="text-2xl font-bold tabular-nums">{t.value}</dd>
+          <dd className="mt-1 text-2xl font-semibold text-fg tabular-nums">{t.value}</dd>
         </div>
       ))}
     </dl>

@@ -80,7 +80,7 @@ function ChangeEntry({ c }: { c: Change }) {
   const href = safeHttpUrl(c.link);
   const isCandidate = c.candidate.length > 0;
   return (
-    <article aria-labelledby={`change-${c.id}`} className="rounded-md border border-border bg-surface p-4">
+    <article aria-labelledby={`change-${c.id}`} className="rounded-lg border border-border bg-bg p-4 shadow-card">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         {isCandidate ? <Badge tone="warn">Drift candidate</Badge> : <Badge tone="neutral">Not a candidate</Badge>}
         <span className="rounded border border-border-strong px-1.5 py-0.5 font-mono text-xs">{c.kind}</span>

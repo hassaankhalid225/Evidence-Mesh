@@ -15,7 +15,7 @@ import { driftIssueQuery } from "../api/queries";
 import { Badge, DriftStatusBadge, VerdictBadge } from "../components/Badge";
 import { Hash } from "../components/Hash";
 import { LedgerPanel } from "../components/LedgerPanel";
-import { Empty, PageHeader, Section, TableRegion, td, tdNum, th, thNum } from "../components/Page";
+import { Empty, Field, Fields, PageHeader, Section, TableRegion, td, tdNum, th, thNum } from "../components/Page";
 import { HelpTip } from "../components/HelpTip";
 import { QueryView } from "../components/QueryView";
 import { Time } from "../components/Time";
@@ -35,18 +35,7 @@ function RunLink({ id }: { id: string }) {
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="font-semibold">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
-  );
-}
 
-function Fields({ children }: { children: ReactNode }) {
-  return <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">{children}</dl>;
-}
 
 // ---- Header -----------------------------------------------------------------------------------
 

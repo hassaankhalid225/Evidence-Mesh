@@ -7,7 +7,7 @@ import { DataTable, type Column } from "../components/DataTable";
 import { Hash } from "../components/Hash";
 import { GapIcon } from "../components/icons";
 import { LedgerPanel } from "../components/LedgerPanel";
-import { Empty, PageHeader, Section, TableRegion, td, tdNum, th, thNum } from "../components/Page";
+import { Empty, PageHeader, Section, TableRegion, td, tdNum, th, thNum, Tiles } from "../components/Page";
 import { ProblemAlert } from "../components/Problem";
 import { HelpTip } from "../components/HelpTip";
 import { QueryView } from "../components/QueryView";
@@ -36,22 +36,20 @@ function Totals({ streams }: { streams: StreamSummary[] }) {
   const lastFailed = streams.filter((s) => s.lastRun?.verdict === "FAIL").length;
   const open = streams.reduce((n, s) => n + s.openIssues, 0);
   const gaps = streams.reduce((n, s) => n + s.gapSlots, 0);
-  const tiles: { label: string; value: number }[] = [
-    { label: "Test streams", value: streams.length },
-    { label: "Runs recorded", value: runs },
-    { label: "Streams whose last run is FAIL", value: lastFailed },
-    { label: "Open drift issues", value: open },
-    { label: "Scheduled slots with no run", value: gaps },
-  ];
   return (
-    <dl className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-      {tiles.map((t) => (
-        <div key={t.label} className="rounded-md border border-border bg-surface p-3">
-          <dt className="text-xs font-medium text-muted">{t.label}</dt>
-          <dd className="text-2xl font-bold tabular-nums">{t.value}</dd>
-        </div>
-      ))}
-    </dl>
+    <Tiles
+      tiles={[
+        { label: "Test streams", value: streams.length },
+        { label: "Runs recorded", value: runs },
+        {
+          label: "Streams whose last run is FAIL",
+          value: lastFailed,
+          ...(lastFailed > 0 ? { tone: "fail" as const } : {}),
+        },
+        { label: "Open drift issues", value: open, ...(open > 0 ? { tone: "warn" as const } : {}) },
+        { label: "Scheduled slots with no run", value: gaps, ...(gaps > 0 ? { tone: "warn" as const } : {}) },
+      ]}
+    />
   );
 }
 

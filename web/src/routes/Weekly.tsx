@@ -87,9 +87,9 @@ function Tiles({ r }: { r: WeeklyReport }) {
   return (
     <dl className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
       {tiles.map((t) => (
-        <div key={t.label} className="rounded-md border border-border bg-surface p-3">
+        <div key={t.label} className="rounded-lg border border-border bg-bg p-4 shadow-card">
           <dt className="text-xs font-medium text-muted">{t.label}</dt>
-          <dd className="text-2xl font-bold tabular-nums">{t.value}</dd>
+          <dd className="mt-1 text-2xl font-semibold text-fg tabular-nums">{t.value}</dd>
         </div>
       ))}
     </dl>
@@ -279,7 +279,7 @@ function WeekNav({ week, children }: { week: string; children?: ReactNode }) {
   // Only offer weeks that have started; the server answers for any week, but a future one is empty.
   const nextStarted = nextStart !== null && nextStart.getTime() <= now;
   return (
-    <nav aria-label="Weeks" className="mb-6 flex flex-wrap items-center gap-3">
+    <nav aria-label="Weeks" className="em-no-print mb-6 flex flex-wrap items-center gap-3">
       {prev ? (
         <Link to="/weekly" search={{ week: prev }} className={secondaryButtonClass}>
           <span aria-hidden="true">← </span>Previous week ({prev})

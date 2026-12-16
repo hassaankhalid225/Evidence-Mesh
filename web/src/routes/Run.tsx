@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
 import {
   packUrl,
   reportPdfUrl,
@@ -18,6 +17,8 @@ import { ExternalIcon } from "../components/icons";
 import { LedgerPanel } from "../components/LedgerPanel";
 import {
   Empty,
+  Field,
+  Fields,
   PageHeader,
   Section,
   TableRegion,
@@ -31,22 +32,7 @@ import { Time } from "../components/Time";
 
 const route = getRouteApi("/runs/$runId");
 
-function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
-  return (
-    <>
-      <dt className="font-semibold">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
-  );
-}
 
-function Fields({ children }: { children: ReactNode }) {
-  return (
-    <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">
-      {children}
-    </dl>
-  );
-}
 
 function CheckResult({ c }: { c: Check }) {
   if (!c.ok) return <Badge tone="fail">FAIL</Badge>;

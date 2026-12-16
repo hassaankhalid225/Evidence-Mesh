@@ -2,7 +2,6 @@
 // it only to callers with alerts:admin, so a 403 is an expected answer and is explained plainly.
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
-import type { ReactNode } from "react";
 import { ApiError, type AlertDelivery, type AlertDeliveryAttempt, type AlertDeliveryList } from "../api/client";
 import { alertDeliveriesQuery } from "../api/queries";
 import { Badge, type Tone } from "../components/Badge";
@@ -12,6 +11,7 @@ import { SavedViews } from "../components/ListControls";
 import {
   buttonClass,
   Empty,
+  Field,
   filterBarClass,
   inputClass,
   PageHeader,
@@ -22,6 +22,7 @@ import {
   tdNum,
   th,
   thNum,
+  Tiles,
 } from "../components/Page";
 import { ProblemAlert } from "../components/Problem";
 import { QueryView } from "../components/QueryView";
@@ -130,21 +131,15 @@ function DeliveriesError({ error }: { error: unknown }) {
 }
 
 function Totals({ totals }: { totals: AlertDeliveryList["totals"] }) {
-  const tiles: { label: string; value: number }[] = [
-    { label: "Deliveries", value: totals.delivered + totals.pending + totals.failed },
-    { label: "Delivered", value: totals.delivered },
-    { label: "Pending", value: totals.pending },
-    { label: "Failed for good", value: totals.failed },
-  ];
   return (
-    <dl className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-      {tiles.map((t) => (
-        <div key={t.label} className="rounded-md border border-border bg-surface p-3">
-          <dt className="text-xs font-medium text-muted">{t.label}</dt>
-          <dd className="text-2xl font-bold tabular-nums">{t.value}</dd>
-        </div>
-      ))}
-    </dl>
+    <Tiles
+      tiles={[
+        { label: "Deliveries", value: totals.delivered + totals.pending + totals.failed },
+        { label: "Delivered", value: totals.delivered },
+        { label: "Pending", value: totals.pending, ...(totals.pending > 0 ? { tone: "warn" as const } : {}) },
+        { label: "Failed for good", value: totals.failed, ...(totals.failed > 0 ? { tone: "fail" as const } : {}) },
+      ]}
+    />
   );
 }
 
@@ -342,14 +337,6 @@ export function AlertDeliveriesPage() {
 
 // ---- One delivery ------------------------------------------------------------------------------
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="font-semibold">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
-  );
-}
 
 function AttemptsTable({ d, attempts }: { d: AlertDelivery; attempts: AlertDeliveryAttempt[] }) {
   if (attempts.length === 0) return <Empty>The history records no attempt of this delivery.</Empty>;

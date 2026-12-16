@@ -13,6 +13,7 @@ import { diffCounts, LineDiffTable } from "../components/LineDiff";
 import {
   buttonClass,
   Empty,
+  filterBarClass,
   inputClass,
   PageHeader,
   secondaryButtonClass,
@@ -77,7 +78,7 @@ function CompareForm({ a, b }: { a: string | undefined; b: string | undefined })
   return (
     <form
       aria-label="Runs to compare"
-      className="mb-6 flex flex-wrap items-end gap-3 rounded-md border border-border bg-surface p-3"
+      className={`em-no-print ${filterBarClass}`}
       onSubmit={(e) => {
         e.preventDefault();
         const na = field(e.currentTarget, "a").trim();

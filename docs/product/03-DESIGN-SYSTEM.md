@@ -90,17 +90,20 @@ the light theme and on the Overview and Compare pages in the dark theme.
 
 | Component | Notes |
 |---|---|
-| App shell (`Layout`, `Sidebar`, `TopBar`) | Skip link; dark sidebar with grouped navigation and icons, collapsible to icons (remembered), a drawer under 1024 px; top bar with breadcrumbs, the organisation switcher slot (`OrgSwitcherSlot`, empty until multi-organisation support lands), search, refresh, theme and the signed-in user. |
+| App shell (`Layout`, `Sidebar`, `TopBar`) | Skip link; dark sidebar with grouped navigation and icons, collapsible to icons (remembered), a drawer under 1024 px; top bar with breadcrumbs, the organisation slot (`OrgSwitcher`: the organisation's name, or a switcher when the user belongs to several; ADR-0018), search, refresh with last-updated time and optional auto-refresh, theme and the signed-in user. |
 | `CommandPalette` | Ctrl/Cmd+K: pages, streams, recent runs, drift issues and a typed run ID; a native modal `<dialog>` with a combobox and a listbox (`aria-activedescendant`). |
 | `ShortcutsHelp` | `?`: every keyboard shortcut. Single-key shortcuts can be turned off in Settings (WCAG 2.1.4). |
 | `PageHeader` | h1 (focus target after navigation), one-line summary, longer explanation, actions. |
-| `Section` | A card with an h2, optional description and actions. |
-| `DataTable` | Sortable column headers (`aria-sort`), search over the loaded rows, column show and hide (remembered per table), CSV export of the visible rows, density-aware cells, row count. |
+| `Section` | A card with an h2, optional description, inline help and actions. |
+| `Tiles`, `Fields` | Summary counts as cards (a border tone when a count needs attention, always with its label); key-value lists. |
+| `DataTable` | Sortable column headers (`aria-sort`), search over the loaded rows, column show and hide (remembered per table), CSV export of the visible rows (RFC 4180, spreadsheet-formula guard), density-aware cells, row count. Search and sort live in the URL. |
+| `ListControls`, `Popover` | Page size (`Per page`) and saved views (named URL filter sets in this browser); a small disclosure panel closed with Escape. |
 | `Badge`, `VerdictBadge`, `DriftStatusBadge` | Word plus icon, tone from the status tokens. |
 | `Hash` + `CopyButton` | IDs and hashes in full (never shortened), with a copy button and a toast. |
 | `HelpTip` | An accessible toggletip ("What is this?") for technical terms, from the shared glossary (`src/lib/glossary.ts`), reachable with Tab, closed with Escape. |
-| `QueryView` | Loading skeleton with a "Loading …" status, the problem document with a Retry button and the request ID when the server sends one, or the data. An error always replaces data. |
+| `QueryView` | Loading skeleton with a "Loading …" status, the problem document with a Try again button and the request ID (`X-Request-Id`) when the server sends one, or the data. An error always replaces data. |
 | `Empty` | What is not there and what to do next, with an optional action. |
+| Settings and Getting started pages | Preferences kept in this browser only (theme, density, time zone, page size, auto-refresh, motion, shortcuts, saved views); the usual path through the app and the glossary. |
 | `Toasts` | Short confirmations (copied, exported) in a polite live region; never the only place information appears. |
 
 ## 5. Print
