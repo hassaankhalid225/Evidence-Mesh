@@ -13,19 +13,29 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 )
 
-// Finding is one rule firing on one subject.
+// Finding is one rule firing on one subject. It links to the evidence behind it (PRD FR-ENG-06,
+// NFR-AUD-01): the rule ID, the rule's error-taxonomy category, the fixture key (Key, ChildKey),
+// the request rows of the collection (Requests: collection.telemetry.requests[].seq) and the raw
+// capture (RawRef). Which rows a finding links is fixed per rule (linkRequests).
 type Finding struct {
-	Rule        string   `json:"rule"`
-	Class       Class    `json:"class"`
-	Severity    Severity `json:"severity"`
-	Container   string   `json:"container,omitempty"`
-	Key         string   `json:"key,omitempty"`      // fixture item key
-	ChildKey    string   `json:"childKey,omitempty"` // fixture child key
-	Field       string   `json:"field,omitempty"`
-	ProviderID  string   `json:"providerId,omitempty"`
-	Expected    string   `json:"expected,omitempty"`
-	Observed    string   `json:"observed,omitempty"`
-	RawRef      string   `json:"rawRef,omitempty"` // capture digest of the raw response
+	Rule     string   `json:"rule"`
+	Class    Class    `json:"class"`
+	Severity Severity `json:"severity"`
+	// Category is the error-taxonomy category of the rule (Rule.Category), stored with the
+	// finding so each finding carries its own tag (rule sets with FindingTrace; empty before).
+	Category   ErrorCategory `json:"category,omitempty"` // from rs-1.3.0
+	Container  string        `json:"container,omitempty"`
+	Key        string        `json:"key,omitempty"`      // fixture item key
+	ChildKey   string        `json:"childKey,omitempty"` // fixture child key
+	Field      string        `json:"field,omitempty"`
+	ProviderID string        `json:"providerId,omitempty"`
+	Expected   string        `json:"expected,omitempty"`
+	Observed   string        `json:"observed,omitempty"`
+	RawRef     string        `json:"rawRef,omitempty"` // capture digest of the raw response
+	// Requests are the sequence numbers of the request rows (provider.RequestRecord.Seq) whose
+	// responses are the evidence for the finding, ascending; omitted when no request row applies
+	// (linkRequests says when).
+	Requests    []int    `json:"requests,omitempty"`
 	Explanation string   `json:"explanation"`
 	Annotations []string `json:"annotations,omitempty"`
 	Limitation  string   `json:"limitation,omitempty"` // known-limitation ID when Class==Expected
@@ -107,6 +117,10 @@ type Options struct {
 	// set, differences produce STRUCT-001 findings.
 	BaselineSchema []string
 	CurrentSchema  []string
+	// CurrentSchemaSources maps each path of CurrentSchema to the sequence number of the first
+	// request whose response shows it (FingerprintSources). A STRUCT-001 finding for a new path
+	// links to that request and its capture. Optional: without it the finding links no request.
+	CurrentSchemaSources map[string]int
 	// SeedVerification is set when the plan pre-registered seed verification: a collection
 	// without a read-back then leaves every seeded item unproven (SEED_INCOMPLETE). A recorded
 	// read-back is checked whether or not this is set.
@@ -129,6 +143,11 @@ type engine struct {
 	// creation order index per item key, from the seed log
 	createSeq map[string]int
 	keyByPID  map[string]string
+	// request rows by capture digest and by container key, and the degraded ones (429/5xx)
+	reqByCapture   map[string][]int
+	reqByContainer map[string][]int
+	reqDegraded    []int
+	captureBySeq   map[int]string
 }
 
 func (e *engine) add(f Finding) {
@@ -140,6 +159,12 @@ func (e *engine) add(f Finding) {
 		panic("reconcile: unknown rule " + f.Rule)
 	}
 	f.Class, f.Severity = r.Class, r.Severity
+	if e.rs.FindingTrace {
+		f.Category = r.Category
+	} else {
+		// Before rs-1.3.0 findings carried no evidence links (EVIDENCE_PACK_SPEC.md §10).
+		f.Category, f.Requests = "", nil
+	}
 	e.findings = append(e.findings, f)
 }
 
@@ -153,7 +178,22 @@ func Reconcile(gt *provider.GroundTruth, col *provider.Collection, opts Options)
 // semantics, as the engine that sealed a pack under rs did. The verifier uses it to recompute a
 // pack's results under the rule set the pack names. It is a pure function of its inputs.
 func ReconcileUnder(rs RuleSet, gt *provider.GroundTruth, col *provider.Collection, opts Options) *Result {
-	e := &engine{rs: rs, gt: gt, col: col, opts: opts, createSeq: map[string]int{}, keyByPID: map[string]string{}}
+	e := &engine{rs: rs, gt: gt, col: col, opts: opts, createSeq: map[string]int{}, keyByPID: map[string]string{},
+		reqByCapture: map[string][]int{}, reqByContainer: map[string][]int{}, captureBySeq: map[int]string{}}
+	if col != nil {
+		for _, r := range col.Telemetry.Requests {
+			if r.CaptureRef != "" {
+				e.reqByCapture[r.CaptureRef] = append(e.reqByCapture[r.CaptureRef], r.Seq)
+				e.captureBySeq[r.Seq] = r.CaptureRef
+			}
+			if r.Container != "" {
+				e.reqByContainer[r.Container] = append(e.reqByContainer[r.Container], r.Seq)
+			}
+			if r.Status == 429 || r.Status >= 500 {
+				e.reqDegraded = append(e.reqDegraded, r.Seq)
+			}
+		}
+	}
 	for _, l := range gt.Log {
 		if l.Action == "create" {
 			e.createSeq[l.Key] = l.Seq
@@ -238,9 +278,17 @@ func (e *engine) run() {
 		}
 		e.stats.MatchedItems++
 		if len(cands) > 1 {
-			e.add(Finding{Rule: "COMP-003", Container: exp.Container, Key: exp.Key, ProviderID: exp.ProviderID,
+			f := Finding{Rule: "COMP-003", Container: exp.Container, Key: exp.Key, ProviderID: exp.ProviderID,
 				Observed:    strconv.Itoa(len(cands)),
-				Explanation: fmt.Sprintf("Item %q was returned %d times.", exp.Key, len(cands))})
+				Explanation: fmt.Sprintf("Item %q was returned %d times.", exp.Key, len(cands))}
+			if e.rs.FindingTrace { // every duplicate's response is evidence
+				refs := make([]string, 0, len(cands))
+				for _, ci := range cands {
+					refs = append(refs, e.col.Items[ci].RawRef)
+				}
+				f.RawRef, f.Requests = e.col.Items[cands[0]].RawRef, e.requestsOf(refs...)
+			}
+			e.add(f)
 		}
 		got := e.col.Items[cands[0]]
 		if got.ProviderID != exp.ProviderID {
@@ -658,8 +706,12 @@ func (e *engine) order() {
 		sort.SliceStable(items, func(i, j int) bool { return items[i].Position < items[j].Position })
 		for i := 1; i < len(items); i++ {
 			if e.createSeq[items[i].Key] < e.createSeq[items[i-1].Key] {
-				e.add(Finding{Rule: "ORDER-001", Container: ck, Key: items[i].Key,
-					Explanation: fmt.Sprintf("Item %q is returned before %q although it was created later.", items[i-1].Key, items[i].Key)})
+				f := Finding{Rule: "ORDER-001", Container: ck, Key: items[i].Key,
+					Explanation: fmt.Sprintf("Item %q is returned before %q although it was created later.", items[i-1].Key, items[i].Key)}
+				if e.rs.FindingTrace {
+					f.RawRef = items[i].RawRef // the later-created item returned too early
+				}
+				e.add(f)
 				break
 			}
 		}
@@ -687,7 +739,11 @@ func (e *engine) schema() {
 	}
 	for _, p := range e.opts.CurrentSchema {
 		if !base[p] {
-			e.add(Finding{Rule: "STRUCT-001", Field: p, Expected: "absent", Observed: "present", Explanation: "New raw response path/type: " + p})
+			f := Finding{Rule: "STRUCT-001", Field: p, Expected: "absent", Observed: "present", Explanation: "New raw response path/type: " + p}
+			if seq, ok := e.opts.CurrentSchemaSources[p]; ok && e.rs.FindingTrace {
+				f.Requests, f.RawRef = []int{seq}, e.captureBySeq[seq]
+			}
+			e.add(f)
 		}
 	}
 }
@@ -734,7 +790,52 @@ func (e *engine) kindOf(f *Finding) string {
 	return ""
 }
 
+// requestsOf returns the request rows whose response is one of the given captures, ascending.
+func (e *engine) requestsOf(refs ...string) []int {
+	var out []int
+	for _, r := range refs {
+		out = append(out, e.reqByCapture[r]...)
+	}
+	return uniqueSorted(out)
+}
+
+// linkRequests links every finding that has no request rows yet to the rows that are its
+// evidence (PRD FR-ENG-06; rule sets with FindingTrace, from rs-1.3.0), by a fixed rule:
+//
+//   - XPORT-001: every throttled (429) or server-error (5xx) request;
+//   - a finding about a collected item (RawRef set): every request whose response is that
+//     capture;
+//   - a finding about something absent (COMP-001 missing item, COMP-005, COMP-006), with no
+//     collected item: every request made for its container, whose responses lack the item;
+//   - STRUCT-001 for a new path: the first request whose response shows it (set in schema).
+//
+// A finding keeps no request rows when none applies: STRUCT-001 for a path absent from every
+// response (the evidence is all fingerprinted responses), and an absence in a container for which
+// no request was made at all (the missing request row is itself the evidence).
+func (e *engine) linkRequests() {
+	for i := range e.findings {
+		f := &e.findings[i]
+		if f.Requests != nil {
+			continue
+		}
+		switch {
+		case f.Rule == "XPORT-001":
+			f.Requests = uniqueSorted(append([]int(nil), e.reqDegraded...))
+		case f.RawRef != "":
+			f.Requests = e.requestsOf(f.RawRef)
+		case f.Rule != "STRUCT-001" && f.Container != "":
+			f.Requests = uniqueSorted(append([]int(nil), e.reqByContainer[f.Container]...))
+		}
+		if len(f.Requests) == 0 {
+			f.Requests = nil
+		}
+	}
+}
+
 func (e *engine) result() *Result {
+	if e.rs.FindingTrace {
+		e.linkRequests()
+	}
 	e.applyLimitations()
 	sort.SliceStable(e.findings, func(i, j int) bool {
 		a, b := e.findings[i], e.findings[j]

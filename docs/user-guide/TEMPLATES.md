@@ -108,7 +108,7 @@ stops and writes nothing.
 
 | Fact | Source | How it is verified |
 |---|---|---|
-| Run ID, test plan ID, stream, fixture and version, rule set, verdict, findings not covered by a documented limitation (count and rule IDs), documented limitations named in the plan, plan and manifest time-stamps, manifest SHA-256, configuration fingerprint SHA-256 | `--pack` | `evidence.Verify` (checks V01–V17, as `emverify`) |
+| Run ID, test plan ID, stream, fixture and version, rule set, verdict, findings not covered by a documented limitation (count and rule IDs), documented limitations named in the plan, plan and manifest time-stamps, manifest SHA-256, configuration fingerprint SHA-256 | `--pack` | `evidence.Verify` (checks V01–V18, as `emverify`) |
 | Period pack ID, period, streams, run and verdict counts, gap slots, drift events, open issues, index SHA-256, ledger head hash, index time-stamp | `--period` | `bundle.Verify` (checks P01–P09, including every run pack in it) |
 | Verifier checks that passed with a caveat (for example a key shipped inside the pack) | `--pack`, `--period` | Copied from the verifier; check titles are quoted verbatim |
 | Drift issue: stream, signature, rule ID and name, class, severity, error category, every recorded transition (time, from, to, run ID, manifest SHA-256), status at the end of the record | `--store`, `--ledger` or `--period` | Ledger hash chain and replay (`drift.LoadFile`) or the period pack; with `--store`, each run pack of a transition is verified and must match its ledger entry |

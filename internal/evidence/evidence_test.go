@@ -141,7 +141,7 @@ func TestPackVerifiesStrictly(t *testing.T) {
 		}
 	}
 	want := map[string]bool{}
-	for i := 1; i <= 17; i++ {
+	for i := 1; i <= 18; i++ {
 		want[idOf(i)] = true
 	}
 	for _, c := range rep.Checks {
@@ -456,6 +456,96 @@ func TestBaselineSchemaIsRecomputed(t *testing.T) {
 	}
 	if rep := evidence.Verify(b.dir, b.strict()); !rep.OK {
 		t.Fatalf("verify failed:\n%s", strings.Join(failed(rep), "\n"))
+	}
+}
+
+// A path missing from the baseline is new in this run: its STRUCT-001 finding links the first
+// request whose response shows it, and the independent recomputation reproduces that link (V14).
+func TestNewSchemaPathLinksItsFirstRequest(t *testing.T) {
+	first := buildPack(t, sim.DefaultProfile(), nil)
+	newPath := "$.items[].fields.text:string"
+	var base []string
+	for _, p := range first.out.Schema {
+		if p != newPath {
+			base = append(base, p)
+		}
+	}
+	if len(base) == len(first.out.Schema) {
+		t.Fatalf("%s not in the fingerprint %v", newPath, first.out.Schema)
+	}
+	b := buildPack(t, sim.DefaultProfile(), base)
+	var f *reconcile.Finding
+	for i := range b.out.Result.Findings {
+		if b.out.Result.Findings[i].Rule == "STRUCT-001" && b.out.Result.Findings[i].Field == newPath {
+			f = &b.out.Result.Findings[i]
+		}
+	}
+	if f == nil || len(f.Requests) != 1 || f.RawRef == "" {
+		t.Fatalf("STRUCT-001 for the new path: %+v", f)
+	}
+	rep := evidence.Verify(b.dir, b.strict())
+	if !rep.OK {
+		t.Fatalf("verify failed:\n%s", strings.Join(failed(rep), "\n"))
+	}
+	if c := checkOf(rep, "V18"); !c.OK {
+		t.Errorf("V18: %+v", c)
+	}
+}
+
+// Every finding of a drift run carries its category and links request rows and captures that are
+// in the pack (V18, PRD FR-ENG-06).
+func TestDriftRunFindingLinksResolve(t *testing.T) {
+	p := sim.DefaultProfile()
+	p.ExposeEditFlag = false
+	b := buildPack(t, p, nil)
+	if len(b.out.Result.Findings) == 0 {
+		t.Fatal("no findings")
+	}
+	for _, f := range b.out.Result.Findings {
+		if f.Category == "" || f.RawRef == "" || len(f.Requests) == 0 {
+			t.Errorf("finding %s lacks a link: category %q rawRef %q requests %v", f.Signature(), f.Category, f.RawRef, f.Requests)
+		}
+	}
+	rep := evidence.Verify(b.dir, b.strict())
+	c := checkOf(rep, "V18")
+	if !rep.OK || !c.OK || !strings.Contains(c.Detail, "links resolved") {
+		t.Fatalf("V18 %+v\n%s", c, strings.Join(failed(rep), "\n"))
+	}
+}
+
+// A re-signed manifest whose findings link a request row or capture that is not in the pack, or
+// carry the wrong category, fails V18 (and V14, since the results no longer match).
+func TestResignedBrokenFindingLinksFailV18(t *testing.T) {
+	p := sim.DefaultProfile()
+	p.ExposeEditFlag = false
+	b := buildPack(t, p, nil)
+	for name, mutate := range map[string]func(f *reconcile.Finding){
+		"unknown request row": func(f *reconcile.Finding) { f.Requests = append(f.Requests, 999999) },
+		"capture not shipped": func(f *reconcile.Finding) { f.RawRef = strings.Repeat("ab", 32) },
+		"wrong category":      func(f *reconcile.Finding) { f.Category = reconcile.NotAnError },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := copyDir(t, b.dir)
+			raw, err := os.ReadFile(filepath.Join(dir, evidence.FileManifest))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m evidence.Manifest
+			if err := json.Unmarshal(raw, &m); err != nil {
+				t.Fatal(err)
+			}
+			mutate(&m.Results.Findings[0])
+			m.ResultHash, _ = evidence.ResultHash(&m.Results)
+			resign(t, dir, b, &m)
+			rep := evidence.Verify(dir, b.strict())
+			ids := map[string]bool{}
+			for _, f := range failed(rep) {
+				ids[f[:3]] = true
+			}
+			if rep.OK || !ids["V18"] || !ids["V14"] {
+				t.Errorf("failed checks %v, want V14 and V18", failed(rep))
+			}
+		})
 	}
 }
 

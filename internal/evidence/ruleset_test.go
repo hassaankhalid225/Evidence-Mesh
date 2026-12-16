@@ -40,6 +40,7 @@ var committedVerdicts = map[string]reconcile.Verdict{
 	"rs-1.0.0": reconcile.Fail,
 	"rs-1.1.0": reconcile.SeedIncomplete,
 	"rs-1.2.0": reconcile.SeedIncomplete,
+	"rs-1.3.0": reconcile.SeedIncomplete,
 }
 
 func committedPack(t *testing.T, id string) (string, evidence.VerifyOptions) {
@@ -89,8 +90,17 @@ func TestCommittedPackOfEveryReleasedRuleSetVerifies(t *testing.T) {
 			if rs.SeedCheck != (rep.Recomputed.SeedCheck != nil) {
 				t.Errorf("%s: seed check present = %v", rs.ID, rep.Recomputed.SeedCheck != nil)
 			}
-			if rs.ID == "rs-1.2.0" && rep.Recomputed.StabilityCheck == nil {
-				t.Error("the rs-1.2.0 test pack should carry a stability check")
+			if rs.StabilityReRead && rep.Recomputed.StabilityCheck == nil {
+				t.Errorf("the %s test pack should carry a stability check", rs.ID)
+			}
+			// V18 checks finding evidence links from rs-1.3.0; older packs have none to check.
+			if v18 := checkOf(rep, "V18"); !v18.OK || rs.FindingTrace == strings.Contains(v18.Detail, "not applicable") {
+				t.Errorf("V18 %v: %s", v18.OK, v18.Detail)
+			}
+			for _, f := range rep.Recomputed.Findings {
+				if rs.FindingTrace != (f.Category != "") || rs.FindingTrace != (len(f.Requests) > 0) {
+					t.Errorf("%s: finding %s category %q requests %v", rs.ID, f.Signature(), f.Category, f.Requests)
+				}
 			}
 			if v10 := checkOf(rep, "V10"); !strings.Contains(v10.Detail, "recomputed under "+rs.ID) {
 				t.Errorf("V10 detail %q", v10.Detail)
@@ -415,4 +425,42 @@ func TestSettleAndStabilityUnderOlderRuleSetsAreRejected(t *testing.T) {
 			t.Fatalf("V10 %v: %s; failed %v", v10.OK, v10.Detail, failed(rep))
 		}
 	})
+}
+
+// Finding evidence links are rs-1.3.0 only. A pack of an older rule set passes V18 as "not
+// applicable" (it has no links to check), and a re-signed older pack whose findings carry a
+// category or request rows fails V10 with a specific reason: the links are not part of that rule
+// set, so they are never silently accepted unchecked.
+func TestFindingLinksUnderOlderRuleSetsAreRejected(t *testing.T) {
+	b := sealUnder(t, sealSpec{semantics: "rs-1.1.0", seed: true, after: lostProfile})
+	rep := evidence.Verify(b.dir, b.strict())
+	if !rep.OK {
+		t.Fatalf("does not verify:\n%s", strings.Join(failed(rep), "\n"))
+	}
+	if v18 := checkOf(rep, "V18"); !v18.OK || !strings.Contains(v18.Detail, "not applicable") {
+		t.Errorf("V18 %v: %s", v18.OK, v18.Detail)
+	}
+	if len(b.out.Result.Findings) == 0 {
+		t.Fatal("scenario has no findings")
+	}
+	for name, mutate := range map[string]func(f *reconcile.Finding){
+		"category": func(f *reconcile.Finding) { f.Category = reconcile.Incompleteness },
+		"requests": func(f *reconcile.Finding) { f.Requests = []int{1} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := copyDir(t, b.dir)
+			m := readManifest(t, dir)
+			mutate(&m.Results.Findings[0])
+			m.ResultHash, _ = evidence.ResultHash(&m.Results)
+			resign(t, dir, b, m)
+			rep := evidence.Verify(dir, b.strict())
+			v10 := checkOf(rep, "V10")
+			if rep.OK || v10.OK || !strings.Contains(v10.Detail, "results.findings carry evidence links (category, requests), which are not part of rs-1.1.0") {
+				t.Fatalf("V10 %v: %s; failed %v", v10.OK, v10.Detail, failed(rep))
+			}
+			if checkOf(rep, "V14").OK {
+				t.Error("V14 passed although the sealed results differ from the recomputation")
+			}
+		})
+	}
 }

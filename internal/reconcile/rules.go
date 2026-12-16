@@ -74,8 +74,9 @@ type Rule struct {
 // every earlier rule set so older packs still verify. rs-1.1.0 added the SEED_INCOMPLETE verdict
 // (seed verification, PRD FR-SEED-02). rs-1.2.0 added two more conditions for it: the
 // pre-registered settle window of the seed read-back (FR-SEED-02) and the stability re-read of the
-// items the collection missed (FR-SEED-05). The 20 rules are unchanged.
-const RuleSetVersion = "rs-1.2.0"
+// items the collection missed (FR-SEED-05). rs-1.3.0 links every finding to its error category,
+// request rows and raw capture (FR-ENG-06); no verdict changes. The 20 rules are unchanged.
+const RuleSetVersion = "rs-1.3.0"
 
 var rules = []Rule{
 	{"COMP-001", "Missing item", Completeness, Critical, "An expected item has no match in the collection.", Incompleteness},

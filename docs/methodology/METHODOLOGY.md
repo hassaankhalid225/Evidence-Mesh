@@ -1,7 +1,8 @@
 # EvidenceMesh test methodology (v1)
 
-_Status: public, versioned with the rule set (`rs-1.2.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
-verdict, its settle window and the stability re-read; the 20 rules are unchanged). Last reviewed
+_Status: public, versioned with the rule set (`rs-1.3.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
+verdict, its settle window, the stability re-read and evidence links on every finding; the 20
+rules are unchanged). Last reviewed
 2026-12-16.
 This is the document a quality manager, examiner, opposing expert or court-appointed reviewer
 reads to understand exactly what an EvidenceMesh test proves and what it does not._
@@ -37,7 +38,7 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
                                                   │
          collect with the method under test ──▶ collected records + every raw response
                                                   │
-              deterministic reconciliation rules (rs-1.2.0) ──▶ findings + verdict
+              deterministic reconciliation rules (rs-1.3.0) ──▶ findings + verdict
                                                   │
          stability re-read: every item the collection missed ──▶ SEED_INCOMPLETE
          read back by ID again (absent = tenant instability)      if any is absent
@@ -317,7 +318,7 @@ Read these limits alongside any result:
 
 The rule set, fixture language and pack format are versioned. Any change that could alter a
 verdict gets a new rule-set version; a change to the rule catalogue text also gets a new
-rule-catalogue hash (`rs-1.1.0` and `rs-1.2.0` changed the verdict policy, not the catalogue, so
+rule-catalogue hash (`rs-1.1.0` and `rs-1.2.0` changed the verdict policy and `rs-1.3.0` the finding content, not the catalogue, so
 they kept the `rs-1.0.0` hash). Every released rule set stays in the verifier: a pack's results are recomputed
 under the rule set the pack names, never a newer one, so older packs remain verifiable
 (`emverify --rule-sets` lists the rule sets a verifier has; EVIDENCE_PACK_SPEC §10). A pack naming

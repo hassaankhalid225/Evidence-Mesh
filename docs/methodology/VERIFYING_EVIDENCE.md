@@ -1,7 +1,7 @@
 # Verifying an EvidenceMesh Validation Evidence Pack
 
 _Status: normative for pack format v1 (`run-manifest/v1`, `test-plan/v1`, released rule sets
-`rs-1.0.0`, `rs-1.1.0` and `rs-1.2.0`).
+`rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0` and `rs-1.3.0`).
 Reference implementation: `internal/evidence/verify.go`, CLI `emverify`._
 
 This document lets anyone check a pack **without EvidenceMesh software, without network access
@@ -55,7 +55,7 @@ mitigations are a public methodology, independent time-stamping and the raw seed
 ## Procedure
 
 Run every check. Do not stop at the first failure, and report each check's outcome. The check IDs
-match `emverify` output (V01–V17).
+match `emverify` output (V01–V18).
 
 **V01 Publisher key.** Each file `keys/<id>.pub.pem` must be a PEM `PUBLIC KEY` (PKIX) holding
 an Ed25519 key, and `<id>` must equal the lowercase hex SHA-256 of the raw 32-byte public key. If
@@ -118,16 +118,18 @@ Check that:
   under a rule set without the settle window there is no `plan.seedSettle` and no settle record
   in the read-back (`seedReadBack.settle`, per-read `round`, `readAt`, `earlierCaptureRefs`);
   under a rule set without the stability re-read there is no `plan.stabilityReRead`, no
-  `results.stabilityCheck` and no `collection.json` → `stabilityReadBack`.
+  `results.stabilityCheck` and no `collection.json` → `stabilityReadBack`; under a rule set
+  without finding evidence links no finding in `results.findings` has a `category` or `requests`.
 
 | Rule set | Catalogue hash (`plan.ruleCatalogueHash`) | Verdicts | Semantics |
 |---|---|---|---|
 | `rs-1.0.0` | `36431f61edcd9ad511b896fa8ad06652af0da68e29ed58615a94cdc7b03f226d` | PASS, WARN, FAIL, INCONCLUSIVE | The 20 rules in `docs/architecture/RULES.md`; the verdict follows from the findings only. A seed read-back, if present, is not part of the method (and makes V10 fail). |
 | `rs-1.1.0` | same as `rs-1.0.0` | as `rs-1.0.0`, plus SEED_INCOMPLETE | `rs-1.0.0` plus seed verification (`results.seedCheck`), whose SEED_INCOMPLETE takes precedence over every other verdict (V14 below). The read-back is checked without a settle window. |
 | `rs-1.2.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.1.0` plus the pre-registered settle window of the seed read-back (`plan.seedSettle`) and the stability re-read of the items the collection missed (`results.stabilityCheck`; absent there: SEED_INCOMPLETE, `tenant-instability-suspected`). |
+| `rs-1.3.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.2.0` plus evidence links on every finding: its rule's `category` and the request rows (`requests`) and raw capture (`rawRef`) behind it, checked by V18. Verdicts are computed exactly as under `rs-1.2.0`. |
 
 The catalogue (the list in `docs/architecture/RULES.md`, generated from
-`internal/reconcile/rules.go`) is the same 20 rules for all three.
+`internal/reconcile/rules.go`) is the same 20 rules for all four.
 
 **V11 Ground truth.** `ground-truth.json` must be canonical JSON. Its SHA-256 must equal
 `manifest.groundTruthSha256`. The RFC 6962 root over `items` (leaf = canonical JSON of each item,
@@ -155,14 +157,17 @@ first compute the current raw-response schema fingerprint from the JSON captures
 requests, then pass both to the rules. Under a rule set with seed verification (`rs-1.1.0` and later): if `plan.seedVerification` is present or `collection.json` has a
 `seedReadBack`, compute the seed check as specified in `docs/architecture/RULES.md` ("Seed
 verification"; a pre-registered check without a read-back leaves every item missing) and put it
-in the result as `seedCheck`; under `rs-1.2.0`, with `plan.seedSettle`, apply its settle-window
+in the result as `seedCheck`; under `rs-1.2.0` and later, with `plan.seedSettle`, apply its settle-window
 rules too (the read-back's `settle` record must match the plan; a read from a round after the
-deadline does not count). Then, under `rs-1.2.0`, if `plan.stabilityReRead` is present and there is a COMP-001 finding not covered by a
+deadline does not count). Then, under `rs-1.2.0` and later, if `plan.stabilityReRead` is present and there is a COMP-001 finding not covered by a
 limitation, or `collection.json` has a `stabilityReadBack`, compute the stability check ("Stability
 re-read" in RULES.md) as `stabilityCheck`. If either check is not complete, the verdict is
 `SEED_INCOMPLETE` whatever the findings are. Canonicalise the result. Its SHA-256 must equal
 `manifest.resultHash`. The SHA-256 of the canonical `manifest.results` (the results a reader sees)
 must also equal `manifest.resultHash`, and the recomputed verdict must equal the shown verdict.
+Under `rs-1.3.0` and later, give every finding its evidence links as `EVIDENCE_PACK_SPEC.md` §6.1
+specifies (`category`, `requests`; for a new STRUCT-001 path, the first successful request whose
+response shows it); under earlier rule sets findings have none.
 This is the check that catches a validly signed but **false** result.
 
 **V15 Readable copies.** `plan.json` and `manifest.json` must be byte-identical to the signed
@@ -192,6 +197,16 @@ Then compute each key's validity:
 The keys that signed the plan and the manifest must each be valid at the time of their own token
 (V05, V06). Specification: `docs/decisions/ADR-0007-publisher-key-history.md`. With no key
 history at all, V17 is a warning: rotation and revocation could not be checked.
+
+**V18 Finding evidence links** (rule set `rs-1.3.0` and later; for an earlier rule set V18 passes
+as "not applicable", and V10 already failed if any finding carries links). For every finding in `manifest.results.findings`: its `category`
+must equal the `category` of its `rule` in the rule catalogue you use (V10); every number in its
+`requests` must be the `seq` of a row in `collection.json` → `telemetry.requests`, and that row's
+`captureRef`, if it has one, must be a capture in the pack; its `rawRef`, if it has one, must be a
+capture in the pack. Which rows a finding links is fixed per rule
+(`docs/architecture/EVIDENCE_PACK_SPEC.md` §6.1, `requests`), so your recomputation in V14 already
+reproduces the links; V18 states that each one resolves inside the pack, so a reader can go from
+any finding to the exact request and raw response behind it (PRD FR-ENG-06).
 
 The pack **verifies** if and only if no check failed. Warnings (V01, V04, V17) must be shown to the
 reader.
@@ -247,7 +262,7 @@ either side of a gap still count as consecutive.
 **P07 Order.** The index time-stamp is not earlier than the last run in the period.
 
 **P08 Run packs.** Every run listed in the index is present in `runs/<runId>/` and passes
-V01–V17 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
+V01–V18 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
 manifest time equals the ledger time, and its run ID and verdict equal the ledger's.
 
 **P09 Nothing unlisted.** No file or run directory exists in the pack beyond those the format
