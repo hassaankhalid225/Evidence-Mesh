@@ -21,6 +21,14 @@ type MeResponse struct {
 	Name      string `json:"name,omitempty"`
 	TokenName string `json:"tokenName,omitempty"`
 	ExpiresAt string `json:"expiresAt,omitempty"`
+	// Role is a signed-in person's role from the roles file (ADR-0013); empty when the server has
+	// no roles file or the file does not name the person.
+	Role string `json:"role,omitempty"`
+	// Scopes are an API token's scopes (ADR-0013).
+	Scopes []string `json:"scopes,omitempty"`
+	// Permissions are what the caller may do, in canonical order; empty means nothing but /me.
+	// With no authentication configured, ["read"].
+	Permissions []string `json:"permissions"`
 }
 
 // LedgerPolicy is the drift policy recorded in the ledger.

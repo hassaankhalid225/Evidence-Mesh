@@ -21,6 +21,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
+	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 )
@@ -321,6 +323,10 @@ func TestContractRoutesMatchSpec(t *testing.T) {
 
 func TestContractSpecSelfConsistent(t *testing.T) {
 	sp := loadSpec(t)
+	perms := map[string]authz.Permission{}
+	for _, r := range newServer(t, t.TempDir(), Options{}).routes {
+		perms[r.Method+" "+r.Pattern] = r.Perm
+	}
 	ids := map[string]bool{}
 	for k, op := range sp.operations() {
 		id, _ := op["operationId"].(string)
@@ -345,6 +351,12 @@ func TestContractSpecSelfConsistent(t *testing.T) {
 			t.Errorf("%s: protected operation must accept sessionCookie or bearerToken and declare 401", k)
 		case len(sec) == 0 && has401:
 			t.Errorf("%s: public operation declares 401", k)
+		}
+		// 403 forbidden is declared exactly by the operations that need a real permission
+		// (ADR-0013); public operations and /me (any authenticated caller) never answer it.
+		_, has403 := op["responses"].(map[string]any)["403"]
+		if needs := authz.Known(perms[k]); has403 != needs {
+			t.Errorf("%s: declares 403 = %v, but the route needs permission %q", k, has403, perms[k])
 		}
 	}
 	schemes, _ := sp.root["components"].(map[string]any)["securitySchemes"].(map[string]any)
@@ -425,6 +437,19 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	withOIDC, _, _ := oidcServer(t, ts.root, nil)
 	cookie := addSession(t, withOIDC, "user-1", "alice@example.com", "Alice")
 	bearer := []string{"Authorization", "Bearer " + token}
+	// Authorisation (ADR-0013): a token without the read scope, and a server with a roles file
+	// with a Quality Reviewer and an External Auditor (no permission until pack-scoped grants).
+	genOnly, err := apitoken.AddScoped(authed.auth.tokens.Path(), "gen-only", fixedNow, time.Time{}, []string{"pack:generate"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noScope := []string{"Authorization", "Bearer " + genOnly}
+	withRoles, _, _ := oidcServer(t, ts.root, func(o *Options) {
+		o.RolesFile = writeRoles(t, `{"version":1,"people":[{"subject":"qr","role":"Quality Reviewer"},{"subject":"auditor","role":"External Auditor"}]}`)
+	})
+	reviewer := []string{"Cookie", SessionCookie + "=" + addSession(t, withRoles, "qr", "", "")}
+	auditor := []string{"Cookie", SessionCookie + "=" + addSession(t, withRoles, "auditor", "", "")}
+	unlisted := []string{"Cookie", SessionCookie + "=" + addSession(t, withRoles, "nobody", "", "")}
 
 	run, report := "/api/v1/runs/"+ts.chat[1], "/api/v1/runs/"+ts.chat[1]+"/report"
 	reportPDF, pack := report+".pdf", run+"/pack"
@@ -465,11 +490,14 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		"GET /api/v1/me": {{sample{authed, "/api/v1/me", 200}, bearer},
 			{sample{withOIDC, "/api/v1/me", 200}, []string{"Cookie", SessionCookie + "=" + cookie}},
 			{sample{authed, "/api/v1/me", 401}, []string{"Authorization", "Bearer emt_nope"}},
-			{sample{authed, "/api/v1/me?x=1", 400}, bearer}},
+			{sample{authed, "/api/v1/me?x=1", 400}, bearer},
+			{sample{authed, "/api/v1/me", 200}, noScope}, {sample{withRoles, "/api/v1/me", 200}, reviewer},
+			{sample{withRoles, "/api/v1/me", 200}, auditor}, {sample{withRoles, "/api/v1/me", 200}, unlisted}},
 		"GET /api/v1/runs": {{sample{authed, "/api/v1/runs?limit=1", 200}, bearer},
 			{sample{good, "/api/v1/runs?limit=2", 304}, etagOfGet(good, "/api/v1/runs?limit=2")}},
-		"GET /api/v1/runs/{runId}": {{sample{withOIDC, run, 200}, []string{"Cookie", SessionCookie + "=" + cookie}}},
-		"GET /api/v1/streams":      {{sample{good, "/api/v1/streams", 304}, etagOfGet(good, "/api/v1/streams")}},
+		"GET /api/v1/runs/{runId}": {{sample{withOIDC, run, 200}, []string{"Cookie", SessionCookie + "=" + cookie}},
+			{sample{withRoles, run, 200}, reviewer}},
+		"GET /api/v1/streams": {{sample{good, "/api/v1/streams", 304}, etagOfGet(good, "/api/v1/streams")}},
 		// An ETag never turns an error into 304: the ledger is verified first.
 		"GET /api/v1/drift/events": {{sample{good, "/api/v1/drift/events", 304}, etagOfGet(good, "/api/v1/drift/events")},
 			{sample{good, "/api/v1/drift/events", 304}, []string{"If-None-Match", "*"}},
@@ -573,10 +601,16 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		_, p, _ := strings.Cut(key, " ")
 		p = strings.ReplaceAll(p, "{runId}", ts.chat[1])
 		if isPublic(p) {
-			samples[key] = append(samples[key], sample{authed, p, 200}, sample{withOIDC, p, 200})
+			samples[key] = append(samples[key], sample{authed, p, 200}, sample{withOIDC, p, 200}, sample{withRoles, p, 200})
 		} else {
-			samples[key] = append(samples[key], sample{authed, p, 401}, sample{withOIDC, p, 401})
+			samples[key] = append(samples[key], sample{authed, p, 401}, sample{withOIDC, p, 401}, sample{withRoles, p, 401})
 			withHeaders[key] = append(withHeaders[key], hsample{sample{authed, p, 401}, []string{"Authorization", "Basic dXNlcjpwYXNz"}})
+		}
+		// Every operation that needs a permission answers 403 to a caller without it: a token
+		// without the scope, an External Auditor, a person the roles file does not name.
+		if _, ok := ops[key]["responses"].(map[string]any)["403"]; ok {
+			withHeaders[key] = append(withHeaders[key], hsample{sample{authed, p, 403}, noScope},
+				hsample{sample{withRoles, p, 403}, auditor}, hsample{sample{withRoles, p, 403}, unlisted})
 		}
 	}
 	check := func(op, label string, rec *httptest.ResponseRecorder, wantStatus int) {
@@ -661,6 +695,16 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			check(op, "("+smp.path+")", rec, smp.status)
 			if smp.status == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") != "Bearer" {
 				t.Errorf("%s (%s): 401 without WWW-Authenticate: Bearer", op, smp.path)
+			}
+			if smp.status == http.StatusForbidden {
+				p := problem(t, rec, http.StatusForbidden, ProblemForbidden)
+				wantAuth := ""
+				if smp.server == authed {
+					wantAuth = `Bearer error="insufficient_scope", scope="read"`
+				}
+				if got := rec.Header().Get("WWW-Authenticate"); got != wantAuth {
+					t.Errorf("%s (%s): 403 WWW-Authenticate %q, want %q (%s)", op, smp.path, got, wantAuth, p.Detail)
+				}
 			}
 		}
 	}

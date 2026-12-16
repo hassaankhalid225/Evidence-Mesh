@@ -34,6 +34,10 @@ const (
 	ProblemUnauthenticated  = problemBase + "unauthenticated"
 	ProblemOriginNotAllowed = problemBase + "origin-not-allowed"
 	ProblemIdPUnavailable   = problemBase + "idp-unavailable"
+	// ProblemForbidden: the caller is authenticated but lacks the permission the route needs
+	// (ADR-0013): a token without the scope, a person whose role does not grant it, or a person
+	// with no role in the roles file.
+	ProblemForbidden = problemBase + "forbidden"
 	// ProblemLedgerChanged: a page cursor refers to a ledger state the served ledger no longer
 	// matches (replaced, rebuilt or truncated; for drift issues, also grown). Start again.
 	ProblemLedgerChanged = problemBase + "ledger-changed"

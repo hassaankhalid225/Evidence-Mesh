@@ -18,8 +18,20 @@ info:
     and `openapi.yaml` are always public. With no method configured the server either listens
     on loopback only or has been told that an authenticating reverse proxy is in front
     (`--no-auth-behind-proxy`); `security` then does not apply and `GET /api/v1/me` answers
-    `{"method":"none"}`. A web client that gets `401` from `/api/v1/*` should navigate to
-    `/auth/login?next=<current path>`.
+    `{"method":"none","permissions":["read"]}`. A web client that gets `401` from `/api/v1/*`
+    should navigate to `/auth/login?next=<current path>`.
+
+    **Authorisation (ADR-0013).** Every operation needs a permission. All operations here except
+    `health`, `openapi.yaml` and `me` need `read`; `me` needs only an authenticated caller. An
+    API token has the permissions of its scopes (`read`, `pack:generate`, `alerts:admin`; a
+    token created before scopes existed has `read`). A signed-in person has the permissions of
+    their role in the server's roles file (`emserver --roles`), after the PRD's RBAC matrix
+    (Owner, Admin, Quality Reviewer, Analyst, Viewer, External Auditor); a person the file does
+    not name has none, and `External Auditor` has none until pack-scoped grants exist. Without
+    a roles file every allowed person has `read`. A caller without the permission gets `403`
+    with problem type `forbidden`; for an API token the answer also carries
+    `WWW-Authenticate: Bearer error="insufficient_scope", scope="<permission>"` (RFC 6750
+    §3.1). `GET /api/v1/me` reports the caller's role or scopes and permissions.
 
     **Other protections.** The server checks the `Host` header against an allow-list
     (DNS-rebinding protection), sends no CORS headers, and sets `Content-Security-Policy`,
@@ -113,17 +125,21 @@ paths:
       summary: Who the caller is
       description: |
         The authenticated caller: a signed-in person (`method: session`, with the session's
-        expiry, which moves forward with each request up to the absolute limit) or an API token
-        (`method: token`, with the token's name; `subject` is `token:<name>`). `method: none`
-        means the server has no authentication configured. A web client can call this first and,
-        on `401`, send the browser to `/auth/login?next=<current path>`.
+        expiry, which moves forward with each request up to the absolute limit, and the role from
+        the roles file when there is one) or an API token (`method: token`, with the token's name
+        and scopes; `subject` is `token:<name>`). `method: none` means the server has no
+        authentication configured. `permissions` lists what the caller may do (ADR-0013); it may
+        be empty (a person with no role, an External Auditor). This operation needs no
+        permission, so a caller who gets `403` elsewhere can still see who the server thinks it
+        is. A web client can call this first and, on `401`, send the browser to
+        `/auth/login?next=<current path>`.
       responses:
         "200":
           description: The caller.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Me"}
-              example: {method: session, subject: "248289761001", email: alice@example.com, name: Alice, expiresAt: "2026-12-15T10:00:00Z"}
+              example: {method: session, subject: "248289761001", email: alice@example.com, name: Alice, expiresAt: "2026-12-15T10:00:00Z", role: Quality Reviewer, permissions: [read, pack:generate, alerts:admin, scenarios:request, auditors:grant, audit:read]}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         default: {$ref: "#/components/responses/Error"}
@@ -150,6 +166,7 @@ paths:
         "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/runs:
@@ -198,6 +215,7 @@ paths:
         "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/runs/{runId}:
@@ -222,6 +240,7 @@ paths:
               schema: {$ref: "#/components/schemas/RunDetail"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "503": {$ref: "#/components/responses/Unavailable"}
         default: {$ref: "#/components/responses/Error"}
@@ -249,6 +268,7 @@ paths:
               schema: {type: string}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
           description: The pack is missing, does not match the ledger, or does not verify.
@@ -286,6 +306,7 @@ paths:
         "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
           description: The pack is missing, does not match the ledger, or does not verify.
@@ -327,6 +348,7 @@ paths:
         "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
           description: |
@@ -369,6 +391,7 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "409": {$ref: "#/components/responses/LedgerChanged"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/drift/issues:
@@ -408,6 +431,7 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "409": {$ref: "#/components/responses/LedgerChanged"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/drift/issues/detail:
@@ -452,6 +476,7 @@ paths:
         "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "404":
           description: The ledger has no such stream, or tracks no issue with this signature in it.
           content:
@@ -489,6 +514,7 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "409": {$ref: "#/components/responses/LedgerChanged"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/packs/preview:
@@ -563,6 +589,7 @@ paths:
                 status: 400
                 detail: "unknown query parameter \"exclude\" (allowed: from, to, streams). There is no parameter that excludes a run: every recorded run of the period and streams is in the pack (FR-EVD-07). Narrow the period (from, to) or the streams instead; the narrowing is recorded in the pack."
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "503": {$ref: "#/components/responses/Unavailable"}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/heads:
@@ -592,6 +619,7 @@ paths:
         "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "503":
           description: The ledger or the heads file does not verify, or no independent trust is available.
           content:
@@ -638,6 +666,7 @@ paths:
         "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "503":
           description: The change log does not verify; no entries are served.
@@ -665,6 +694,7 @@ paths:
               schema: {type: string}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "503":
           description: The ledger or the change watcher's logs do not verify.
           content:
@@ -692,6 +722,7 @@ paths:
               schema: {$ref: "#/components/schemas/JSONFeed"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "503":
           description: The ledger or the change watcher's logs do not verify.
           content:
@@ -721,6 +752,7 @@ paths:
               schema: {type: string}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "503":
           description: The ledger or the change watcher's logs do not verify.
@@ -754,6 +786,7 @@ paths:
         "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "503":
           description: The ledger or the change watcher's change log does not verify.
           content:
@@ -783,6 +816,7 @@ paths:
               schema: {type: string}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "503":
           description: The ledger or the change watcher's change log does not verify.
           content:
@@ -815,6 +849,7 @@ paths:
         "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "503":
           description: The ledger or the change watcher's change log does not verify.
           content:
@@ -909,6 +944,24 @@ components:
             title: Unauthorized
             status: 401
             detail: "sign in at /auth/login or send Authorization: Bearer <API token>"
+    Forbidden:
+      description: |
+        The caller is authenticated but does not have the permission the operation needs
+        (ADR-0013): an API token without the scope, a signed-in person whose role does not grant
+        it, a person the roles file does not name, or any person while the roles file cannot be
+        read. Problem type `forbidden`. The detail names the missing permission.
+      headers:
+        WWW-Authenticate:
+          description: Sent only when the caller is an API token (RFC 6750 §3.1).
+          schema: {type: string, pattern: "^Bearer error=\"insufficient_scope\", scope=\"[a-z:]+\"$"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+          example:
+            type: https://evidencemesh.io/problems/forbidden
+            title: Forbidden
+            status: 403
+            detail: "the role \"External Auditor\" does not grant the permission \"read\""
     Error:
       description: Any other error, for example 403 (Host header not allowed) or 405 (this API is read-only).
       content:
@@ -986,6 +1039,7 @@ components:
             - https://evidencemesh.io/problems/unauthenticated
             - https://evidencemesh.io/problems/origin-not-allowed
             - https://evidencemesh.io/problems/idp-unavailable
+            - https://evidencemesh.io/problems/forbidden
             - https://evidencemesh.io/problems/ledger-changed
             - https://evidencemesh.io/problems/pack-too-large
         title: {type: string}
@@ -1069,32 +1123,53 @@ components:
         status: {type: string, enum: [ok]}
         version: {type: string, description: "Build version (internal/version)."}
         api: {type: string, enum: [v1]}
+    Permission:
+      description: |
+        A permission (ADR-0013), one per row of the PRD's RBAC matrix. Only `read` is used by an
+        operation today; the others are reserved for the write endpoints to come.
+      type: string
+      enum: [read, "pack:generate", "alerts:admin", "scenarios:request", "auditors:grant", "users:admin", "audit:read", "billing:admin"]
+    Permissions:
+      description: What the caller may do, each permission once, in the order of the `Permission` enum.
+      type: array
+      items: {$ref: "#/components/schemas/Permission"}
     Me:
       oneOf:
         - type: object
           description: A person signed in with OpenID Connect.
           additionalProperties: false
-          required: [method, subject, expiresAt]
+          required: [method, subject, expiresAt, permissions]
           properties:
             method: {type: string, enum: [session]}
             subject: {type: string, description: "The ID token's sub claim."}
             email: {type: string}
             name: {type: string}
             expiresAt: {type: string, format: date-time, description: "When the session ends unless it is used again (idle timeout), capped by the absolute timeout."}
+            role:
+              description: The person's role in the server's roles file. Absent when the server has no roles file (every allowed person then has `read`) or the file does not name the person (no permission).
+              type: string
+              enum: [Owner, Admin, Quality Reviewer, Analyst, Viewer, External Auditor]
+            permissions: {$ref: "#/components/schemas/Permissions"}
         - type: object
           description: An API token.
           additionalProperties: false
-          required: [method, subject, tokenName]
+          required: [method, subject, tokenName, scopes, permissions]
           properties:
             method: {type: string, enum: [token]}
             subject: {type: string, pattern: "^token:", description: "token:<tokenName>"}
             tokenName: {type: string}
+            scopes:
+              description: The token's scopes. A token created before scopes existed has `read`.
+              type: array
+              items: {type: string, enum: [read, "pack:generate", "alerts:admin"]}
+            permissions: {$ref: "#/components/schemas/Permissions"}
         - type: object
-          description: The server has no authentication configured.
+          description: The server has no authentication configured; such a caller has `read` only.
           additionalProperties: false
-          required: [method]
+          required: [method, permissions]
           properties:
             method: {type: string, enum: [none]}
+            permissions: {$ref: "#/components/schemas/Permissions"}
     Verdict:
       type: string
       enum: [PASS, WARN, FAIL, INCONCLUSIVE]

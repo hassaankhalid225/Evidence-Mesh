@@ -11,14 +11,16 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
+	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 )
 
-const tokensUsage = /* #nosec G101 -- usage text, not a credential */ `usage: emctl tokens new    --name NAME --file FILE [--expires 90d|never]
+const tokensUsage = /* #nosec G101 -- usage text, not a credential */ `usage: emctl tokens new    --name NAME --file FILE [--expires 90d|never] [--scope read|pack:generate|alerts:admin]...
        emctl tokens list   --file FILE
        emctl tokens revoke --name NAME --file FILE`
 
 // cmdTokens manages API tokens for emserver --api-tokens (ADR-0010). The file holds SHA-256
-// hashes only; a new token is printed once and cannot be shown again.
+// hashes only; a new token is printed once and cannot be shown again. --scope (repeatable,
+// ADR-0013) sets what the token may do; without it the token has the scope read.
 func cmdTokens(_ context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, tokensUsage)
@@ -29,13 +31,15 @@ func cmdTokens(_ context.Context, args []string, stdout, stderr io.Writer) error
 	file := fs.String("file", "", "token file (JSON Lines of hashes; created with mode 0600)")
 	name := fs.String("name", "", "token name (1-64 of A-Z a-z 0-9 . _ -), shown in the server's audit log")
 	expires := fs.String("expires", "90d", "new: lifetime of the token, in days (30d) or a Go duration (12h), or never")
+	var scopes stringList
+	fs.Var(&scopes, "scope", "new: what the token may do: "+strings.Join(authz.ScopeNames(), ", ")+"; repeatable (default read)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return errors.Join(errUsage, err) // flag has printed the problem
 	}
 	needName := args[0] != "list"
 	expSet := false
 	fs.Visit(func(f *flag.Flag) { expSet = expSet || f.Name == "expires" })
-	if fs.NArg() != 0 || *file == "" || (needName && *name == "") || (!needName && *name != "") || (expSet && args[0] != "new") {
+	if fs.NArg() != 0 || *file == "" || (needName && *name == "") || (!needName && *name != "") || ((expSet || len(scopes) > 0) && args[0] != "new") {
 		fmt.Fprintln(stderr, tokensUsage)
 		return errUsage
 	}
@@ -51,7 +55,16 @@ func cmdTokens(_ context.Context, args []string, stdout, stderr io.Writer) error
 			}
 			exp = now.Add(d)
 		}
-		tok, err := apitoken.AddExpiring(*file, *name, now, exp)
+		granted := authz.Sorted(authz.DefaultTokenScopes)
+		if len(scopes) > 0 {
+			norm, err := authz.NormalizeScopes(scopes)
+			if err != nil {
+				fmt.Fprintf(stderr, "emctl tokens new: %v\n%s\n", err, tokensUsage)
+				return errUsage
+			}
+			granted = authz.Sorted(norm)
+		}
+		tok, err := apitoken.AddScoped(*file, *name, now, exp, scopes)
 		if err != nil {
 			return err
 		}
@@ -60,7 +73,7 @@ func cmdTokens(_ context.Context, args []string, stdout, stderr io.Writer) error
 		if !exp.IsZero() {
 			until = "expires " + exp.UTC().Format(time.RFC3339)
 		}
-		fmt.Fprintf(stderr, "API token %q created (%s); its SHA-256 is in %s.\n", *name, until, *file)
+		fmt.Fprintf(stderr, "API token %q created (scopes %s; %s); its SHA-256 is in %s.\n", *name, strings.Join(granted, ","), until, *file)
 		fmt.Fprintln(stderr, "Store the token above now (for example in a secrets manager). It is shown only once and cannot be recovered; if it is lost, revoke it and create a new one.")
 		return nil
 	case "list":
@@ -77,7 +90,7 @@ func cmdTokens(_ context.Context, args []string, stdout, stderr io.Writer) error
 			case e.Expired(now):
 				exp += " (expired)"
 			}
-			fmt.Fprintf(stdout, "%s\tcreated %s\texpires %s\n", e.Name, e.Created, exp)
+			fmt.Fprintf(stdout, "%s\tcreated %s\texpires %s\tscopes %s\n", e.Name, e.Created, exp, strings.Join(authz.Sorted(e.EffectiveScopes()), ","))
 		}
 		return nil
 	case "revoke":

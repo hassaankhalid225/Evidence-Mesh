@@ -100,3 +100,47 @@ func TestTokensExpiry(t *testing.T) {
 		t.Error("--expires accepted on list")
 	}
 }
+
+// --scope (ADR-0013): repeatable, checked against the fixed set, stored in canonical order;
+// without it the token has read. list shows the scopes, including "read" for an old record.
+func TestTokensScopes(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tokens.jsonl")
+	old := `{"name":"legacy","sha256":"` + strings.Repeat("c", 64) + `","created":"2026-12-01T00:00:00Z"}` + "\n"
+	if err := os.WriteFile(file, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, e := runCLI("tokens", "new", "--name", "reader", "--file", file); code != 0 || !strings.Contains(e, "scopes read;") {
+		t.Fatalf("default scope: %d %q", code, e)
+	}
+	if code, _, e := runCLI("tokens", "new", "--name", "gen", "--file", file, "--scope", "pack:generate", "--scope", "read"); code != 0 ||
+		!strings.Contains(e, "scopes read,pack:generate;") {
+		t.Fatalf("two scopes: %d %q", code, e)
+	}
+	entries, err := apitoken.ReadFile(file)
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("%v %v", entries, err)
+	}
+	if entries[0].Scopes != nil || strings.Join(entries[1].Scopes, ",") != "read" || strings.Join(entries[2].Scopes, ",") != "read,pack:generate" {
+		t.Fatalf("stored %q %q %q", entries[0].Scopes, entries[1].Scopes, entries[2].Scopes)
+	}
+	_, out, _ := runCLI("tokens", "list", "--file", file)
+	for _, want := range []string{"legacy\t", "\tscopes read\n", "gen\t", "\tscopes read,pack:generate\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("list lacks %q: %q", want, out)
+		}
+	}
+	for _, bad := range []string{"write", "pack", "alerts-admin", "users:admin", "READ", ""} {
+		if code, _, e := runCLI("tokens", "new", "--name", "bad", "--file", file, "--scope", bad); code != 2 || !strings.Contains(e, "scope") {
+			t.Errorf("--scope %q: exit %d %q", bad, code, e)
+		}
+	}
+	if code, _, _ := runCLI("tokens", "new", "--name", "dup", "--file", file, "--scope", "read", "--scope", "read"); code != 2 {
+		t.Error("repeated scope accepted")
+	}
+	if code, _, _ := runCLI("tokens", "list", "--file", file, "--scope", "read"); code != 2 {
+		t.Error("--scope accepted on list")
+	}
+	if entries, _ := apitoken.ReadFile(file); len(entries) != 3 {
+		t.Fatal("a refused command changed the file")
+	}
+}

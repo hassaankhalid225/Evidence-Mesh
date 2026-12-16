@@ -161,6 +161,14 @@ func TestAuthFlagErrors(t *testing.T) {
 	if err := os.WriteFile(badTokens, []byte("nope\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	badRoles := filepath.Join(dir, "roles.json")
+	if err := os.WriteFile(badRoles, []byte(`{"version":1,"people":[{"subject":"u","role":"Viewer","team":"qa"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unknownRole := filepath.Join(dir, "roles-unknown.json")
+	if err := os.WriteFile(unknownRole, []byte(`{"version":1,"people":[{"subject":"u","role":"Superuser"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	oidcArgs := []string{"--store", dir, "--addr", "127.0.0.1:0", "--oidc-issuer", "https://idp.example", "--oidc-client-id", "c",
 		"--oidc-redirect-url", "http://127.0.0.1:8080/auth/callback", "--oidc-client-secret-env", "EM_TEST_SECRET"}
 	for name, c := range map[string]struct {
@@ -179,6 +187,10 @@ func TestAuthFlagErrors(t *testing.T) {
 		"malformed tokens":    {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--api-tokens", badTokens}, "line 1"},
 		"proxy flag and auth": {[]string{"--store", dir, "--api-tokens", badTokens, "--no-auth-behind-proxy"}, "cannot be combined"},
 		"bad public url":      {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--public-url", "ftp://em.example.test"}, "public URL"},
+		"roles without oidc":  {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--roles", badRoles}, "--roles needs --oidc-issuer"},
+		"roles unknown field": {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", badRoles), "unknown field"},
+		"roles unknown role":  {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", unknownRole), "Superuser"},
+		"roles missing":       {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", filepath.Join(dir, "nope.json")), "roles"},
 	} {
 		var stderr bytes.Buffer
 		code := run(context.Background(), c.args, io.Discard, &stderr, nil)
@@ -201,9 +213,13 @@ func TestServeWithAuth(t *testing.T) {
 	idp := oidctest.New(t)
 	t.Setenv("EM_TEST_SECRET", idp.ClientSecret)
 	// Tokens and OIDC together.
+	roles := filepath.Join(dir, "roles.json")
+	if err := os.WriteFile(roles, []byte(`{"version":1,"people":[{"email":"qa@example.com","role":"Quality Reviewer"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	args := []string{"--store", dir, "--addr", "127.0.0.1:0", "--api-tokens", tokens,
 		"--oidc-issuer", idp.Issuer, "--oidc-client-id", idp.ClientID, "--oidc-redirect-url", "http://127.0.0.1:8080/auth/callback",
-		"--oidc-client-secret-env", "EM_TEST_SECRET", "--oidc-allow-domain", "example.com"}
+		"--oidc-client-secret-env", "EM_TEST_SECRET", "--oidc-allow-domain", "example.com", "--roles", roles}
 	addr, stop, logs := start(t, args...)
 	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	status := func(path, authz string) int {
@@ -230,7 +246,7 @@ func TestServeWithAuth(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	l := logs.String()
-	if !strings.Contains(l, "auth=oidc,tokens") || strings.Contains(l, idp.ClientSecret) || strings.Contains(l, tok) || strings.Contains(l, "discovery failed") {
+	if !strings.Contains(l, "auth=oidc,tokens") || !strings.Contains(l, "roles="+roles) || strings.Contains(l, idp.ClientSecret) || strings.Contains(l, tok) || strings.Contains(l, "discovery failed") {
 		t.Fatalf("log: %s", l)
 	}
 	// An unreachable issuer is reported at start, but does not stop the server.
