@@ -93,6 +93,24 @@ describe("Signed-in role", () => {
     expect(screen.getByText("(no role)")).toBeInTheDocument();
   });
 
+  it("explains a 403 forbidden answer without redirecting to sign-in", async () => {
+    const forbidden = {
+      status: 403,
+      body: fx.problem("forbidden", 403, "your account has no role on this server; ask the server's operator to give you one"),
+    };
+    mockApi((url) =>
+      url.pathname === "/api/v1/me"
+        ? { body: { method: "session", subject: "u-2", email: "new@example.com", permissions: [] } }
+        : url.pathname.startsWith("/api/v1/") && url.pathname !== "/api/v1/health"
+          ? forbidden
+          : ok(url),
+    );
+    renderApp("/");
+    expect((await screen.findAllByText("You do not have access to this.")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/no role on this server/).length).toBeGreaterThan(0);
+    expect(nav.assign).not.toHaveBeenCalled();
+  });
+
   it("shows no role when the server has no roles file (permissions: read)", async () => {
     mockApi((url) =>
       url.pathname === "/api/v1/me"

@@ -101,6 +101,17 @@ function explain(err: ApiError): Explanation {
           </p>
         ),
       };
+    case "forbidden":
+      return {
+        heading: "You do not have access to this.",
+        tone: "info",
+        body: (
+          <p>
+            You are signed in, but your role on this server does not allow this. The detail below says which
+            permission is missing; ask the server&apos;s operator if you need it.
+          </p>
+        ),
+      };
     case "not-found":
       return { heading: "Not found.", tone: "info", body: <p>The API has no such resource.</p> };
     case "bad-request":
