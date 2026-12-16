@@ -139,14 +139,16 @@ func cmdWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		format := fs.String("format", "atom", "atom (Atom 1.0), json (JSON Feed 1.1) or rss (RSS 2.0); all hold the same items")
 		var site watch.FeedSite
 		fs.StringVar(&site.Home, "link", "", "absolute URL of the web site the feed belongs to (required for rss)")
-		fs.StringVar(&site.Self, "self", "", "absolute URL the feed will be published at (json and rss)")
+		fs.StringVar(&site.Self, "self", "", "absolute URL the feed will be published at (its self link)")
 		if err := parseNoArgs(fs, args[1:], stderr); err != nil {
 			return err
 		}
 		var render func(string, []drift.Event, []watch.Change, []watch.Link) ([]byte, error)
 		switch *format {
 		case "atom":
-			render = watch.RenderDriftFeed
+			render = func(n string, ev []drift.Event, ch []watch.Change, l []watch.Link) ([]byte, error) {
+				return watch.RenderDriftFeed(n, site, ev, ch, l)
+			}
 		case "json":
 			render = func(n string, ev []drift.Event, ch []watch.Change, l []watch.Link) ([]byte, error) {
 				return watch.RenderDriftJSONFeed(n, site, ev, ch, l)

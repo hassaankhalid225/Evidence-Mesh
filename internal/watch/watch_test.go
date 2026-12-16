@@ -391,7 +391,7 @@ func TestSuggestLinksAndFeed(t *testing.T) {
 	if err != nil || len(links) != 1 {
 		t.Fatalf("links %v %v", links, err)
 	}
-	feed, err := RenderDriftFeed("test", events[:3], changes, links)
+	feed, err := RenderDriftFeed("test", FeedSite{}, events[:3], changes, links)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,17 +409,31 @@ func TestSuggestLinksAndFeed(t *testing.T) {
 	if strings.Contains(s, "suspected for") {
 		t.Error("suspected drift published")
 	}
-	again, _ := RenderDriftFeed("test", events[:3], changes, links)
+	// RFC 4287 4.1.1.1: an entry without atom:content needs an alternate link; every entry carries
+	// its text as content. Without a site there are no feed-level links.
+	if n, c := strings.Count(s, "<entry>"), strings.Count(s, `<content type="text">`); n != 3 || c != n || strings.Contains(s, "<summary>") ||
+		strings.Contains(s, `rel="self"`) {
+		t.Errorf("entries %d, text contents %d:\n%s", n, c, s)
+	}
+	withSite, err := RenderDriftFeed("test", FeedSite{Home: "https://em.example.test/", Self: "https://em.example.test/feed.atom"}, events[:3], changes, links)
+	if err != nil || !strings.Contains(string(withSite), `<link rel="self" type="application/atom+xml" href="https://em.example.test/feed.atom"></link>`) ||
+		!strings.Contains(string(withSite), `<link rel="alternate" type="text/html" href="https://em.example.test/"></link>`) {
+		t.Errorf("Atom feed with site links: %v\n%s", err, withSite)
+	}
+	if _, err := RenderDriftFeed("test", FeedSite{Self: "ftp://x/"}, nil, nil, nil); err == nil {
+		t.Error("Atom feed with a non-web self link accepted")
+	}
+	again, _ := RenderDriftFeed("test", FeedSite{}, events[:3], changes, links)
 	if string(again) != s {
 		t.Error("feed not deterministic")
 	}
-	if empty, _ := RenderDriftFeed("x", nil, nil, nil); !strings.Contains(string(empty), "1970-01-01T00:00:00Z") {
+	if empty, _ := RenderDriftFeed("x", FeedSite{}, nil, nil, nil); !strings.Contains(string(empty), "1970-01-01T00:00:00Z") {
 		t.Error("empty feed")
 	}
-	if _, err := RenderDriftFeed("x", events[3:], nil, nil); err != nil {
+	if _, err := RenderDriftFeed("x", FeedSite{}, events[3:], nil, nil); err != nil {
 		t.Errorf("suspected events are skipped before parsing: %v", err)
 	}
-	if _, err := RenderDriftFeed("x", []drift.Event{{To: drift.Confirmed, At: "bad"}}, nil, nil); err == nil {
+	if _, err := RenderDriftFeed("x", FeedSite{}, []drift.Event{{To: drift.Confirmed, At: "bad"}}, nil, nil); err == nil {
 		t.Error("bad event time accepted")
 	}
 

@@ -840,7 +840,9 @@ paths:
         are not published), with the links people recorded and a note when EvidenceMesh's own
         configuration changed between the runs; plus provider changes flagged as drift
         candidates when a change watcher is configured. Deterministic: the same ledger and logs
-        give the same bytes. Items are test results, not statements about any provider.
+        give the same bytes. Items are test results, not statements about any provider. Each
+        entry's text is its atom:content (type text); with --public-url the feed also has
+        link rel="self" and rel="alternate".
       responses:
         "200":
           description: The feed.

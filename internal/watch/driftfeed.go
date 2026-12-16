@@ -186,13 +186,24 @@ func feedUpdated(items []feedItem) string {
 	return time.Unix(0, 0).UTC().Format(time.RFC3339)
 }
 
+// Atom 1.0 is RFC 4287 (https://www.rfc-editor.org/rfc/rfc4287, accessed 2026-12-16).
 type atomOut struct {
-	XMLName xml.Name    `xml:"http://www.w3.org/2005/Atom feed"`
-	ID      string      `xml:"id"`
-	Title   string      `xml:"title"`
-	Updated string      `xml:"updated"`
-	Author  atomPerson  `xml:"author"`
-	Entries []atomEntry `xml:"entry"`
+	XMLName xml.Name       `xml:"http://www.w3.org/2005/Atom feed"`
+	ID      string         `xml:"id"`
+	Title   string         `xml:"title"`
+	Updated string         `xml:"updated"`
+	Links   []atomFeedLink `xml:"link"`
+	Author  atomPerson     `xml:"author"`
+	Entries []atomEntry    `xml:"entry"`
+}
+
+// atomFeedLink is a feed-level link: rel="self" (the feed's own URL; RFC 4287 4.1.1: "atom:feed
+// elements SHOULD contain one atom:link element with a rel attribute value of 'self'") and
+// rel="alternate" (the web site).
+type atomFeedLink struct {
+	Rel  string `xml:"rel,attr"`
+	Type string `xml:"type,attr"`
+	Href string `xml:"href,attr"`
 }
 
 type atomPerson struct {
@@ -205,7 +216,17 @@ type atomEntry struct {
 	Updated    string         `xml:"updated"`
 	Link       *atomLink      `xml:"link,omitempty"`
 	Categories []atomCategory `xml:"category"`
-	Summary    string         `xml:"summary"`
+	Content    atomContent    `xml:"content"`
+}
+
+// atomContent is the entry text as atom:content of type "text". RFC 4287 4.1.1.1: "atom:entry
+// elements that contain no child atom:content element MUST contain at least one atom:link
+// element with a rel attribute value of 'alternate'"; drift entries have no web page to link
+// to, so every entry carries its text as content (the W3C Feed Validation Service reported the
+// earlier atom:summary-only entries as "Missing content or alternate link").
+type atomContent struct {
+	Type string `xml:"type,attr"`
+	Text string `xml:",chardata"`
 }
 
 type atomLink struct {
@@ -216,10 +237,14 @@ type atomCategory struct {
 	Term string `xml:"term,attr"`
 }
 
-// RenderDriftFeed renders the drift feed as Atom 1.0 (driftFeedItems says what is in it). It is
-// deterministic: the same inputs give the same bytes. It refuses a feed whose own wording breaks
-// the wording rules (lintFeed).
-func RenderDriftFeed(name string, events []drift.Event, changes []Change, links []Link) ([]byte, error) {
+// RenderDriftFeed renders the drift feed as Atom 1.0 (driftFeedItems says what is in it).
+// site.Self, when given, becomes the feed's link rel="self", and site.Home its link
+// rel="alternate". It is deterministic: the same inputs give the same bytes. It refuses a feed
+// whose own wording breaks the wording rules (lintFeed).
+func RenderDriftFeed(name string, site FeedSite, events []drift.Event, changes []Change, links []Link) ([]byte, error) {
+	if err := site.check(); err != nil {
+		return nil, err
+	}
 	items, err := driftFeedItems(events, changes, links)
 	if err != nil {
 		return nil, err
@@ -229,8 +254,14 @@ func RenderDriftFeed(name string, events []drift.Event, changes []Change, links 
 	}
 	f := atomOut{ID: "urn:evidencemesh:feed:" + name, Title: feedTitle(name), Author: atomPerson{"EvidenceMesh"},
 		Updated: feedUpdated(items)}
+	if site.Self != "" {
+		f.Links = append(f.Links, atomFeedLink{Rel: "self", Type: "application/atom+xml", Href: site.Self})
+	}
+	if site.Home != "" {
+		f.Links = append(f.Links, atomFeedLink{Rel: "alternate", Type: "text/html", Href: site.Home})
+	}
 	for _, it := range items {
-		e := atomEntry{ID: it.ID, Title: it.Title, Updated: it.Updated, Summary: it.Summary}
+		e := atomEntry{ID: it.ID, Title: it.Title, Updated: it.Updated, Content: atomContent{Type: "text", Text: it.Summary}}
 		for _, tag := range it.Tags {
 			e.Categories = append(e.Categories, atomCategory{tag})
 		}

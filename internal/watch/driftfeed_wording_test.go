@@ -31,7 +31,9 @@ type feedRenderer func(events []drift.Event, changes []Change, links []Link) ([]
 func feedRenderers() map[string]feedRenderer {
 	site := FeedSite{Home: "https://em.example.test/", Self: "https://em.example.test/feed.xml"}
 	return map[string]feedRenderer{
-		"atom": func(e []drift.Event, c []Change, l []Link) ([]byte, error) { return RenderDriftFeed("test", e, c, l) },
+		"atom": func(e []drift.Event, c []Change, l []Link) ([]byte, error) {
+			return RenderDriftFeed("test", FeedSite{}, e, c, l)
+		},
 		"json": func(e []drift.Event, c []Change, l []Link) ([]byte, error) {
 			return RenderDriftJSONFeed("test", site, e, c, l)
 		},
@@ -91,7 +93,7 @@ func TestDriftFeedWordingRefused(t *testing.T) {
 	}
 	events, changes, links := wordingFeedInputs()
 	var we *wording.Error
-	if _, err := RenderDriftFeed("court-approved", events, changes, links); !errors.As(err, &we) {
+	if _, err := RenderDriftFeed("court-approved", FeedSite{}, events, changes, links); !errors.As(err, &we) {
 		t.Errorf("feed title: not refused: %v", err)
 	}
 }

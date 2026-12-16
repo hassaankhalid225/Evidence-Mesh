@@ -173,7 +173,15 @@ RSS requires the channel `<link>` to be the absolute URL of the web site the fee
 The server never takes it from the request's `Host` header. It comes from configuration: `emserver
 --public-url https://host[/prefix]` (or `emctl watch feed --link URL`). Without it,
 `/api/v1/feed.rss` answers 404 and says why. The same setting gives the JSON feed its
-`home_page_url` and `feed_url`, and the RSS feed its `<atom:link rel="self">`.
+`home_page_url` and `feed_url`, the RSS feed its `<atom:link rel="self">`, and the Atom feed its
+`<link rel="self">` and `<link rel="alternate">` (`emctl watch feed --self URL --link URL`).
+
+In the Atom feed (RFC 4287, https://www.rfc-editor.org/rfc/rfc4287, accessed 2026-12-16) every
+entry carries its text as `<content type="text">`. RFC 4287 §4.1.1.1 says an entry without
+`atom:content` "MUST contain at least one atom:link element with a rel attribute value of
+'alternate'", and drift entries have no web page to link to; until 2026-12-16 the text was an
+`atom:summary`, which the W3C Feed Validation Service reported as "Missing content or alternate
+link". The external validation of all the feeds is described in §6.1.
 
 **Included:**
 - drift events that reached `confirmed`, `flaky` or `resolved`. Suspected events are left out,
@@ -202,7 +210,7 @@ In the JSON feed (spec: https://www.jsonfeed.org/version/1.1/, accessed 2026-12-
 | `version` | `https://jsonfeed.org/version/1.1` |
 | `title`, `description`, `authors`, `language` | Feed name, the scope note, "EvidenceMesh", `en` |
 | item `id` | The Atom entry ID (`urn:evidencemesh:drift:…` or `urn:evidencemesh:change:…`), stable |
-| item `title`, `content_text` | The Atom title and summary |
+| item `title`, `content_text` | The Atom title and content text |
 | item `date_published` | The Atom `updated` time (RFC 3339) |
 | item `tags` | The Atom categories |
 | item `url` | Change entries only, and only for an `http(s)` link from the change log |
@@ -220,7 +228,7 @@ In the RSS feed (spec: https://www.rssboard.org/rss-specification, version 2.0.1
 | channel `title`, `link`, `description`, `language` | Feed name, the public site URL, the scope note, `en` |
 | channel `lastBuildDate` | The newest item's time (the epoch when empty), never the clock |
 | channel `atom:link rel="self"` | The feed's own URL, with `xmlns:atom` declared on `<rss>`, as the W3C feed validator's documentation shows (https://validator.w3.org/feed/docs/warning/MissingAtomSelfLink.html) |
-| item `title`, `description` | The Atom title and summary |
+| item `title`, `description` | The Atom title and content text |
 | item `guid isPermaLink="false"` | The Atom entry ID: a URN, so it is not a permalink (the spec's default is `true`) |
 | item `pubDate` | RFC 822 with a four-digit year and `+0000`, e.g. `Tue, 15 Dec 2026 09:10:00 +0000` |
 | item `category` | The Atom categories |
