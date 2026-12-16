@@ -5,10 +5,11 @@ import { expectNoSeriousA11yViolations, pageReady } from "./helpers";
 const NAV = [
   ["Overview", "/", "Overview"],
   ["Runs", "/runs", "Runs"],
+  ["Compare runs", "/runs/compare", "Compare runs"],
   ["Drift", "/drift", "Drift"],
   ["Gaps", "/gaps", "Gaps"],
-  ["Weekly", "/weekly", "Weekly Drift Report"],
-  ["Packs", "/packs", "Period Validation Evidence Pack"],
+  ["Weekly report", "/weekly", "Weekly Drift Report"],
+  ["Period packs", "/packs", "Period Validation Evidence Pack"],
   ["Provider changes", "/changes", "Provider changes"],
   ["Alert deliveries", "/alerts", "Alert deliveries"],
 ] as const;
