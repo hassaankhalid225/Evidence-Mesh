@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 )
 
 func runCLI(args ...string) (int, string, string) {
@@ -352,5 +354,49 @@ func TestDemoSeedItemLost(t *testing.T) {
 	period := filepath.Join(dir, "period")
 	if code, out, e := runCLI("bundle", "--store", store, "--out", period); code != 0 || !strings.Contains(out, "INCONCLUSIVE 1") {
 		t.Errorf("bundle: %d %s %s", code, out, e)
+	}
+}
+
+// A customer requirement profile is applied to the plan's acceptance criteria: its ID and hash
+// are pre-registered, and a criterion it names that the plan does not have is refused.
+func TestDemoRequirementProfile(t *testing.T) {
+	dir := t.TempDir()
+	fx := filepath.Join(dir, "fixtures")
+	src, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "sim", "sim-chat-core.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(fx, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fx, "sim-chat-core.yaml"), src, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, doc string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	good := write("good.json", `{"schema":"`+evidence.RequirementProfileSchema+`","profileId":"rp-1","criteria":[{"id":"AC-COMP-004","requirement":"UR-3","maxFindings":5}]}`)
+	out := filepath.Join(dir, "out")
+	if code, _, e := runCLI("demo", "--fixtures", fx, "--out", out, "--drift", "reactions-dropped", "--requirement-profile", good); code != 0 {
+		t.Fatalf("demo: %s", e)
+	}
+	b, err := os.ReadFile(filepath.Join(out, "sim-chat-core", evidence.FilePlan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan evidence.Plan
+	if err := json.Unmarshal(b, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if ac := plan.AssertionCriteria; ac == nil || ac.Profile == nil || ac.Profile.ID != "rp-1" {
+		t.Fatalf("plan criteria %+v", plan.AssertionCriteria)
+	}
+	bad := write("bad.json", `{"schema":"`+evidence.RequirementProfileSchema+`","profileId":"rp-2","criteria":[{"id":"AC-NOPE"}]}`)
+	if code, _, e := runCLI("demo", "--fixtures", fx, "--out", filepath.Join(dir, "out2"), "--requirement-profile", bad); code == 0 || !strings.Contains(e, "AC-NOPE") {
+		t.Errorf("unknown criterion accepted: code %d, %s", code, e)
 	}
 }
