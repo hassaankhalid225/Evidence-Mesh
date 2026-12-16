@@ -153,3 +153,29 @@ func TestRequestIDIgnoresClientAndLogsNoSecrets(t *testing.T) {
 		t.Errorf("request log line missing or incomplete:\n%s", out)
 	}
 }
+
+// A recovered panic's 500 names its request, and the panic's log line and the request line carry
+// the same ID, so the operator can find the panic from the ID the user quotes.
+func TestRequestIDOnPanic(t *testing.T) {
+	logs := &syncBuffer{}
+	s := newServer(t, t.TempDir(), Options{Logger: slog.New(slog.NewJSONHandler(logs, nil))})
+	s.orgs[0].mux.HandleFunc("GET /api/v1/panic", func(http.ResponseWriter, *http.Request) { panic("boom") })
+	rec := get(t, s, "/api/v1/panic")
+	p := problem(t, rec, http.StatusInternalServerError, ProblemInternal)
+	var panicLine, requestLine map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatal(err)
+		}
+		switch m["msg"] {
+		case "panic serving request":
+			panicLine = m
+		case "request":
+			requestLine = m
+		}
+	}
+	if panicLine["request_id"] != p.RequestID || requestLine["request_id"] != p.RequestID || requestLine["status"] != float64(500) {
+		t.Fatalf("problem %s; panic log %v; request log %v", p.RequestID, panicLine, requestLine)
+	}
+}

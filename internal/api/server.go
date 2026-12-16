@@ -345,7 +345,7 @@ func (s *Server) serveHTTP(rw http.ResponseWriter, r *http.Request) {
 			if v == http.ErrAbortHandler { //nolint:errorlint // sentinel compared by identity, as net/http does
 				panic(v)
 			}
-			s.log.Error("panic serving request", "path", r.URL.Path, "panic", fmt.Sprint(v))
+			s.log.Error("panic serving request", "request_id", requestIDFrom(r.Context()), "path", r.URL.Path, "panic", fmt.Sprint(v))
 			writeProblem(w, internalError())
 		}
 	}()

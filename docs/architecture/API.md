@@ -345,7 +345,8 @@ files and the sign-in routes; it is set before routing, authentication or any ha
   complete, with `request_id`, `method`, `path`, `status`, `bytes` and `duration`. The path is
   logged **without the query string** (the sign-in callback's query holds the authorisation code
   and `state`); no header, cookie, token or body is logged. The other log lines of a request
-  (permission denied, an I/O error behind a `500`) come just before its request line.
+  (permission denied, an I/O error behind a `500`) come just before its request line; a
+  recovered panic's log line carries the same `request_id`.
 - **Client IDs are ignored.** An `X-Request-Id` sent by the client is neither echoed nor logged:
   accepting one would let a caller choose what the server log says (log forging, making one
   request look like another, colliding IDs on purpose). A reverse proxy that assigns its own IDs
