@@ -62,6 +62,38 @@ jobs:
         run: |
           go env GOOS GOARCH
           go test -count=1 -run 'Golden|Determinism|Schema' -v ./internal/fixture/
+  go-windows:
+    # ADR-0014: file locks on Windows (LockFileEx, internal/filelock/flock_windows.go). Runs the
+    # tests of every package that takes a file lock (filelock itself, the ledger, the fixture
+    # registry, the watch state) plus the scheduler, and the multi-process tests of emctl
+    # (cmd/emctl/multiprocess_test.go: three demos on one store, a refused second scheduler and
+    # alert deliverer). The rest of the emctl CLI suite is not part of this job: it has never run
+    # on Windows and asserts Unix file modes (0600) that Windows does not have. No -race here: the
+    # race detector runs in the ubuntu job.
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Use the Go that setup-go installs from go.mod, never a downloaded toolchain (as `make check`
+      # is run locally with GOTOOLCHAIN=local).
+      GOTOOLCHAIN: local
+    steps:
+      # The tests read committed fixtures and pinned hashes: check them out byte for byte.
+      - name: no line-ending conversion
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: vet (windows)
+        run: |
+          go env GOOS GOARCH GOVERSION
+          go vet ./...
+      - name: file locks, ledger, registry, watch and scheduler tests
+        run: go test -count=1 ./internal/filelock/... ./internal/drift/... ./internal/fixture/registry/... ./internal/watch/... ./internal/scheduler/...
+      - name: emctl multi-process tests
+        run: go test -count=1 -v -run '^(TestConcurrentDemosShareOneStore|TestScheduleRefusesSecondScheduler|TestScheduleWorkerNeedsSharedQueueAndNoSideTasks|TestAlertsRefusesBusyCursor)$' ./cmd/emctl/
   postgres:
     # ADR-0002: the PostgreSQL job queue (internal/queue/pgqueue) and fixture registry
     # (internal/fixture/registry/pgregistry) run the same conformance suites as their in-memory

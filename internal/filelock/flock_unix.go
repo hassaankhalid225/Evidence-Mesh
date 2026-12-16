@@ -2,13 +2,17 @@
 
 package filelock
 
+// flock(2) through syscall.Flock, which the standard library offers on exactly the platforms in
+// the build constraint above (ADR-0014). The "unix" build tag is not used because it also covers
+// solaris, illumos and aix, where syscall.Flock does not exist (flock_other.go covers those).
+
 import (
 	"errors"
 	"os"
 	"syscall"
 )
 
-// Supported reports whether this platform has flock(2).
+// Supported reports whether this platform has an exclusive file lock (here flock(2)).
 const Supported = true
 
 func lockFile(f *os.File, wait bool) error {

@@ -20,7 +20,7 @@ import (
 func needFlock(t *testing.T) {
 	t.Helper()
 	if !filelock.Supported {
-		t.Skip("no flock(2)")
+		t.Skip("no file lock on this platform")
 	}
 }
 
