@@ -1,6 +1,6 @@
 # EvidenceMesh HTTP API (first slice)
 
-_Status: built, read-only, optional authentication (ADR-0010). 2026-12-15._
+_Status: built, read-only, optional authentication (ADR-0010). 2026-12-16._
 
 The API is the foundation the web app (ADR-0005) will use. This first slice serves **one run
 store** read-only: test results, drift history, gaps, and the offline verifier's checks for each
@@ -89,6 +89,7 @@ API only. A plain `go build` has no web app and needs no Node toolchain.
 | `GET /api/v1/drift/issues?status=&stream=&limit=&cursor=` | Tracked issues, by stream then signature; `status` is `open` (default: suspected, confirmed or flaky), `all`, `suspected`, `confirmed`, `flaky` or `resolved`. Paginated (see below). |
 | `GET /api/v1/drift/issues/detail?stream=&signature=` | One drift issue in detail (PRD F-WEB-02, UJ-2): the issue as listed, its status transitions, open since / resolved at, the rule's description from the rule catalogue, the findings of its signature in the first and last runs that saw it, the affected item's canonical record before (last PASS run before the issue first appeared) and after (first run that saw it), and the configuration fingerprints of those two runs. Query parameters, because signatures contain `|` and streams `/`. See "Drift issue detail" below. |
 | `GET /api/v1/gaps?stream=&limit=&cursor=` | Ledger gap entries (scheduled slots with no run: `missed`, `skipped`, `failed`), in ledger order. Gaps are never listed as runs. Paginated (see below). |
+| `GET /api/v1/packs/preview?from=&to=&streams=` | What `emctl bundle` would put into a period pack for this period and these streams, from the verified ledger: the runs (every verdict, flaky marked), per-stream counts, gaps, drift events, issues open at the period end, plan versions, configuration fingerprints, the limitations registry, blockers, and the exact `emctl bundle` and `emverify` commands. Builds, signs and stores nothing. No parameter excludes a run (ADR-0012). See "Period pack preview" below. |
 | `GET /api/v1/heads` | Published ledger heads (ADR-0009) from `<store>/heads.jsonl`, each verified (signature, RFC 3161 time, key valid at that time). Trust is the operator's keys and TSA roots, else the store's `keys/` files; without both, 503 `trust-unavailable`. For each head, `inLedger` says whether the served ledger contains it. `consistent: false` means the ledger was rebuilt or truncated after a head was published. |
 | `GET /api/v1/changes?source=&candidates=&limit=&before=` | The change watcher's log (`emserver --watch-dir`; `docs/architecture/CHANGE_WATCHER.md`), newest first. `candidates=true` lists drift candidates only. `limit` 1–200, default 50; `nextBefore` pages to older entries. The hash chain is verified on every request. Without `--watch-dir` the answer is 404. |
 | `GET /api/v1/weekly?week=` | The Weekly Drift Report (`docs/architecture/WEEKLY_REPORT.md`) for an ISO week such as `2026-W50` (default: the last complete week, UTC), computed on this request from the verified ledger and, with `--watch-dir`, the verified change log. Same content as `emctl weekly`. |
@@ -159,7 +160,7 @@ pages already returned are still part of the served ledger.
 
 The JSON lists computed from the ledger or the change log carry a strong `ETag`: `GET
 /api/v1/streams`, `/runs`, `/drift/events`, `/drift/issues`, `/drift/issues/detail`, `/gaps`,
-`/heads`, `/changes` and `/weekly`. A request whose `If-None-Match` matches (weak comparison, a list of tags, or `*`) gets
+`/packs/preview`, `/heads`, `/changes` and `/weekly`. A request whose `If-None-Match` matches (weak comparison, a list of tags, or `*`) gets
 `304 Not Modified` with the same `ETag`, the security headers and no body. HEAD behaves the same.
 
 - **The tag is the SHA-256 of the exact response body** (`internal/api/etag.go`). Every body names
@@ -191,7 +192,7 @@ under `https://evidencemesh.io/problems/` (the same convention as the schema IDs
 
 | Status | Type | When |
 |---|---|---|
-| 400 | `bad-request` | Unknown, repeated, over-long or malformed query parameter (including a `limit` out of range and a malformed cursor, or one issued by another list or for other filters); malformed run ID. |
+| 400 | `bad-request` | Unknown, repeated, over-long or malformed query parameter (including a `limit` out of range and a malformed cursor, or one issued by another list or for other filters); malformed run ID. Pack preview: a missing, fractional or empty period, an empty or repeated stream name, a stream the ledger does not record, or any parameter that tries to exclude a run (the detail says that no run can be excluded). |
 | 401 | `unauthenticated` | Authentication is configured and the request has no valid session or API token (or the session expired). Sent with `WWW-Authenticate: Bearer`. Unknown paths answer 401 too, so routes cannot be enumerated. |
 | 403 | `host-not-allowed` | Host header not in the allow-list. |
 | 403 | `origin-not-allowed` | `POST /auth/logout` without an `Origin` naming this server. |
@@ -313,9 +314,66 @@ embedding, not downloads. An API token client sends `Authorization: Bearer` as u
 checks the pack again on every download, so a pack that changed after the page was loaded is
 refused with a problem document instead of the file.
 
-**Not built.** Period packs (`emctl bundle`) are not served: the server has no notion of a period
-pack yet (no route builds, stores or verifies one; see "Planned"). No ZIP of the period pack, no
+**Not built.** Period packs (`emctl bundle`) are not built, stored or served: the server only
+previews one (`GET /api/v1/packs/preview`, below; ADR-0012). No ZIP of the period pack, no
 `emverify pack.zip`.
+
+## Period pack preview
+
+`GET /api/v1/packs/preview?from=&to=[&streams=]` (ADR-0012, PRD UJ-4 steps 1–3, FR-WEB-04) shows
+what `emctl bundle --from --to [--streams]` would put into a period Validation Evidence Pack. The
+server holds no signing key, so it builds, signs and stores nothing; the pack is built on a machine
+that holds the key, with the command the preview returns.
+
+**Parameters.**
+- `from`, `to`: required RFC 3339 date-times in whole seconds (a fraction is `400`, because the
+  pack index records its period in whole seconds). Both ends are inclusive, as in `emctl bundle`.
+  `to` must be after `from`. The response gives them in UTC. The web app sends whole UTC days:
+  `<first day>T00:00:00Z` to `<day after the last>T00:00:00Z`.
+- `streams`: optional, comma-separated full stream names (`provider/evidenceType/fixture/recipe`,
+  at most 8192 characters), exactly `--streams`. Without it: every stream the ledger records up to
+  `to`, including streams with no run in the period. An empty or repeated name, or a stream the
+  ledger does not record up to `to`, is `400`.
+- **Nothing else.** Any other parameter (`exclude`, `runs`, `skip`, `verdict`, …) is `400`, with a
+  detail saying that no run can be excluded and that only the period and the streams narrow a pack
+  (FR-EVD-07).
+
+**Response** (`PackPreview` in `openapi.yaml`):
+
+| Field | Content |
+|---|---|
+| `ledger` | The verified ledger the preview was computed from (as on every ledger-backed response). |
+| `period` | `{from, to, endInclusive: true}`, UTC. |
+| `selection` | `streamsRequested` (whether `streams` was given), `streams` (covered, sorted), `leftOut` (streams the ledger records up to `to` that the selection leaves out; the pack still ships the whole ledger, so a reader can see them). |
+| `completeness` | `runsCanBeExcluded: false` (fixed by the schema), the completeness and narrowing statements, and the counts: runs, PASS, WARN, FAIL, INCONCLUSIVE, flaky, gap slots. |
+| `runs` | Every run in the period on the covered streams, in ledger order: run ID, ledger `seq`, stream, time, verdict, manifest SHA-256, `flaky`, the pack's state on disk, configuration fingerprint, plan (fixture, recipe, rule set, engine and collector versions, plan payload hash). |
+| `summary` | Per covered stream: run and verdict counts, flaky runs, first and last run, gap slots. Same numbers as the signed index's summary. |
+| `gaps`, `driftEvents`, `openIssuesAtPeriodEnd` | The same shapes as `/gaps`, `/drift/events` and `/drift/issues`, restricted as `emctl bundle` restricts them. |
+| `planVersions`, `configurations` | Distinct plan versions and configuration fingerprints, in first-run order, each with its streams or components and run IDs. |
+| `limitationsRegistry` | `{version, hash}` of this server's known-limitations registry. |
+| `blockers` | Why `emctl bundle` would refuse the selection (no runs, empty ledger, a run pack missing from the store) or why the pack it builds would fail `emverify` (a `manifest.json` that does not match the ledger: P08). Empty when the pack can be built. |
+| `commands` | `bundle` and `verify` command lines, the variables they use (`EM_STORE`, `EM_PACK_DIR`, `EM_PUBLISHER_KEY`, `EM_TSA_ROOT`, each explained; the server never returns its own paths) and a note that runs recorded in the period after the preview will be in the pack too. |
+| `wording` | The pack index's fixed wording: what a period pack is and is not (`bundle.Wording`). |
+
+**Same selection as the pack.** The runs, summary, gaps, events and open issues come from
+`bundle.Select`, the code that `emctl bundle` uses to write the signed index and that `emverify`
+uses for P05/P06. Tests: `TestSelectMatchesBuild` (`internal/bundle`), `TestPackPreviewMatchesBundle`
+(`internal/api`: the preview equals the built index), `TestPackPreviewCommandBuildsThePreviewedPack`
+(`cmd/emctl`: runs the shown command as shown and checks the pack lists exactly the previewed runs
+and verifies).
+
+**Flaky.** A run is marked `flaky` when its stream had a drift issue in status `flaky` right after
+the run, from the ledger's recorded transitions. A display mark: the pack itself has no per-run
+flag, and its ledger carries the same transitions.
+
+**Plan versions** come from each run's `manifest.json` only when its SHA-256 equals the hash in the
+verified ledger. Packs are not verified on this request (that is per run on `/runs/{runId}` and in
+the built pack by `emverify` P08).
+
+**Not in the preview:** the clause map and the customer requirement profile (`emctl report
+--period` renders the clause map from the built pack).
+
+Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for the lists.
 
 ## Verified data only
 
@@ -438,6 +496,13 @@ pack yet (no route builds, stores or verifies one; see "Planned"). No ZIP of the
   file outside the pack, a symlinked `captures/` directory, a symlinked run directory, a pack over
   the limit (`pack-too-large`). The PDFs equal `report.RenderPDF` / `RenderWeeklyPDF` of the
   same data byte for byte, and the run PDF has the report's gate.
+- **Pack preview** (`packs_test.go`, `cmd/emctl/packpreview_test.go`): the preview equals
+  `bundle.Build`'s signed index for all streams, named streams and narrow periods; contents
+  (counts, left-out streams, plan versions, configurations, commands, shell quoting); every
+  exclusion-style parameter and every malformed period or stream list is `400`; a flaky run is
+  marked; blockers for a missing pack, a swapped manifest, no runs and an empty ledger; the
+  wording passes the report wording lint; the shown command, run as shown, builds a pack that
+  lists exactly the previewed runs and verifies.
 
 ## Planned (not built)
 
@@ -445,9 +510,11 @@ pack yet (no route builds, stores or verifies one; see "Planned"). No ZIP of the
    (FR-ADM-02), scoped and expiring API tokens (FR-API-04), sessions in Postgres so a restart
    does not sign everyone out and several instances can run, a tamper-evident audit log
    (FR-ADM-03), per-tenant authorisation once the store is multi-tenant (ADR-0002).
-2. **Write endpoints**: trigger a run, acknowledge an issue, build a period pack. Each will need
-   auth, CSRF protection for browser sessions, and an audit log first.
-3. Period packs and their report over the API (`bundle.Verify`, `report.BuildPeriod`), including
+2. **Write endpoints**: trigger a run, acknowledge an issue, build a period pack (ADR-0012
+   slice 2 lists the open questions). Each will need auth, scopes, roles, CSRF protection for
+   browser sessions, and an audit log first.
+3. Period packs and their report over the API (the read-only preview is built:
+   `GET /api/v1/packs/preview`) (`bundle.Verify`, `report.BuildPeriod`), including
    a period-pack ZIP download like the run pack's, and the key history. (Published ledger heads: built, `GET /api/v1/heads`.)
 4. Rate limiting; streaming of large ledgers; caching of per-pack verification keyed on pack
    content. (Pagination of drift events, issues and gaps, and `ETag` / `If-None-Match`: built,
