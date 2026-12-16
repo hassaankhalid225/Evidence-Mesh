@@ -140,11 +140,41 @@ func parseTime(q url.Values, name string) (time.Time, *Problem) {
 	return t, nil
 }
 
+// maxRunsQueryLen bounds the runs list's text search (q), in bytes. It matches the web app's
+// search field (maxLength 200).
+const maxRunsQueryLen = 200
+
+// runSearchWords splits a runs search into lower-case words; nil for no search.
+func runSearchWords(q string) []string {
+	return strings.Fields(strings.ToLower(q))
+}
+
+// runMatches reports whether every search word is a substring of the run ID or of the stream,
+// ignoring case: the same rule as the web app's table search (every word appears in one of the
+// texts). The two texts are joined with a NUL byte, so no word matches across them. The check is
+// a scan of the runs the handler already walks: no index is needed and the order is unchanged.
+func runMatches(run RunSummary, words []string) bool {
+	if len(words) == 0 {
+		return true
+	}
+	hay := strings.ToLower(run.RunID + "\x00" + run.Stream)
+	for _, w := range words {
+		if !strings.Contains(hay, w) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *orgServer) handleRuns(w http.ResponseWriter, r *http.Request) *Problem {
-	q, p := query(r, "stream", "verdict", "from", "to", "limit", "cursor")
+	q, p := query(r, "stream", "verdict", "from", "to", "q", "limit", "cursor")
 	if p != nil {
 		return p
 	}
+	if len(q.Get("q")) > maxRunsQueryLen {
+		return badRequest(fmt.Sprintf("q must be at most %d bytes", maxRunsQueryLen))
+	}
+	words := runSearchWords(q.Get("q"))
 	verdict := q.Get("verdict")
 	if verdict != "" && !verdicts[verdict] {
 		return badRequest("verdict must be one of PASS, WARN, FAIL, INCONCLUSIVE, SEED_INCOMPLETE")
@@ -188,7 +218,7 @@ func (s *orgServer) handleRuns(w http.ResponseWriter, r *http.Request) *Problem 
 			continue
 		}
 		if (stream != "" && run.Stream != stream) || (verdict != "" && run.Verdict != verdict) ||
-			(!from.IsZero() && t.Before(from)) || (!to.IsZero() && t.After(to)) {
+			(!from.IsZero() && t.Before(from)) || (!to.IsZero() && t.After(to)) || !runMatches(run, words) {
 			continue
 		}
 		if len(resp.Runs) == limit {

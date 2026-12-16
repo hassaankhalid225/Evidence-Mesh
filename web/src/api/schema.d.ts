@@ -2469,6 +2469,14 @@ export interface operations {
                 from?: string;
                 /** @description Only runs at or before this time (RFC 3339). */
                 to?: string;
+                /**
+                 * @description Text search over every run in the ledger, not just one page: only runs where each
+                 *     whitespace-separated word of `q` is a substring of the run ID or of the stream,
+                 *     ignoring case (for example `chat 3f2a`). Combines with the other filters and with
+                 *     paging (send the same `q` with the cursor); the order is unchanged. At most 200
+                 *     bytes; empty means no search.
+                 */
+                q?: string;
                 limit?: number;
                 /** @description The `nextCursor` of the previous page. */
                 cursor?: string;
