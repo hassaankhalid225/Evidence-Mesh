@@ -305,7 +305,11 @@ function RunBody({ d }: { d: RunDetail }) {
                 <Hash value={m.resultHash} />
               </Field>
               <Field label="Configuration fingerprint">
-                <Hash value={m.configurationFingerprint} />
+                <Hash value={m.configurationFingerprint} />{" "}
+                <span className="text-muted">({m.configurationComponents.length} components)</span>{" "}
+                <Link to="/runs/compare" search={{ a: d.run.runId }}>
+                  Compare with another run
+                </Link>
               </Field>
               <Field label="Time-stamp authority">{m.tsa}</Field>
               <Field label="Schema">

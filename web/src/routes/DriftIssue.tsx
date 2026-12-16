@@ -21,7 +21,7 @@ import { Time } from "../components/Time";
 import { diffLines, jsonLines, sideBySide } from "../lib/diff";
 import { diffCounts, LineDiffTable } from "../components/LineDiff";
 import { ExternalIcon } from "../components/icons";
-import { formatAge, plural, safeHttpUrl } from "../lib/format";
+import { formatAge, isRunId, plural, safeHttpUrl } from "../lib/format";
 
 const route = getRouteApi("/drift/issue");
 
@@ -581,6 +581,14 @@ function OurConfiguration({ d }: { d: DriftIssueDetail }) {
           </Fields>
         ) : null}
         {c.baseline && c.compared ? <ConfigTable base={c.baseline} first={c.firstSeen} changed={c.changed} /> : null}
+        {c.baseline && isRunId(c.baseline.runId) && isRunId(c.firstSeen.runId) ? (
+          <p className="text-sm">
+            <Link to="/runs/compare" search={{ a: c.baseline.runId, b: c.firstSeen.runId }}>
+              Compare the two runs&apos; configuration values
+            </Link>{" "}
+            <span className="text-muted">(each changed component&apos;s value, from the signed manifests)</span>
+          </p>
+        ) : null}
       </div>
     </Section>
   );

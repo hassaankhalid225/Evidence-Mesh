@@ -72,3 +72,8 @@ export function formatWait(ms: number): string {
   const s = Math.round(ms / 100) / 10;
   return `${Number.isInteger(s) ? s.toFixed(0) : s.toFixed(1)} s`;
 }
+
+/** A run ID as the ledger records it: "run_" and 32 lowercase hexadecimal digits. */
+export function isRunId(s: string | undefined): s is string {
+  return s !== undefined && /^run_[0-9a-f]{32}$/.test(s);
+}
