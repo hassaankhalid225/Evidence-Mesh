@@ -93,57 +93,8 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 		return b
 	}
 
-	// 1. Keys.
-	trusted := map[string]ed25519.PublicKey{}
-	for _, k := range opts.TrustedKeys {
-		trusted[KeyID(k)] = k
-	}
-	// Shipped keys are always checked for consistency (file name = key ID), even when not trusted.
-	shipped := map[string]ed25519.PublicKey{}
-	badKeys := []string{}
-	entries, _ := fs.ReadDir(fsys, DirKeys)
-	for _, e := range entries {
-		if DirKeys+"/"+e.Name() == FileKeyHistory {
-			continue
-		}
-		pub, err := ParsePublicKeyPEM(read(DirKeys + "/" + e.Name()))
-		if err != nil || e.Name() != KeyID(pub)+".pub.pem" {
-			badKeys = append(badKeys, e.Name())
-			continue
-		}
-		shipped[KeyID(pub)] = pub
-	}
-	switch {
-	case len(badKeys) > 0:
-		rep.add("V01", "Publisher key", false, fmt.Sprintf("shipped key file(s) corrupt or misnamed: %v", badKeys))
-	case len(trusted) == 0:
-		trusted = shipped
-		rep.warn("V01", "Publisher key", "No independently obtained key supplied; using the key shipped inside the pack. This proves integrity, not authorship.")
-	default:
-		rep.add("V01", "Publisher key", true, fmt.Sprintf("%d independently supplied key(s)", len(trusted)))
-	}
-
-	// Key history (V17): it may add rotated keys to the trusted set; validity is checked below once
-	// the signing times are known.
-	anchors := trusted
-	if len(opts.TrustedKeys) == 0 {
-		anchors = nil // shipped trust: the history's root is accepted as is (V01 already warns)
-	}
-	hist, histSrc, histErr := resolveKeyHistory(fsys, opts, anchors, earlyRoots(fsys, opts))
-	if hist != nil {
-		merged := map[string]ed25519.PublicKey{}
-		for id, k := range trusted {
-			merged[id] = k
-		}
-		for id, k := range hist.PublicKeys() {
-			merged[id] = k
-		}
-		trusted = merged
-	}
-
-	// 2. Plan and manifest signatures + canonical payloads.
-	planPayload, planEnv := verifyEnvelopeFile(rep, "V02", "Plan signature", read(FilePlanEnvelope), PayloadTypePlan, trusted, FSResolver(fsys))
-	manPayload, manEnv := verifyEnvelopeFile(rep, "V03", "Manifest signature", read(FileManifestEnvelope), PayloadTypeManifest, trusted, FSResolver(fsys))
+	sc := verifySignedCore(fsys, opts, rep, read)
+	planPayload, manPayload := sc.planPayload, sc.manPayload
 	var plan Plan
 	var man Manifest
 	if planPayload != nil {
@@ -161,34 +112,6 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 		bytes.Equal(read(FilePlan), planPayload) && bytes.Equal(read(FileManifest), manPayload)
 	rep.add("V15", "Readable copies match signed payloads", copiesOK, FilePlan+", "+FileManifest)
 
-	// 3. Timestamps.
-	roots := opts.TSARoots
-	shippedRoot, rootErr := fs.ReadFile(fsys, FileTSARoot)
-	var shippedPool *x509.CertPool
-	if rootErr == nil {
-		var err error
-		if shippedPool, err = PoolFromPEM(shippedRoot); err != nil {
-			rep.add("V04", "TSA trust", false, "shipped TSA root is corrupt: "+err.Error())
-		}
-	}
-	switch {
-	case rootErr == nil && shippedPool == nil:
-		// failure already recorded
-	case roots != nil:
-		rep.add("V04", "TSA trust", true, "Independently supplied TSA root(s)")
-	case shippedPool != nil:
-		roots = shippedPool
-		rep.warn("V04", "TSA trust", "Using the development TSA root shipped in the pack. Timestamps are internally consistent but do not prove time to a third party.")
-	default:
-		rep.warn("V04", "TSA trust", "No TSA root available; timestamp signatures and imprints are checked but not chained to a trusted authority.")
-	}
-	rep.PlanTime = verifyStamp(rep, "V05", "Plan timestamp", read(FilePlanTimestamp), planEnv, roots)
-	rep.ManifestTime = verifyStamp(rep, "V06", "Manifest timestamp", read(FileManifestTS), manEnv, roots)
-	if !rep.PlanTime.IsZero() && !rep.ManifestTime.IsZero() {
-		rep.add("V07", "Plan registered before results", !rep.PlanTime.After(rep.ManifestTime),
-			fmt.Sprintf("plan %s, manifest %s", rep.PlanTime.UTC().Format(time.RFC3339), rep.ManifestTime.UTC().Format(time.RFC3339)))
-	}
-	checkSignerValidity(rep, hist, histSrc, histErr, planEnv, manEnv)
 	if planPayload == nil || manPayload == nil {
 		rep.finish()
 		return rep
@@ -282,6 +205,101 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 			res.Verdict, len(res.Findings), man.Results.Verdict, short(rh), short(shown), short(man.ResultHash)))
 	rep.finish()
 	return rep
+}
+
+// signedCore is what verifySignedCore establishes: the verified plan and manifest payloads (nil
+// when their signature check failed) and their envelopes.
+type signedCore struct {
+	planPayload, manPayload []byte
+	planEnv, manEnv         *Envelope
+}
+
+// verifySignedCore runs the checks on the plan and manifest signatures and time-stamps that a run
+// pack and an item proof share: V01 (publisher key), V02/V03 (signatures, canonical payloads), V04
+// (TSA trust), V05/V06 (time-stamps), V07 (order) and V17 (key history). fsys holds the files
+// under their pack names; read reports V00 for a file that cannot be read.
+func verifySignedCore(fsys fs.FS, opts VerifyOptions, rep *Report, read func(string) []byte) signedCore {
+	// 1. Keys.
+	trusted := map[string]ed25519.PublicKey{}
+	for _, k := range opts.TrustedKeys {
+		trusted[KeyID(k)] = k
+	}
+	// Shipped keys are always checked for consistency (file name = key ID), even when not trusted.
+	shipped := map[string]ed25519.PublicKey{}
+	badKeys := []string{}
+	entries, _ := fs.ReadDir(fsys, DirKeys)
+	for _, e := range entries {
+		if DirKeys+"/"+e.Name() == FileKeyHistory {
+			continue
+		}
+		pub, err := ParsePublicKeyPEM(read(DirKeys + "/" + e.Name()))
+		if err != nil || e.Name() != KeyID(pub)+".pub.pem" {
+			badKeys = append(badKeys, e.Name())
+			continue
+		}
+		shipped[KeyID(pub)] = pub
+	}
+	switch {
+	case len(badKeys) > 0:
+		rep.add("V01", "Publisher key", false, fmt.Sprintf("shipped key file(s) corrupt or misnamed: %v", badKeys))
+	case len(trusted) == 0:
+		trusted = shipped
+		rep.warn("V01", "Publisher key", "No independently obtained key supplied; using the key shipped inside the pack. This proves integrity, not authorship.")
+	default:
+		rep.add("V01", "Publisher key", true, fmt.Sprintf("%d independently supplied key(s)", len(trusted)))
+	}
+
+	// Key history (V17): it may add rotated keys to the trusted set; validity is checked below once
+	// the signing times are known.
+	anchors := trusted
+	if len(opts.TrustedKeys) == 0 {
+		anchors = nil // shipped trust: the history's root is accepted as is (V01 already warns)
+	}
+	hist, histSrc, histErr := resolveKeyHistory(fsys, opts, anchors, earlyRoots(fsys, opts))
+	if hist != nil {
+		merged := map[string]ed25519.PublicKey{}
+		for id, k := range trusted {
+			merged[id] = k
+		}
+		for id, k := range hist.PublicKeys() {
+			merged[id] = k
+		}
+		trusted = merged
+	}
+
+	// 2. Plan and manifest signatures + canonical payloads.
+	planPayload, planEnv := verifyEnvelopeFile(rep, "V02", "Plan signature", read(FilePlanEnvelope), PayloadTypePlan, trusted, FSResolver(fsys))
+	manPayload, manEnv := verifyEnvelopeFile(rep, "V03", "Manifest signature", read(FileManifestEnvelope), PayloadTypeManifest, trusted, FSResolver(fsys))
+
+	// 3. Timestamps.
+	roots := opts.TSARoots
+	shippedRoot, rootErr := fs.ReadFile(fsys, FileTSARoot)
+	var shippedPool *x509.CertPool
+	if rootErr == nil {
+		var err error
+		if shippedPool, err = PoolFromPEM(shippedRoot); err != nil {
+			rep.add("V04", "TSA trust", false, "shipped TSA root is corrupt: "+err.Error())
+		}
+	}
+	switch {
+	case rootErr == nil && shippedPool == nil:
+		// failure already recorded
+	case roots != nil:
+		rep.add("V04", "TSA trust", true, "Independently supplied TSA root(s)")
+	case shippedPool != nil:
+		roots = shippedPool
+		rep.warn("V04", "TSA trust", "Using the development TSA root shipped in the pack. Timestamps are internally consistent but do not prove time to a third party.")
+	default:
+		rep.warn("V04", "TSA trust", "No TSA root available; timestamp signatures and imprints are checked but not chained to a trusted authority.")
+	}
+	rep.PlanTime = verifyStamp(rep, "V05", "Plan timestamp", read(FilePlanTimestamp), planEnv, roots)
+	rep.ManifestTime = verifyStamp(rep, "V06", "Manifest timestamp", read(FileManifestTS), manEnv, roots)
+	if !rep.PlanTime.IsZero() && !rep.ManifestTime.IsZero() {
+		rep.add("V07", "Plan registered before results", !rep.PlanTime.After(rep.ManifestTime),
+			fmt.Sprintf("plan %s, manifest %s", rep.PlanTime.UTC().Format(time.RFC3339), rep.ManifestTime.UTC().Format(time.RFC3339)))
+	}
+	checkSignerValidity(rep, hist, histSrc, histErr, planEnv, manEnv)
+	return signedCore{planPayload: planPayload, manPayload: manPayload, planEnv: planEnv, manEnv: manEnv}
 }
 
 // unexpectedFiles lists files that are not part of the documented pack layout (PackPathAllowed).
