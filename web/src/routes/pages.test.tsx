@@ -460,6 +460,66 @@ describe("Drift issue detail", () => {
     await expectNoAxeViolations(container);
   });
 
+  it("shows linked provider changes with who linked them, and says when there are none", async () => {
+    const d = fx.issueDetail();
+    d.changeLinks = {
+      state: "verified",
+      links: [
+        {
+          type: "candidate",
+          linker: "A. Analyst",
+          rationale: "enum change in the same week as the drift",
+          at: "2026-12-16T09:00:00Z",
+          fromSuggestion: true,
+          changeId: "000000000000000000000002",
+          change: {
+            seq: 1,
+            id: "000000000000000000000002",
+            source: "example-rss",
+            providers: ["sim"],
+            kind: "feed-item",
+            title: "Edit flag no longer returned",
+            link: "https://example.test/notes",
+            candidate: [],
+            observedAt: "2026-12-16T08:00:00Z",
+          },
+        },
+        {
+          type: "documented",
+          linker: "B. Analyst",
+          rationale: "entry was removed from the change log later",
+          at: "2026-12-16T10:00:00Z",
+          fromSuggestion: false,
+          changeId: "0000000000000000000000ff",
+          change: null,
+        },
+      ],
+    } as typeof d.changeLinks;
+    const { container, unmount } = (mockApi(withDetail(d)), renderApp(issuePath));
+    const section = await screen.findByRole("region", { name: "Linked provider changes" });
+    const link = within(section).getByRole("link", { name: /Edit flag no longer returned/ });
+    expect(link).toHaveAttribute("href", "https://example.test/notes");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(within(section).getByText(/A\. Analyst/)).toBeInTheDocument();
+    expect(within(section).getByText(/confirming a machine suggestion/)).toBeInTheDocument();
+    expect(within(section).getByText(/not in the change log/)).toBeInTheDocument();
+    await expectNoAxeViolations(container);
+    unmount();
+
+    for (const [state, text] of [
+      ["not-configured", /no change watcher/],
+      ["unverified", /Links are not shown: the change watcher's link log does not verify/],
+      ["verified", /No provider change has been linked/],
+    ] as const) {
+      const e = fx.issueDetail();
+      e.changeLinks = { state, links: [], ...(state === "unverified" ? { detail: "the change watcher's link log does not verify" } : {}) };
+      const r = (mockApi(withDetail(e)), renderApp(issuePath));
+      const s = await screen.findByRole("region", { name: "Linked provider changes" });
+      expect(within(s).getByText(text)).toBeInTheDocument();
+      r.unmount();
+    }
+  });
+
   it("shows the server's 404 problem and asks for an issue when none is selected", async () => {
     const fetchMock = mockApi(
       withDetail(fx.problem("not-found", 404, "the ledger tracks no drift issue with this signature"), 404),

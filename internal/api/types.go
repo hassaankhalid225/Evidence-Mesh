@@ -361,4 +361,32 @@ type DriftIssueDetail struct {
 	Items        []AffectedItem     `json:"items"`
 	ItemsOmitted int                `json:"itemsOmitted"` // items beyond the response's limit
 	Config       IssueConfiguration `json:"configuration"`
+	// ChangeLinks are the provider change entries a person linked to this issue with
+	// `emctl watch link` (FR-WAT-04).
+	ChangeLinks IssueChangeLinks `json:"changeLinks"`
+}
+
+// Change-link states of an issue detail.
+const (
+	ChangeLinksNotConfigured = "not-configured" // the server has no change watcher
+	ChangeLinksVerified      = "verified"       // links read from a link log that verifies
+	ChangeLinksUnverified    = "unverified"     // the link log or change log does not verify: no links shown
+)
+
+// IssueChangeLinks are the recorded links between provider change entries and one drift issue.
+type IssueChangeLinks struct {
+	State  string            `json:"state"`
+	Detail string            `json:"detail,omitempty"` // why the links are not shown
+	Links  []IssueChangeLink `json:"links"`
+}
+
+// IssueChangeLink is one link, in link-log order: who linked which change entry, how and why.
+type IssueChangeLink struct {
+	Type           string       `json:"type"` // documented, undocumented or candidate
+	Linker         string       `json:"linker"`
+	Rationale      string       `json:"rationale"`
+	At             string       `json:"at"`
+	FromSuggestion bool         `json:"fromSuggestion"`
+	ChangeID       string       `json:"changeId"`
+	Change         *ChangeEntry `json:"change"` // null when the change log has no such entry
 }

@@ -1209,7 +1209,7 @@ components:
     DriftIssueDetail:
       type: object
       additionalProperties: false
-      required: [ledger, issue, rule, firstSeenAt, openSince, resolvedAt, events, baseline, firstSeenRun, lastSeenRun, items, itemsOmitted, configuration]
+      required: [ledger, issue, rule, firstSeenAt, openSince, resolvedAt, events, baseline, firstSeenRun, lastSeenRun, items, itemsOmitted, configuration, changeLinks]
       properties:
         ledger: {$ref: "#/components/schemas/LedgerState"}
         issue: {$ref: "#/components/schemas/DriftIssue"}
@@ -1251,6 +1251,35 @@ components:
               description: Components that differ between the baseline and the first run that saw the issue; empty = nothing on our side changed (or not compared).
               type: array
               items: {type: string}
+        changeLinks:
+          description: Provider change entries a person linked to this issue (emctl watch link). Links are statements by the named person; they decide nothing.
+          type: object
+          additionalProperties: false
+          required: [state, links]
+          properties:
+            state:
+              type: string
+              enum: [not-configured, verified, unverified]
+              description: "not-configured: the server has no change watcher; unverified: the link log or change log does not verify, so no link is shown."
+            detail: {type: string}
+            links:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [type, linker, rationale, at, fromSuggestion, changeId, change]
+                properties:
+                  type: {type: string, enum: [documented, undocumented, candidate]}
+                  linker: {type: string}
+                  rationale: {type: string}
+                  at: {type: string, format: date-time}
+                  fromSuggestion: {type: boolean, description: "The link confirms a machine suggestion."}
+                  changeId: {type: string}
+                  change:
+                    description: The linked change entry; null when the change log has no entry with this ID.
+                    oneOf:
+                      - {$ref: "#/components/schemas/Change"}
+                      - {type: "null"}
     Gap:
       type: object
       additionalProperties: false

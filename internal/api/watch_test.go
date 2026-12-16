@@ -11,7 +11,7 @@ import (
 )
 
 // newWatchDir writes a change log with three entries (seq 0: feed item, 1: spec diff that is a
-// drift candidate, 2: feed item that is a candidate) and one recorded link.
+// drift candidate, 2: feed item that is a candidate). Tests record links themselves.
 func newWatchDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()

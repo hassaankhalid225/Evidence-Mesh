@@ -18,6 +18,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/model"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
+	"github.com/hassaankhalid225/evidence-mesh/internal/watch"
 )
 
 // Drift issue detail (PRD F-WEB-02, journey UJ-2): GET /api/v1/drift/issues/detail?stream=&signature=.
@@ -151,7 +152,50 @@ func (s *Server) handleDriftIssueDetail(w http.ResponseWriter, r *http.Request) 
 	out.LastSeenRun = issueRun(last)
 	out.Items, out.ItemsOmitted = affectedItems(sig, out.Baseline, basePack, first.RunID, load(first), out.FirstSeenRun.Findings)
 	out.Config = compareConfig(baseline, issue.FirstSeen, configs)
+	out.ChangeLinks = s.issueChangeLinks(stream, sig)
 	return writeJSONTagged(w, r, out)
+}
+
+// issueChangeLinks reads the links recorded for one issue from the change watcher. Links are a
+// person's statements, shown with their name and rationale; they decide nothing. If either log
+// does not verify, no link is shown (the issue itself is still served).
+func (s *Server) issueChangeLinks(stream, sig string) IssueChangeLinks {
+	out := IssueChangeLinks{State: ChangeLinksNotConfigured, Links: []IssueChangeLink{}}
+	if s.opts.WatchDir == "" {
+		return out
+	}
+	unverified := func(what string, err error) IssueChangeLinks {
+		s.log.Warn(what+" does not verify", "err", err)
+		return IssueChangeLinks{State: ChangeLinksUnverified, Detail: "the change watcher's " + what + " does not verify", Links: []IssueChangeLink{}}
+	}
+	links, err := watch.LoadLinks(s.opts.WatchDir)
+	if err != nil {
+		return unverified("link log", err)
+	}
+	chain, err := watch.LoadChain(watch.ChangeLogPath(s.opts.WatchDir))
+	if err != nil {
+		return unverified("change log", err)
+	}
+	byID := map[string]ChangeEntry{}
+	for _, rec := range chain.Records {
+		var c watch.Change
+		if err := json.Unmarshal(rec.Body, &c); err != nil {
+			return unverified("change log", err)
+		}
+		byID[c.ID] = toChangeEntry(rec.Seq, c)
+	}
+	out.State = ChangeLinksVerified
+	for _, l := range links {
+		if l.Stream != stream || l.Signature != sig {
+			continue
+		}
+		il := IssueChangeLink{Type: l.Type, Linker: l.Linker, Rationale: l.Rationale, At: l.At, FromSuggestion: l.FromSuggestion, ChangeID: l.ChangeID}
+		if c, ok := byID[l.ChangeID]; ok {
+			il.Change = &c
+		}
+		out.Links = append(out.Links, il)
+	}
+	return out
 }
 
 // findIssue looks the issue up in the snapshot (issues are sorted by stream, then signature).

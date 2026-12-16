@@ -25,7 +25,7 @@ _Last updated: 2026-12-15 (session 1, later)_
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
 Next: the KMS signer client (needs an AWS account), live connector runs (need the founder's
-tenants), and the web app's next slice (pack download, linked provider changes on the issue page).
+tenants), and the web app's next slice (pack download).
 
 The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
@@ -169,8 +169,8 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   and after as a side-by-side line diff (marked with +/- text, not only colour), and our
   configuration fingerprint before and after ("No change on our side" or the changed
   components). Not shown, because the store does not keep it per item: raw provider JSON (packs
-  keep whole pages, referenced by hash) and page tokens. Linked provider changes wait for an API
-  over the watcher's link log.
+  keep whole pages, referenced by hash) and page tokens. Provider changes a person linked to the
+  issue (`emctl watch link`) are shown with the linker's name and rationale.
 - **Weekly Drift Report** (FR-ALR-04, `internal/report/weekly.go`,
   `docs/architecture/WEEKLY_REPORT.md`): per ISO week and stream, a status from fixed rules
   (drift detected, under confirmation, pass, inconclusive, not tested), the drift transitions,

@@ -18,7 +18,8 @@ import { Empty, PageHeader, Section, TableRegion, td, tdNum, th, thNum } from ".
 import { QueryView } from "../components/QueryView";
 import { Time } from "../components/Time";
 import { diffLines, jsonLines, sideBySide, type DiffCell } from "../lib/diff";
-import { formatAge, plural } from "../lib/format";
+import { ExternalIcon } from "../components/icons";
+import { formatAge, plural, safeHttpUrl } from "../lib/format";
 
 const route = getRouteApi("/drift/issue");
 
@@ -613,6 +614,85 @@ function OurConfiguration({ d }: { d: DriftIssueDetail }) {
   );
 }
 
+// ---- Linked provider changes -----------------------------------------------------------------
+
+type ChangeLink = DriftIssueDetail["changeLinks"]["links"][number];
+
+const linkTypeText: Record<ChangeLink["type"], string> = {
+  documented: "Documented: the change entry documents the observed drift",
+  undocumented: "Undocumented: drift with no documented change",
+  candidate: "Candidate: plausibly related, not established",
+};
+
+function LinkedChange({ l }: { l: ChangeLink }) {
+  const href = safeHttpUrl(l.change?.link);
+  return (
+    <li className="rounded-md border border-border bg-surface p-4">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <Badge tone={l.type === "documented" ? "neutral" : "warn"}>{l.type}</Badge>
+        <span className="text-xs text-muted">{linkTypeText[l.type]}</span>
+      </div>
+      <p className="text-sm font-semibold">
+        {l.change === null ? (
+          <>
+            Change entry <code className="font-mono">{l.changeId}</code> (not in the change log)
+          </>
+        ) : href ? (
+          <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1">
+            {l.change.title}
+            <ExternalIcon />
+            <span className="sr-only">(external site, opens in a new tab)</span>
+          </a>
+        ) : (
+          l.change.title
+        )}
+      </p>
+      <dl className="mt-2 grid gap-x-6 gap-y-1 text-xs sm:grid-cols-[max-content_1fr]">
+        {l.change ? (
+          <>
+            <dt className="text-muted">Change entry</dt>
+            <dd>
+              {l.change.seq} · source <code className="font-mono">{l.change.source}</code>
+            </dd>
+          </>
+        ) : null}
+        <dt className="text-muted">Linked by</dt>
+        <dd>
+          {l.linker}, <Time iso={l.at} />
+          {l.fromSuggestion ? " (confirming a machine suggestion)" : ""}
+        </dd>
+        <dt className="text-muted">Rationale</dt>
+        <dd>{l.rationale}</dd>
+      </dl>
+    </li>
+  );
+}
+
+function LinkedChanges({ d }: { d: DriftIssueDetail }) {
+  const cl = d.changeLinks;
+  return (
+    <Section title="Linked provider changes" id="links-heading">
+      {cl.state === "not-configured" ? (
+        <Empty>This server has no change watcher, so no provider changes can be linked.</Empty>
+      ) : cl.state === "unverified" ? (
+        <Empty>Links are not shown: {cl.detail ?? "the change watcher's logs do not verify"}.</Empty>
+      ) : cl.links.length === 0 ? (
+        <Empty>No provider change has been linked to this issue (emctl watch link).</Empty>
+      ) : (
+        <ul className="grid gap-3" aria-label="Linked provider changes">
+          {cl.links.map((l, k) => (
+            <LinkedChange key={`${l.changeId}-${k}`} l={l} />
+          ))}
+        </ul>
+      )}
+      <p className="mt-3 max-w-3xl text-xs text-muted">
+        A link is a statement by the named person, recorded in the change watcher&apos;s hash-chained link log. It
+        decides nothing about the drift: the findings above are the test results.
+      </p>
+    </Section>
+  );
+}
+
 // ---- State history ----------------------------------------------------------------------------
 
 function History({ events }: { events: DriftEvent[] }) {
@@ -675,8 +755,8 @@ function History({ events }: { events: DriftEvent[] }) {
         </TableRegion>
       )}
       <p className="mt-3 max-w-3xl text-xs text-muted">
-        &ldquo;Our configuration changed&rdquo; compares each run with the stream&apos;s previous conclusive run. Linked
-        provider changes, recommended actions and change-event export are not shown on this page yet.
+        &ldquo;Our configuration changed&rdquo; compares each run with the stream&apos;s previous conclusive run.
+        Recommended actions and change-event export are not shown on this page yet.
       </p>
     </Section>
   );
@@ -716,6 +796,7 @@ export function DriftIssuePage() {
               <WhatChanged d={d} />
               <BeforeAfter d={d} />
               <OurConfiguration d={d} />
+              <LinkedChanges d={d} />
               <History events={d.events} />
             </>
           )}
