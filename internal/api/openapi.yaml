@@ -1506,7 +1506,7 @@ components:
       additionalProperties: false
       required: [schema, runId, provider, evidenceType, tenant, fixture, recipe, ruleSet, engineVersion, collectorVersion,
         collectionStarted, collectionEnded, counts, verdict, findings, findingsByRule, seedCheck, criteriaAssessment, resultHash,
-        configurationFingerprint, tsa, wording]
+        configurationFingerprint, build, tsa, tsaIdentity, wording]
       properties:
         schema: {type: string}
         runId: {$ref: "#/components/schemas/RunId"}
@@ -1561,8 +1561,68 @@ components:
             - {type: "null"}
         resultHash: {type: string}
         configurationFingerprint: {type: string, description: "SHA-256 of the configuration fingerprint components."}
-        tsa: {type: string}
+        build:
+          description: >-
+            Build of the program that sealed the run (configuration.build; PRD FR-EVD-04 build digest and dependency versions),
+            fingerprint components build and dependencies, checked by V16; null when the pack records none (sealed before build
+            recording).
+          oneOf:
+            - {$ref: "#/components/schemas/BuildSummary"}
+            - {type: "null"}
+        tsa: {type: string, description: "How the run named its time-stamp authority (its URL, or local-development-tsa)."}
+        tsaIdentity:
+          description: >-
+            Time-stamp authority as observed in the plan's RFC 3161 token (configuration.tsaIdentity; PRD FR-EVD-04), fingerprint
+            component tsa, derived again from plan.tsr by V16; null when the pack records none.
+          oneOf:
+            - {$ref: "#/components/schemas/TSAIdentity"}
+            - {type: "null"}
         wording: {type: string}
+    BuildSummary:
+      description: Go build information of the sealing binary (runtime/debug.BuildInfo) and the SHA-256 of its executable.
+      type: object
+      additionalProperties: false
+      required: [path, module, version, goVersion, settings, executableSha256, executableNote, dependencies]
+      properties:
+        path: {type: string, description: "Package path of the main package."}
+        module: {type: string, description: "Main module path."}
+        version: {type: string, description: "Main module version; (devel) for a local build."}
+        goVersion: {type: string}
+        settings:
+          description: Allow-listed build settings, sorted by key.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [key, value]
+            properties:
+              key: {type: string}
+              value: {type: string}
+        executableSha256: {type: string, description: "SHA-256 of the running executable; empty when it could not be read."}
+        executableNote: {type: string, description: "Why the executable digest is missing; empty when it is recorded."}
+        dependencies:
+          description: Modules linked into the binary, sorted by path.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, version, replace]
+            properties:
+              path: {type: string}
+              version: {type: string}
+              replace: {type: [string, "null"], description: "Replacement module as path@version; null when not replaced."}
+    TSAIdentity:
+      description: The certificate that signed the plan's RFC 3161 time-stamp token, and the token's TSA policy.
+      type: object
+      additionalProperties: false
+      required: [name, subject, issuer, serial, certSha256, policy]
+      properties:
+        name: {type: string}
+        subject: {type: string}
+        issuer: {type: string}
+        serial: {type: string, description: "Certificate serial number, lowercase hex."}
+        certSha256: {type: string, description: "SHA-256 of the certificate's DER encoding."}
+        policy: {type: string, description: "TSA policy OID from TSTInfo."}
     CriteriaAssessment:
       description: >-
         Criterion-by-criterion outcome from the signed manifest. A criterion is met when its findings outside documented known
@@ -1632,7 +1692,10 @@ components:
         runId: {$ref: "#/components/schemas/RunId"}
         at: {type: string, format: date-time}
         configChanged:
-          description: Our own configuration components that changed since the stream's previous conclusive run; empty = only the provider side can explain the transition.
+          description: >-
+            Our own configuration components that changed since the stream's previous conclusive run (a changed build digest or
+            dependency list counts; the TSA identity does not, as it cannot change what a run collects); empty = only the
+            provider side can explain the transition.
           type: array
           items: {type: string}
     DriftEventList:
@@ -1876,7 +1939,9 @@ components:
             firstSeen: {$ref: "#/components/schemas/ConfigSide"}
             compared: {type: boolean, description: "Both sides have a recorded fingerprint."}
             changed:
-              description: Components that differ between the baseline and the first run that saw the issue; empty = nothing on our side changed (or not compared).
+              description: >-
+                Components that differ between the baseline and the first run that saw the issue, without the TSA identity
+                (component tsa, which cannot change what a run collects); empty = nothing on our side changed (or not compared).
               type: array
               items: {type: string}
         changeLinks:

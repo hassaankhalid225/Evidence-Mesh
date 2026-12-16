@@ -141,8 +141,51 @@ type ManifestSummary struct {
 	CriteriaAssessment *CriteriaSummary `json:"criteriaAssessment"`
 	ResultHash         string           `json:"resultHash"`
 	FingerprintSHA256  string           `json:"configurationFingerprint"`
-	TSA                string           `json:"tsa"`
-	Wording            string           `json:"wording"`
+	// Build is the sealing program's build (configuration.build, PRD FR-EVD-04); nil when the
+	// pack records none.
+	Build *BuildSummary `json:"build"`
+	TSA   string        `json:"tsa"`
+	// TSAIdentity is the TSA as observed in plan.tsr (configuration.tsaIdentity, PRD
+	// FR-EVD-04); nil when the pack records none.
+	TSAIdentity *TSAIdentity `json:"tsaIdentity"`
+	Wording     string       `json:"wording"`
+}
+
+// BuildSummary is a manifest's build record (evidence.BuildRecord).
+type BuildSummary struct {
+	Path             string            `json:"path"`
+	Module           string            `json:"module"`
+	Version          string            `json:"version"`
+	GoVersion        string            `json:"goVersion"`
+	Settings         []BuildSetting    `json:"settings"`
+	ExecutableSHA256 string            `json:"executableSha256"`
+	ExecutableNote   string            `json:"executableNote"`
+	Dependencies     []BuildDependency `json:"dependencies"`
+}
+
+// BuildSetting is one allow-listed Go build setting.
+type BuildSetting struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// BuildDependency is one module linked into the binary; Replace is path@version of its
+// replacement, nil when not replaced.
+type BuildDependency struct {
+	Path    string  `json:"path"`
+	Version string  `json:"version"`
+	Replace *string `json:"replace"`
+}
+
+// TSAIdentity is the time-stamp authority's signing certificate as observed in plan.tsr
+// (evidence.TSAIdentity).
+type TSAIdentity struct {
+	Name       string `json:"name"`
+	Subject    string `json:"subject"`
+	Issuer     string `json:"issuer"`
+	Serial     string `json:"serial"`
+	CertSHA256 string `json:"certSha256"`
+	Policy     string `json:"policy"`
 }
 
 // CriteriaSummary is a run's criteria assessment (evidence.CriteriaAssessment): the outcome,
@@ -376,7 +419,8 @@ type IssueConfiguration struct {
 	Baseline  *ConfigSide `json:"baseline"`
 	FirstSeen ConfigSide  `json:"firstSeen"`
 	// Compared is true when both sides have a recorded fingerprint; Changed is then the list of
-	// components that differ (empty: nothing on our side changed).
+	// components that differ (empty: nothing on our side changed), without the components that
+	// cannot change a result (evidence.NotAttributableComponents: the TSA identity).
 	Compared bool     `json:"compared"`
 	Changed  []string `json:"changed"`
 }

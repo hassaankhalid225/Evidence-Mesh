@@ -69,6 +69,55 @@ type Data struct {
 	CriteriaSummary string // one sentence (CriteriaAssessment.Summary), or NoCriteriaText
 	CriteriaMet     string // "23 / 23", or "–" when none are pre-registered
 	CriteriaProfile string
+	// BuildRows and TSARows show the build that sealed the run and the time-stamp authority seen
+	// in plan.tsr (PRD FR-EVD-04; fingerprint components build, dependencies and tsa, check V16);
+	// empty when the pack records none.
+	BuildRows []ConfigRow
+	TSARows   []ConfigRow
+}
+
+// ConfigRow is one labelled line of the configuration section; Mono marks a hash or identifier.
+type ConfigRow struct {
+	Key, Value string
+	Mono       bool
+}
+
+// buildRows renders the pack's build record (nil: none).
+func buildRows(b *evidence.BuildRecord) []ConfigRow {
+	if b == nil {
+		return nil
+	}
+	exe := ConfigRow{Key: "Build: executable SHA-256", Value: b.ExecutableSHA256, Mono: true}
+	if b.ExecutableSHA256 == "" {
+		exe = ConfigRow{Key: "Build: executable SHA-256", Value: "not recorded (" + b.ExecutableNote + ")"}
+	}
+	settings := make([]string, len(b.Settings))
+	for i, x := range b.Settings {
+		settings[i] = x.Key + "=" + x.Value
+	}
+	deps := make([]string, len(b.Dependencies))
+	for i, d := range b.Dependencies {
+		deps[i] = d.String()
+	}
+	return []ConfigRow{
+		{Key: "Build", Value: fmt.Sprintf("%s, module %s %s, %s", b.Path, b.Module.Path, b.Module.Version, b.GoVersion)},
+		exe,
+		{Key: "Build settings", Value: orText(strings.Join(settings, ", "), "none recorded"), Mono: true},
+		{Key: "Dependency modules", Value: orText(strings.Join(deps, ", "), "none"), Mono: true},
+	}
+}
+
+// tsaRows renders the pack's TSA identity (nil: none).
+func tsaRows(t *evidence.TSAIdentity) []ConfigRow {
+	if t == nil {
+		return nil
+	}
+	return []ConfigRow{
+		{Key: "Time-stamp authority", Value: t.Name},
+		{Key: "TSA certificate", Value: fmt.Sprintf("%s, issued by %s, serial %s", t.Subject, t.Issuer, t.Serial)},
+		{Key: "TSA certificate SHA-256", Value: t.CertSHA256, Mono: true},
+		{Key: "TSA policy", Value: t.Policy, Mono: true},
+	}
 }
 
 // ScopeRow is one role of the scope manifest table.
@@ -165,6 +214,7 @@ func Build(packDir string, opts evidence.VerifyOptions, now time.Time) (*Data, e
 		"The configuration recorded in section B, during the period between the two RFC 3161 time-stamps.")
 	d.DoesNotApply = doesNotCover()
 	d.Scopes, d.ScopeNote = scopeRows(rep.Manifest.Configuration.Scopes)
+	d.BuildRows, d.TSARows = buildRows(rep.Manifest.Configuration.Build), tsaRows(rep.Manifest.Configuration.TSAIdentity)
 	d.Criteria = criteriaRows(&plan, rep.Manifest, &gt)
 	d.CriteriaSummary, d.CriteriaMet = NoCriteriaText, "–"
 	if a := rep.Manifest.CriteriaAssessment; a != nil {
