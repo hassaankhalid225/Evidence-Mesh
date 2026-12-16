@@ -507,6 +507,76 @@
         }
       }
     },
+    "CriteriaStream": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stream",
+        "runs",
+        "runsWithoutCriteria",
+        "criteria"
+      ],
+      "properties": {
+        "stream": {
+          "type": "string"
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runsWithoutCriteria": {
+          "description": "Runs whose plan pre-registers no per-assertion criteria (sealed before criteria existed).",
+          "type": "integer",
+          "minimum": 0
+        },
+        "criteria": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "criterion",
+              "criterionVersions",
+              "runs",
+              "met",
+              "notMet",
+              "notAssessed"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "criterion": {
+                "description": "The criterion as pre-registered by the first run of the period that has it.",
+                "type": "string"
+              },
+              "criterionVersions": {
+                "description": "Distinct texts of this criterion among the stream's runs.",
+                "type": "integer",
+                "minimum": 1
+              },
+              "runs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "met": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "notMet": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "notAssessed": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
     "DriftData": {
       "type": "object",
       "additionalProperties": false,
@@ -1255,7 +1325,8 @@
         "verdict",
         "manifestSha256",
         "findings",
-        "rules"
+        "rules",
+        "criteria"
       ],
       "properties": {
         "runId": {
@@ -1292,6 +1363,61 @@
         "rules": {
           "description": "Rule IDs among those findings, e.g. \"COMP-001 ×2, MEAN-002\"; empty when none.",
           "type": "string"
+        },
+        "criteria": {
+          "description": "The run's assessment of compliance with its pre-registered per-assertion acceptance criteria (manifest criteriaAssessment, check V19); null when its plan pre-registers none.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/RunCriteria"
+            }
+          ]
+        }
+      }
+    },
+    "RunCriteria": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "criteria",
+        "met",
+        "notMet",
+        "notAssessed",
+        "notMetIds"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "all-met",
+            "not-all-met",
+            "not-assessed"
+          ]
+        },
+        "criteria": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "met": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "notMet": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "notAssessed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "notMetIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -1300,7 +1426,8 @@
       "additionalProperties": false,
       "required": [
         "streams",
-        "runs"
+        "runs",
+        "acceptanceCriteria"
       ],
       "properties": {
         "streams": {
@@ -1375,6 +1502,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Run"
+          }
+        },
+        "acceptanceCriteria": {
+          "description": "Per stream with runs in the period: each pre-registered acceptance criterion and the number of runs in which it was met, not met or not assessed (not assessed: SEED_INCOMPLETE).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CriteriaStream"
           }
         }
       }

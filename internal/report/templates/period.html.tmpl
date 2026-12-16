@@ -123,11 +123,20 @@ Supply the publisher's root key, a trusted TSA root and the publisher's key hist
 <td class="num">{{if .OpenIssues}}<span class="bad">{{.OpenIssues}}</span>{{else}}0{{end}}</td><td class="num">{{if .GapSlots}}<span class="bad">{{.GapSlots}}</span>{{else}}0{{end}}</td><td class="mono">{{if .Quiet}}–{{else}}{{day .FirstRun}}<br>{{day .LastRun}}{{end}}</td></tr>{{end}}
 </table>
 <h3>Every run in the period</h3>
-{{if .Runs}}<table><tr><th>Time (RFC 3161)</th><th>Stream</th><th>Run</th><th>Result</th><th class="num">Findings</th><th>Rules</th></tr>
-{{range .Runs}}<tr><td class="mono">{{day .At}}</td><td class="mono">{{.Stream}}</td><td class="mono">{{.RunID}}</td><td><span class="verdict v-{{.VerdictClass}}" style="font-size:12px;padding:2px 8px">{{.Verdict}}</span></td><td class="num">{{.Findings}}</td><td>{{.Rules}}</td></tr>{{end}}
+{{if .Runs}}<table><tr><th>Time (RFC 3161)</th><th>Stream</th><th>Run</th><th>Result</th><th class="num">Findings</th><th>Rules</th><th>Acceptance criteria</th></tr>
+{{range .Runs}}<tr><td class="mono">{{day .At}}</td><td class="mono">{{.Stream}}</td><td class="mono">{{.RunID}}</td><td><span class="verdict v-{{.VerdictClass}}" style="font-size:12px;padding:2px 8px">{{.Verdict}}</span></td><td class="num">{{.Findings}}</td><td>{{.Rules}}</td><td>{{.CriteriaText}}</td></tr>{{end}}
 </table>
 <p><small>Each run's full results, raw provider responses and per-run report are in <code>runs/&lt;run&gt;/</code> of the period pack. Findings covered by documented provider limitations are not counted here; section L lists them.</small></p>
 {{else}}<p>None: no run was recorded in this period.</p>{{end}}
+<h3>Assessment of compliance with acceptance criteria</h3>
+<p>Each run's plan pre-registers one explicit acceptance criterion per assertion; its manifest records, criterion by criterion, whether it was met (recomputed offline by check V19). The counts below are runs of the period. A criterion is not assessed in a SEED_INCOMPLETE run. The full criteria and the findings behind each outcome are in each run's report.</p>
+{{range .Criteria}}{{if .Runs}}<p class="mono">{{.Stream}}</p>
+{{if .Rows}}<table><tr><th>ID</th><th>Criterion (as pre-registered)</th><th class="num">Runs</th><th class="num">Met</th><th class="num">Not met</th><th class="num">Not assessed</th></tr>
+{{range .Rows}}<tr><td class="mono">{{.ID}}</td><td>{{.Criterion}}{{if gt .Versions 1}} <small>({{.Versions}} versions of this criterion in the period; first shown)</small>{{end}}</td><td class="num">{{.Runs}}</td><td class="num">{{.Met}}</td><td class="num">{{if .NotMet}}<span class="bad">{{.NotMet}}</span>{{else}}0{{end}}</td><td class="num">{{.NotAssessed}}</td></tr>{{end}}
+</table>{{end}}
+{{if .WithoutCriteria}}<p>{{.WithoutCriteria}} of {{.Runs}} run(s) of this stream have no per-assertion criteria: their plans were sealed before criteria version {{criteriaVersion}}.</p>{{end}}
+{{end}}{{end}}
+{{if not .Runs}}<p>None: no run was recorded in this period.</p>{{end}}
 </div>{{template "clauses" sec "runs"}}</div>
 
 {{with sec "performance"}}<h2>{{.Heading}}</h2>{{end}}

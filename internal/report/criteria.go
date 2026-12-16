@@ -100,3 +100,74 @@ func profileText(ac *evidence.AssertionCriteria) string {
 	}
 	return fmt.Sprintf("%s (SHA-256 %s)", ac.Profile.ID, ac.Profile.SHA256)
 }
+
+// CriteriaStream is the assessment of compliance with acceptance criteria over one stream's runs
+// in a period (period report section H).
+type CriteriaStream struct {
+	Stream          string
+	Runs            int // runs of the stream in the period
+	WithoutCriteria int // runs whose plan pre-registers no per-assertion criteria
+	Rows            []CriteriaPeriodRow
+}
+
+// CriteriaPeriodRow is one criterion ID over a stream's runs in the period.
+type CriteriaPeriodRow struct {
+	ID string
+	// Criterion is the criterion's text as pre-registered by the first run of the period that has
+	// it; Versions counts the distinct texts (for example when the fixture changed).
+	Criterion   string
+	Versions    int
+	Runs        int // runs that pre-registered the criterion
+	Met         int
+	NotMet      int
+	NotAssessed int
+}
+
+// criteriaStreams counts, per stream and criterion ID, the runs in which the criterion was met,
+// not met or not assessed, in the order in which criteria first appear in the stream's plans.
+func criteriaStreams(streams []string, in []periodInput) []CriteriaStream {
+	out := make([]CriteriaStream, 0, len(streams))
+	for _, s := range streams {
+		cs := CriteriaStream{Stream: s, Rows: []CriteriaPeriodRow{}}
+		pos := map[string]int{}
+		texts := map[string]map[string]bool{}
+		for _, r := range in {
+			if r.Ref.Stream != s {
+				continue
+			}
+			cs.Runs++
+			ac, a := r.Plan.AssertionCriteria, r.Manifest.CriteriaAssessment
+			if ac == nil || a == nil {
+				cs.WithoutCriteria++
+				continue
+			}
+			status := map[string]string{}
+			for _, c := range a.Criteria {
+				status[c.ID] = c.Status
+			}
+			for _, c := range ac.Criteria {
+				i, ok := pos[c.ID]
+				if !ok {
+					i = len(cs.Rows)
+					pos[c.ID] = i
+					texts[c.ID] = map[string]bool{}
+					cs.Rows = append(cs.Rows, CriteriaPeriodRow{ID: c.ID, Criterion: c.Text})
+				}
+				texts[c.ID][c.Text] = true
+				row := &cs.Rows[i]
+				row.Runs++
+				row.Versions = len(texts[c.ID])
+				switch status[c.ID] {
+				case evidence.CriterionMet:
+					row.Met++
+				case evidence.CriterionNotMet:
+					row.NotMet++
+				default:
+					row.NotAssessed++
+				}
+			}
+		}
+		out = append(out, cs)
+	}
+	return out
+}

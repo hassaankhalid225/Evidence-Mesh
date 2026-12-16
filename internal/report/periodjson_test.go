@@ -560,8 +560,10 @@ func goldenPeriodData() *PeriodData {
 		Gaps: []bundle.GapRef{{Stream: stream, RecordedAt: "2026-12-01T12:00:00Z", Gap: drift.Gap{From: "2026-12-01T12:00:00Z",
 			To: "2026-12-01T12:00:00Z", Slots: 1, Reason: drift.GapSkipped, Detail: "the previous run had not finished"}}},
 		Wording: bundle.Wording}
-	runs := []PeriodRun{{RunID: r1, Stream: stream, At: "2026-12-01T09:00:00Z", Verdict: reconcile.Pass, VerdictClass: "pass"},
-		{RunID: r2, Stream: stream, At: "2026-12-01T10:00:00Z", Verdict: reconcile.Fail, VerdictClass: "fail", Findings: 1, Rules: "MEAN-002"},
+	runs := []PeriodRun{{RunID: r1, Stream: stream, At: "2026-12-01T09:00:00Z", Verdict: reconcile.Pass, VerdictClass: "pass",
+		Criteria: &RunCriteria{Outcome: evidence.OutcomeAllMet, Criteria: 2, Met: 2, NotMetIDs: []string{}}},
+		{RunID: r2, Stream: stream, At: "2026-12-01T10:00:00Z", Verdict: reconcile.Fail, VerdictClass: "fail", Findings: 1, Rules: "MEAN-002",
+			Criteria: &RunCriteria{Outcome: evidence.OutcomeNotAllMet, Criteria: 2, Met: 1, NotMet: 1, NotMetIDs: []string{"AC-MEAN-002"}}},
 		{RunID: r3, Stream: stream, At: "2026-12-01T11:00:00Z", Verdict: reconcile.Inconclusive, VerdictClass: "inconclusive", Findings: 2, Rules: "COMP-001 ×2"}}
 	return &PeriodData{
 		GeneratedAt: "2026-12-03T08:00:00Z", Index: idx, BundleTime: "2026-12-02T00:01:00Z",
@@ -588,6 +590,10 @@ func goldenPeriodData() *PeriodData {
 		Performance: []PerfRow{{Stream: "quiet/stream", Reference: []string{}, ItemRate: "–", ChildRate: "–", Repeatability: "–"},
 			{Stream: stream, Runs: 3, N: 2, ExpectedItems: 4, MatchedItems: 3, ExpectedChildren: 0, MatchedChildren: 0, ItemRate: "75.00%",
 				ChildRate: "–", SameSet: 1, Repeatability: "50.00%", Reference: []string{}, DistinctSets: 2}},
+		Criteria: []CriteriaStream{{Stream: "quiet/stream", Rows: []CriteriaPeriodRow{}},
+			{Stream: stream, Runs: 3, WithoutCriteria: 1, Rows: []CriteriaPeriodRow{
+				{ID: "AC-COMP-001", Criterion: "Every expected item in scope is collected.", Versions: 1, Runs: 2, Met: 2},
+				{ID: "AC-MEAN-002", Criterion: "No \"Edit state or history lost\" non-conformity.", Versions: 2, Runs: 2, Met: 1, NotMet: 1}}}},
 		Flaky:        []FlakyRow{{Stream: stream, Signature: sig, Rule: "MEAN-002", Pattern: "-X", Flips: 1, Window: "-X"}},
 		Inconclusive: runs[2:],
 		Applied:      []AppliedLimitation{{Limitation: lim, Streams: []string{stream}, Runs: 3}},
