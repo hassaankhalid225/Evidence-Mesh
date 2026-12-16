@@ -127,7 +127,6 @@ machine's pre-installed Playwright; adding `@playwright/test` E2E is the next st
 
 ## Known API gaps (not worked around)
 
-- No per-stream "last PASS" time (FR-WEB-01 asks for it). `StreamSummary` has `lastRun` only.
 - No provider x evidence-type matrix data beyond the stream string `provider/evidenceType/fixture/recipe`,
   and no "completeness / meaning / structure" breakdown per stream (UJ-1 step 2).
 - No drift-issue detail endpoint (before/after diff, request metadata, fingerprint diff, linked changes; UJ-2).

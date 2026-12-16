@@ -95,6 +95,22 @@ func TestStreamsRunsAndDrift(t *testing.T) {
 	if len(runs.Runs) != len(want) || runs.NextCursor != nil {
 		t.Fatalf("runs %+v", runs)
 	}
+	// lastPass is the newest PASS run of the stream, whatever the latest run's verdict.
+	for _, ss := range st.Streams {
+		var wantPass *LastRun
+		for _, r := range runs.Runs { // newest first
+			if r.Stream == ss.Stream && r.Verdict == "PASS" {
+				wantPass = &LastRun{RunID: r.RunID, At: r.At, Verdict: r.Verdict}
+				break
+			}
+		}
+		if (wantPass == nil) != (ss.LastPass == nil) || (wantPass != nil && *wantPass != *ss.LastPass) {
+			t.Errorf("%s: lastPass %+v, want %+v", ss.Stream, ss.LastPass, wantPass)
+		}
+	}
+	if chat.LastPass == nil {
+		t.Error("the chat stream has PASS runs but no lastPass")
+	}
 	for i, r := range runs.Runs {
 		if r.RunID != want[i] {
 			t.Fatalf("run %d = %s, want %s (newest first)", i, r.RunID, want[i])
@@ -780,7 +796,7 @@ func TestGapsAreNotRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snap.streams) != 1 || snap.streams[0].Runs != 0 || snap.streams[0].LastRun != nil || snap.streams[0].FirstRunAt != nil || len(snap.runs) != 0 {
+	if len(snap.streams) != 1 || snap.streams[0].Runs != 0 || snap.streams[0].LastRun != nil || snap.streams[0].LastPass != nil || snap.streams[0].FirstRunAt != nil || len(snap.runs) != 0 {
 		t.Fatalf("gap-only stream %+v", snap.streams)
 	}
 }

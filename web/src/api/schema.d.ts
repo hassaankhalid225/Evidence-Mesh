@@ -427,6 +427,11 @@ export interface components {
          *         "at": "2026-12-01T12:00:02Z",
          *         "verdict": "PASS"
          *       },
+         *       "lastPass": {
+         *         "runId": "run_0123456789abcdef0123456789abcdef",
+         *         "at": "2026-12-01T12:00:02Z",
+         *         "verdict": "PASS"
+         *       },
          *       "openIssues": 0,
          *       "gapSlots": 0
          *     }
@@ -445,6 +450,8 @@ export interface components {
              */
             firstRunAt: string | null;
             lastRun: components["schemas"]["LastRun"] | null;
+            /** @description The stream's latest PASS run, which may be older than lastRun. Null when the stream has never passed. */
+            lastPass: components["schemas"]["LastRun"] | null;
             /** @description Issues that are suspected, confirmed or flaky. */
             openIssues: number;
             /** @description Scheduled slots recorded as having no run (see /api/v1/gaps). */

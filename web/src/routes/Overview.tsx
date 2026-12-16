@@ -85,6 +85,9 @@ function StreamsTable({ streams }: { streams: StreamSummary[] }) {
               Last run
             </th>
             <th scope="col" className={th}>
+              Last PASS
+            </th>
+            <th scope="col" className={th}>
               First run
             </th>
             <th scope="col" className={th}>
@@ -122,6 +125,22 @@ function StreamsTable({ streams }: { streams: StreamSummary[] }) {
                   </div>
                 ) : (
                   <span className="text-muted">no run recorded</span>
+                )}
+              </td>
+              <td className={`${td} text-xs`}>
+                {s.lastPass ? (
+                  <div className="space-y-1">
+                    <Time iso={s.lastPass.at} />
+                    {s.lastPass.runId !== s.lastRun?.runId ? (
+                      <div>
+                        <Link to="/runs/$runId" params={{ runId: s.lastPass.runId }}>
+                          PASS run<span className="sr-only"> for {s.stream}</span>
+                        </Link>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <span className="text-muted">never passed</span>
                 )}
               </td>
               <td className={`${td} text-xs`}>

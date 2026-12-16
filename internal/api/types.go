@@ -55,6 +55,7 @@ type StreamSummary struct {
 	Inconclusive int      `json:"inconclusive"`
 	FirstRunAt   *string  `json:"firstRunAt"` // null when the stream has no run
 	LastRun      *LastRun `json:"lastRun"`    // null when the stream has no run
+	LastPass     *LastRun `json:"lastPass"`   // the latest PASS run; null when the stream never passed
 	OpenIssues   int      `json:"openIssues"`
 	GapSlots     int      `json:"gapSlots"` // scheduled slots recorded as having no run
 }

@@ -60,6 +60,27 @@ describe("Overview", () => {
     await expectNoAxeViolations(container);
   });
 
+  it("shows when each stream last passed, linking an older PASS run", async () => {
+    const neverPassed = {
+      ...fx.streams,
+      streams: [{ ...fx.streams.streams[0], lastPass: null }, fx.streams.streams[1]],
+    };
+    mockApi((url) => (url.pathname === "/api/v1/streams" ? { body: fx.streams } : defaultRoutes(url)));
+    const { unmount } = renderApp("/");
+    const table = await screen.findByRole("table", { name: /test results per stream/i });
+    expect(within(table).getByRole("columnheader", { name: "Last PASS" })).toBeInTheDocument();
+    // The failing stream's last PASS is an older run: it gets its own link. The passing stream's
+    // last PASS is its last run, already linked.
+    const passLinks = within(table).getAllByRole("link", { name: /^PASS run/ });
+    expect(passLinks).toHaveLength(1);
+    expect(passLinks[0]).toHaveAttribute("href", `/runs/${fx.RUN_PASS}`);
+    unmount();
+    mockApi((url) => (url.pathname === "/api/v1/streams" ? { body: neverPassed } : defaultRoutes(url)));
+    renderApp("/");
+    const again = await screen.findByRole("table", { name: /test results per stream/i });
+    expect(within(again).getByText("never passed")).toBeInTheDocument();
+  });
+
   it("shows the ledger-unverified problem prominently and no data", async () => {
     mockApi((url) => (url.pathname === "/api/v1/health" ? defaultRoutes(url) : ledgerBroken));
     renderApp("/");

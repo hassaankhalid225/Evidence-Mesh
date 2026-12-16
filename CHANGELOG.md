@@ -63,6 +63,9 @@ versioning: [SemVer](https://semver.org/).
   `GET /api/v1/feed.atom` (`emserver --watch-dir`).
 - `emctl schedule --watch-sources FILE [--watch-dir DIR] [--watch-interval 24h]`: the scheduler
   also polls the change watcher after jobs (best effort, never stops collection).
+- Per-stream last PASS (FR-WEB-01): `GET /api/v1/streams` adds `lastPass` (the newest PASS run,
+  null when the stream never passed); the web app's Overview shows a "Last PASS" column and links
+  the PASS run when it is older than the last run.
 - Reproducible release builds (FR-CLI-02): `make release VERSION=…` / `scripts/release.sh` builds
   emverify, emctl and emserver for linux, darwin and windows (amd64, arm64) from the committed
   tree, with `SHA256SUMS` and a CycloneDX 1.6 SBOM per binary (`tools/sbom`, from the binary's
