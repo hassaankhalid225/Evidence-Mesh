@@ -142,6 +142,7 @@ Every refusal is logged as `permission denied` with the reason. Configuration ho
 | `GET /api/v1/gaps?stream=&limit=&cursor=` | Ledger gap entries (scheduled slots with no run: `missed`, `skipped`, `failed`), in ledger order. Gaps are never listed as runs. Paginated (see below). |
 | `GET /api/v1/packs/preview?from=&to=&streams=` | What `emctl bundle` would put into a period pack for this period and these streams, from the verified ledger: the runs (every verdict, flaky marked), per-stream counts, gaps, drift events, issues open at the period end, plan versions, configuration fingerprints, the limitations registry, blockers, and the exact `emctl bundle` and `emverify` commands. Builds, signs and stores nothing. No parameter excludes a run (ADR-0012). See "Period pack preview" below. |
 | `GET /api/v1/heads` | Published ledger heads (ADR-0009) from `<store>/heads.jsonl`, each verified (signature, RFC 3161 time, key valid at that time). Trust is the operator's keys and TSA roots, else the store's `keys/` files; without both, 503 `trust-unavailable`. For each head, `inLedger` says whether the served ledger contains it. `consistent: false` means the ledger was rebuilt or truncated after a head was published. |
+| `GET /api/v1/fixtures` | The store's fixture registry (`<store>/fixtures.jsonl`, PRD FR-FIX-04; `docs/architecture/FIXTURE_LANGUAGE.md` §7): every registered fixture set version with its `sourceHash` (canonical content) and `expectedHash` (expanded expected state), sorted by name and then numeric version; an empty list when no set was registered. Does not use the ledger. A registry file that does not read as valid, unique entries gives 503 `fixture-registry-unverified`. Read only: sets are registered by `emctl` (`fixtures register`, and every `demo --store` and `schedule` run). |
 | `GET /api/v1/changes?source=&candidates=&limit=&before=` | The change watcher's log (`emserver --watch-dir`; `docs/architecture/CHANGE_WATCHER.md`), newest first. `candidates=true` lists drift candidates only. `limit` 1–200, default 50; `nextBefore` pages to older entries. The hash chain is verified on every request. Without `--watch-dir` the answer is 404. |
 | `GET /api/v1/weekly?week=` | The Weekly Drift Report (`docs/architecture/WEEKLY_REPORT.md`) for an ISO week such as `2026-W50` (default: the last complete week, UTC), computed on this request from the verified ledger and, with `--watch-dir`, the verified change log. Same content as `emctl weekly`. |
 | `GET /api/v1/weekly/report?week=` | The same report as print-ready HTML (no scripts; the report CSP). |
@@ -212,7 +213,8 @@ pages already returned are still part of the served ledger.
 
 The JSON lists computed from the ledger or the change log carry a strong `ETag`: `GET
 /api/v1/streams`, `/runs`, `/drift/events`, `/drift/issues`, `/drift/issues/detail`, `/gaps`,
-`/packs/preview`, `/heads`, `/changes` and `/weekly`, and the Change Event export
+`/packs/preview`, `/heads`, `/changes` and `/weekly`, the fixture registry (`/fixtures`, which
+depends only on the registry file), and the Change Event export
 (`/drift/issues/change-event`, JSON and HTML). A request whose `If-None-Match` matches (weak comparison, a list of tags, or `*`) gets
 `304 Not Modified` with the same `ETag`, the security headers and no body. HEAD behaves the same.
 
@@ -259,6 +261,7 @@ under `https://evidencemesh.io/problems/` (the same convention as the schema IDs
 | 503 | `ledger-unverified` | The ledger does not verify, is over the size limit (256 MiB), or is missing while runs exist. No ledger data is served. |
 | 503 | `trust-unavailable` | A store trust file (`keys/root-key.pub.pem`, `dev-tsa-root.pem`, `history.jsonl`) is present but unreadable or invalid. There is no silent fallback. |
 | 503 | `heads-unverified` | A line of `<store>/heads.jsonl` does not verify. A head that verifies but is missing from the ledger is not an error; it is reported as data. |
+| 503 | `fixture-registry-unverified` | `<store>/fixtures.jsonl` does not read as valid entries with unique (name, version). Nothing of it is served; the detail names neither the path nor an entry (the reason is in the server log). |
 | 503 | `watch-log-unverified` | The change watcher's change or link log does not verify. No entries are served. |
 | 503 | `busy` | The client went away while waiting for a verification slot; or too many sign-ins in progress or sessions active. |
 | 503 | `idp-unavailable` | `GET /auth/login` could not fetch the identity provider's discovery document. |
@@ -596,6 +599,12 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
   ledger; a tampered pack → 200 with V12 failing and report 409; a missing or swapped pack; trust
   sources (operator, store, pack, wrong key, corrupt files); Host allow-list; gaps; concurrency
   and determinism.
+- **Fixture registry** (`fixtures_test.go`): no registry file gives an empty list; registered
+  sets are listed sorted with the hashes of the sets; a store whose ledger does not verify still
+  lists its registry; a corrupt registry is `503 fixture-registry-unverified` without the path or
+  an entry in the detail; a registry that cannot be read is `500`; unknown parameters are `400`.
+  `paging_test.go` checks that the tag does not change with a ledger entry and changes with a
+  registration. The contract test adds `200`, `304`, `400`, `403` and `503` samples.
 - **Downloads** (`download_test.go`): every run's ZIP holds exactly the pack's files, sorted,
   stored, at 1980-01-01, with no extra field in the central directory or the local headers; it is
   byte-identical across requests and servers; unzipped, it verifies with `evidence.Verify` and
@@ -630,9 +639,11 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
    - a tamper-evident audit log (FR-ADM-03);
    - per-tenant authorisation once the store is multi-tenant (ADR-0002).
 2. **Write endpoints**: trigger a run, acknowledge an issue, build a period pack (ADR-0012
-   slice 2 lists the open questions). Each declares its permission (`pack:generate`,
-   `alerts:admin`, …; ADR-0013) and still needs CSRF protection for browser sessions and an
-   audit log first.
+   slice 2 lists the open questions), register a fixture set version (`POST /api/v1/fixtures`,
+   answering `409 immutable` for a registered version with other content, PRD FR-FIX-04; the
+   registry logic it would call is built and tested, ADR-0013 §7b). Each declares its permission
+   (`pack:generate`, `alerts:admin`, `scenarios:request`, …; ADR-0013) and still needs CSRF
+   protection for browser sessions and an audit log first.
 3. Period packs and their report over the API (the read-only preview is built:
    `GET /api/v1/packs/preview`) (`bundle.Verify`, `report.BuildPeriod`), including
    a period-pack ZIP download like the run pack's, and the key history. (Published ledger heads: built, `GET /api/v1/heads`.)

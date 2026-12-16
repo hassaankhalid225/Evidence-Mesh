@@ -231,6 +231,7 @@ server's operator to give you one".
 | `GET /api/v1/gaps` | `read` |
 | `GET /api/v1/packs/preview` | `read` |
 | `GET /api/v1/heads` | `read` |
+| `GET /api/v1/fixtures` | `read` (§7b) |
 | `GET /api/v1/changes` | `read` |
 | `GET /api/v1/feed.atom`, `feed.json`, `feed.rss` | `read` |
 | `GET /api/v1/weekly`, `weekly/report`, `weekly/report.pdf` | `read` |
@@ -266,6 +267,26 @@ download too, the change is small:
 - the pinned permission in `authorize_test.go`;
 - the 403 description in `openapi.yaml`;
 - the web control, which would then follow `/me`'s `permissions`.
+
+### 7b. Fixture registry: `read` to list; registering is not an HTTP route yet (added 2026-12-16)
+`GET /api/v1/fixtures` (PRD FR-FIX-04) declares `read`. It lists the name, version, provider,
+evidence type and two hashes of each fixture set version the store's runs used. Each run's signed
+manifest already shows a reader the same name, version and hashes, so the list grants nothing
+new. It signs, stores and records nothing.
+
+Registering a set version changes the store, so it would be a write endpoint, and write endpoints
+wait for CSRF protection, idempotency keys and the tamper-evident audit log (FR-ADM-03;
+`docs/architecture/API.md`, "Planned"). Registration therefore stays in `emctl` (`fixtures
+register`, and `demo --store` and `schedule` before their runs), which needs filesystem access to
+the store. When `POST /api/v1/fixtures` is built, it should declare `scenarios:request`:
+- the closest matrix row is "Request custom scenarios", and a fixture set is the scenario a run
+  executes;
+- Owner, Admin, Quality Reviewer and Analyst hold it; Viewer and External Auditor do not;
+- it is never given to unauthenticated or loopback callers (§6);
+- registering is append-only: a registered version cannot be changed or removed through it.
+
+This is a recommendation for the future route, not a decision built in code. `pack:generate` was
+considered and not chosen: registering a fixture set produces no pack.
 
 ### 8. One central check
 - Each route in `internal/api/server.go` declares its permission (`route.Perm`): `read`, a

@@ -413,6 +413,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/fixtures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The store's fixture registry, each set version with its canonical hashes
+         * @description Lists `<store>/fixtures.jsonl` (PRD FR-FIX-04): one entry per registered fixture set
+         *     version, with the SHA-256 of the set's canonical content (`sourceHash`) and of its
+         *     expanded expected state (`expectedHash`), sorted by name and then numeric version.
+         *     `emctl demo --store` and `emctl schedule` register their fixture sets before the first
+         *     run (and `emctl fixtures register` by hand), and a registered version is immutable: the same
+         *     name and version with other content is refused, so a changed set needs a new
+         *     `metadata.version`. This operation only reads; there is no registration endpoint yet.
+         *     A registry file that does not read as valid entries with unique (name, version) gives 503
+         *     `fixture-registry-unverified`, and nothing of it is served. The registry guards against
+         *     reusing a version; the evidence is each signed run manifest, which commits to the
+         *     fixture's name, version and both hashes.
+         */
+        get: operations["listFixtures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/changes": {
         parameters: {
             query?: never;
@@ -620,7 +650,7 @@ export interface components {
              * Format: uri
              * @enum {string}
              */
-            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/forbidden" | "https://evidencemesh.io/problems/ledger-changed" | "https://evidencemesh.io/problems/pack-too-large";
+            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/forbidden" | "https://evidencemesh.io/problems/ledger-changed" | "https://evidencemesh.io/problems/pack-too-large" | "https://evidencemesh.io/problems/fixture-registry-unverified";
             title: string;
             status: number;
             detail: string;
@@ -1361,6 +1391,21 @@ export interface components {
                 tsaRoot: components["schemas"]["TrustSource"];
                 keyHistory: components["schemas"]["TrustSource"];
             };
+        };
+        FixtureEntry: {
+            /** @description metadata.name of the fixture set. */
+            name: string;
+            /** @description metadata.version (MAJOR.MINOR.PATCH). */
+            version: string;
+            provider: string;
+            evidenceType: string;
+            /** @description SHA-256 of the canonical JSON of the parsed set; comments and formatting do not change it. */
+            sourceHash: string;
+            /** @description SHA-256 of the expanded expected state. */
+            expectedHash: string;
+        };
+        FixtureList: {
+            fixtures: components["schemas"]["FixtureEntry"][];
         };
         ChangeDiff: {
             /** @description Flattened leaf path, e.g. Schema[microsoft.graph].EntityType[message].Property[subject].@Type */
@@ -2759,6 +2804,58 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             /** @description The ledger or the heads file does not verify, or no independent trust is available. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listFixtures: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The registered fixture set versions (empty when none is registered). */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "fixtures": [
+                     *         {
+                     *           "name": "sim-chat-core",
+                     *           "version": "1.0.0",
+                     *           "provider": "sim",
+                     *           "evidenceType": "chat",
+                     *           "sourceHash": "ae843708e55c82a12ab6a19b797172c381fe6ccbeab5e913df6c9e6eb0bb9258",
+                     *           "expectedHash": "1b70f8fa9b420ec560afbc4af8867c59125354a28262345e08b7dc3e8c87b233"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["FixtureList"];
+                };
+            };
+            304: components["responses"]["NotModified"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description The fixture registry file does not verify. */
             503: {
                 headers: {
                     [name: string]: unknown;

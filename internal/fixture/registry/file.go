@@ -58,7 +58,7 @@ func (f *File) read() ([]Entry, error) {
 		return nil, fmt.Errorf("fixture registry: %w", err)
 	}
 	if len(b) > maxFileBytes {
-		return nil, fmt.Errorf("fixture registry: %s is larger than %d bytes", f.path, maxFileBytes)
+		return nil, corrupt("%s is larger than %d bytes", f.path, maxFileBytes)
 	}
 	return parseFile(f.path, b)
 }
@@ -67,7 +67,7 @@ func (f *File) read() ([]Entry, error) {
 // every line newline-terminated, entries valid and (name, version) unique.
 func parseFile(path string, b []byte) ([]Entry, error) {
 	if len(b) > 0 && b[len(b)-1] != '\n' {
-		return nil, fmt.Errorf("fixture registry: %s: last line is not complete", path)
+		return nil, corrupt("%s: last line is not complete", path)
 	}
 	var out []Entry
 	seen := map[string]bool{}
@@ -78,24 +78,34 @@ func parseFile(path string, b []byte) ([]Entry, error) {
 		dec.DisallowUnknownFields()
 		var e Entry
 		if err := dec.Decode(&e); err != nil {
-			return nil, fmt.Errorf("fixture registry: %s line %d: %w", path, line, err)
+			return nil, corrupt("%s line %d: %v", path, line, err)
 		}
 		if dec.More() {
-			return nil, fmt.Errorf("fixture registry: %s line %d: more than one value", path, line)
+			return nil, corrupt("%s line %d: more than one value", path, line)
 		}
 		if err := Validate(e); err != nil {
-			return nil, fmt.Errorf("fixture registry: %s line %d: %w", path, line, err)
+			return nil, corrupt("%s line %d: %v", path, line, err)
 		}
 		if seen[e.ID()] {
-			return nil, fmt.Errorf("fixture registry: %s line %d: %s registered twice", path, line, e.ID())
+			return nil, corrupt("%s line %d: %s registered twice", path, line, e.ID())
 		}
 		seen[e.ID()] = true
 		out = append(out, e)
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("fixture registry: %s: %w", path, err)
+		return nil, corrupt("%s: %v", path, err)
 	}
 	return out, nil
+}
+
+// corruptError is a registry file that does not read as valid entries; errors.Is(err, ErrCorrupt).
+type corruptError struct{ msg string }
+
+func (e *corruptError) Error() string        { return "fixture registry: " + e.msg }
+func (e *corruptError) Is(target error) bool { return target == ErrCorrupt }
+
+func corrupt(format string, a ...any) error {
+	return &corruptError{fmt.Sprintf(format, a...)}
 }
 
 func marshalFile(es []Entry) ([]byte, error) {

@@ -441,6 +441,8 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	publicBad := newServer(t, badLedger, Options{PublicURL: "https://em.example.test"})
 
 	headsGood, headsRolledBack, headsTampered := headStores(t, ts)
+	fixturesRoot, fixturesCorrupt := fixtureStores(t, ts)
+	withFixtures, badFixtures := newServer(t, fixturesRoot, Options{}), newServer(t, fixturesCorrupt, Options{})
 	withHeads, rolledBack, badHeads := newServer(t, headsGood, Options{}), newServer(t, headsRolledBack, Options{}), newServer(t, headsTampered, Options{})
 
 	authed, token := tokenServer(t, ts.root)
@@ -550,8 +552,11 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{sample{tamperedIssue, changeEvent, 409}, []string{"If-None-Match", "*"}},
 			{sample{withOIDC, changeEvent, 200}, []string{"Cookie", SessionCookie + "=" + cookie}},
 			{sample{withRoles, changeEvent, 200}, reviewer}, {sample{authed, changeEventHTML, 200}, bearer}},
-		"GET /api/v1/gaps":    {{sample{gapped, "/api/v1/gaps", 304}, etagOfGet(gapped, "/api/v1/gaps")}},
-		"GET /api/v1/heads":   {{sample{withHeads, "/api/v1/heads", 304}, etagOfGet(withHeads, "/api/v1/heads")}},
+		"GET /api/v1/gaps":  {{sample{gapped, "/api/v1/gaps", 304}, etagOfGet(gapped, "/api/v1/gaps")}},
+		"GET /api/v1/heads": {{sample{withHeads, "/api/v1/heads", 304}, etagOfGet(withHeads, "/api/v1/heads")}},
+		"GET /api/v1/fixtures": {{sample{withFixtures, "/api/v1/fixtures", 304}, etagOfGet(withFixtures, "/api/v1/fixtures")},
+			{sample{badFixtures, "/api/v1/fixtures", 503}, []string{"If-None-Match", "*"}},
+			{sample{authed, "/api/v1/fixtures", 200}, bearer}, {sample{withRoles, "/api/v1/fixtures", 200}, reviewer}},
 		"GET /api/v1/changes": {{sample{watched, "/api/v1/changes", 304}, etagOfGet(watched, "/api/v1/changes")}},
 		"GET /api/v1/weekly":  {{sample{watched, "/api/v1/weekly?week=2026-W49", 304}, etagOfGet(watched, "/api/v1/weekly?week=2026-W49")}},
 		"GET /api/v1/weekly/report.pdf": {{sample{watched, "/api/v1/weekly/report.pdf?week=2026-W49", 304},
@@ -626,6 +631,8 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{good, "/api/v1/gaps?limit=0", 400}, {good, "/api/v1/gaps?x=1", 400}, {bad, "/api/v1/gaps", 503}},
 		"GET /api/v1/heads": {{good, "/api/v1/heads", 200}, {withHeads, "/api/v1/heads", 200}, {rolledBack, "/api/v1/heads", 200},
 			{badHeads, "/api/v1/heads", 503}, {bad, "/api/v1/heads", 503}, {good, "/api/v1/heads?x=1", 400}},
+		"GET /api/v1/fixtures": {{withFixtures, "/api/v1/fixtures", 200}, {good, "/api/v1/fixtures", 200},
+			{bad, "/api/v1/fixtures", 200}, {badFixtures, "/api/v1/fixtures", 503}, {good, "/api/v1/fixtures?x=1", 400}},
 		"GET /api/v1/changes": {{watched, "/api/v1/changes", 200}, {watched, "/api/v1/changes?limit=1", 200},
 			{watched, "/api/v1/changes?candidates=true&source=example-spec", 200}, {watched, "/api/v1/changes?before=1", 200},
 			{good, "/api/v1/changes", 404}, {watched, "/api/v1/changes?limit=0", 400}, {watched, "/api/v1/changes?candidates=yes", 400},

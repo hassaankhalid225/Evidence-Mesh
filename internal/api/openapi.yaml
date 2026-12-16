@@ -85,6 +85,7 @@ tags:
   - name: packs
   - name: watch
   - name: alerts
+  - name: fixtures
 paths:
   /api/v1/health:
     get:
@@ -707,6 +708,52 @@ paths:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/fixtures:
+    get:
+      operationId: listFixtures
+      tags: [fixtures]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: The store's fixture registry, each set version with its canonical hashes
+      description: |
+        Lists `<store>/fixtures.jsonl` (PRD FR-FIX-04): one entry per registered fixture set
+        version, with the SHA-256 of the set's canonical content (`sourceHash`) and of its
+        expanded expected state (`expectedHash`), sorted by name and then numeric version.
+        `emctl demo --store` and `emctl schedule` register their fixture sets before the first
+        run (and `emctl fixtures register` by hand), and a registered version is immutable: the same
+        name and version with other content is refused, so a changed set needs a new
+        `metadata.version`. This operation only reads; there is no registration endpoint yet.
+        A registry file that does not read as valid entries with unique (name, version) gives 503
+        `fixture-registry-unverified`, and nothing of it is served. The registry guards against
+        reusing a version; the evidence is each signed run manifest, which commits to the
+        fixture's name, version and both hashes.
+      parameters:
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: The registered fixture set versions (empty when none is registered).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/FixtureList"}
+              example:
+                fixtures:
+                  - name: sim-chat-core
+                    version: 1.0.0
+                    provider: sim
+                    evidenceType: chat
+                    sourceHash: ae843708e55c82a12ab6a19b797172c381fe6ccbeab5e913df6c9e6eb0bb9258
+                    expectedHash: 1b70f8fa9b420ec560afbc4af8867c59125354a28262345e08b7dc3e8c87b233
+        "304": {$ref: "#/components/responses/NotModified"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503":
+          description: The fixture registry file does not verify.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
   /api/v1/changes:
     get:
       operationId: listChanges
@@ -1167,6 +1214,7 @@ components:
             - https://evidencemesh.io/problems/forbidden
             - https://evidencemesh.io/problems/ledger-changed
             - https://evidencemesh.io/problems/pack-too-large
+            - https://evidencemesh.io/problems/fixture-registry-unverified
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
@@ -1988,6 +2036,23 @@ components:
             publisherKey: {$ref: "#/components/schemas/TrustSource"}
             tsaRoot: {$ref: "#/components/schemas/TrustSource"}
             keyHistory: {$ref: "#/components/schemas/TrustSource"}
+    FixtureEntry:
+      type: object
+      additionalProperties: false
+      required: [name, version, provider, evidenceType, sourceHash, expectedHash]
+      properties:
+        name: {type: string, description: "metadata.name of the fixture set."}
+        version: {type: string, pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$", description: "metadata.version (MAJOR.MINOR.PATCH)."}
+        provider: {type: string}
+        evidenceType: {type: string}
+        sourceHash: {type: string, pattern: "^[0-9a-f]{64}$", description: "SHA-256 of the canonical JSON of the parsed set; comments and formatting do not change it."}
+        expectedHash: {type: string, pattern: "^[0-9a-f]{64}$", description: "SHA-256 of the expanded expected state."}
+    FixtureList:
+      type: object
+      additionalProperties: false
+      required: [fixtures]
+      properties:
+        fixtures: {type: array, items: {$ref: "#/components/schemas/FixtureEntry"}}
     ChangeDiff:
       type: object
       additionalProperties: false

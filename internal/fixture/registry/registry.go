@@ -80,6 +80,9 @@ var (
 	ErrNotFound = errors.New("fixture registry: not registered")
 	// ErrInvalid is returned for an entry that breaks Validate.
 	ErrInvalid = errors.New("fixture registry: invalid entry")
+	// ErrCorrupt is returned (wrapped) when the stored registry does not read as valid, unique
+	// entries. Every operation refuses rather than guess (fail closed).
+	ErrCorrupt = errors.New("fixture registry: stored entries do not verify")
 )
 
 // ImmutableError says which registered entry a refused registration conflicts with.

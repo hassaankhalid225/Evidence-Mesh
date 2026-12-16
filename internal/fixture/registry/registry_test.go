@@ -90,10 +90,10 @@ func TestFileFailsClosed(t *testing.T) {
 			if err := os.WriteFile(r.Path(), []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := r.List(ctx); err == nil {
-				t.Error("List accepted it")
+			if _, err := r.List(ctx); !errors.Is(err, registry.ErrCorrupt) {
+				t.Errorf("List: %v, want ErrCorrupt", err)
 			}
-			if _, err := r.Get(ctx, good.Name, good.Version); err == nil || errors.Is(err, registry.ErrNotFound) {
+			if _, err := r.Get(ctx, good.Name, good.Version); !errors.Is(err, registry.ErrCorrupt) {
 				t.Errorf("Get: %v", err)
 			}
 			if filelock.Supported {

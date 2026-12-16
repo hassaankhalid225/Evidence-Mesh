@@ -198,6 +198,9 @@ func New(storeDir string, opts Options) (*Server, error) {
 		{http.MethodGet, "/api/v1/gaps", authz.Read, s.handleGaps},
 		{http.MethodGet, "/api/v1/packs/preview", authz.Read, s.handlePackPreview},
 		{http.MethodGet, "/api/v1/heads", authz.Read, s.handleHeads},
+		// The fixture registry lists names, versions and hashes of the fixture sets runs used:
+		// part of what a reader of the results already sees in each run's manifest.
+		{http.MethodGet, "/api/v1/fixtures", authz.Read, s.handleFixtures},
 		{http.MethodGet, "/api/v1/changes", authz.Read, s.handleChanges},
 		{http.MethodGet, "/api/v1/feed.atom", authz.Read, s.handleFeed},
 		{http.MethodGet, "/api/v1/feed.json", authz.Read, s.handleJSONFeed},
