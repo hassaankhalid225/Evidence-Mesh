@@ -5,6 +5,17 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- Browser end-to-end tests of the web app against the real server (PRD FR-WEB-01..04, FR-WEB-07
+  in part): `make e2e` / `scripts/e2e.sh` builds `emserver` with the app embedded, writes a
+  simulated store with fixed scheduler clocks (a missed day, a confirmed and resolved drift, an
+  open drift, a polled local change feed linked to an issue), starts the server on a free loopback
+  port and runs Playwright in Chromium (`web/e2e`, 28 tests): the Overview matrix with status text
+  and icon and axe-core in light and dark themes; run filters and the evidence pack ZIP download
+  verified by `emverify` (a changed copy fails); a Change Event download 3 clicks from the
+  Overview; the pack preview refusing to exclude a FAIL run (app and API); gaps, weekly, provider
+  changes, the alerts:admin 403 explanation, the CSP, the theme and keyboard-only journeys. CI job
+  `e2e`. Dev dependencies `@playwright/test` and `playwright-core` 1.63.0, `@axe-core/playwright`
+  4.14.1. web/README.md, "E2E tests", lists what is not covered yet and why.
 - `emctl report --as-of RFC3339` (with `--period` or `--pack`, HTML, JSON and PDF): fixes the
   report time (`generatedAt`, section A `reportDate`) so two reports of the same pack are
   byte-identical. UTC with a `Z` suffix and whole seconds only; anything else exits 2. Default
@@ -432,6 +443,11 @@ versioning: [SemVer](https://semver.org/).
 - CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.
 
 ### Fixed
+- Web app: after client-side navigation, focus went to `<body>` instead of the new page's
+  heading (the previous page's heading was focused just before it unmounted); found by the E2E
+  keyboard test. Focus now moves on the router's `onRendered` event.
+- Web app: the Packs page's stream checkboxes were smaller than 24 px and closer than 24 px
+  apart (axe `target-size`, WCAG 2.2 2.5.8); found by the E2E axe check. They are now spaced.
 - Two processes writing one run store (`emctl schedule` and `emctl demo --store`, or two of
   either) silently lost ledger entries: each saved its own copy of the ledger and the last save
   won, leaving a valid but shorter chain. They could also delete each other's half-written pack

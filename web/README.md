@@ -77,9 +77,10 @@ Landmarks (banner, main navigation, main, contentinfo), a skip link, focus moved
 after client-side navigation, visible 3 px focus outlines, keyboard-focusable scroll regions for wide
 tables, `th scope`, table captions, form labels, filter forms with an explicit "Apply" button (no
 change of context on input). Verdicts and statuses always carry text and an icon with a distinct
-shape; colour is never the only signal. Colour tokens (`src/index.css`) were checked with axe-core
-in Chromium in both themes (no contrast violations); unit tests run axe-core in jsdom (contrast
-disabled there because jsdom cannot compute colours).
+shape; colour is never the only signal. Colour tokens (`src/index.css`) are checked with axe-core
+in Chromium by the E2E tests on every page in the light theme and on the Overview in the dark
+theme (no serious or critical violation, contrast included);
+unit tests run axe-core in jsdom (contrast disabled there because jsdom cannot compute colours).
 
 ## Commands
 
@@ -94,6 +95,7 @@ npm test             # Vitest + Testing Library + axe-core (jsdom)
 npm run gen:api      # regenerate src/api/schema.d.ts from ../internal/api/openapi.yaml
 npm run check:api    # fails if src/api/schema.d.ts is stale (run in CI)
 npm run check        # all of the above
+../scripts/e2e.sh    # browser E2E tests against a real emserver (see "E2E tests"; = make e2e)
 ```
 
 Run against a real store: `emserver --store DIR [--watch-dir DIR]` (listens on 127.0.0.1:8080), then
@@ -102,6 +104,44 @@ Run against a real store: `emserver --store DIR [--watch-dir DIR]` (listens on 1
 `/` (`index.html` for the app's own routes, the CSP above; see `docs/architecture/API.md`, "Web
 app"). In dev, sign-out through the Vite proxy is refused by the server's Origin check (the
 browser's origin is :5173); test sign-out against the embedded build.
+
+## E2E tests (browser, real server)
+
+`make e2e` (repository root) or `scripts/e2e.sh [-- PLAYWRIGHT ARGS]` runs the Playwright tests in
+`e2e/` against the real `emserver` with this app embedded (`-tags webui`), in Chromium:
+
+1. builds the app and `emctl`, `emserver` and `emverify`;
+2. writes a simulated run store with fixed scheduler clocks (`emctl schedule --once --now`,
+   SIMULATED provider only, no network): daily runs of three streams (`sim/chat`, `sim/files`,
+   `sim/mail`) on 2026-12-09..16 with one missed day (a gap slot per stream on 2026-12-11), a chat
+   drift that is suspected, confirmed and resolved (three FAIL runs), and a mail drift that is still
+   open (FAIL, suspected); plus a change watcher directory polled from a local feed (two simulated
+   provider changes, one a drift candidate, linked to the chat drift issue);
+3. starts `emserver` on a free loopback port with no authentication (read permission only), runs
+   `npx playwright test --trace off` and always stops the server.
+
+Run timestamps come from the machine's clock (only the scheduler clock is fixed), so the tests read
+dates and run IDs from the API. No sleeps: every wait is on a locator or an event.
+`EM_E2E_KEEP=1` keeps the work directory (store, binaries, server log). The browser is Chromium
+for the pinned Playwright version: the pre-installed one where `PLAYWRIGHT_BROWSERS_PATH` holds it,
+else `npx playwright install chromium` once. `playwright.config.ts` refuses to run without the
+server address the script sets (`EM_E2E_BASE_URL`).
+
+| Spec | PRD | What it checks |
+|---|---|---|
+| `overview.spec.ts` | FR-WEB-01 | Matrix: one row per provider, a column per evidence type, every cell with status text and an `aria-hidden` icon, last run, last PASS, open drift issues and gap slots with working links; the seeded results (chat, files PASS; mail FAIL with 1 open issue); PASS and FAIL icons differ in shape and the words remain under forced colours; axe-core (WCAG 2.0–2.2 A/AA, contrast included): no serious or critical violation. |
+| `runs.spec.ts` | FR-WEB-03 | Run list and filters (verdict, stream, clear); run detail; **"Download evidence pack (ZIP)" → `emverify --key --tsa-root` on the downloaded file passes**, and a copy with one changed byte fails; report PDF download. |
+| `drift.spec.ts` | FR-WEB-02 | From the Overview to a Change Event (JSON) download in 3 clicks; a confirmed and resolved issue: what changed, runs compared, affected items, before/after with "removed:"/"added:" text, recorded request, configuration fingerprint, the linked provider change, state history, Change Event (HTML) download. |
+| `packs.spec.ts` | FR-WEB-04 | Preview lists every run; every FAIL run is marked "Included, cannot be excluded"; no checkbox, switch or button in the run list; **an attempt to exclude a FAIL run is refused**: an `exclude` URL parameter is ignored by the app (the run stays) and the API answers 400 with "There is no parameter that excludes a run" (FR-EVD-07); narrowing by stream is stated. |
+| `pages.spec.ts` | | Gaps (3 missed slots, reason in words); Weekly Drift Report for the week of the runs (status text and icon per stream, rules, PDF download); provider changes (candidate flag, filter, external links in a new tab); alert deliveries answer 403 on a server without sign-in and the page explains `alerts:admin`. |
+| `a11y.spec.ts`, `keyboard.spec.ts` | FR-WEB-07 (part) | Dark theme chosen, kept across reload, axe in dark; system theme follows the browser; skip link; every main navigation link reached with Tab in order, visible focus outline, Enter opens it and focus moves to the page heading; keyboard-only journeys UJ-1→UJ-2 (to the Change Event download), UJ-3 (filter, open run, pack download), UJ-4 (type the period, preview). |
+
+Not covered by E2E, because the product does not have it yet: FR-WEB-02's "from an alert link"
+(alerts carry no link to the web app; the test starts from the Overview), FR-WEB-05 (alert
+subscriptions and test-send UI), FR-WEB-06 (admin UI and audit log), FR-ADM-01 (login E2E with a
+test IdP and MFA: emserver's OIDC is not exercised here), FR-WEB-07's virtualised tables and the
+UJ-5 keyboard journey. The 403 page is tested only for the no-sign-in server; a delivery list needs
+an `alerts:admin` caller (OIDC or API token), which these tests do not set up.
 
 ## Dependencies (exact versions, `package-lock.json` committed)
 
@@ -126,14 +166,15 @@ Development only:
 | jsdom | 31.3.0 | DOM for unit tests. |
 | @testing-library/react, @testing-library/dom | 16.3.3, 10.4.2 | Render and query components the way users do (roles, labels). `dom` is a required peer. |
 | @testing-library/jest-dom | 8.0.0 | Readable DOM assertions (`toBeInTheDocument`, `toHaveAttribute`). |
-| axe-core | 4.14.1 | Accessibility rules in unit tests (and in the Playwright screenshot check). |
+| axe-core | 4.14.1 | Accessibility rules in unit tests (and in the E2E tests, through @axe-core/playwright). |
+| @playwright/test, playwright-core | 1.63.0 | E2E test runner and browser automation (`e2e/`). `playwright-core` is listed so @axe-core/playwright's peer resolves to the same copy. Browsers are not downloaded by `npm ci`. |
+| @axe-core/playwright | 4.14.1 | Runs axe-core in the E2E tests' real browser, where colour contrast can be computed. |
 | eslint, @eslint/js, typescript-eslint, eslint-plugin-react-hooks | 10.17.0, 10.0.1, 8.76.0, 7.1.1 | Lint, including CSP rules (no inline styles, no eval) and hook correctness. |
 | @types/node, @types/react, @types/react-dom | 22.20.8, 19.3.4, 19.3.0 | Types (Node types only for config, scripts and tests). |
 
 Not used: Radix UI. This slice needs no dialogs, menus or popovers; native `select`, `details`,
 links and buttons cover every control accessibly. Add Radix primitives (copied shadcn-style) when a
-component needs one. Playwright is not a dependency yet: the screenshot/CSP/axe check used the
-machine's pre-installed Playwright; adding `@playwright/test` E2E is the next step (NFR-ACC-01).
+component needs one.
 
 ## Known API gaps (not worked around)
 
