@@ -483,3 +483,22 @@ func equalJSON(t *testing.T, a, b any) bool {
 	must(t, err)
 	return bytes.Equal(ja, jb)
 }
+
+// A fractional period bound is refused before anything is selected or built: the index records the
+// period to the second, so the pack would otherwise fail P05 when a run falls in the dropped fraction.
+func TestFractionalPeriodRefused(t *testing.T) {
+	e := bundletest.Standard(t)
+	l, err := drift.LoadFile(e.Store.LedgerPath(), drift.DefaultPolicy)
+	must(t, err)
+	from, to := bundletest.T0.Add(-time.Hour), bundletest.T0.Add(4*time.Hour)
+	for _, c := range [][2]time.Time{{from.Add(time.Millisecond), to}, {from, to.Add(time.Nanosecond)}} {
+		if _, err := bundle.Select(l, c[0], c[1], nil); err == nil || !strings.Contains(err.Error(), "whole seconds") {
+			t.Errorf("Select %v–%v: %v", c[0], c[1], err)
+		}
+		_, err := bundle.Build(context.Background(), bundle.BuildInput{Store: e.Store, From: c[0], To: c[1],
+			OutDir: filepath.Join(t.TempDir(), "p"), Signer: e.Signer, TSA: e.TSA, Now: to.Add(time.Minute)})
+		if err == nil || !strings.Contains(err.Error(), "whole seconds") {
+			t.Errorf("Build %v–%v: %v", c[0], c[1], err)
+		}
+	}
+}

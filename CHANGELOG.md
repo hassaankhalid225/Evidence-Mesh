@@ -220,6 +220,9 @@ versioning: [SemVer](https://semver.org/).
   page (UTC day range, stream checkboxes, runs labelled "Included, cannot be excluded", copyable
   commands). User guide `docs/user-guide/PERIOD_PACKS.md`. Not built: generating the pack on the
   server (ADR-0012 slice 2).
+- `emctl bundle` and `bundle.Build` refuse period bounds with fractional seconds, and the default
+  `--to` (now) is truncated to the second. The pack index records its period to the second, so a
+  fraction made the index and the run selection disagree and the pack failed P05.
 
 ### Changed
 - Both job queues refuse times outside the int64-nanosecond range (years 1678–2262) and IDs, kinds,

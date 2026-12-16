@@ -153,8 +153,8 @@ Each question needs an answer before the server may sign anything in the publish
 3. **Roles** (FR-ADM-02). The matrix lets Owner, Admin and Quality Reviewer generate packs, and
    not Analyst, Viewer or External Auditor; service accounts are scoped.
    - Open: where a person's role comes from. Candidates are an identity-provider group claim or a
-     server-side mapping file next to the allow-list; Entra and Google expose groups
-     differently, so this needs checking against their documentation.
+     server-side mapping file next to the allow-list; whether Entra and Google
+     expose groups in the same way is `UNVERIFIED`: check it against their documentation.
    - Today every allowed person has the same read-only access.
 4. **Audit log** (UJ-4 step 6, FR-ADM-03): who generated which pack. A record would hold the
    subject or token name, the `bundleId`, the SHA-256 of the signed index, the period, streams,

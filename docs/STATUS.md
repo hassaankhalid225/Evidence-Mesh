@@ -219,6 +219,15 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   pre-filled (structural check), and a validity-language lint runs on all our text. Every clause
   and quotation traces to `docs/research/01-standards-validation.md`. Checked in LibreOffice and
   pandoc; not yet opened in Microsoft Word (`UNVERIFIED`).
+- **Period pack preview** (UJ-4 slice 1, F-WEB-04, ADR-0012, `GET /api/v1/packs/preview`, web
+  **Packs** page, `docs/user-guide/PERIOD_PACKS.md`): shows what `emctl bundle` would put in a
+  period pack, from the verified ledger: runs with verdicts (flaky marked), counts, gaps, drift
+  events, open issues, plan versions, configurations, the limitations registry, blockers, and the
+  exact `emctl bundle` / `emverify` commands. No parameter can exclude a run (FR-EVD-07). The
+  selection is `bundle.Select`, shared with the builder and the verifier; a test runs the shown
+  command and checks the pack holds exactly the previewed runs. Period bounds are whole seconds
+  everywhere (the CLI and the builder now refuse fractions too). Generating the pack on the
+  server (slice 2: write endpoint, token scopes, roles, audit log, signer custody) is not built.
 - **Public provider changelog** (F-FEED-01, `emctl changelog`, `docs/user-guide/PUBLIC_CHANGELOG.md`):
   HTML and JSON listing only confirmed drift with no configuration change in the episode and a
   person-recorded documented or undocumented link, after a publication delay (default 7 days).

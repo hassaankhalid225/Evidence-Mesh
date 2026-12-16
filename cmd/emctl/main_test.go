@@ -147,6 +147,9 @@ func TestStoreAndBundle(t *testing.T) {
 	if code, _, _ := runCLI("bundle", "--store", store, "--out", out); code == 0 {
 		t.Error("bundle overwrote an existing output directory")
 	}
+	if code, _, e := runCLI("bundle", "--store", store, "--out", filepath.Join(dir, "p3"), "--to", "2026-12-02T00:00:00.5Z"); code == 0 || !strings.Contains(e, "whole seconds") {
+		t.Errorf("fractional --to accepted: %d %q", code, e)
+	}
 	if code, _, _ := runCLI("bundle", "--store", store, "--out", filepath.Join(dir, "p2"), "--to", "not-a-time"); code == 0 {
 		t.Error("bad --to accepted")
 	}

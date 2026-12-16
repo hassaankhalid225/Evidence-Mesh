@@ -289,6 +289,9 @@ func Select(l *drift.Ledger, from, to time.Time, streams []string) (*Selection, 
 	if !to.After(from) {
 		return nil, errPeriod
 	}
+	if from.Nanosecond() != 0 || to.Nanosecond() != 0 {
+		return nil, errPeriodSeconds
+	}
 	from, to = from.UTC(), to.UTC()
 	d, err := derive(l, from, to, streams)
 	if err != nil {
@@ -299,6 +302,10 @@ func Select(l *drift.Ledger, from, to time.Time, streams []string) (*Selection, 
 }
 
 var errPeriod = errors.New("bundle: period end must be after period start")
+
+// errPeriodSeconds: the index records the period to the second (RFC 3339 without fractions), so a
+// fractional bound would make the recorded period and the selection disagree, and P05 would fail.
+var errPeriodSeconds = errors.New("bundle: period bounds must be whole seconds")
 
 // Build writes a bundle to in.OutDir (which must not exist) and returns its index.
 func Build(ctx context.Context, in BuildInput) (*Index, error) {
