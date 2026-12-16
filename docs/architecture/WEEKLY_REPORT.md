@@ -159,7 +159,6 @@ record.
 
 - **PDF/A.** The PDF (built, ADR-0011) does not embed its fonts and has no XMP metadata or
   output intent, so it is not PDF/A; that is a documented follow-up.
-- **PDF from the API.** `GET /api/v1/weekly` serves JSON and HTML only.
 - **Chat delivery.** The report is emailed (§6), not posted to Slack or Teams.
 - **Per-subscription reports.** v1 has one run store per customer; per-subscription filtering
   (FR-ALR-04 "per subscription") comes with multi-tenant storage.

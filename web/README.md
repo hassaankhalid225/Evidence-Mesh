@@ -136,7 +136,8 @@ machine's pre-installed Playwright; adding `@playwright/test` E2E is the next st
 
 - No provider x evidence-type matrix data beyond the stream string `provider/evidenceType/fixture/recipe`,
   and no "completeness / meaning / structure" breakdown per stream (UJ-1 step 2).
-- No drift-issue detail endpoint (before/after diff, request metadata, fingerprint diff, linked changes; UJ-2).
+- The drift-issue detail shows canonical records, not raw provider JSON or page tokens (packs keep
+  whole pages by hash; see `docs/architecture/API.md`, "Drift issue detail").
 - No period-pack download or pack builder (UJ-4): the server serves no period packs yet. Run packs
   download as ZIP; `emverify` takes the unzipped directory, not the ZIP.
 - `Change.link` from external feeds is not validated server-side; the app only renders http(s) links.
