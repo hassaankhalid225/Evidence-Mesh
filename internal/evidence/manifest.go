@@ -169,14 +169,10 @@ func CapturesRoot(sortedDigests []string) (string, error) {
 	return hex.EncodeToString(r[:]), nil
 }
 
-// RuleCatalogueHash is SHA-256 of the canonical JSON of the rule catalogue.
-func RuleCatalogueHash() (string, error) {
-	b, err := canon.Marshal(reconcile.Rules())
-	if err != nil {
-		return "", err
-	}
-	return sha256Hex(b), nil
-}
+// RuleCatalogueHash is SHA-256 of the canonical JSON of the rule catalogue of the current rule
+// set (reconcile.RuleSetVersion), recorded in every new plan. The verifier compares a pack's hash
+// with the frozen hash of the rule set the pack names (reconcile.LookupRuleSet), not with this.
+func RuleCatalogueHash() (string, error) { return reconcile.CatalogueSHA256(reconcile.Rules()) }
 
 // ResultHash is SHA-256 of the canonical JSON of a reconciliation result.
 func ResultHash(r *reconcile.Result) (string, error) {

@@ -2,6 +2,11 @@
 //
 //	emverify [--key publisher.pub.pem]... [--tsa-root root.pem] [--json] <pack-dir | period-pack-dir | pack.zip>
 //	emverify [--key publisher.pub.pem]... [--tsa-root root.pem] [--json] --proof item.proof.json [--item KEY] [--run RUNID]
+//	emverify --rule-sets
+//
+// A run pack's results are recomputed under the rule set the pack names (plan.ruleSet), which
+// must be one of the released rule sets this build keeps (--rule-sets lists them); a pack naming
+// any other rule set fails check V10 with the reason.
 //
 // With --proof it verifies an item inclusion proof (from `emctl proof`): one item record of a run
 // shown to be committed to by that run's signed manifest, without the rest of the pack (checks
@@ -32,6 +37,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/packzip"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 	"github.com/hassaankhalid225/evidence-mesh/internal/version"
 )
 
@@ -56,6 +62,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	item := flags.String("item", "", "with --proof: the fixture key of the item you expect the proof to be about (check I12)")
 	runID := flags.String("run", "", "with --proof: the run ID you expect the proof to be about (check I12)")
 	showVersion := flags.Bool("version", false, "print version and exit")
+	showRuleSets := flags.Bool("rule-sets", false, "list the released rule sets this verifier recomputes results under, and exit")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "usage: emverify [--key root.pub.pem]... [--tsa-root root.pem]... [--key-history history.jsonl] [--json] [--previous earlier-period-pack] [--heads heads.jsonl] <pack-dir | period-pack-dir | pack.zip>")
 		fmt.Fprintln(stderr, "       emverify [--key root.pub.pem]... [--tsa-root root.pem]... [--key-history history.jsonl] [--json] --proof item.proof.json [--item KEY] [--run RUNID]")
@@ -79,6 +86,10 @@ Exit status: 0 verified, 1 verification failed, 2 usage or I/O error or archive 
 	}
 	if *showVersion {
 		fmt.Fprintln(stdout, "emverify", version.Version)
+		return 0
+	}
+	if *showRuleSets {
+		printRuleSets(stdout)
 		return 0
 	}
 	if *proof == "" && (*item != "" || *runID != "") {
@@ -281,4 +292,13 @@ func verifyProof(path string, opts evidence.VerifyOptions, want evidence.ProofEx
 		return 1
 	}
 	return 0
+}
+
+// printRuleSets lists every released rule set this build knows, oldest first: a pack naming one
+// of them is recomputed under it (check V10/V14); a pack naming any other fails V10.
+func printRuleSets(w io.Writer) {
+	fmt.Fprintf(w, "emverify %s recomputes results under these released rule sets (check V10/V14):\n", version.Version)
+	for _, rs := range reconcile.ReleasedRuleSets() {
+		fmt.Fprintf(w, "%s  catalogue %s\n    %s\n", rs.ID, rs.CatalogueSHA256, rs.Summary)
+	}
 }

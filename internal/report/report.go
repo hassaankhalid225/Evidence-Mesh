@@ -77,6 +77,12 @@ func Build(packDir string, opts evidence.VerifyOptions, now time.Time) (*Data, e
 	if err := readJSON(filepath.Join(packDir, evidence.FileGroundTruth), &gt); err != nil {
 		return nil, err
 	}
+	// The pack verified (V10), so its rule set is a released one: describe its findings with that
+	// rule set's catalogue, not with this build's newest one.
+	rs, err := reconcile.LookupRuleSet(plan.RuleSet)
+	if err != nil {
+		return nil, err
+	}
 	d := &Data{
 		GeneratedAt: now.UTC().Format(time.RFC3339), Plan: plan, Manifest: *rep.Manifest, Verify: rep,
 		PlanTime: rep.PlanTime.UTC().Format(time.RFC3339), ManifestTime: rep.ManifestTime.UTC().Format(time.RFC3339),
@@ -84,7 +90,7 @@ func Build(packDir string, opts evidence.VerifyOptions, now time.Time) (*Data, e
 	}
 	d.Kinds, d.Children = kindCounts(gt.Items)
 	cats := map[string][]string{}
-	for _, r := range reconcile.Rules() {
+	for _, r := range rs.Rules() {
 		d.Rules[r.ID] = r
 		if r.Category != reconcile.NotAnError {
 			cats[string(r.Category)] = append(cats[string(r.Category)], r.ID)

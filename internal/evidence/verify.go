@@ -126,11 +126,6 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 		reflect.DeepEqual(plan.Recipe, man.Recipe) && plan.RuleSet == man.Versions.RuleSet
 	rep.add("V09", "Method unchanged since plan", same,
 		"fixture, ground truth (items root and full file hash incl. catalogue and seed log), recipe and rule set match the pre-registered plan")
-	if rch, err := RuleCatalogueHash(); err == nil {
-		rep.add("V10", "Rule catalogue matches this verifier", rch == plan.RuleCatalogueHash && plan.RuleSet == reconcile.RuleSetVersion,
-			fmt.Sprintf("plan %s (%s), verifier %s (%s)", short(plan.RuleCatalogueHash), plan.RuleSet, short(rch), reconcile.RuleSetVersion))
-	}
-
 	if fp, err := ComputeFingerprint(&man); err == nil {
 		rep.add("V16", "Configuration fingerprint", reflect.DeepEqual(fp, man.Fingerprint),
 			fmt.Sprintf("recomputed %s, recorded %s", short(fp.SHA256), short(man.Fingerprint.SHA256)))
@@ -154,6 +149,16 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 		root, _ := ItemsRoot(col.Items)
 		rep.add("V12", "Collection integrity", sha256Hex(colBytes) == man.Evidence.CollectionSHA256 && root == man.Evidence.CollectionRoot && len(col.Items) == man.Evidence.CollectionItems && isCanonical(colBytes),
 			fmt.Sprintf("sha256 %s, merkle root %s, %d items (manifest collectionItems %d)", short(sha256Hex(colBytes)), short(root), len(col.Items), man.Evidence.CollectionItems))
+	}
+
+	// V10: the rule set the pack names is a released one this verifier has, and nothing in the
+	// pack contradicts it. Results are recomputed under it (V14), never under a newer one.
+	rs, rsErr := reconcile.LookupRuleSet(plan.RuleSet)
+	if rsErr != nil {
+		rep.add("V10", v10Title, false, rsErr.Error())
+	} else {
+		problems := ruleSetProblems(rs, &plan, &man, &col)
+		rep.add("V10", v10Title, len(problems) == 0, ruleSetDetail(rs, &plan, problems))
 	}
 
 	// 6. Captures: every file hashes to its name; set root matches; every reference resolves.
@@ -183,7 +188,14 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 		fmt.Sprintf("%d files, %d corrupt, %d referenced but missing, %d unexpected files %v, root %s",
 			len(digests), bad, missing, len(unexpected), unexpected, short(capRoot)))
 
-	// 7. Independent recomputation of results from ground truth + collection.
+	// 7. Independent recomputation of results from ground truth + collection, under the rule set
+	// the pack names (V10): its catalogue and verdict semantics, not this build's newest ones.
+	if rsErr != nil {
+		rep.add("V14", "Results recomputed independently", false,
+			"not recomputed: the pack's rule set is not known to this verifier (V10); "+rsErr.Error())
+		rep.finish()
+		return rep
+	}
 	opt := reconcile.Options{Limitations: plan.Limitations, SeedVerification: plan.SeedVerification != ""}
 	if len(plan.BaselineSchema) > 0 {
 		cur, err := reconcile.Fingerprint(&col, store)
@@ -194,17 +206,58 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 		}
 		opt.BaselineSchema, opt.CurrentSchema = plan.BaselineSchema, cur
 	}
-	res := reconcile.Reconcile(&gt, &col, opt)
+	res := reconcile.ReconcileUnder(rs, &gt, &col, opt)
 	rep.Recomputed = res
 	rh, _ := ResultHash(res)
 	// The results shown in the manifest must be the ones the result hash commits to; otherwise a
 	// re-signed manifest could display a different verdict than the one recomputed.
 	shown, _ := ResultHash(&man.Results)
 	rep.add("V14", "Results recomputed independently", rh == man.ResultHash && shown == man.ResultHash && res.Verdict == man.Results.Verdict,
-		fmt.Sprintf("recomputed verdict %s with %d findings; manifest shows %s; hashes recomputed %s, shown %s, recorded %s",
-			res.Verdict, len(res.Findings), man.Results.Verdict, short(rh), short(shown), short(man.ResultHash)))
+		fmt.Sprintf("recomputed under %s: verdict %s with %d findings; manifest shows %s; hashes recomputed %s, shown %s, recorded %s",
+			rs.ID, res.Verdict, len(res.Findings), man.Results.Verdict, short(rh), short(shown), short(man.ResultHash)))
 	rep.finish()
 	return rep
+}
+
+const v10Title = "Rule set released and known to this verifier"
+
+// ruleSetProblems lists what in the plan, manifest and collection contradicts the released rule
+// set rs: a catalogue hash other than the rule set's frozen one, or a verdict or a
+// seed-verification record that an engine using rs cannot produce (for example SEED_INCOMPLETE in
+// an rs-1.0.0 pack). Empty when consistent.
+func ruleSetProblems(rs reconcile.RuleSet, plan *Plan, man *Manifest, col *provider.Collection) []string {
+	var out []string
+	if plan.RuleCatalogueHash != rs.CatalogueSHA256 {
+		out = append(out, fmt.Sprintf("plan.ruleCatalogueHash %s is not the catalogue of %s (%s)",
+			short(plan.RuleCatalogueHash), rs.ID, short(rs.CatalogueSHA256)))
+	}
+	if got, err := rs.ComputeCatalogueSHA256(); err != nil || got != rs.CatalogueSHA256 {
+		out = append(out, fmt.Sprintf("this verifier's copy of the %s catalogue is damaged", rs.ID))
+	}
+	if !rs.Gives(man.Results.Verdict) {
+		out = append(out, fmt.Sprintf("manifest verdict %q cannot be given under %s (verdicts %v)", man.Results.Verdict, rs.ID, rs.Verdicts()))
+	}
+	if !rs.SeedCheck && plan.SeedVerification != "" {
+		out = append(out, fmt.Sprintf("plan.seedVerification is set, but seed verification is not part of %s", rs.ID))
+	}
+	if !rs.SeedCheck && man.Results.SeedCheck != nil {
+		out = append(out, fmt.Sprintf("results.seedCheck is present, but seed verification is not part of %s", rs.ID))
+	}
+	if !rs.SeedCheck && col.SeedReadBack != nil {
+		out = append(out, fmt.Sprintf("collection.json has a seedReadBack, but seed verification is not part of %s", rs.ID))
+	}
+	if man.Results.RuleSet != plan.RuleSet {
+		out = append(out, fmt.Sprintf("results.ruleSet %q differs from plan.ruleSet %q", man.Results.RuleSet, plan.RuleSet))
+	}
+	return out
+}
+
+func ruleSetDetail(rs reconcile.RuleSet, plan *Plan, problems []string) string {
+	if len(problems) > 0 {
+		return plan.RuleSet + ": " + strings.Join(problems, "; ")
+	}
+	return fmt.Sprintf("%s, catalogue %s; results are recomputed under %s (this verifier knows %s)",
+		rs.ID, short(rs.CatalogueSHA256), rs.ID, strings.Join(reconcile.ReleasedRuleSetIDs(), ", "))
 }
 
 // signedCore is what verifySignedCore establishes: the verified plan and manifest payloads (nil
