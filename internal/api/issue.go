@@ -27,8 +27,8 @@ import (
 // fingerprints from the verified ledger; the findings and the canonical item records from the run
 // packs, each verified on this request exactly as GET /api/v1/runs/{runId} does. A pack that is
 // missing, does not match the ledger or does not verify contributes nothing, and the response says
-// why (IssuePack). Nothing is inferred: no recommended action, no provider change links (the API
-// does not expose links per issue), no raw response bodies.
+// why (IssuePack). Nothing is inferred and there are no raw response bodies. The recommended action
+// is in the Change Event (handleChangeEvent), not here.
 
 // Pack states of IssuePack.
 const (

@@ -192,6 +192,9 @@ func New(storeDir string, opts Options) (*Server, error) {
 		{http.MethodGet, "/api/v1/drift/events", authz.Read, s.handleDriftEvents},
 		{http.MethodGet, "/api/v1/drift/issues", authz.Read, s.handleDriftIssues},
 		{http.MethodGet, "/api/v1/drift/issues/detail", authz.Read, s.handleDriftIssueDetail},
+		// Change Event export renders data a reader already sees; it signs and stores nothing
+		// (ADR-0013 §7, "Change Event export").
+		{http.MethodGet, "/api/v1/drift/issues/change-event", authz.Read, s.handleChangeEvent},
 		{http.MethodGet, "/api/v1/gaps", authz.Read, s.handleGaps},
 		{http.MethodGet, "/api/v1/packs/preview", authz.Read, s.handlePackPreview},
 		{http.MethodGet, "/api/v1/heads", authz.Read, s.handleHeads},

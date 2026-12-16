@@ -59,12 +59,17 @@ func TestRoutesDeclarePermissions(t *testing.T) {
 			want = permPublic
 		case "/api/v1/me":
 			want = permAuthenticated
+		case "/api/v1/drift/issues/change-event":
+			// ADR-0013 §7 "Change Event export": read, not pack:generate. The export renders
+			// what a reader already sees and signs, stores and records nothing; a loopback
+			// caller (read only) can export.
+			want = authz.Read
 		}
 		if r.Perm != want {
 			t.Errorf("%s %s: permission %q, want %q", r.Method, r.Pattern, r.Perm, want)
 		}
 	}
-	if len(s.routes) != 22 {
+	if len(s.routes) != 23 {
 		t.Errorf("%d routes; update this test and the route → permission table in ADR-0013 and API.md", len(s.routes))
 	}
 	h := func(http.ResponseWriter, *http.Request) *Problem { return nil }

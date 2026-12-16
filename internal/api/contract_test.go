@@ -455,6 +455,12 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	reportPDF, pack := report+".pdf", run+"/pack"
 	firstIssue := decode[DriftIssuesResponse](t, get(t, good, "/api/v1/drift/issues?status=all")).Issues[0]
 	issueDetail := detailURL(firstIssue.Stream, firstIssue.Signature)
+	changeEvent := changeEventURL(firstIssue.Stream, firstIssue.Signature)
+	changeEventHTML := changeEvent + "&format=html"
+	// A pack of a run that recorded a transition of the issue (chat run 1: suspected) tampered.
+	badIssuePack := copyStore(t, ts.root)
+	flipByte(t, filepath.Join(badIssuePack, "runs", ts.chat[1], evidence.FileCollection), `"items":[{`)
+	tamperedIssue := newServer(t, badIssuePack, Options{})
 	// Page cursors issued by the server, and cursors that name ledger entries the served ledger
 	// does not hold (as from a replaced ledger).
 	nextOf := func(srv *Server, target string) string {
@@ -506,6 +512,13 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			etagOfGet(good, "/api/v1/drift/issues?status=all&cursor="+issuesNext)}},
 		"GET /api/v1/drift/issues/detail": {{sample{good, issueDetail, 304}, etagOfGet(good, issueDetail)},
 			{sample{bad, issueDetail, 503}, []string{"If-None-Match", "*"}}},
+		// The Change Event is computed (ledger and packs verified) before the tag is compared.
+		"GET /api/v1/drift/issues/change-event": {{sample{good, changeEvent, 304}, etagOfGet(good, changeEvent)},
+			{sample{good, changeEventHTML, 304}, etagOfGet(good, changeEventHTML)},
+			{sample{bad, changeEvent, 503}, []string{"If-None-Match", "*"}},
+			{sample{tamperedIssue, changeEvent, 409}, []string{"If-None-Match", "*"}},
+			{sample{withOIDC, changeEvent, 200}, []string{"Cookie", SessionCookie + "=" + cookie}},
+			{sample{withRoles, changeEvent, 200}, reviewer}, {sample{authed, changeEventHTML, 200}, bearer}},
 		"GET /api/v1/gaps":    {{sample{gapped, "/api/v1/gaps", 304}, etagOfGet(gapped, "/api/v1/gaps")}},
 		"GET /api/v1/heads":   {{sample{withHeads, "/api/v1/heads", 304}, etagOfGet(withHeads, "/api/v1/heads")}},
 		"GET /api/v1/changes": {{sample{watched, "/api/v1/changes", 304}, etagOfGet(watched, "/api/v1/changes")}},
@@ -564,6 +577,14 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{good, "/api/v1/drift/issues/detail", 400}, {good, "/api/v1/drift/issues/detail?stream=x", 400},
 			{good, issueDetail + "&x=1", 400}, {good, detailURL(firstIssue.Stream, "MEAN-001|x|y||z"), 404},
 			{good, detailURL("x", firstIssue.Signature), 404}, {bad, issueDetail, 503}, {noTrust, issueDetail, 503}},
+		"GET /api/v1/drift/issues/change-event": {{good, changeEvent, 200}, {good, changeEventHTML, 200},
+			{good, changeEvent + "&format=json", 200}, {watched, changeEvent, 200}, {gapped, changeEvent, 200},
+			{tampered, changeEvent, 200}, // chat run 0 is the baseline, not a run that recorded a transition
+			{good, changeEvent + "&format=pdf", 400}, {good, "/api/v1/drift/issues/change-event", 400},
+			{good, "/api/v1/drift/issues/change-event?stream=x", 400}, {good, changeEvent + "&x=1", 400},
+			{good, changeEventURL(firstIssue.Stream, "MEAN-001|x|y||z"), 404}, {good, changeEventURL("x", firstIssue.Signature), 404},
+			{tamperedIssue, changeEvent, 409}, {tamperedIssue, changeEventHTML, 409},
+			{bad, changeEvent, 503}, {noTrust, changeEvent, 503}, {brokenWatch, changeEvent, 503}},
 		"GET /api/v1/gaps": {{gapped, "/api/v1/gaps", 200}, {good, "/api/v1/gaps", 200},
 			{gapped, "/api/v1/gaps?limit=1", 200}, {gapped, "/api/v1/gaps?limit=1&cursor=" + gapsNext, 200},
 			{good, "/api/v1/gaps?cursor=" + gapsNext, 409}, {gapped, "/api/v1/gaps?cursor=" + eventsNext, 400},
