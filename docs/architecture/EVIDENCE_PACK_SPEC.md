@@ -599,7 +599,8 @@ Rules:
    fixes); no pack was published from them, and a pack from such a build may not recompute
    identically. Committed test packs sealed by the `rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0` and `rs-1.3.0` builds
    (`internal/evidence/testdata/rulesets/`) must keep verifying. Likewise `rs-1.1.0` is the
-   behaviour at commit `c581c4f` and `rs-1.2.0` that at commit `3e66a31`. A pack contradicting
+   behaviour at commit `c581c4f` and `rs-1.2.0` that at commit `3e66a31`; `rs-1.3.0` is introduced by
+   commit `bff3872`. A pack contradicting
    its rule set fails V10: for example a settle window, settle rounds or a stability re-read in
    an `rs-1.1.0` pack, or a finding `category` or `requests` in an `rs-1.2.0` pack.
 
