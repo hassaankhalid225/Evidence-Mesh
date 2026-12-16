@@ -28,8 +28,8 @@ _Last updated: 2026-12-16 (session 1, later)_
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
 Next: the KMS signer client (needs an AWS account), live connector runs (need the founder's
-tenants), and generating period packs on the server (ADR-0012 slice 2: token scopes, roles and
-an audit log come first).
+tenants), and generating period packs on the server (ADR-0012 slice 2: token scopes and roles
+are built (ADR-0013); the audit log comes next).
 
 The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
@@ -231,7 +231,17 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   selection is `bundle.Select`, shared with the builder and the verifier; a test runs the shown
   command and checks the pack holds exactly the previewed runs. Period bounds are whole seconds
   everywhere (the CLI and the builder now refuse fractions too). Generating the pack on the
-  server (slice 2: write endpoint, token scopes, roles, audit log, signer custody) is not built.
+  server (slice 2: write endpoint, audit log, signer custody) is not built.
+- **Authorisation** (ADR-0013, FR-ADM-02, FR-API-04, `docs/user-guide/ACCESS.md`): every API
+  route declares the permission it needs and one central check enforces it (the server refuses
+  to start with a route that declares none). API tokens carry scopes (`read`, `pack:generate`,
+  `alerts:admin`; old token files mean `read`; `emctl tokens new --scope`). Signed-in people get
+  the PRD §9.11 roles from a strict roles file (`emserver --roles`, re-read on change, fails
+  closed); a test checks the role table against the PRD matrix. Deny by default: a person not
+  in the file has no permission, and External Auditor has none until pack-scoped grants exist.
+  A refusal is a 403 `forbidden` problem (`WWW-Authenticate: insufficient_scope` for tokens);
+  `/api/v1/me` reports role, scopes and permissions, and the web app shows the role.
+  Identity-provider group claims are not used (`UNVERIFIED` future work).
 - **Public provider changelog** (F-FEED-01, `emctl changelog`, `docs/user-guide/PUBLIC_CHANGELOG.md`):
   HTML and JSON listing only confirmed drift with no configuration change in the episode and a
   person-recorded documented or undocumented link, after a publication delay (default 7 days).
@@ -291,8 +301,8 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 3. Checkpointed campaign steps and several scheduler processes per store (ADR-0002; the
    PostgreSQL queue is built), and M365 streams in `emctl schedule` once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
-5. Pack builder slice 2 (ADR-0012): token scopes and roles (FR-ADM-02), the tamper-evident audit
-   log (FR-ADM-03; its mechanism waits on the patent-attorney check), then an async generation
+5. Pack builder slice 2 (ADR-0012): token scopes and roles are done (ADR-0013); next the
+   tamper-evident audit log (FR-ADM-03; its mechanism waits on the patent-attorney check), then an async generation
    endpoint with server-side signing (KMS).
 6. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP,
    veraPDF in CI); a first live Slack, Teams or email delivery. Feeds: run the three drift
