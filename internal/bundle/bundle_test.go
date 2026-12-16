@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -407,4 +408,78 @@ func TestGapsInPeriodPack(t *testing.T) {
 	if rep.OK || !contains(failedChecks(rep), "P05") || !contains(failedChecks(rep), "P06") {
 		t.Fatalf("index without its gap verified:\n%s", rep.Text())
 	}
+}
+
+// Select is what Build writes into the index: same runs, summary, drift events, open issues, gaps
+// and streams, for every stream selection. Its entries are exactly the index's runs and gaps, in
+// ledger order. It applies Build's period and unknown-stream rules, but leaves an empty selection
+// to the caller.
+func TestSelectMatchesBuild(t *testing.T) {
+	e := bundletest.Standard(t)
+	e.Gap(t, bundletest.T0.Add(210*time.Minute), drift.Gap{From: "2026-12-02T09:00:00Z", To: "2026-12-02T09:00:00Z", Slots: 1, Reason: drift.GapSkipped})
+	l, err := drift.LoadFile(e.Store.LedgerPath(), drift.DefaultPolicy)
+	must(t, err)
+	stream := l.Entries[0].Observation.Stream
+	at := func(i int) time.Time {
+		tm, err := time.Parse(time.RFC3339Nano, l.Entries[i].Observation.At)
+		must(t, err)
+		return tm
+	}
+	for name, c := range map[string]struct {
+		from, to time.Time
+		streams  []string
+	}{
+		"all":          {bundletest.T0.Add(-time.Hour), bundletest.T0.Add(4 * time.Hour), nil},
+		"named":        {bundletest.T0.Add(-time.Hour), bundletest.T0.Add(4 * time.Hour), []string{stream}},
+		"narrow":       {bundletest.T0.Add(30 * time.Minute), bundletest.T0.Add(2 * time.Hour), nil},
+		"ends on runs": {at(1), at(2), nil}, // both ends inclusive
+	} {
+		sel, err := bundle.Select(l, c.from, c.to, c.streams)
+		must(t, err)
+		out := filepath.Join(t.TempDir(), "period")
+		idx, err := bundle.Build(context.Background(), bundle.BuildInput{Store: e.Store, From: c.from, To: c.to, Streams: c.streams,
+			OutDir: out, Signer: e.Signer, TSA: e.TSA, Now: c.to.Add(time.Minute)})
+		must(t, err)
+		if name == "ends on runs" && len(sel.Runs) != 2 {
+			t.Errorf("a period that starts and ends on a run's time holds %d runs, want both (ends inclusive)", len(sel.Runs))
+		}
+		gaps := sel.Gaps
+		if !equalJSON(t, sel.Runs, idx.Runs) || !equalJSON(t, sel.Summary, idx.Summary) || !equalJSON(t, sel.Events, idx.DriftEvents) ||
+			!equalJSON(t, sel.Open, idx.OpenIssues) || !equalJSON(t, gaps, idx.Gaps) || !equalJSON(t, sel.Streams, idx.Streams) {
+			t.Errorf("%s: selection differs from the built index", name)
+		}
+		var runs, nGaps int
+		for _, en := range sel.Entries {
+			if en.Observation.Gap != nil {
+				nGaps++
+				continue
+			}
+			if runs >= len(idx.Runs) || en.Observation.RunID != idx.Runs[runs].RunID {
+				t.Errorf("%s: entry %d is not the index's run %d", name, en.Seq, runs)
+			}
+			runs++
+		}
+		if runs != len(idx.Runs) || nGaps != len(idx.Gaps) {
+			t.Errorf("%s: %d run and %d gap entries, index has %d runs and %d gaps", name, runs, nGaps, len(idx.Runs), len(idx.Gaps))
+		}
+	}
+	if _, err := bundle.Select(l, bundletest.T0, bundletest.T0, nil); err == nil {
+		t.Error("empty period accepted")
+	}
+	if _, err := bundle.Select(l, bundletest.T0, bundletest.T0.Add(time.Hour), []string{"nope"}); !errors.Is(err, bundle.ErrUnknownStream) {
+		t.Errorf("unknown stream: %v", err)
+	}
+	sel, err := bundle.Select(l, bundletest.T0.Add(-48*time.Hour), bundletest.T0.Add(-24*time.Hour), nil)
+	if err != nil || len(sel.Runs) != 0 || len(sel.Entries) != 0 {
+		t.Errorf("period before the first run: %v %+v", err, sel)
+	}
+}
+
+func equalJSON(t *testing.T, a, b any) bool {
+	t.Helper()
+	ja, err := json.Marshal(a)
+	must(t, err)
+	jb, err := json.Marshal(b)
+	must(t, err)
+	return bytes.Equal(ja, jb)
 }

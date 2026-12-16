@@ -132,6 +132,10 @@ func inPeriod(at string, from, to time.Time) (bool, error) {
 	return !t.Before(from) && !t.After(to), nil
 }
 
+// ErrUnknownStream is returned (wrapped) when a requested stream has no entry in the ledger up to
+// the period end.
+var ErrUnknownStream = errors.New("stream has no runs in the ledger up to the period end")
+
 // selectRuns returns the ledger entries that the bundle must contain, and the streams it covers.
 //
 // With no streams requested, the bundle covers every stream the ledger has seen up to the end of the
@@ -167,7 +171,7 @@ func selectRuns(l *drift.Ledger, from, to time.Time, streams []string) ([]drift.
 	}
 	for _, s := range streams {
 		if !known[s] {
-			return nil, nil, fmt.Errorf("bundle: stream %q has no runs in the ledger up to the period end", s)
+			return nil, nil, fmt.Errorf("bundle: stream %q: %w", s, ErrUnknownStream)
 		}
 	}
 	streams = append([]string(nil), streams...)
@@ -177,6 +181,7 @@ func selectRuns(l *drift.Ledger, from, to time.Time, streams []string) ([]drift.
 
 // derived is everything in the index that follows from the ledger.
 type derived struct {
+	Entries []drift.Entry // the selected ledger entries (runs and gaps), in ledger order
 	Runs    []RunRef
 	Summary []StreamSummary
 	Events  []drift.Event
@@ -255,13 +260,50 @@ func derive(l *drift.Ledger, from, to time.Time, streams []string) (*derived, er
 			open = append(open, i)
 		}
 	}
-	return &derived{Runs: runs, Summary: summary, Events: events, Open: open, Gaps: gaps, Streams: streams}, nil
+	return &derived{Entries: entries, Runs: runs, Summary: summary, Events: events, Open: open, Gaps: gaps, Streams: streams}, nil
 }
+
+// Selection is what a period pack for a period and a set of streams contains, computed from a
+// ledger by the same code that Build uses to write the index and that Verify uses to check it
+// (P05, P06). It lets a caller show what a pack would contain without building or signing it.
+type Selection struct {
+	// From and To are the period, both ends inclusive, in UTC.
+	From, To time.Time
+	// Entries are the selected ledger entries (runs and gaps) in ledger order.
+	Entries []drift.Entry
+	Runs    []RunRef
+	Summary []StreamSummary
+	Events  []drift.Event
+	Open    []drift.Issue
+	Gaps    []GapRef // nil when the period has none
+	// Streams are the streams the pack covers: the requested ones, or, with none requested, every
+	// stream the ledger records up to the period end (including streams with no run in the period).
+	Streams []string
+}
+
+// Select computes what a period pack built from ledger l for [from, to] (both inclusive) and the
+// given streams (empty = all) would contain. It applies the same rules as Build: the end must be
+// after the start, and a requested stream the ledger has not recorded up to the end is an error
+// (wrapping ErrUnknownStream). An empty selection is not an error here; Build refuses it.
+func Select(l *drift.Ledger, from, to time.Time, streams []string) (*Selection, error) {
+	if !to.After(from) {
+		return nil, errPeriod
+	}
+	from, to = from.UTC(), to.UTC()
+	d, err := derive(l, from, to, streams)
+	if err != nil {
+		return nil, err
+	}
+	return &Selection{From: from, To: to, Entries: d.Entries, Runs: d.Runs, Summary: d.Summary, Events: d.Events,
+		Open: d.Open, Gaps: d.Gaps, Streams: d.Streams}, nil
+}
+
+var errPeriod = errors.New("bundle: period end must be after period start")
 
 // Build writes a bundle to in.OutDir (which must not exist) and returns its index.
 func Build(ctx context.Context, in BuildInput) (*Index, error) {
 	if !in.To.After(in.From) {
-		return nil, errors.New("bundle: period end must be after period start")
+		return nil, errPeriod
 	}
 	if _, err := os.Stat(in.OutDir); err == nil {
 		return nil, fmt.Errorf("bundle: %s already exists", in.OutDir)
@@ -273,7 +315,7 @@ func Build(ctx context.Context, in BuildInput) (*Index, error) {
 	if len(l.Entries) == 0 {
 		return nil, errors.New("bundle: the ledger is empty")
 	}
-	d, err := derive(l, in.From.UTC(), in.To.UTC(), in.Streams)
+	d, err := Select(l, in.From, in.To, in.Streams)
 	if err != nil {
 		return nil, err
 	}
