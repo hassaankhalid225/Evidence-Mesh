@@ -11,8 +11,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BIN=${BIN:-bin}
-if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  templates '; then
-  make build >/dev/null # missing, or built before the templates command existed
+if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  changeevent '; then
+  make build >/dev/null # missing, or built before the changeevent command existed
 fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -169,7 +169,25 @@ if "$BIN/emctl" templates --out "$WORK/templates-bad" --pack "$WORK/tampered" >/
 fi
 echo "templates refused for the tampered pack, as required"
 
+step "9b. Change Event of the confirmed drift (FR-DRF-08): JSON + HTML, customer fields empty"
+CE_TRUST=(--key "$STORE/keys/root-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" --key-history "$STORE/keys/history.jsonl")
+"$BIN/emctl" changeevent --store "$STORE" --stream "$STREAM" --signature "$SIG" --out "$WORK/change-event" "${CE_TRUST[@]}"
+CE_JSON=$(ls "$WORK"/change-event/change-event-ce_*.json)
+grep -q '"schema": "https://evidencemesh.io/schemas/change-event/v1"' "$CE_JSON" || fail "change event JSON has no schema"
+[[ $(grep -c '"suppliedBy": "customer"' "$CE_JSON") -eq 8 && $(grep -c '"value": null' "$CE_JSON") -eq 8 ]] \
+  || fail "change event customer-decision fields are not all present and empty"
+[[ -s "${CE_JSON%.json}.html" ]] || fail "change event HTML not written"
+"$BIN/emctl" changeevent --store "$STORE" --stream "$STREAM" --signature "$SIG" --out "$WORK/change-event-again" "${CE_TRUST[@]}" >/dev/null
+cmp -s "$CE_JSON" "$WORK/change-event-again/$(basename "$CE_JSON")" || fail "change event JSON differs between two exports"
+cp -r "$STORE" "$WORK/store-tampered"
+sed -i '1s/"observation":{"at":"2/"observation":{"at":"1/' "$WORK/store-tampered/ledger.jsonl" # canonical JSON: sorted keys
+cmp -s "$L" "$WORK/store-tampered/ledger.jsonl" && fail "the ledger was not changed for the tamper test"
+if "$BIN/emctl" changeevent --store "$WORK/store-tampered" --stream "$STREAM" --signature "$SIG" --out "$WORK/ce-bad" "${CE_TRUST[@]}" >/dev/null 2>&1; then
+  fail "change event exported from a tampered ledger"
+fi
+echo "change event deterministic, and refused for a tampered ledger, as required"
+
 step "10. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), and customer templates written unsigned for the customer to complete.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), customer templates written unsigned for the customer to complete, and a deterministic Change Event exported with every customer-decision field empty.\n'

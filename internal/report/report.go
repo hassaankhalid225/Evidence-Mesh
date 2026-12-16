@@ -211,3 +211,20 @@ func subject(f reconcile.Finding) string {
 func utcDay(s string) string {
 	return strings.Replace(strings.TrimSuffix(s, "Z"), "T", " ", 1) + " UTC"
 }
+
+// ExecuteTemplate renders one of this package's HTML templates (templates/<name>, with the shared
+// stylesheet) for data assembled by another package, such as the Change Event
+// (internal/changeevent), so every page looks the same. It does not lint: the caller must apply
+// LintHTML. (The Change Event lints a copy with third-party verbatim text removed, which this
+// package cannot tell apart from its own wording.)
+func ExecuteTemplate(name string, funcs template.FuncMap, data any) ([]byte, error) {
+	t, err := template.New(name).Funcs(funcs).ParseFS(templates, "templates/"+name, "templates/style.tmpl")
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := t.Execute(&buf, data); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}

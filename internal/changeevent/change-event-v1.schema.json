@@ -1,0 +1,769 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://evidencemesh.io/schemas/change-event/v1",
+  "title": "EvidenceMesh Change Event",
+  "description": "change-event/v1: one drift issue exported for the customer's own change impact assessment (PRD FR-DRF-08). Test results, not a statement that any method is fit for purpose. Built only from a verified drift ledger (and, from a run store, verified run packs and verified change watcher logs); deterministic: the same inputs give the same bytes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "notice",
+    "source",
+    "whatChanged",
+    "affected",
+    "classification",
+    "status",
+    "history",
+    "configuration",
+    "runs",
+    "providerChanges",
+    "recommendedAction",
+    "customerDecisions"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "https://evidencemesh.io/schemas/change-event/v1"
+      ]
+    },
+    "id": {
+      "type": "string",
+      "description": "Identifies the drift issue (stream and signature): the same for every export of it. source.ledger identifies the state exported.",
+      "pattern": "^ce_[0-9a-f]{32}$"
+    },
+    "notice": {
+      "type": "string"
+    },
+    "source": {
+      "$ref": "#/$defs/ChangeEventSource"
+    },
+    "whatChanged": {
+      "description": "What changed: the rule that fired and the signature.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "signature",
+        "rule"
+      ],
+      "properties": {
+        "signature": {
+          "type": "string"
+        },
+        "rule": {
+          "$ref": "#/$defs/ChangeEventRule"
+        }
+      }
+    },
+    "affected": {
+      "description": "What the issue concerns. Provider, evidence type, fixture and recipe are the parts of the stream ID (empty when it is not in that form).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stream",
+        "provider",
+        "evidenceType",
+        "fixture",
+        "recipe",
+        "assertions"
+      ],
+      "properties": {
+        "stream": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "evidenceType": {
+          "type": "string"
+        },
+        "fixture": {
+          "type": "string"
+        },
+        "recipe": {
+          "type": "string"
+        },
+        "assertions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangeEventAssertion"
+          }
+        }
+      }
+    },
+    "classification": {
+      "description": "From the rule catalogue; empty when the rule is not in it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "severity",
+        "class",
+        "errorCategory"
+      ],
+      "properties": {
+        "severity": {
+          "type": "string",
+          "enum": [
+            "",
+            "critical",
+            "major",
+            "minor",
+            "info"
+          ]
+        },
+        "class": {
+          "type": "string"
+        },
+        "errorCategory": {
+          "type": "string"
+        }
+      }
+    },
+    "status": {
+      "description": "The issue's state at the end of the ledger and how long it has been open.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "current",
+        "meaning",
+        "firstSeenRun",
+        "lastSeenRun",
+        "confirmedInRun",
+        "openSince",
+        "resolvedAt",
+        "ageSeconds",
+        "age",
+        "ageTo"
+      ],
+      "properties": {
+        "current": {
+          "$ref": "#/$defs/ChangeEventStatusName"
+        },
+        "meaning": {
+          "type": "string"
+        },
+        "firstSeenRun": {
+          "type": "string",
+          "pattern": "^run_[0-9a-f]{32}$"
+        },
+        "lastSeenRun": {
+          "type": "string",
+          "pattern": "^run_[0-9a-f]{32}$"
+        },
+        "confirmedInRun": {
+          "type": "string",
+          "description": "Empty when never confirmed.",
+          "pattern": "^(run_[0-9a-f]{32})?$"
+        },
+        "openSince": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Time of the transition that opened the current (or, when resolved, the last) episode."
+        },
+        "resolvedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "null unless the issue is resolved."
+        },
+        "ageSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "From openSince to resolvedAt when resolved, otherwise to source.ledger.time."
+        },
+        "age": {
+          "type": "string",
+          "description": "ageSeconds in words, to the minute."
+        },
+        "ageTo": {
+          "type": "string",
+          "enum": [
+            "ledger-time",
+            "resolved-at"
+          ]
+        }
+      }
+    },
+    "history": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ChangeEventTransition"
+      },
+      "description": "Every recorded transition of the issue, in ledger order."
+    },
+    "configuration": {
+      "description": "Did our configuration change? The fingerprint of the stream's last PASS run before the issue first appeared (baseline) against the run that first saw it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "question",
+        "answer",
+        "detail",
+        "baseline",
+        "firstSeen",
+        "changed"
+      ],
+      "properties": {
+        "question": {
+          "type": "string"
+        },
+        "answer": {
+          "type": "string",
+          "enum": [
+            "no",
+            "yes",
+            "not-compared"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        },
+        "baseline": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ChangeEventConfigSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "firstSeen": {
+          "$ref": "#/$defs/ChangeEventConfigSide"
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "runs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ChangeEventRun"
+      },
+      "description": "The run pack of every run that recorded a transition, in ledger order; empty when source.runPacks.verified is false."
+    },
+    "providerChanges": {
+      "description": "Change entries linked to the issue in the change watcher's verified link log.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "detail",
+        "links"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "verified",
+            "not-supplied"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangeEventLink"
+          }
+        }
+      }
+    },
+    "recommendedAction": {
+      "description": "A fixed, non-prescriptive suggestion per rule ID.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule",
+        "text",
+        "note"
+      ],
+      "properties": {
+        "rule": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "customerDecisions": {
+      "description": "Supplied by the customer (FSR Code of Practice v2, 24.9.18-24.9.19): always present, always null here.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "note",
+        "potentialToInfluenceResults",
+        "impactDecision",
+        "riskAssessment",
+        "verificationAgainstOriginalValidation",
+        "revalidationOrReverification",
+        "actions",
+        "assessedBy",
+        "authorisedBy"
+      ],
+      "properties": {
+        "note": {
+          "type": "string"
+        },
+        "potentialToInfluenceResults": {
+          "$ref": "#/$defs/ChangeEventCustomerField"
+        },
+        "impactDecision": {
+          "$ref": "#/$defs/ChangeEventCustomerField"
+        },
+        "riskAssessment": {
+          "$ref": "#/$defs/ChangeEventCustomerField"
+        },
+        "verificationAgainstOriginalValidation": {
+          "$ref": "#/$defs/ChangeEventCustomerField"
+        },
+        "revalidationOrReverification": {
+          "$ref": "#/$defs/ChangeEventCustomerField"
+        },
+        "actions": {
+          "$ref": "#/$defs/ChangeEventCustomerField"
+        },
+        "assessedBy": {
+          "$ref": "#/$defs/ChangeEventCustomerField"
+        },
+        "authorisedBy": {
+          "$ref": "#/$defs/ChangeEventCustomerField"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "ChangeEventSource": {
+      "description": "The verified records the event was built from.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ledger",
+        "runPacks",
+        "ruleSet"
+      ],
+      "properties": {
+        "ledger": {
+          "$ref": "#/$defs/ChangeEventLedger"
+        },
+        "runPacks": {
+          "description": "Whether the run pack of every run that recorded a transition was verified.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "verified",
+            "detail"
+          ],
+          "properties": {
+            "verified": {
+              "type": "boolean",
+              "description": "true when built from a run store: every such pack verified and matches its ledger entry. false when built from a ledger file alone; runs is then empty."
+            },
+            "detail": {
+              "type": "string"
+            }
+          }
+        },
+        "ruleSet": {
+          "type": "string",
+          "description": "Rule catalogue version of the build that produced the event (whatChanged.rule comes from it)."
+        }
+      }
+    },
+    "ChangeEventLedger": {
+      "description": "The drift ledger state the event was computed from (verified: hash chain, sequence, policy and replay).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entries",
+        "headHash",
+        "sha256",
+        "policy",
+        "time",
+        "verification"
+      ],
+      "properties": {
+        "entries": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "headHash": {
+          "type": "string",
+          "description": "Hash of the last ledger entry.",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "sha256": {
+          "type": "string",
+          "description": "SHA-256 of the ledger file bytes that verified.",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "policy": {
+          "description": "The drift policy recorded in the ledger.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "confirmations",
+            "flakyWindow",
+            "flakyFlips"
+          ],
+          "properties": {
+            "confirmations": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "flakyWindow": {
+              "type": "integer",
+              "minimum": 2
+            },
+            "flakyFlips": {
+              "type": "integer",
+              "minimum": 2
+            }
+          }
+        },
+        "time": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The newest run time-stamp (RFC 3161, from the run's manifest) in the ledger: the 'now' of the export. No other clock is used."
+        },
+        "verification": {
+          "type": "string"
+        }
+      }
+    },
+    "ChangeEventRule": {
+      "description": "The rule that fired, from the rule catalogue. When inCatalogue is false the ledger names a rule ID this build does not know, and name and firesWhen are empty.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "firesWhen",
+        "inCatalogue"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "firesWhen": {
+          "type": "string",
+          "description": "The rule's \"fires when\" text, verbatim from the catalogue."
+        },
+        "inCatalogue": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ChangeEventAssertion": {
+      "description": "A rule applied to one scope of the fixture: the drift signature split into its parts.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "rule",
+        "container",
+        "itemKey",
+        "childKey",
+        "field"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The drift signature, rule|container|key|childKey|field."
+        },
+        "rule": {
+          "type": "string"
+        },
+        "container": {
+          "type": "string"
+        },
+        "itemKey": {
+          "type": "string"
+        },
+        "childKey": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        }
+      }
+    },
+    "ChangeEventStatusName": {
+      "type": "string",
+      "enum": [
+        "suspected",
+        "confirmed",
+        "resolved",
+        "flaky"
+      ]
+    },
+    "ChangeEventTransition": {
+      "description": "One recorded status transition, in ledger order.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ledgerEntry",
+        "at",
+        "from",
+        "to",
+        "runId",
+        "manifestSha256",
+        "configChanged"
+      ],
+      "properties": {
+        "ledgerEntry": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The ledger entry (seq) that recorded the transition."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "from": {
+          "type": "string",
+          "enum": [
+            "none",
+            "suspected",
+            "confirmed",
+            "resolved",
+            "flaky"
+          ]
+        },
+        "to": {
+          "$ref": "#/$defs/ChangeEventStatusName"
+        },
+        "runId": {
+          "type": "string",
+          "pattern": "^run_[0-9a-f]{32}$"
+        },
+        "manifestSha256": {
+          "type": "string",
+          "description": "Manifest hash recorded in the ledger entry; empty when the entry records another run.",
+          "pattern": "^([0-9a-f]{64})?$"
+        },
+        "configChanged": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Components of our configuration fingerprint that differ from the stream's previous conclusive run."
+        }
+      }
+    },
+    "ChangeEventConfigSide": {
+      "description": "One run's configuration fingerprint, as the ledger records it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runId",
+        "recorded",
+        "sha256",
+        "components"
+      ],
+      "properties": {
+        "runId": {
+          "type": "string",
+          "pattern": "^run_[0-9a-f]{32}$"
+        },
+        "recorded": {
+          "type": "boolean"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{64})?$"
+        },
+        "components": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ChangeEventRun": {
+      "description": "The verified run pack of a run that recorded a transition of the issue.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runId",
+        "ledgerEntry",
+        "verdict",
+        "manifestTime",
+        "manifestSha256",
+        "fingerprintSha256",
+        "trustWarnings"
+      ],
+      "properties": {
+        "runId": {
+          "type": "string",
+          "pattern": "^run_[0-9a-f]{32}$"
+        },
+        "ledgerEntry": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "PASS",
+            "WARN",
+            "FAIL",
+            "INCONCLUSIVE"
+          ]
+        },
+        "manifestTime": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "manifestSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "fingerprintSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "trustWarnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Verifier checks that passed with a caveat, quoted verbatim."
+        }
+      }
+    },
+    "ChangeEventChange": {
+      "description": "A change watcher entry. title is verbatim from the provider's changelog or API description.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source",
+        "providers",
+        "kind",
+        "title",
+        "link",
+        "published",
+        "observedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kind": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "published": {
+          "type": "string"
+        },
+        "observedAt": {
+          "type": "string"
+        }
+      }
+    },
+    "ChangeEventLink": {
+      "description": "A link a person recorded between a change entry and the issue. linker and rationale are verbatim; a link decides nothing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "changeId",
+        "type",
+        "linker",
+        "rationale",
+        "at",
+        "fromSuggestion",
+        "change"
+      ],
+      "properties": {
+        "changeId": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "documented",
+            "undocumented",
+            "candidate"
+          ]
+        },
+        "linker": {
+          "type": "string"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "fromSuggestion": {
+          "type": "boolean"
+        },
+        "change": {
+          "$ref": "#/$defs/ChangeEventChange"
+        }
+      }
+    },
+    "ChangeEventCustomerField": {
+      "description": "A field only the customer fills in. In a Change Event its value is always null.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "reference",
+        "suppliedBy",
+        "value"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string",
+          "description": "The clause the field relates to, or empty."
+        },
+        "suppliedBy": {
+          "type": "string",
+          "enum": [
+            "customer"
+          ]
+        },
+        "value": {
+          "type": "null",
+          "description": "Always null: supplied by the customer, never by EvidenceMesh."
+        }
+      }
+    }
+  }
+}

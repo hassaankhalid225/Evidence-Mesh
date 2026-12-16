@@ -20,6 +20,7 @@
 //	emctl limitations [--json | --write docs/methodology/LIMITATIONS.md]
 //	emctl changelog [--store DIR | --ledger FILE] [--watch-dir DIR] [--out DIR] [--delay 168h] [--as-of RFC3339]
 //	emctl templates --out DIR [--pack DIR]... [--period DIR] [--stream S --signature SIG [--store DIR | --ledger FILE]] [--watch-dir DIR [--change-id ID]...]
+//	emctl changeevent (--store DIR | --ledger FILE) --stream S --signature SIG [--watch-dir DIR] [--out DIR]
 //
 // Everything here runs offline against the built-in simulated provider unless --tsa-url is given.
 // Real provider connectors (Microsoft 365 first) plug into the same campaign pipeline.
@@ -62,6 +63,7 @@ func commands() []command {
 		{"limitations", "print the known-limitations registry (--json, or --write FILE updates LIMITATIONS.md)", cmdLimitations},
 		{"changelog", "write the public provider changelog (HTML and JSON): confirmed, person-attributed drift after a publication delay", cmdChangelog},
 		{"templates", "write the customer templates (DOCX + Markdown), pre-filled with facts from verified packs, to be completed and signed by the customer", cmdTemplates},
+		{"changeevent", "write the Change Event of one drift issue (JSON + HTML) from a verified ledger and run packs, for the customer's impact assessment", cmdChangeEvent},
 	}
 }
 
