@@ -14,9 +14,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -237,6 +239,9 @@ func (f *fakeSlack) apiHandler() http.Handler {
 			apiErr(w, "invalid_auth")
 			return
 		}
+		// "a x-oauth-scopes HTTP header will be returned with every response" (DocInstallingOAuth);
+		// the documented example is comma-separated without spaces.
+		w.Header().Set("X-Oauth-Scopes", strings.Join(slices.Sorted(maps.Keys(id.scopes)), ","))
 		if !id.scopes[methodScope[method]] {
 			apiErr(w, "missing_scope")
 			return

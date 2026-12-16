@@ -141,6 +141,28 @@ member of" (conversations.history), so the bot must be **invited to the test cha
 read any channel it has not joined. A user token would read "all public conversations", which is
 wider than needed.
 
+### Scope manifest and `SCOPE_EXCESS` (PRD FR-SEED-04)
+
+The table above is declared in code as `slack.ScopeManifest()` (version
+`slack-messages-scopes-1`) and recorded in every run's manifest (`configuration.scopes`) and
+configuration fingerprint (component `scopes`). `files:read` is declared for the seeder because
+the allow-list lets it call `files.info` for the share lookup. `TestScopeManifestMatchesAllowList`
+checks, method by method, that each role declares exactly the scopes its allow-listed methods need.
+
+| Role | Declared scopes | Identity | Source (all accessed 2026-12-15) |
+|---|---|---|---|
+| seed | `channels:history`, `channels:read`, `chat:write`, `files:read`, `files:write`, `reactions:write` | user token (`xoxp-`) of a dedicated test user | conversations.history, conversations.info, chat.postMessage, files.info, files.getUploadURLExternal, reactions.add pages (§2) |
+| collect | `channels:history`, `files:read` | bot token (`xoxb-`), invited to the test channel | conversations.history; working-with-files |
+| verify | none | none | No seed verifier yet (§7a) |
+
+**How the grant is observed.** "a `x-oauth-scopes` HTTP header will be returned with every
+response", listing the calling token's scopes, comma-separated in the example
+(https://docs.slack.dev/authentication/installing-with-oauth, section "Appending scopes", accessed
+2026-12-16). The connector records the header of the Web API calls each role made in the run's
+process; a role that made no call (usually the seeder, which runs earlier) is not observed. File
+host requests are not used. **UNVERIFIED** against a live workspace: that the header is sent on
+every method for both token types.
+
 `chat:write.public` is **not** requested: it is only needed to post in channels the app has not
 joined (chat.postMessage). `channels:join`, `groups:*`, `im:*` and `mpim:*` are not requested:
 private channels, DMs and group DMs are out of scope.
@@ -389,6 +411,9 @@ conservative choice shown, and the seeder refuses plans that would depend on a g
     argument). The fixture's file message has no URL.
 27. Whether `Retry-After` is sent with the `ok:false` + `ratelimited` form (the rate-limits page
     documents it for HTTP 429). Backoff is used when it is absent.
+28. Whether the `x-oauth-scopes` header is sent on every method for both user and bot tokens, and
+    in which format (the example is comma-separated without spaces; commas and spaces are both
+    accepted). Without it the role is recorded as not observed (§3, scope manifest).
 
 ## 10. How to run
 

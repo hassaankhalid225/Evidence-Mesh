@@ -28,6 +28,7 @@ func Endpoints() provider.AllowList {
 			entry(provider.RoleSeed, "POST", "/api/items/{itemId}/children"),
 			entry(provider.RoleSeed, "DELETE", "/api/items/{itemId}/children/{childId}"),
 			entry(provider.RoleVerify, "GET", "/api/items/{itemId}"),
+			{Role: provider.RoleAuth, Origin: provider.OriginAPI, Method: "POST", Path: tokenPath, Doc: DocSimulatorScopes},
 		},
 	}
 }

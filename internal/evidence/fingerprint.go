@@ -13,8 +13,10 @@ type ConfigFingerprint struct {
 	Components map[string]string `json:"components"` // component name → SHA-256 of its canonical JSON
 }
 
-// FingerprintComponents lists the component names in a fingerprint, in order.
-var FingerprintComponents = []string{"engine", "ruleSet", "collector", "normalizers", "fixture", "recipe", "api", "tenant", "environment"}
+// FingerprintComponents lists the component names in a fingerprint, in order. "scopes" (PRD
+// FR-SEED-04: declared and granted scopes) is present only when the manifest records scopes
+// (configuration.scopes), so packs sealed before scope recording recompute exactly as before.
+var FingerprintComponents = []string{"engine", "ruleSet", "collector", "normalizers", "fixture", "recipe", "api", "tenant", "environment", "scopes"}
 
 // ComputeFingerprint derives the fingerprint from manifest fields. The verifier recomputes it (V16).
 func ComputeFingerprint(m *Manifest) (ConfigFingerprint, error) {
@@ -31,8 +33,14 @@ func ComputeFingerprint(m *Manifest) (ConfigFingerprint, error) {
 		"tenant":      nonNil(m.Configuration.TenantSettings),
 		"environment": nonNil(m.Configuration.Environment),
 	}
+	if m.Configuration.Scopes != nil {
+		parts["scopes"] = m.Configuration.Scopes.fingerprintPart()
+	}
 	fp := ConfigFingerprint{Components: map[string]string{}}
 	for _, name := range FingerprintComponents {
+		if _, ok := parts[name]; !ok {
+			continue // optional component not recorded
+		}
 		_, h, err := CanonicalSHA256(parts[name])
 		if err != nil {
 			return ConfigFingerprint{}, err

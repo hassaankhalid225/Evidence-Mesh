@@ -51,6 +51,12 @@ Supply the publisher's key and a trusted TSA root to <code>emverify</code> to re
 {{range $k, $v := .Manifest.Configuration.TenantSettings}}<tr><th>Tenant: {{$k}}</th><td>{{$v}}</td></tr>{{end}}
 {{range $k, $v := .Manifest.Configuration.Environment}}<tr><th>Environment: {{$k}}</th><td>{{$v}}</td></tr>{{end}}
 </table>
+{{if .Scopes}}<h3>Provider identities and scopes (least privilege)</h3>
+<table>
+<thead><tr><th>Role</th><th>Identity</th><th>Declared scopes</th><th>Granted scopes</th><th>Warning</th></tr></thead>
+<tbody>{{range .Scopes}}<tr><td>{{.Role}}</td><td>{{.Identity}}</td><td><code>{{.Declared}}</code></td><td><code>{{.Granted}}</code></td><td>{{if .Excess}}<span class="bad">{{.Excess}}</span>{{else}}—{{end}}</td></tr>{{end}}</tbody>
+</table>
+<p>{{.ScopeNote}}</p>{{end}}
 </div><div class="clauses"><b>Clause map</b>FSR Code 24.12.2 c<br>FSR Code 97.4.10<br>ISO/IEC 17025 6.4.13 a<br>SWGDE 18-Q-001 5.1.2.1</div></div>
 
 <h2>C. Acceptance criteria (pre-registered) and error categories</h2>

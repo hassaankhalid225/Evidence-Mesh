@@ -82,6 +82,17 @@ func RenderPDF(d *Data) ([]byte, error) {
 		cfg = append(cfg, pdf.KV{Key: "Environment: " + k, Value: pdf.Plain(m.Configuration.Environment[k])})
 	}
 	doc.KeyValues(cfg)
+	if len(d.Scopes) > 0 {
+		doc.Heading(pdf.Plain("Provider identities and scopes (least privilege)"))
+		st := pdf.Table{Columns: []pdf.Column{{Header: "Role", Width: 0.7}, {Header: "Identity", Width: 1.6},
+			{Header: "Declared scopes", Width: 1.6}, {Header: "Granted scopes", Width: 1.6}, {Header: "Warning", Width: 1.3}}}
+		for _, r := range d.Scopes {
+			st.Rows = append(st.Rows, []pdf.Text{pdf.Plain(r.Role), pdf.Plain(r.Identity), pdf.Line(pdf.M(r.Declared)),
+				pdf.Line(pdf.M(r.Granted)), pdf.Plain(orText(r.Excess, "—"))})
+		}
+		doc.Table(st)
+		doc.Para(pdf.Plain(d.ScopeNote))
+	}
 
 	doc.Section("C. Acceptance criteria (pre-registered) and error categories",
 		[]string{"FSR Code 24.8.1–24.8.2", "FSR Code 24.12.2 f, i", "FSR-G-218 7.3.3", "FSR-G-218 5.1.3"})

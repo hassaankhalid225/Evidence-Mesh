@@ -62,6 +62,12 @@ type Profile struct {
 	// is returned. Only a count against ground truth shows it (COMP-001 per item not returned).
 	// Reads by ID are unaffected.
 	SilentListingCap int `json:"silentListingCap,omitempty"`
+	// ExtraScopes are granted by the token endpoint on top of a role's declared scopes, and
+	// WithheldScopes are left out of them (role name → scopes). They emulate a misconfigured
+	// identity for the scope manifest check (PRD FR-SEED-04, SCOPE_EXCESS); they change nothing
+	// else, because the simulator's API does not enforce scopes.
+	ExtraScopes    map[string][]string `json:"extraScopes,omitempty"`
+	WithheldScopes map[string][]string `json:"withheldScopes,omitempty"`
 }
 
 // DefaultProfile is the "correct" behaviour baseline.
@@ -181,11 +187,16 @@ func (s *Server) tick() time.Time {
 //	DELETE /api/items/{id}/children/{childId}
 //	GET    /api/containers/{cid}/items?limit=&cursor=&includeDeleted=&includeHistory=
 //	GET    /api/blobs/{sha256}
+//	POST   /oauth/token                            form grant_type, role → {access_token, scope, …}
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.reqs++
 	w.Header().Set("Content-Type", "application/json")
+	if r.URL.Path == tokenPath {
+		s.serveToken(w, r) // not an API request: SettleOps counts API requests only
+		return
+	}
+	s.reqs++
 	w.Header().Set("X-Sim-Api-Version", s.profile.APIVersion)
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	if len(parts) < 2 || parts[0] != "api" {

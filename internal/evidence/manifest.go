@@ -91,6 +91,10 @@ type Configuration struct {
 	ProviderMeta   map[string]string `json:"providerMeta"`
 	TenantSettings map[string]string `json:"tenantSettings"` // retention, holds, licence SKU…
 	Environment    map[string]string `json:"environment"`
+	// Scopes records the provider's declared least-privilege scopes, the scopes its identities
+	// were granted and any SCOPE_EXCESS warning (PRD FR-SEED-04). Absent when the provider
+	// declares no scope manifest, and in packs sealed before scope recording.
+	Scopes *ScopeRecord `json:"scopes,omitempty"`
 }
 
 // Counts summarises the run.

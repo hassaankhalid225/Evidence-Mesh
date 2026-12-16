@@ -114,6 +114,27 @@ same permission is also consented tenant-wide in Entra ID there is "no effective
 scoping", so do **not** also grant tenant-wide `Mail.Read`/`Mail.ReadWrite` admin consent. And
 permission changes take **30 minutes to 2 hours** to apply (cache).
 
+### Scope manifest and `SCOPE_EXCESS` (PRD FR-SEED-04)
+
+The table above is declared in code as `m365.ScopeManifest()` (version `m365-mail-scopes-1`) and
+recorded in every run's manifest (`configuration.scopes`) and configuration fingerprint
+(component `scopes`):
+
+| Role | Declared permission | Identity | Source (accessed) |
+|---|---|---|---|
+| seed | `Mail.ReadWrite` | seeder app registration, application permission, RBAC-scoped to the test mailbox | https://learn.microsoft.com/graph/api/message-post-attachments?view=graph-rest-1.0 (2026-12-16): Application, least privileged `Mail.ReadWrite`, higher "Not available" |
+| collect | `Mail.Read` | collector app registration, application permission, RBAC-scoped to the test mailbox | https://learn.microsoft.com/graph/api/message-list-attachments?view=graph-rest-1.0 (2026-12-16): Application `Mail.Read`; https://learn.microsoft.com/graph/api/mailfolder-list-messages?view=graph-rest-1.0 (2026-12-16): least privileged `Mail.ReadBasic.All`, higher `Mail.ReadWrite, Mail.Read` |
+| verify | none | none | No seed verifier yet (§7a) |
+
+**Granted permissions are not observed.** The client-credentials success response carries only
+`token_type`, `expires_in` and `access_token`, and the page warns: "Don't attempt to validate or
+read tokens for any API you don't own"
+(https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow,
+accessed 2026-12-16). The connector therefore reports no grant and a run can raise no
+`SCOPE_EXCESS` for M365; the pack records the declared permissions only. The grant is checked by
+an Exchange administrator with `Test-ServicePrincipalAuthorization` (RBAC page above). No more
+privileged Graph read of the app's own permissions is used.
+
 ## 3a. Authentication: client credentials with a certificate
 
 `m365.ClientCredentials` is the `TokenSource` for app-only access. No SDK is used. Sources

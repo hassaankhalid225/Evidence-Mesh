@@ -2,7 +2,8 @@
 
 _Status: public, versioned with the rule set (`rs-1.3.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
 verdict, its settle window, the stability re-read and evidence links on every finding; the 20
-rules are unchanged). Last reviewed
+rules are unchanged; scope manifests and `SCOPE_EXCESS` are configuration records outside the
+rule set). Last reviewed
 2026-12-16.
 This is the document a quality manager, examiner, opposing expert or court-appointed reviewer
 reads to understand exactly what an EvidenceMesh test proves and what it does not._
@@ -84,7 +85,19 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
    *tenant instability suspected*, not provider drift, and the run is SEED_INCOMPLETE.
 7. **Sealing.** A manifest records hashes of everything (ground truth, collection, raw responses),
    the configuration fingerprint (API version headers, tenant settings such as retention and holds,
-   software versions), the findings and the verdict. It is signed and time-stamped.
+   software versions, and the provider identities' declared and granted API scopes), the findings
+   and the verdict. It is signed and time-stamped.
+7a. **Least privilege** (PRD FR-SEED-04). Each provider declares a scope manifest: the API
+   permissions each role (seed, collect, verify) needs, each cited to the provider's documentation
+   with its access date. The run records the scopes the identities were actually granted where the
+   provider makes them observable (Gmail: the token response; Slack: a response header; the
+   simulator: its token endpoint). If a role holds a scope it does not declare, the pack carries a
+   `SCOPE_EXCESS` warning naming the role and the extra scopes, and the verifier recomputes it
+   (V19). It is a configuration warning: it does not change findings or the verdict, because
+   extra permissions do not change what the collection returned. **Microsoft 365 grants are not
+   observable** (the token response carries none, and Microsoft says not to read the token), so for
+   M365 the pack records the declared permissions only, and the grant must be checked by the
+   tenant administrator.
 8. **Verification.** Anyone can check the pack offline (`docs/methodology/VERIFYING_EVIDENCE.md`).
    The verifier **recomputes the result** from the recorded data, so a signed but false result
    is detected.
@@ -336,7 +349,10 @@ Read these limits alongside any result:
    re-read responses taken after it (§3b), so a reviewer can
    check that the tenant held what the ground truth says. The methodology and rules
    are public.
-7. **Not legal advice.** Whether a result supports a particular use in a particular case is for
+7. **Least privilege is shown, not enforced, by a test.** A pack without `SCOPE_EXCESS` shows
+   that the observed grants matched the declaration; it says nothing about roles whose grants were
+   not observable (all of M365, and any Slack role that made no call during the run).
+8. **Not legal advice.** Whether a result supports a particular use in a particular case is for
    the recipient and, where relevant, the court.
 
 ## 6. Mapping to common validation records
