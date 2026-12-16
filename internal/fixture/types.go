@@ -81,7 +81,10 @@ type Generator struct {
 	PageEdges     *PageEdges `yaml:"pageEdges,omitempty" json:"pageEdges,omitempty"`
 	// Corpus selects a built-in corpus: "unicode" or "dst". One item per corpus entry.
 	Corpus string `yaml:"corpus,omitempty" json:"corpus,omitempty"`
-	// Template maps field → template; placeholders: {{index}} {{word}} {{sentence}} {{unicode}} {{time}}.
+	// Sizes creates one item per offset around a size threshold the kind catalogue declares.
+	Sizes *Sizes `yaml:"sizes,omitempty" json:"sizes,omitempty"`
+	// Template maps field → template; placeholders: {{index}} {{word}} {{sentence}} {{unicode}}
+	// {{time}}, and {{size}} (content bytes) for the sizes generator.
 	Template map[string]string `yaml:"template,omitempty" json:"template,omitempty"`
 	// BaseTime is the RFC 3339 start for {{time}}; each item adds StepSeconds.
 	BaseTime    string `yaml:"baseTime,omitempty" json:"baseTime,omitempty"`
@@ -94,4 +97,21 @@ type PageEdges struct {
 	PageSize  int   `yaml:"pageSize" json:"pageSize"`
 	Offsets   []int `yaml:"offsets" json:"offsets"`
 	ManyPages int   `yaml:"manyPages,omitempty" json:"manyPages,omitempty"`
+}
+
+// Sizes creates one item per offset whose content is exactly Threshold+offset bytes, where
+// Threshold names a model.SizeThreshold declared by the sized kind in the provider's catalogue
+// (FIXTURE_LANGUAGE.md §6.1). The sized kind is Child.Kind when Child is set (the content goes in
+// one child, e.g. an attachment), otherwise the generator's own kind.
+type Sizes struct {
+	Threshold string      `yaml:"threshold" json:"threshold"`
+	Offsets   []int       `yaml:"offsets" json:"offsets"`
+	Child     *SizedChild `yaml:"child,omitempty" json:"child,omitempty"`
+}
+
+// SizedChild is the child that carries the sized content. Template placeholders are those of
+// Generator.Template; the child's key is "content".
+type SizedChild struct {
+	Kind     string            `yaml:"kind" json:"kind"`
+	Template map[string]string `yaml:"template,omitempty" json:"template,omitempty"`
 }

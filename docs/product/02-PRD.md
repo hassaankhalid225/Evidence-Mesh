@@ -182,7 +182,7 @@ UK police units are not a v1 target (central PDS/FCN validation; 04 risk 3).
 |---|---|---|---|---|
 | **Fixtures** |||||
 | F-FIX-01 | Fixture Definition Language v1, JSON Schema, deterministic expansion, `expectedHash` | Must | M1 | Built |
-| F-FIX-02 | Generators: page edges, bulk, unicode, DST/time-zone, sizes | Must | M1 | Partly built |
+| F-FIX-02 | Generators: page edges, bulk, unicode, DST/time-zone, sizes | Must | M1 | Built (size thresholds declared for M365 attachments only) |
 | F-FIX-03 | Field expectation modes (`exact`, `normalized`, `captured`, `tolerance`, `presence`, `ignore`) | Must | M1 | Built |
 | F-FIX-04 | Silent-cap probe sets (5,000 delta `$filter`; 275/1,000 `$search`; 8-month Teams delta; 21/30-day deletes; Drive revision limits; 10 MB export; Slack 15 objects) (02 "Implications" 1) | Must | M2–M5 | — |
 | F-FIX-05 | Provider kind catalogues, ~40 evidence types (02 "Evidence-type catalogue") | Must | M1–M5 | — |

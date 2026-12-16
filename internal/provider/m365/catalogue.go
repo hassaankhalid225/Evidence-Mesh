@@ -104,9 +104,22 @@ func Catalogue() model.Catalogue {
 				{Name: "sha256", Type: model.String, Mode: model.Exact, Settable: true},
 				{Name: "size", Type: model.Int, Mode: model.Exact, Settable: true},
 			},
+			SizeThresholds: []model.SizeThreshold{{
+				Name: ThresholdSingleRequestUpload, Bytes: SingleRequestUploadBytes, Source: DocAddAttachment,
+				Note: `"limits the size of the attachment you can add to under 3 MB"; larger files need an upload session. ` +
+					"MB read as 3 x 1024 x 1024 bytes, as the seeder does (UNVERIFIED: the page does not define MB).",
+			}},
 		},
 	}
 }
+
+// ThresholdSingleRequestUpload names the mail.attachment size threshold at which Graph stops
+// accepting an attachment in a single POST (DocAddAttachment). SingleRequestUploadBytes is its
+// size in bytes: the first size that is not "under 3 MB".
+const (
+	ThresholdSingleRequestUpload = "single-request-upload"
+	SingleRequestUploadBytes     = 3 * 1024 * 1024
+)
 
 // Limitations returns documented Graph behaviours that make a reconciliation rule fire although the
 // collection is behaving as documented. Matching findings are reclassified as "expected", never

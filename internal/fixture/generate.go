@@ -1,6 +1,8 @@
 package fixture
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strconv"
@@ -13,6 +15,13 @@ import (
 
 // maxGenerated bounds a single generator to keep seeding cost predictable.
 const maxGenerated = 5000
+
+// Bounds of the sizes generator: the content of one item, and all content of one generator. The
+// expanded set keeps every blob in memory and seeders upload each one.
+const (
+	maxSizedBytes = 64 << 20
+	maxSizedTotal = 256 << 20
+)
 
 // runGenerator expands one generator into ItemDefs (and containers for pageEdges) and feeds them
 // through the same validation path as hand-written items.
@@ -38,12 +47,17 @@ func (x *expander) runGenerator(g Generator) {
 	if g.Corpus != "" {
 		modes++
 	}
+	if g.Sizes != nil {
+		modes++
+	}
 	if modes != 1 {
-		x.fail("%s: exactly one of count, pageEdges, corpus must be set", where)
+		x.fail("%s: exactly one of count, pageEdges, corpus, sizes must be set", where)
 		return
 	}
 
 	switch {
+	case g.Sizes != nil:
+		x.emitSizes(where, g, rng)
 	case g.PageEdges != nil:
 		pe := g.PageEdges
 		if pe.PageSize < 1 || g.ContainerKind == "" {
@@ -106,37 +120,146 @@ func (x *expander) emit(where string, g Generator, rng *detrand.Source, containe
 				vars["time"] = corpus[i]
 			}
 		}
-		fields := map[string]any{}
-		for _, fname := range sortedKeys(g.Template) {
-			fields[fname] = render(g.Template[fname], vars, rng)
-		}
-		// Typed fields from templates: ints and bools are parsed; lists are not supported in templates.
-		if spec, ok := x.cat[g.Kind]; ok {
-			for name, v := range fields {
-				fs, known := spec.Field(name)
-				if !known {
-					continue
-				}
-				s := v.(string)
-				switch fs.Type {
-				case model.Int:
-					if iv, err := strconv.Atoi(s); err == nil {
-						fields[name] = iv
-					}
-				case model.Bool:
-					if bv, err := strconv.ParseBool(s); err == nil {
-						fields[name] = bv
-					}
-				}
-			}
-		}
 		x.addItem(ItemDef{
 			Key:       fmt.Sprintf("%s-%04d", prefix, i),
 			Kind:      g.Kind,
 			Container: container,
-			Fields:    fields,
+			Fields:    x.renderFields(g.Kind, g.Template, vars, rng),
 		})
 	}
+}
+
+// renderFields renders a template for kind. Typed fields from templates: ints and bools are
+// parsed; lists are not supported in templates.
+func (x *expander) renderFields(kind string, tpl map[string]string, vars map[string]string, rng *detrand.Source) map[string]any {
+	fields := map[string]any{}
+	for _, fname := range sortedKeys(tpl) {
+		fields[fname] = render(tpl[fname], vars, rng)
+	}
+	spec, ok := x.cat[kind]
+	if !ok {
+		return fields
+	}
+	for name, v := range fields {
+		fs, known := spec.Field(name)
+		if !known {
+			continue
+		}
+		s := v.(string)
+		switch fs.Type {
+		case model.Int:
+			if iv, err := strconv.Atoi(s); err == nil {
+				fields[name] = iv
+			}
+		case model.Bool:
+			if bv, err := strconv.ParseBool(s); err == nil {
+				fields[name] = bv
+			}
+		}
+	}
+	return fields
+}
+
+// emitSizes creates one item per offset whose content is exactly threshold+offset bytes. The
+// threshold must be declared by the sized kind in the catalogue, so every size a fixture probes
+// traces back to a cited provider document (model.SizeThreshold.Source).
+func (x *expander) emitSizes(where string, g Generator, rng *detrand.Source) {
+	sz := g.Sizes
+	parent, ok := x.cat[g.Kind]
+	if !ok {
+		x.fail("%s: unknown kind %q", where, g.Kind)
+		return
+	}
+	sizedKind := g.Kind
+	if sz.Child != nil {
+		if !contains(parent.ChildKinds, sz.Child.Kind) {
+			x.fail("%s: sizes.child kind %q is not a child kind of %q", where, sz.Child.Kind, g.Kind)
+			return
+		}
+		sizedKind = sz.Child.Kind
+		if _, set := sz.Child.Template["content"]; set {
+			x.fail("%s: sizes.child.template must not set content (the generator writes it)", where)
+			return
+		}
+	}
+	if _, set := g.Template["content"]; set {
+		x.fail("%s: template must not set content (the generator writes it)", where)
+		return
+	}
+	spec, ok := x.cat[sizedKind]
+	if !ok {
+		x.fail("%s: unknown kind %q", where, sizedKind)
+		return
+	}
+	if _, ok := spec.Field("sha256"); !ok {
+		x.fail("%s: kind %q has no content (sha256 field) to size", where, sizedKind)
+		return
+	}
+	th, ok := spec.SizeThreshold(sz.Threshold)
+	if !ok {
+		declared := make([]string, 0, len(spec.SizeThresholds))
+		for _, t := range spec.SizeThresholds {
+			declared = append(declared, t.Name)
+		}
+		x.fail("%s: kind %q declares no size threshold %q (declared: %s)", where, sizedKind, sz.Threshold, strings.Join(declared, ", "))
+		return
+	}
+	if len(sz.Offsets) == 0 {
+		x.fail("%s: sizes needs at least one offset", where)
+		return
+	}
+	seen := map[int]bool{}
+	total := 0
+	for _, off := range sz.Offsets {
+		n := th.Bytes + off
+		switch {
+		case seen[off]:
+			x.fail("%s: duplicate offset %d", where, off)
+			return
+		case n < 0 || n > maxSizedBytes:
+			x.fail("%s: size %d (threshold %d %+d) out of range [0,%d]", where, n, th.Bytes, off, maxSizedBytes)
+			return
+		}
+		seen[off] = true
+		total += n
+	}
+	if total > maxSizedTotal {
+		x.fail("%s: %d content bytes in total exceed %d", where, total, maxSizedTotal)
+		return
+	}
+	for i, off := range sz.Offsets {
+		n := th.Bytes + off
+		vars := map[string]string{"index": fmt.Sprintf("%04d", i), "size": strconv.Itoa(n)}
+		key := fmt.Sprintf("%s-%04d", g.Key, i)
+		content := filler(n, x.set.Metadata.Name, x.set.Metadata.Version, strconv.FormatInt(x.set.Spec.Seed, 10), key)
+		def := ItemDef{Key: key, Kind: g.Kind, Container: g.Container, Fields: x.renderFields(g.Kind, g.Template, vars, rng)}
+		if sz.Child == nil {
+			def.Fields["content"] = content
+		} else {
+			cf := x.renderFields(sz.Child.Kind, sz.Child.Template, vars, rng)
+			cf["content"] = content
+			def.Children = []ItemDef{{Key: "content", Kind: sz.Child.Kind, Fields: cf}}
+		}
+		x.addItem(def)
+	}
+}
+
+// filler returns exactly n bytes of printable ASCII determined by parts: the lower-case hex of a
+// SHA-256 chain seeded with the parts. It is plain text, so every provider stores it unchanged,
+// and differs per item, so no two sized items share content.
+func filler(n int, parts ...string) string {
+	var b strings.Builder
+	b.Grow(n)
+	h := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	for b.Len() < n {
+		chunk := hex.EncodeToString(h[:])
+		if rem := n - b.Len(); rem < len(chunk) {
+			chunk = chunk[:rem]
+		}
+		b.WriteString(chunk)
+		h = sha256.Sum256(h[:])
+	}
+	return b.String()
 }
 
 // render replaces placeholders. {{word}} and {{sentence}} draw from rng in left-to-right order.

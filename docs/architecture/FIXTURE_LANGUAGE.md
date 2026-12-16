@@ -106,7 +106,7 @@ spec:
 | **fields** | Canonical field values. Types: string, integer, boolean, RFC 3339 UTC timestamp, list of strings. No floats. |
 | **children** | `attachments`, `versions`, `reactions`, `replies` — each with their own keys. |
 | **lifecycle** | Ordered operations applied after creation: `edit`, `delete`, `restore`, `move`, `react`, `unreact`, `addVersion`. Replies are ordinary items with a `parent` key. Final expected state = fold(lifecycle). |
-| **generators** | Deterministic producers of many items (`count` for bulk, `pageEdges`, the `unicode` corpus and the `dst` time-zone corpus; size classes are planned). |
+| **generators** | Deterministic producers of many items (`count` for bulk, `pageEdges`, the `unicode` corpus, the `dst` time-zone corpus, and `sizes` around documented size thresholds). |
 
 ## 3. Field expectation modes
 
@@ -153,7 +153,48 @@ fields (provider IDs, server times), content hashes, and the seeding log. In evi
 | `unicode` | NFC vs NFD forms, RTL text, emoji ZWJ sequences, combining marks, CJK, null-like chars |
 | `dst` | Timestamps on EU/US DST transitions, leap day, year boundary, ±14h offsets |
 | `count` | Many items from a template, for throttling and paging behaviour |
-| `sizes` _(planned)_ | Bodies/attachments at size thresholds declared per provider kind (e.g. inline vs upload-session limits) |
+| `sizes` | Content (an item's own, or one attachment-like child) at size thresholds declared per provider kind (e.g. single-request vs upload-session limits); §6.1 |
+
+### 6.1 `sizes`: content at documented size thresholds (PRD F-FIX-02)
+
+A provider kind with content (a `sha256` field) may declare **size thresholds** in its catalogue
+(`model.SizeThreshold`): a name, the first size in bytes on the far side of the boundary, and the
+documentation it comes from. The `sizes` generator creates one item per offset whose content is
+exactly `threshold + offset` bytes:
+
+```yaml
+generators:
+  - key: att-limit
+    kind: mail.message
+    container: inbox
+    sizes:
+      threshold: single-request-upload   # declared by the sized kind's catalogue entry
+      offsets: [-1]                      # bytes relative to the threshold; [-1, 0, 1] crosses it
+      child:                             # optional: put the content in one child (key "content")
+        kind: mail.attachment
+        template: {name: "limit-{{size}}.txt", contentType: text/plain}
+    template: {subject: "Attachment of {{size}} bytes", body: "{{sentence}}"}
+```
+
+- Without `child`, the generated item's own kind is sized and must have a `sha256` field.
+- `{{size}}` is the content size in bytes, in both templates. Neither template may set `content`.
+- Content is printable ASCII (the hex of a SHA-256 chain seeded with set name, version, seed and
+  item key): deterministic, different for every item, stored unchanged by every provider.
+- Item keys are `<generator key>-<nnnn>` in offset order. Offsets must be distinct; one item's
+  content is at most 64 MiB and one generator's at most 256 MiB.
+- A threshold the kind does not declare is a validation error naming the declared ones, so every
+  probed size traces back to a cited document. Thresholds are part of the catalogue in the ground
+  truth of every pack.
+
+Declared thresholds today:
+
+| Provider | Kind | Name | Bytes | Source |
+|---|---|---|---|---|
+| m365 | `mail.attachment` | `single-request-upload` | 3,145,728 | [Add attachment](https://learn.microsoft.com/graph/api/message-post-attachments?view=graph-rest-1.0): "limits the size of the attachment you can add to under 3 MB" (accessed 2026-12-15). MB read as 3 × 1024 × 1024 bytes, as the seeder does: UNVERIFIED, the page does not define MB. The seeder has no upload session, so only offsets below 0 are seedable; larger probes are refused before any request. |
+
+No threshold is declared yet for Gmail, Slack or the simulator: none is both documented for the
+kind's content and reachable by the seeder (Gmail's 150 MB insert limit applies to the whole
+RFC 5322 message, not to one attachment's content).
 
 ## 7. Versioning rules
 - Any change to items, generators or expectations → bump `metadata.version`.
