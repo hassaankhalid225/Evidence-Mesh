@@ -54,6 +54,14 @@ audit as of `979dfd4` and are not re-counted; these rows moved:
   audit log).
 - **Partly built:** F-ADM-08 External Auditor grants (scoped, expiring, CLI-managed; no audit
   entry per view until the audit log exists).
+- **Built:** web UI overhaul (app shell, command palette, settings, sortable and exportable
+  tables, URL filter state, saved views, help page); still read-only, so F-WEB-05/06 do not move.
+- **Built (2026-12-16, evening):** F-SEED-05 / FR-SEED-02 / FR-SEED-05 read-back, settle window and
+  stability re-read for M365, Slack and Gmail against fakes (`rs-1.6.0`); F-FEED-02 / FR-FEED-02
+  external validators in CI (W3C feed validator code, JSON Feed Validator); PDF/A-2b reports
+  (ADR-0019); Windows file locks; request IDs, server-side runs search, rows per page on Drift and
+  Gaps. **Partly built:** F-EVD-10 / FR-EVD-11 AWS KMS signer (ADR-0020) built against a fake; a
+  live AWS key and server-side signing remain.
 - **Partly built:** FR-FIX-04 (immutable registry enforced in `emctl` and three stores; no HTTP
   `POST` / `409 immutable` until the audit log exists); FR-FEED-02 not run through an external
   validator.

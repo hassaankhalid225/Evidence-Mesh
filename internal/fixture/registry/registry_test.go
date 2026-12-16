@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -24,7 +25,7 @@ func TestMemoryConformance(t *testing.T) {
 
 func TestFileConformance(t *testing.T) {
 	if !filelock.Supported {
-		t.Skip("no flock(2) on this platform")
+		t.Skip("no file lock on this platform")
 	}
 	registrytest.Run(t, func(t *testing.T) registry.Registry { return registry.InStore(t.TempDir()) })
 }
@@ -33,7 +34,7 @@ func TestFileConformance(t *testing.T) {
 // immutability rule holds across them.
 func TestFilePersistsAcrossInstances(t *testing.T) {
 	if !filelock.Supported {
-		t.Skip("no flock(2) on this platform")
+		t.Skip("no file lock on this platform")
 	}
 	dir := t.TempDir()
 	a, b := registry.InStore(dir), registry.InStore(dir)
@@ -64,7 +65,10 @@ func TestFilePersistsAcrossInstances(t *testing.T) {
 		t.Fatalf("%d entries, want 17: %v", len(list), err)
 	}
 	info, err := os.Stat(a.Path())
-	if err != nil || info.Mode().Perm() != 0o600 {
+	// Windows has no Unix permission bits: Go uses only the owner-writable bit there (the
+	// read-only attribute; `go doc os.Chmod`, Go 1.24.7), so a writable file reads as 0666.
+	// Only the mode check is limited to Unix; the concurrency checks above run everywhere.
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Errorf("registry file mode: %v %v", info, err)
 	}
 }

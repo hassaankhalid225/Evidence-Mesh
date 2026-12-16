@@ -46,8 +46,12 @@ flowchart LR
   subgraph TB8["TB8 Identity provider (customer's or ours)"]
     IDP["OIDC provider"]
   end
+  subgraph TB9["TB9 AWS KMS (built, ADR-0020; tested against a fake only)"]
+    KMS["KMS Ed25519 key: Sign, GetPublicKey"]
+  end
   CLI -- "HTTPS + tenant credentials" --> TEN
   CLI -- "SHA-256 digest only" --> TSA
+  CLI -- "SigV4: DSSE PAE ≤ 4096 bytes or a digest statement" --> KMS
   CLI --> PACK
   PACK --> VER
   API -.-> CLI
@@ -88,12 +92,24 @@ service, **E**levation of privilege. Impact: H/M/L.
 
 | STRIDE | Threat | Impact | Mitigation in code | Planned |
 |---|---|---|---|---|
-| S | Attacker with the private key signs false packs in our name | H | Key generated with `crypto/rand`; written `0600` inside a `0700` directory; `GenerateKey` **refuses to overwrite** an existing key (`evidence/keys.go`, test `TestGenerateKeyRefusesOverwrite`, CLI test `TestKeygenRefusesOverwrite`) | Key in KMS/HSM, sign-only IAM (FR-EVD-10/11, ADR-0006). **Built:** signed, time-stamped key history with rotation and revocation (ADR-0007, V17): a revoked key's signatures after `compromisedSince` fail, and keys it added are void. Planned: offline root key, daily published history head |
+| S | Attacker with the private key signs false packs in our name | H | Key generated with `crypto/rand`; written `0600` inside a `0700` directory; `GenerateKey` **refuses to overwrite** an existing key (`evidence/keys.go`, test `TestGenerateKeyRefusesOverwrite`, CLI test `TestKeygenRefusesOverwrite`). **Built:** signed, time-stamped key history with rotation and revocation (ADR-0007, V17): a revoked key's signatures after `compromisedSince` fail, and keys it added are void. **Built (ADR-0020, tested against a KMS fake only):** an Ed25519 key in AWS KMS (`internal/kmssign`, `emctl --kms-key`), with a sign-only IAM policy on one key (§3.2a) | Live KMS test (needs an AWS account); offline root key, daily published history head |
 | S | Reader trusts the key shipped inside the pack (attacker substitutes their own key + re-signs) | H | V01 **warns** when no independent key is supplied ("proves integrity, not authorship"); `VERIFY.md` tells readers to get the key independently; keys in `keys/` must be named by their key ID | Public key page, key transparency log, fingerprints in contracts |
 | S | Key ID collision / mismatch tricks | L | `VerifyEnvelope` requires `keyid == KeyID(trusted pub)`; key ID = SHA-256 of raw key | — |
 | T | Signature of a plan replayed as a manifest signature | M | DSSE PAE binds `payloadType` (`evidence.PAE`); test `TestDSSERejectsTypeConfusion` | — |
 | R | Publisher later denies signing | L | Ed25519 signatures + RFC 3161 tokens over the signature bytes | Key history with rotation records |
-| I | Private key read by another local user | H | File mode `0600`; demo keeps the private key outside the pack directory (`<out>/keys/`) | KMS (key never leaves) |
+| I | Private key read by another local user | H | File mode `0600`; demo keeps the private key outside the pack directory (`<out>/keys/`). With `--kms-key` there is no private key on the host (ADR-0020) | Retire the file key once KMS signs (no command yet, ADR-0020 §8) |
+
+### 3.2a AWS KMS signer — TB9 (built, ADR-0020; tested against a contract fake only)
+
+| STRIDE | Threat | Impact | Mitigation in code | Planned |
+|---|---|---|---|---|
+| S | Stolen AWS credentials sign false packs | H | The IAM policy allows only `kms:Sign` (with `kms:SigningAlgorithm` = `ED25519_SHA_512`, `kms:MessageType` = `RAW`) and `kms:GetPublicKey` on one key (`docs/user-guide/KMS_SIGNING.md`); credentials only from the AWS default chain, never from flags or repository files (`kmssign.NewClient`) | Short-lived role credentials; CloudTrail review of `Sign` calls; revoke the key in the history (`compromisedSince`) on suspicion |
+| S | A wrong KMS endpoint, a re-pointed alias or another key's ARN supplies a key the publisher did not intend | H | The KMS key signs only if the signed key history allows its key ID now (`openSigningPublisher`; test `TestKMSKeyThroughCLI`: alias re-pointed → refused before `Sign`); the key ARN from `GetPublicKey` is pinned for every `Sign` (`kmssign.Open`) | — |
+| T | KMS (or a man in the middle) returns a signature for another message or key, a non-Ed25519 signature, or a wrong algorithm label | H | Every signature must name the pinned ARN and `ED25519_SHA_512`, be 64 bytes and verify locally against the public key before it is used (`kmssign.Signer.Sign`; tests `TestSignRefusesBadAnswers`) | — |
+| T | A large payload is signed by digest and the file is swapped | H | Digest statement with size and SHA-256 of the pack file (ADR-0008); verifiers check both (`TestKMSSignedPackTampering`) | — |
+| I | Credentials or signed bodies leak into logs | M | SDK wire logging off (`ClientLogMode = 0`, no-op logger); errors carry the KMS error name and key ARN only; tests check the secret never appears in requests or errors | — |
+| D | KMS throttling or outage | M | At most 3 attempts per call (`AWS_MAX_ATTEMPTS` cannot raise it), 30 s timeout; the command fails and writes nothing (`TestRetriesAreBounded`, `TestSignTimesOut`) | Queue retry with back-off for server-side generation (ADR-0012 slice 2) |
+| R | The publisher denies a KMS signature | L | Same as file keys: the key is in the signed history, every signature is RFC 3161 time-stamped | CloudTrail as a second record |
 
 ### 3.3 Time-Stamp Authority — TB3
 
@@ -270,7 +286,7 @@ ADR-0018 (PRD F-ADM-06, FR-ADM-04). Code: `internal/orgs`, `internal/api/org.go`
 
 | STRIDE | Threat | Impact | Mitigation in code / repo | Planned |
 |---|---|---|---|---|
-| T | Malicious or vulnerable dependency | H | Four direct dependencies only (`go.mod`: `digitorus/pkcs7`, `digitorus/timestamp`, `yaml.v3`, `lib/pq` for the PostgreSQL queue, chosen over pgx because the pgx releases that build with Go 1.24 have known vulnerabilities, ADR-0002); `go.sum` pins hashes; **govulncheck** in CI; release SBOMs list every linked module | Dependency review; licence scan |
+| T | Malicious or vulnerable dependency | H | Five direct dependencies only (`go.mod`: `digitorus/pkcs7`, `digitorus/timestamp`, `yaml.v3`, `lib/pq` for the PostgreSQL queue, chosen over pgx because the pgx releases that build with Go 1.24 have known vulnerabilities, ADR-0002; `golang.org/x/sys` for Windows file locks, linked into Windows builds only, ADR-0014); `go.sum` pins hashes; **govulncheck** in CI; release SBOMs list every linked module | Dependency review; licence scan |
 | I | Secret committed | H | **gitleaks** job on full history in CI | — |
 | T | Bad code merged | M | CI: gofmt, `go vet`, golangci-lint (incl. `gosec`, `errorlint`, `bodyclose`), `go test -race`, offline demo; workflow `permissions: contents: read` | Branch protection, required reviews |
 | T | Compromised third-party GitHub Action (tags are mutable) | M | **Pinned to commit SHAs** (the SHAs the runner resolved for `@v4`, `@v5`, `@v8`, `@v2` on 2026-12-15, tag kept as a comment) | Dependabot (or Renovate) to propose SHA updates |
@@ -335,8 +351,9 @@ inspection. That is the claim; no stronger claim may be made in sales or packs.
 | R2 | Ground-truth catalogue/log changed after plan | — | — | Engine | **Fixed 2026-12-15** (V09) |
 | R3 | Non-hex file smuggled into `captures/` | — | — | Engine | **Fixed 2026-12-15** (V13) |
 | R4 | Publisher fabricates a whole consistent pack | Low | High | Founder | Accept with transparency: public methodology, external TSA, key history, daily run index; customer-run worker later |
-| R5 | Signing key on a workstation disk (file key) | Medium | High | Founder | Accept for demos only; KMS before first customer pack (M8) |
-| R6 | KMS Ed25519 4096-byte RAW limit vs large DSSE PAE | High (design) | Medium | Engine | ADR before M8 (ARCHITECTURE.md §8) |
+| R5 | Signing key on a workstation disk (file key) | Medium | High | Founder | Accept for demos only. KMS signer built (ADR-0020, `--kms-key`), tested against a fake only: run it against a real AWS key before the first customer pack (M8) |
+| R6 | ~~KMS Ed25519 4096-byte RAW limit vs large DSSE PAE~~ **Fixed 2026-12-15/16** (ADR-0008 digest statements; ADR-0020 signer declares the limit) | — | — | Engine | — |
+| R21 | The KMS signer is tested only against a contract fake built from the documentation; the Ed25519 signature and SPKI encodings, region availability and the IAM conditions are **UNVERIFIED** live | Medium | Medium | Founder | The signer refuses anything it cannot check (fails closed); first live run checks ADR-0020 "Not verified" |
 | R7 | Development TSA tokens mistaken for trusted time | Medium | Medium | Engine | Warnings exist; use an external TSA for every customer pack |
 | R8 | Old packs fail V10 after rule-set change | Low (multi-rule-set verifier built) | Medium | Engine | Registry of released rule sets; committed test packs per rule set; procedure in EVIDENCE_PACK_SPEC §10 |
 | R9 | GitHub Actions referenced by mutable tags | Low | Medium | Engine | Done 2026-12-15: SHAs pinned; keep them updated |
@@ -348,7 +365,7 @@ inspection. That is the claim; no stronger claim may be made in sales or packs.
 | R15 | ~~API tokens are not scoped~~ **Fixed 2026-12-16** (ADR-0013): scopes, `read` by default and for old tokens; tokens expire after 90 days by default | — | — | Engine | Revoke on suspicion (`emctl tokens revoke`, immediate); short `--expires` for automation |
 | R16 | Compromised identity provider can sign in as any allowed subject | Low | High | Customer | Allow-list, audit log, 12 h session cap; use the IdP the customer already trusts (§3.8b) |
 | R17 | The roles file and the token file are unsigned configuration: whoever can write them holds every right | Low | High | Operator | File permissions (0600, operator-owned), configuration management; fail closed on a broken file; audit log and in-app role management planned (§3.8c) |
-| R18 | Store on a network filesystem or on Windows: `flock(2)` may not exclude other hosts (NFS emulation **UNVERIFIED**), and Windows has no `flock` in Go's standard library | Low | High | Operator | Keep run stores on a local filesystem; emctl refuses lock-guarded writes where `flock` is missing (ADR-0014); Windows lock (`LockFileEx`) once a Windows CI runner exists |
+| R18 | Store on a network filesystem: `flock(2)` may not exclude other hosts (NFS emulation **UNVERIFIED**); on Windows a crashed holder's `LockFileEx` lock is released by the OS "depending upon available system resources", and a rename over a ledger held open by an unlocked reader may fail (**UNVERIFIED**) | Low | High | Operator | Keep run stores on a local filesystem; Windows locks with `LockFileEx` (ADR-0014 addendum, CI job `go-windows`); a failed rename leaves the old valid ledger; emctl refuses lock-guarded writes on platforms with neither lock |
 | R19 | The public demo (ADR-0015) is unauthenticated: if it were ever given a real store, that data would be public | Low | High | Founder | The demo server refuses any ledger entry outside `sim/...` streams and any private key in the store; the deploy script copies public keys only and checks the staged project; no flag points the demo at another store |
 | R20 | With `emserver --orgs` (ADR-0018), organisations share one process, one operating-system user, the OIDC client and allow-list, and the verification slots: a bug in shared code, or the host account, reaches every store, and one organisation can slow the others | Low | High | Operator | Separate stores, credential files and handler sets per organisation, the organisation from the credential only, route-table and fuzz tests (§3.8d); where a customer needs operating-system isolation, one `emserver` per organisation under its own user |
 

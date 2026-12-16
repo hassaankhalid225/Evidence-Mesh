@@ -21,12 +21,13 @@ func cmdHeads(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	store := fs.String("store", ".em/store", "run store whose ledger head is published")
 	out := fs.String("out", "", "heads file to append to (default: <store>/"+bundle.FileHeads+")")
 	keyPath := fs.String("key", "", "Ed25519 signing key (PEM). Default: <store>/keys/signing-key.pem")
+	kmsKey := fs.String("kms-key", "", "sign with this AWS KMS Ed25519 key instead (key ID, ARN or alias; added by `emctl keys add-kms`; credentials from the standard AWS chain)")
 	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: the store's development TSA")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl heads [--store DIR] [--out FILE] [--key FILE] [--tsa-url URL]")
+		fmt.Fprintln(stderr, "usage: emctl heads [--store DIR] [--out FILE] [--key FILE | --kms-key KEY] [--tsa-url URL]")
 		return errUsage
 	}
 	path := *out
@@ -37,7 +38,7 @@ func cmdHeads(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	if err != nil {
 		return fmt.Errorf("ledger: %w", err)
 	}
-	pub, err := openSigningPublisher(ctx, *keyPath, filepath.Join(*store, "keys"), *tsaURL)
+	pub, err := openSigningPublisher(ctx, *keyPath, filepath.Join(*store, "keys"), *tsaURL, *kmsKey)
 	if err != nil {
 		return err
 	}

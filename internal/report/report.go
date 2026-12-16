@@ -328,6 +328,10 @@ func seedLines(sc *reconcile.SeedCheck) (string, []string) {
 	}
 	line := fmt.Sprintf("Seed verification (%s): %d of %d seeded items read back by their recorded provider ID as planted.",
 		orText(sc.Method, "pre-registered, no read-back recorded"), sc.Verified, sc.Items)
+	if n := len(sc.NotObservable); n > 0 {
+		line += fmt.Sprintf(" Not required: %s, deleted, of a kind whose deleted items the provider does not show.",
+			plural(n, "seeded item"))
+	}
 	if !sc.Complete() {
 		line += " The ground truth is not proven intact, so this run gives no PASS or FAIL (SEED_INCOMPLETE)."
 	}

@@ -209,8 +209,8 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   (A4, clause-map margin, header rows repeated across pages, "Page N of M"). The same data gives
   a byte-identical PDF (no clock; `/ID` from the content), every PDF passes a structural check
   and the wording lint, and `qpdf --check` is clean. `emctl weekly` writes `.pdf` with `.html` and
-  `.json`; `emctl report --pdf` for run and period reports. Not PDF/A: standard fonts are named,
-  not embedded (ADR-0011 lists what PDF/A would need).
+  `.json`; `emctl report --pdf` for run and period reports. PDF/A-2b since ADR-0019 (embedded Go
+  fonts, XMP, sRGB output intent; veraPDF in CI).
 - **Known-limitations registry** (F-ENG-04, `internal/limits`, `docs/methodology/LIMITATIONS.md`):
   one versioned, hashed list of the providers' documented limitations (one entry today, for M365
   immutable IDs; Gmail and Slack caveats are avoided by their recipes and recorded in their
@@ -432,6 +432,34 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   from the credential, never from the request; a route-table test and a fuzz test prove no
   cross-organisation reads. `emctl orgs check`. Not built: per-organisation sign-in providers,
   organisation admin over HTTP, per-organisation audit log (no audit log yet).
+- **Professional, user-controlled web UI** (`docs/product/03-DESIGN-SYSTEM.md`): grouped sidebar
+  (collapsible, drawer on phones), breadcrumbs, Ctrl/Cmd+K command palette and `?` shortcuts;
+  Settings page (theme, density, motion, UTC or local time, rows per page, auto-refresh,
+  shortcuts, saved views; this browser only); list tables with search, column sort, column
+  toggle and formula-safe CSV export; filters, sort and compare ticks kept in the URL; Getting
+  started page, inline `?` help, loading placeholders, Try again on errors; print styles; light
+  and dark tokens checked for WCAG 2.2 AA. Read-only: no write endpoints. Not built: search and
+  sort beyond the loaded rows, rows-per-page on Drift and Gaps, request IDs (server sends none).
+- **Seed read-back for the real connectors** (FR-SEED-02, FR-SEED-05; rule set **`rs-1.6.0`**):
+  M365 mail (`GET /users/{u}/messages/{id}`), Slack (`conversations.history` single-message recipe,
+  `conversations.replies` for replies) and Gmail (`users.messages.get?format=minimal`) implement
+  `provider.SeedVerifier` and `SeedSettler`; settle window 30 s (our choice, UNVERIFIED against the
+  providers, can only lead to SEED_INCOMPLETE). rs-1.6.0: deleted items of a kind the provider
+  never shows are listed as not observable instead of being required. Tested against the contract
+  fakes only; no live tenant.
+- **PDF/A-2b reports and external feed validation** (ADR-0019): embedded Go fonts, XMP, sRGB output
+  intent; CI jobs `pdfa` (veraPDF 1.30.4, pinned and signature-checked) and `feeds` (W3C feed
+  validator code for Atom/RSS, JSON Feed Validator), both run offline. The validator found and we
+  fixed missing `atom:content` and links in the Atom drift feed.
+- **Windows file locks** (ADR-0014 addendum): `LockFileEx` in `internal/filelock`; CI job
+  `go-windows`. Cross-compiled here; first real run is in CI.
+- **AWS KMS signer** (M8, ADR-0020): Ed25519 KMS keys (`ECC_NIST_EDWARDS25519`, `ED25519_SHA_512`,
+  RAW), no pack-format change; `emctl --kms-key`, `emctl keys add-kms`; least-privilege IAM policy
+  in `docs/user-guide/KMS_SIGNING.md`. Tested against a KMS contract fake only (no AWS account).
+- **Request IDs, paging and search**: `X-Request-Id` on every response (in problem bodies and the
+  request log; the query string is never logged); rows per page on Drift and Gaps; `GET
+  /api/v1/runs?q=` server-side search; the web app loads pages on demand (main chunk 397 kB, was
+  560 kB) with a bundle-size check in `npm run check`.
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).
@@ -444,25 +472,22 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    pages as evidence. It deliberately still uses the requested size for page-boundary analysis,
    because a service cap of P−1 cannot be told apart from one item lost per page (see
    `docs/providers/m365-mail.md` §6). Revisit once a live tenant shows Graph's paging behaviour.
-2. KMS signer (M8). The pack format is ready: per ADR-0008, a signer with a message limit signs a
-   digest statement, and both verifiers accept it (AWS KMS limit of 4096 bytes verified on the
-   `Sign` page, 2026-12-15). The KMS client still needs an AWS account to test against.
+2. KMS signer (M8, ADR-0020): built and tested against a fake. Next: a live run against a real
+   AWS key (needs an AWS account), `emserver` signing (ADR-0012 slice 2), `emctl schedule` with
+   `--kms-key`, and a command to retire the file key with a KMS-signed retire event.
 3. M365 streams in `emctl schedule` once a tenant exists. Several scheduler processes per store
    are done (ADR-0014); deferred there: checkpointed campaign steps (revisit with live tenants),
-   Windows file locks (`LockFileEx`, needs a Windows CI runner) and scheduler failover.
+   and scheduler failover (Windows file locks are done, ADR-0014 addendum).
    Incremental ledger verification is done (a locked append on 5,000 entries: about 5.5 ms,
    was about 470 ms).
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
 5. Pack builder slice 2 (ADR-0012): token scopes and roles are done (ADR-0013); next the
    tamper-evident audit log (FR-ADM-03; its mechanism waits on the patent-attorney check), then an async generation
    endpoint with server-side signing (KMS).
-6. Seed verification for the real connectors (`provider.SeedVerifier` for M365, Slack, Gmail:
-   a documented direct read by ID for each, cited) and a provider-specific settle window before
-   the read-back (FR-SEED-02); then the FR-SEED-05 stability re-read before a drift is confirmed.
-7. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP,
-   veraPDF in CI); a first live Slack, Teams or email delivery; a web page for the alert
-   delivery history. Feeds: run the three drift
-   feeds through an external validator (FR-FEED-02 acceptance; `UNVERIFIED` today). Change watcher: an OpenAPI YAML differ if ever needed.
+6. Seed verification for the real connectors is built against fakes (`rs-1.6.0`); next a live run
+   per connector to measure the real settle time and replace the UNVERIFIED 30 s choice.
+7. Alerts: routes managed in the web app (needs write endpoints, so the audit log first) and a
+   first live Slack, Teams or email delivery. Change watcher: an OpenAPI YAML differ if ever needed.
 
 ## Founder actions (things only you can do)
 1. **Buy test tenants** (about US$82.50/month in total; see `docs/research/00-SYNTHESIS.md`). Start

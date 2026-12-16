@@ -657,7 +657,8 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		"GET /api/v1/openapi.yaml":      {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},
 		"GET /api/v1/streams":           {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}, {seeded, "/api/v1/streams", 200}},
 		"GET /api/v1/runs": {{good, "/api/v1/runs", 200}, {good, "/api/v1/runs?limit=2", 200}, {good, "/api/v1/runs?verdict=FAIL&limit=1", 200},
-			{seeded, "/api/v1/runs?verdict=SEED_INCOMPLETE", 200},
+			{seeded, "/api/v1/runs?verdict=SEED_INCOMPLETE", 200}, {good, "/api/v1/runs?q=CHAT+run_&limit=1", 200},
+			{good, "/api/v1/runs?q=no-such-run", 200}, {good, "/api/v1/runs?q=" + strings.Repeat("a", 201), 400},
 			{good, "/api/v1/runs?limit=999", 400}, {bad, "/api/v1/runs", 503}},
 		"GET /api/v1/runs/{runId}": {{good, run, 200}, {tampered, "/api/v1/runs/" + ts.chat[0], 200}, {good, "/api/v1/runs/run_x", 400},
 			{seeded, seedRun, 200}, {dual, dualRun, 200},
@@ -775,6 +776,15 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		} else if etag != "" {
 			t.Errorf("%s %d: undeclared ETag header", label, resp.StatusCode)
 		}
+		// X-Request-Id: on every response, declared for every response, valid against its schema.
+		rid := resp.Header.Get(headerRequestID)
+		if decl, ok := headers[headerRequestID].(map[string]any); ok {
+			for _, e := range sp.validate(t, sp.resolve(t, decl)["schema"].(map[string]any), rid, label+" X-Request-Id") {
+				t.Error(e)
+			}
+		} else {
+			t.Errorf("%s %d: X-Request-Id is not declared for this response", label, resp.StatusCode)
+		}
 		if resp.StatusCode == http.StatusNotModified {
 			if len(body) != 0 || resp.Header.Get("Content-Type") != "" {
 				t.Errorf("%s: 304 with a body or a Content-Type", label)
@@ -809,6 +819,12 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		}
 		for _, e := range sp.validate(t, media["schema"].(map[string]any), decodeJSON(t, body), fmt.Sprintf("%s %d", label, resp.StatusCode)) {
 			t.Error(e)
+		}
+		if mt == "application/problem+json" {
+			var p Problem
+			if err := json.Unmarshal(body, &p); err != nil || p.RequestID != rid {
+				t.Errorf("%s %d: problem requestId %q, want the X-Request-Id %q (%v)", label, resp.StatusCode, p.RequestID, rid, err)
+			}
 		}
 	}
 	for op, list := range samples {
@@ -902,4 +918,51 @@ func routePerm(s *Server, op string) string {
 		}
 	}
 	return ""
+}
+
+// The page-size limits and the runs search bound in openapi.yaml are the ones the handlers
+// enforce, and every list the web app pages with its rows-per-page setting (25, 50, 100 or 200;
+// web/src/lib/prefs.ts) accepts the largest of them.
+func TestContractListLimitsMatchServer(t *testing.T) {
+	sp := loadSpec(t)
+	ops := sp.operations()
+	param := func(op, name string) map[string]any {
+		t.Helper()
+		for _, p := range ops[op]["parameters"].([]any) {
+			p := sp.resolve(t, p.(map[string]any))
+			if p["name"] == name {
+				return sp.resolve(t, p["schema"].(map[string]any))
+			}
+		}
+		t.Fatalf("%s has no parameter %s", op, name)
+		return nil
+	}
+	num := func(v any) int {
+		n, err := strconv.Atoi(fmt.Sprint(v))
+		if err != nil {
+			t.Fatalf("not an integer: %v", v)
+		}
+		return n
+	}
+	const webMaxPageSize = 200
+	for op, want := range map[string][2]int{
+		"GET /api/v1/runs":         {defaultRunsLimit, maxRunsLimit},
+		"GET /api/v1/drift/issues": {defaultPageLimit, maxPageLimit},
+		"GET /api/v1/drift/events": {defaultPageLimit, maxPageLimit},
+		"GET /api/v1/gaps":         {defaultPageLimit, maxPageLimit},
+	} {
+		lim := param(op, "limit")
+		if num(lim["default"]) != want[0] || num(lim["maximum"]) != want[1] || num(lim["minimum"]) != 1 {
+			t.Errorf("%s: limit schema %v, server default %d and maximum %d", op, lim, want[0], want[1])
+		}
+		if want[1] < webMaxPageSize {
+			t.Errorf("%s: maximum limit %d is below the web app's largest page size %d", op, want[1], webMaxPageSize)
+		}
+		if c := param(op, "cursor"); num(c["maxLength"]) != maxFilterLen {
+			t.Errorf("%s: cursor maxLength %v, server %d", op, c["maxLength"], maxFilterLen)
+		}
+	}
+	if q := param("GET /api/v1/runs", "q"); num(q["maxLength"]) != maxRunsQueryLen {
+		t.Errorf("runs q maxLength %v, server %d", q["maxLength"], maxRunsQueryLen)
+	}
 }

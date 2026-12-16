@@ -77,7 +77,7 @@ func BenchmarkLedgerFileAppendIncremental(b *testing.B) {
 
 func benchAppend(b *testing.B, n int, full bool) {
 	if !filelock.Supported {
-		b.Skip("no flock(2)")
+		b.Skip("no file lock on this platform")
 	}
 	path := benchLedger(b, n)
 	f, _, err := OpenLedgerFile(path, DefaultPolicy)
@@ -105,7 +105,7 @@ func benchAppend(b *testing.B, n int, full bool) {
 // verification) by a new LedgerFile, against ReadJSONL alone.
 func BenchmarkOpenLedgerFile5000(b *testing.B) {
 	if !filelock.Supported {
-		b.Skip("no flock(2)")
+		b.Skip("no file lock on this platform")
 	}
 	path := benchLedger(b, 5000)
 	b.Run("OpenLedgerFile", func(b *testing.B) {

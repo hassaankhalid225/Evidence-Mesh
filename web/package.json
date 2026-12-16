@@ -18,7 +18,8 @@
     "test:watch": "vitest",
     "gen:api": "node scripts/gen-api.mjs --write",
     "check:api": "node scripts/gen-api.mjs --check",
-    "check": "npm run check:api && npm run typecheck && npm run lint && npm test && npm run build"
+    "check:bundle": "node scripts/check-bundle.mjs",
+    "check": "npm run check:api && npm run typecheck && npm run lint && npm test && npm run build && npm run check:bundle"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.7",

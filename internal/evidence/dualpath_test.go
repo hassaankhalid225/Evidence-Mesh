@@ -33,7 +33,7 @@ func TestDualPathPackVerifies(t *testing.T) {
 			t.Fatalf("does not verify:\n%s", strings.Join(failed(rep), "\n"))
 		}
 		res := rep.Recomputed
-		if res.RuleSet != "rs-1.5.0" || res.Verdict != reconcile.Pass || len(res.Paths) != 2 || res.CrossPath == nil {
+		if res.RuleSet != reconcile.RuleSetVersion || res.Verdict != reconcile.Pass || len(res.Paths) != 2 || res.CrossPath == nil {
 			t.Fatalf("recomputed %s %s paths %+v cross %+v", res.RuleSet, res.Verdict, res.Paths, res.CrossPath)
 		}
 		if res.Paths[1].Method != sim.MethodExport || res.CrossPath.InBoth != res.CrossPath.ItemsCompared || res.CrossPath.Disagreements != 0 {

@@ -3,6 +3,7 @@
 - **Status:** Accepted (delegated, see ADR-0000; not a GATE, so there is no GATE-LOG entry).
   Implemented: `internal/filelock`, `drift.LedgerFile`, `emctl schedule --worker`.
   Addendum 2026-12-16: incremental verification of locked appends (end of this ADR).
+  Addendum 2026-12-16: Windows file locks with `LockFileEx` (end of this ADR).
 - **Date:** 2026-12-16
 - **Related:** ADR-0002 (job queue; this ADR answers its follow-up "several scheduler processes on
   one store" and decides about "checkpointed campaign steps"), `docs/architecture/SCHEDULER.md`.
@@ -143,6 +144,8 @@ API lists only directories named like run IDs.
   directory. Before this ADR these ran on Windows without any protection against a second
   process. `emverify` and read-only commands are unaffected. A Windows lock (`LockFileEx` through
   `syscall.NewLazyDLL`, still standard library) waits for a Windows CI runner to test it.
+  **Superseded for Windows** by the addendum "Windows file locks" below: Windows now locks with
+  `LockFileEx`; only platforms with neither (solaris, illumos, aix, plan9, wasm) still refuse.
 - **Not locked:** `emctl heads` (run it from one cron job; it only reads the ledger) and a manual
   `emctl weekly` beside the scheduler's weekly report.
 - **Leftovers:** a process that crashes mid-run leaves a `runs/.pending-*` directory (ignored by
@@ -274,3 +277,85 @@ file, `fsync`), about 1 ms per MB here, no longer with per-entry JSON work. The 
 whole file was already there before. How much `fsync` costs on a production disk rather than this
 `nobarrier` mount is **UNVERIFIED**. Revisit (option 4 with a recovery rule for a torn last line,
 or segment files) only if ledgers reach tens of megabytes.
+
+## Addendum (2026-12-16): Windows file locks with `LockFileEx`
+- **Status:** Accepted (delegated, ADR-0000; not a GATE). Implemented in
+  `internal/filelock/flock_windows.go`; tested on Windows by the CI job `go-windows`.
+
+### Decision
+- `internal/filelock` on Windows takes an exclusive `LockFileEx` lock on the same lock files as
+  on Unix, and releases it with `UnlockFileEx` before closing the handle. `Acquire` waits
+  (no `LOCKFILE_FAIL_IMMEDIATELY`); `TryAcquire` passes `LOCKFILE_FAIL_IMMEDIATELY` and reports
+  `ERROR_LOCK_VIOLATION` as "held by another holder". Every other error is an error.
+- Called through `golang.org/x/sys/windows` (v0.41.0, the newest release whose `go.mod` asks for
+  no newer Go than 1.24; v0.42.0 and later require Go 1.25, checked on proxy.golang.org on
+  2026-12-16) instead of `syscall.NewLazyDLL`: the Go team's maintained bindings, with the
+  `Overlapped` type and error constants, rather than hand-written ones. It is linked only into
+  Windows builds (on Linux and macOS `go list -deps` of the binaries does not include it), so
+  Linux and macOS binaries and their SBOMs do not change.
+- Build constraints: `flock_unix.go` for linux, darwin and the four BSDs (where `syscall.Flock`
+  exists; not the `unix` tag, which also covers solaris, illumos and aix), `flock_windows.go` for
+  windows, `flock_other.go` for everything else (`Supported = false`, `ErrUnsupported`).
+
+### What the documentation says (Microsoft Learn, accessed 2026-12-16)
+- `LockFileEx` (https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex):
+  `LOCKFILE_EXCLUSIVE_LOCK` "requests an exclusive lock"; `LOCKFILE_FAIL_IMMEDIATELY` "returns
+  immediately if it is unable to acquire the requested lock. Otherwise, it waits." For a handle
+  not opened for asynchronous I/O (Go's `os.OpenFile` does not use `FILE_FLAG_OVERLAPPED`;
+  `syscall.Open`, Go 1.24.7 source) "this call waits until the lock is granted or an error
+  occurs". "If the locking process opens the file a second time, it cannot access the specified
+  region through this second handle until it unlocks the region": like `flock(2)`, two `Acquire`
+  calls exclude each other inside one process too. "Locking a region that goes beyond the
+  current end-of-file position is not an error."
+- Same page, on crashes: "If a process terminates with a portion of a file locked or closes a file
+  that has outstanding locks, the locks are unlocked by the operating system. However, the time
+  it takes for the operating system to unlock these locks depends upon available system
+  resources." No stale lock survives a crash, but the release is not necessarily immediate: a
+  restarted scheduler may be refused for a moment ("already the scheduler of this store") and
+  should simply be restarted by its supervisor. The cross-process test retries for up to 10 s.
+- `UnlockFileEx` (https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-unlockfileex):
+  "The region to unlock must correspond exactly to an existing locked region" and "Locks are
+  released before the CloseHandle function is finished processing."
+- `ERROR_LOCK_VIOLATION` is 33, "The process cannot access the file because another process has
+  locked a portion of the file." (https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-).
+  That this is the code `LockFileEx` returns with `LOCKFILE_FAIL_IMMEDIATELY` on a held range is
+  not stated on the `LockFileEx` page: **UNVERIFIED** from documentation; the `go-windows` job
+  tests it (`TryAcquire` must report a lock held by another process, and by another handle in the
+  same process, as busy without an error).
+
+### One difference from `flock(2)`: the lock is mandatory for its bytes
+"Locking a portion of a file for exclusive access denies all other processes both read and write
+access to the specified region of the file" (`LockFileEx` page). Locking the whole lock file
+would make the holder note ("pid 123 since …") unreadable, and the messages that name the holder
+would lose it. The lock therefore covers **one byte at offset 64 KiB**, beyond the note (at most
+80 characters): every holder locks the same byte, so they exclude each other, and the note stays
+readable (`TestHolderNoteReadableWhileHeld`). Nothing ever reads or writes that byte.
+
+### Tests on Windows (CI job `go-windows`, `windows-latest`, `GOTOOLCHAIN=local`)
+- All of `internal/filelock` (in-process exclusion, 8 goroutines × 20 acquisitions never
+  overlapping, a waiting `Acquire`, a lock held by a child process and released by the operating
+  system when the child exits without unlocking, the readable holder note), and the whole test
+  suites of `internal/drift` (four processes appending to one ledger), `internal/fixture/registry`,
+  `internal/watch` and `internal/scheduler`.
+- The four tests of `cmd/emctl/multiprocess_test.go` (three `emctl demo --store` at once on one
+  fresh store, a refused second scheduler, worker flag checks, a refused second alert
+  deliverer). The rest of the emctl CLI suite is not run on Windows: it was never ported and
+  asserts Unix file modes.
+- Skipped on Windows: one assertion only, the 0600 mode of the fixture registry file (Windows has
+  no Unix permission bits; Go uses only the owner-writable bit there, `go doc os.Chmod`). No test
+  is skipped. `-race` runs in the Linux job only.
+- Before this addendum was merged, the Windows code was only **cross-compiled** (`GOOS=windows go
+  vet ./...`, `GOOS=windows go test -c` for every package above, windows/amd64, 386 and arm64
+  for `internal/filelock`); its first run on Windows is the `go-windows` job.
+
+### Not covered (UNVERIFIED)
+- **Rename over an open ledger.** Locked writers replace files by writing a temporary file and
+  renaming it; Go 1.24.7's `os.Rename` on Windows is `MoveFileEx(..., MOVEFILE_REPLACE_EXISTING)`
+  and Go opens files without `FILE_SHARE_DELETE` (Go 1.24.7 source). Whether a reader that does
+  not take the lock (`emserver`, `emverify`, `emctl heads`) holding the ledger open at that moment
+  makes the rename fail is **UNVERIFIED**; if it does, the append fails with an error (the
+  ledger on disk stays the old, valid file), and the scheduler records the run as failed. The
+  same may apply to antivirus scanners that open new files briefly. Revisit with a bounded retry
+  if the Windows job or a Windows user shows it.
+- Network shares (SMB): the `LockFileEx` page lists SMB 3.0 as supported, but a store shared by
+  several hosts remains unsupported, as on Unix.

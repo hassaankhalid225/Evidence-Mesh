@@ -2,14 +2,17 @@
 // it only to callers with alerts:admin, so a 403 is an expected answer and is explained plainly.
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
-import type { ReactNode } from "react";
 import { ApiError, type AlertDelivery, type AlertDeliveryAttempt, type AlertDeliveryList } from "../api/client";
 import { alertDeliveriesQuery } from "../api/queries";
 import { Badge, type Tone } from "../components/Badge";
+import { DataTable, type Column } from "../components/DataTable";
 import { InfoIcon } from "../components/icons";
+import { SavedViews } from "../components/ListControls";
 import {
   buttonClass,
   Empty,
+  Field,
+  filterBarClass,
   inputClass,
   PageHeader,
   secondaryButtonClass,
@@ -19,12 +22,14 @@ import {
   tdNum,
   th,
   thNum,
+  Tiles,
 } from "../components/Page";
 import { ProblemAlert } from "../components/Problem";
 import { QueryView } from "../components/QueryView";
 import { field } from "../components/StreamFilter";
 import { Time } from "../components/Time";
 import { formatWait, plural } from "../lib/format";
+import { useTableControl } from "../lib/listParams";
 import { DELIVERY_STATES, type AlertDeliveriesSearch } from "../router";
 
 const listRoute = getRouteApi("/alerts");
@@ -126,21 +131,15 @@ function DeliveriesError({ error }: { error: unknown }) {
 }
 
 function Totals({ totals }: { totals: AlertDeliveryList["totals"] }) {
-  const tiles: { label: string; value: number }[] = [
-    { label: "Deliveries", value: totals.delivered + totals.pending + totals.failed },
-    { label: "Delivered", value: totals.delivered },
-    { label: "Pending", value: totals.pending },
-    { label: "Failed for good", value: totals.failed },
-  ];
   return (
-    <dl className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-      {tiles.map((t) => (
-        <div key={t.label} className="rounded-md border border-border bg-surface p-3">
-          <dt className="text-xs font-medium text-muted">{t.label}</dt>
-          <dd className="text-2xl font-bold tabular-nums">{t.value}</dd>
-        </div>
-      ))}
-    </dl>
+    <Tiles
+      tiles={[
+        { label: "Deliveries", value: totals.delivered + totals.pending + totals.failed },
+        { label: "Delivered", value: totals.delivered },
+        { label: "Pending", value: totals.pending, ...(totals.pending > 0 ? { tone: "warn" as const } : {}) },
+        { label: "Failed for good", value: totals.failed, ...(totals.failed > 0 ? { tone: "fail" as const } : {}) },
+      ]}
+    />
   );
 }
 
@@ -164,92 +163,66 @@ function AlertCell({ d }: { d: AlertDelivery }) {
   );
 }
 
-function DeliveriesTable({ deliveries, state }: { deliveries: AlertDelivery[]; state: State | undefined }) {
-  if (deliveries.length === 0) {
-    return <Empty>No deliveries are in the state &ldquo;{state}&rdquo;.</Empty>;
-  }
-  return (
-    <TableRegion label="Alert deliveries">
-      <table className="w-full border-collapse">
-        <caption className="sr-only">Alert deliveries, newest last attempt first</caption>
-        <thead>
-          <tr>
-            <th scope="col" className={th}>
-              State
-            </th>
-            <th scope="col" className={th}>
-              Delivery
-            </th>
-            <th scope="col" className={th}>
-              Destination
-            </th>
-            <th scope="col" className={th}>
-              Alert
-            </th>
-            <th scope="col" className={thNum}>
-              Attempts
-            </th>
-            <th scope="col" className={th}>
-              First attempt
-            </th>
-            <th scope="col" className={th}>
-              Last attempt
-            </th>
-            <th scope="col" className={th}>
-              Last outcome
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {deliveries.map((d) => (
-            <tr key={d.deliveryId}>
-              <td className={td}>
-                <StateBadge state={d.state} />
-              </td>
-              <td className={td}>
-                <Link
-                  to="/alerts/$deliveryId"
-                  params={{ deliveryId: d.deliveryId }}
-                  className="font-mono text-xs break-all"
-                  title="Open every attempt of this delivery"
-                >
-                  {d.deliveryId}
-                </Link>
-              </td>
-              <td className={td}>
-                <Destination name={d.destination} />
-              </td>
-              <td className={td}>
-                <AlertCell d={d} />
-              </td>
-              <td className={tdNum}>{d.attempts}</td>
-              <td className={td}>
-                <Time iso={d.firstAt} />
-              </td>
-              <td className={td}>
-                <Time iso={d.lastAt} />
-              </td>
-              <td className={`${td} text-xs`}>
-                <OutcomeBadge outcome={d.lastAttempt.outcome} />
-                {d.lastAttempt.outcome !== "delivered" ? (
-                  <div className="mt-1 max-w-sm break-words">
-                    {[
-                      d.lastAttempt.httpStatus ? `HTTP ${d.lastAttempt.httpStatus}` : "",
-                      d.lastAttempt.errorClass ?? "",
-                      d.lastAttempt.error ?? "",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") || <None />}
-                  </div>
-                ) : null}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </TableRegion>
-  );
+function lastOutcomeText(d: AlertDelivery): string {
+  return [
+    d.lastAttempt.httpStatus ? `HTTP ${d.lastAttempt.httpStatus}` : "",
+    d.lastAttempt.errorClass ?? "",
+    d.lastAttempt.error ?? "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
+
+const deliveryColumns: Column<AlertDelivery>[] = [
+  { id: "state", header: "State", value: (d) => d.state, cell: (d) => <StateBadge state={d.state} /> },
+  {
+    id: "delivery",
+    header: "Delivery",
+    rowHeader: true,
+    value: (d) => d.deliveryId,
+    cell: (d) => (
+      <Link
+        to="/alerts/$deliveryId"
+        params={{ deliveryId: d.deliveryId }}
+        className="font-mono text-xs break-all"
+        title="Open every attempt of this delivery"
+      >
+        {d.deliveryId}
+      </Link>
+    ),
+  },
+  {
+    id: "destination",
+    header: "Destination",
+    value: (d) => d.destination,
+    cell: (d) => <Destination name={d.destination} />,
+  },
+  {
+    id: "alert",
+    header: "Alert",
+    value: (d) => kindText[d.kind] ?? d.kind,
+    csv: (d) => `${kindText[d.kind] ?? d.kind}; ${d.ledgerSeq < 0 ? "no ledger entry" : `ledger entry ${d.ledgerSeq}`}`,
+    cell: (d) => <AlertCell d={d} />,
+  },
+  { id: "attempts", header: "Attempts", numeric: true, value: (d) => d.attempts, cell: (d) => d.attempts },
+  { id: "firstAt", header: "First attempt", value: (d) => d.firstAt, cell: (d) => <Time iso={d.firstAt} /> },
+  { id: "lastAt", header: "Last attempt", value: (d) => d.lastAt, cell: (d) => <Time iso={d.lastAt} /> },
+  {
+    id: "outcome",
+    header: "Last outcome",
+    value: (d) => d.lastAttempt.outcome,
+    csv: (d) => [d.lastAttempt.outcome, lastOutcomeText(d)].filter(Boolean).join(": "),
+    className: "text-xs",
+    cell: (d) => (
+      <>
+        <OutcomeBadge outcome={d.lastAttempt.outcome} />
+        {d.lastAttempt.outcome !== "delivered" ? (
+          <div className="mt-1 max-w-sm break-words">{lastOutcomeText(d) || <None />}</div>
+        ) : null}
+      </>
+    ),
+  },
+];
 
 const pageIntro = (
   <>
@@ -265,44 +238,53 @@ export function AlertDeliveriesPage() {
   const search = listRoute.useSearch();
   const navigate = useNavigate();
   const deliveries = useQuery(alertDeliveriesQuery(search.state ? { state: search.state } : {}));
+  const control = useTableControl();
   return (
     <>
-      <PageHeader title="Alert deliveries">{pageIntro}</PageHeader>
-      <form
-        role="search"
-        aria-label="Filter alert deliveries"
-        className="mb-6 flex flex-wrap items-end gap-3 rounded-md border border-border bg-surface p-3"
-        key={search.state ?? ""}
-        onSubmit={(e) => {
-          e.preventDefault();
-          const st = field(e.currentTarget, "state");
-          const next: AlertDeliveriesSearch = {
-            state: (DELIVERY_STATES as readonly string[]).includes(st) ? (st as State) : undefined,
-          };
-          void navigate({ to: "/alerts", search: next });
-        }}
-      >
-        <div className="flex flex-col gap-1">
-          <label htmlFor="filter-state" className="text-xs font-semibold">
-            Delivery state
-          </label>
-          <select id="filter-state" name="state" defaultValue={search.state ?? "all"} className={inputClass}>
-            {(["all", ...DELIVERY_STATES] as const).map((s) => (
-              <option key={s} value={s}>
-                {stateLabel[s]}
-              </option>
-            ))}
-          </select>
+      <PageHeader title="Alert deliveries" summary="Alerts sent to webhooks, chat and email, and whether they arrived.">
+        {pageIntro}
+      </PageHeader>
+      <div className={filterBarClass}>
+        <form
+          role="search"
+          aria-label="Filter alert deliveries"
+          className="flex flex-wrap items-end gap-3"
+          key={search.state ?? ""}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const st = field(e.currentTarget, "state");
+            const next: AlertDeliveriesSearch = {
+              ...search,
+              state: (DELIVERY_STATES as readonly string[]).includes(st) ? (st as State) : undefined,
+            };
+            void navigate({ to: "/alerts", search: next });
+          }}
+        >
+          <div className="flex flex-col gap-1">
+            <label htmlFor="filter-state" className="text-xs font-semibold">
+              Delivery state
+            </label>
+            <select id="filter-state" name="state" defaultValue={search.state ?? "all"} className={inputClass}>
+              {(["all", ...DELIVERY_STATES] as const).map((s) => (
+                <option key={s} value={s}>
+                  {stateLabel[s]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button type="submit" className={buttonClass}>
+            Apply filter
+          </button>
+          {search.state ? (
+            <Link to="/alerts" search={{}} className={secondaryButtonClass}>
+              Clear filter
+            </Link>
+          ) : null}
+        </form>
+        <div className="ml-auto flex flex-wrap items-center gap-2 self-center">
+          <SavedViews page="/alerts" />
         </div>
-        <button type="submit" className={buttonClass}>
-          Apply filter
-        </button>
-        {search.state ? (
-          <Link to="/alerts" search={{}} className={secondaryButtonClass}>
-            Clear filter
-          </Link>
-        ) : null}
-      </form>
+      </div>
       <QueryView query={deliveries} label="alert deliveries" renderError={(e) => <DeliveriesError error={e} />}>
         {(data) =>
           !data.recorded ? (
@@ -324,7 +306,18 @@ export function AlertDeliveriesPage() {
                   ))}
                 </ul>
                 <div className="space-y-3">
-                  <DeliveriesTable deliveries={data.deliveries} state={search.state} />
+                  <DataTable
+                    id="alert-deliveries"
+                    label="Alert deliveries"
+                    caption="Alert deliveries, newest last attempt first"
+                    rows={data.deliveries}
+                    rowKey={(d) => d.deliveryId}
+                    columns={deliveryColumns}
+                    control={control}
+                    noun={["delivery", "deliveries"]}
+                    searchPlaceholder="Search delivery, destination, alert or outcome…"
+                    empty={<Empty>No deliveries are in the state &ldquo;{search.state}&rdquo;.</Empty>}
+                  />
                   {data.deliveries.length > 0 ? (
                     <p className="text-sm text-muted" aria-live="polite">
                       {data.truncated
@@ -344,14 +337,6 @@ export function AlertDeliveriesPage() {
 
 // ---- One delivery ------------------------------------------------------------------------------
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="font-semibold">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
-  );
-}
 
 function AttemptsTable({ d, attempts }: { d: AlertDelivery; attempts: AlertDeliveryAttempt[] }) {
   if (attempts.length === 0) return <Empty>The history records no attempt of this delivery.</Empty>;

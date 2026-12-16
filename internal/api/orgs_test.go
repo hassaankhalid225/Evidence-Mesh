@@ -249,6 +249,11 @@ func answerOf(t *testing.T, rec *httptest.ResponseRecorder, target string) answe
 	for _, h := range []string{"Content-Type", "ETag", "Repr-Digest", "Content-Disposition", "WWW-Authenticate", "Allow"} {
 		a.header[h] = rec.Header().Get(h)
 	}
+	// Request IDs are random per request, so two servers never agree on them: compare the
+	// problem documents without theirs (the X-Request-Id header is not compared either).
+	if rid := rec.Header().Get(headerRequestID); rid != "" && strings.HasPrefix(rec.Header().Get("Content-Type"), "application/problem+json") {
+		a.body = bytes.Replace(a.body, []byte(`,"requestId":"`+rid+`"`), nil, 1)
+	}
 	if strings.HasPrefix(target, "/api/v1/me") && rec.Code == http.StatusOK {
 		// The only difference allowed: /me names the organisation on a multi-organisation server.
 		var m map[string]any

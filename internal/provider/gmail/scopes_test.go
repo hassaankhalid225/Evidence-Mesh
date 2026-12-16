@@ -18,6 +18,10 @@ func TestScopeManifestMatchesDefaults(t *testing.T) {
 	if !reflect.DeepEqual(m.Declared(provider.RoleSeed), SeederScopes) || !reflect.DeepEqual(m.Declared(provider.RoleCollect), CollectorScopes) {
 		t.Fatalf("manifest %v/%v, defaults %v/%v", m.Declared(provider.RoleSeed), m.Declared(provider.RoleCollect), SeederScopes, CollectorScopes)
 	}
+	// The verify role reads with the collection identity: it declares exactly its scope.
+	if !reflect.DeepEqual(m.Declared(provider.RoleVerify), CollectorScopes) {
+		t.Fatalf("verify declares %v, collection identity %v", m.Declared(provider.RoleVerify), CollectorScopes)
+	}
 }
 
 // The token response's scope field is the collection identity's granted scopes; without it the
@@ -47,12 +51,16 @@ func TestGrantedScopesFromTokenResponse(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(g) != 1 || g[0].Role != provider.RoleCollect || !reflect.DeepEqual(g[0].Scopes, c.want) {
-				t.Fatalf("granted %+v, want collect %v", g, c.want)
+			// The same identity collects and verifies, so both roles report its grant.
+			if len(g) != 2 || g[0].Role != provider.RoleCollect || g[1].Role != provider.RoleVerify ||
+				!reflect.DeepEqual(g[0].Scopes, c.want) || !reflect.DeepEqual(g[1].Scopes, c.want) {
+				t.Fatalf("granted %+v, want collect and verify %v", g, c.want)
 			}
 			w := provider.CheckScopes(ScopeManifest(), g)
-			if len(c.excess) == 0 && len(w) != 0 || len(c.excess) > 0 && (len(w) != 1 || !reflect.DeepEqual(w[0].Scopes, c.excess)) {
-				t.Fatalf("warnings %v, want excess %v", w, c.excess)
+			if len(c.excess) == 0 && len(w) != 0 || len(c.excess) > 0 && (len(w) != 2 ||
+				w[0].Role != provider.RoleCollect || w[1].Role != provider.RoleVerify ||
+				!reflect.DeepEqual(w[0].Scopes, c.excess) || !reflect.DeepEqual(w[1].Scopes, c.excess)) {
+				t.Fatalf("warnings %v, want excess %v for collect and verify", w, c.excess)
 			}
 		})
 	}

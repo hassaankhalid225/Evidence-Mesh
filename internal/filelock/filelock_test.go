@@ -2,6 +2,7 @@ package filelock
 
 import (
 	"bufio"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +16,7 @@ import (
 func skipUnsupported(t *testing.T) {
 	t.Helper()
 	if !Supported {
-		t.Skip("no flock(2) on this platform")
+		t.Skip("no file lock on this platform")
 	}
 }
 
@@ -135,9 +136,90 @@ func TestLockAcrossProcessesAndReleaseOnExit(t *testing.T) {
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	l, ok, err := TryAcquire(path)
-	if err != nil || !ok {
-		t.Fatalf("after the child exited: ok %v err %v", ok, err)
+	// flock(2) is released when the last descriptor closes, so on Unix the first try succeeds.
+	// On Windows "the time it takes for the operating system to unlock these locks depends upon
+	// available system resources" (LockFileEx, Microsoft Learn, see flock_windows.go), so the
+	// lock may still be held for a moment after the child has exited: retry for a bounded time.
+	// A lock that is never released still fails the test.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		l, ok, err := TryAcquire(path)
+		if err != nil {
+			t.Fatalf("after the child exited: %v", err)
+		}
+		if ok {
+			_ = l.Release()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("after the child exited: the operating system did not release its lock within 10s")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	_ = l.Release()
+}
+
+// A blocked Acquire returns once the holder releases: the waiting (not fail-immediately) path of
+// the lock, flock(2) without LOCK_NB on Unix and LockFileEx without LOCKFILE_FAIL_IMMEDIATELY on
+// Windows.
+func TestAcquireWaitsForRelease(t *testing.T) {
+	skipUnsupported(t)
+	path := filepath.Join(t.TempDir(), "x.lock")
+	held, err := Acquire(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan error, 1)
+	go func() {
+		l, err := Acquire(path)
+		if err == nil {
+			err = l.Release()
+		}
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		t.Fatalf("Acquire returned while the lock was held: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := held.Release(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Acquire still waiting 10s after the holder released")
+	}
+}
+
+// The holder note stays readable by other handles while the lock is held (on Windows the lock
+// is mandatory for the bytes it covers, so it must not cover the note), and holder and note
+// together do not grow the file past the note itself.
+func TestHolderNoteReadableWhileHeld(t *testing.T) {
+	skipUnsupported(t)
+	path := filepath.Join(t.TempDir(), "x.lock")
+	l, err := Acquire(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Release() }()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading the lock file while it is held: %v", err)
+	}
+	if !strings.HasPrefix(string(b), "pid ") || !strings.HasSuffix(string(b), "\n") || len(b) > 81 {
+		t.Errorf("lock file content %q", b)
+	}
+}
+
+// Without a file lock the package refuses rather than pretending to lock.
+func TestUnsupportedRefuses(t *testing.T) {
+	if Supported {
+		t.Skip("this platform has a file lock")
+	}
+	if _, err := Acquire(filepath.Join(t.TempDir(), "x.lock")); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("Acquire: %v, want ErrUnsupported", err)
+	}
 }

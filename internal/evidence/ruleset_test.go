@@ -41,6 +41,11 @@ import (
 //	          dual-path/: `emctl demo --fixtures <dir holding only fixtures/sim/sim-files-core.yaml>
 //	          --path-b export --drift export-drops-item`: FAIL, path A PASS, path B FAIL, one
 //	          XPATH-001 for each item the export path drops (ADR-0017)
+//	rs-1.6.0: 36d58ce, seed-item-lost: SEED_INCOMPLETE. The new behaviour (seedCheck.notObservable
+//	          for a deleted item of a kind whose catalogue does not show deleted items) cannot show
+//	          in a simulator pack: every simulator kind shows deleted items. It is covered by
+//	          internal/reconcile/deletednotobservable_test.go and the Slack and Microsoft 365 seed
+//	          verifier tests.
 //
 // seed-item-lost loses one seeded file from the simulated tenant after seeding: FAIL under rs-1.0.0
 // (no seed verification), SEED_INCOMPLETE under rs-1.1.0. Only public keys and certificates are
@@ -52,6 +57,7 @@ var committedVerdicts = map[string]reconcile.Verdict{
 	"rs-1.3.0": reconcile.SeedIncomplete,
 	"rs-1.4.0": reconcile.SeedIncomplete,
 	"rs-1.5.0": reconcile.SeedIncomplete,
+	"rs-1.6.0": reconcile.SeedIncomplete,
 }
 
 // committedPack returns the committed test pack of a rule set (sub: further path elements, e.g.

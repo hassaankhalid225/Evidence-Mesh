@@ -164,6 +164,12 @@ func problem(t *testing.T, rec *httptest.ResponseRecorder, status int, typ strin
 	if p.Status != status || p.Type != typ || p.Title != http.StatusText(status) || p.Detail == "" {
 		t.Fatalf("problem %+v, want status %d type %s", p, status, typ)
 	}
+	// Every problem names its request: the same ID as the response's X-Request-Id header. (Both
+	// are empty only when a test calls an organisation's mux directly, without Server.Handler.)
+	rid := rec.Header().Get(headerRequestID)
+	if p.RequestID != rid || (rid != "" && !requestIDRE.MatchString(rid)) {
+		t.Fatalf("problem requestId %q, X-Request-Id %q: want the same 32 hex digits", p.RequestID, rid)
+	}
 	return p
 }
 

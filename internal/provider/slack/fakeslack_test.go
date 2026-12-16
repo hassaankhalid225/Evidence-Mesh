@@ -113,6 +113,14 @@ type fakeSlack struct {
 	corruptDownloads bool // downloaded file bytes altered
 	omitShares       bool // completeUploadExternal returns only {id, title} (method reference example)
 
+	// Seed verification (verify.go). A verification read is a request by the collection bot of
+	// conversations.history with latest set or of conversations.replies with oldest set: the
+	// collector sets neither (it bounds history by oldest only) and the seeder reads with the user
+	// token, so neither is affected.
+	failVerify  []fakeFail         // queued failures for verification reads (either method)
+	hiddenReads map[string]int     // ts → number of verification reads that do not return it yet
+	beforeList  func(f *fakeSlack) // called once, before the first collection history page
+
 	requests []fakeRequest
 }
 
@@ -756,6 +764,36 @@ func inWindow(ts string, args url.Values) bool {
 	return true
 }
 
+// verifyRead reports whether a request is a verification read (see failVerify).
+func verifyRead(id fakeIdentity, args url.Values) bool {
+	return id.bot && (args.Has("latest") || (args.Has("ts") && args.Has("oldest")))
+}
+
+// failVerifyRead writes the next queued verification failure, if any.
+func (f *fakeSlack) failVerifyRead(w http.ResponseWriter, id fakeIdentity, args url.Values) bool {
+	if !verifyRead(id, args) || len(f.failVerify) == 0 {
+		return false
+	}
+	fl := f.failVerify[0]
+	f.failVerify = f.failVerify[1:]
+	if fl.retryAfter != "" {
+		w.Header().Set("Retry-After", fl.retryAfter)
+	}
+	writeJSON(w, fl.status, map[string]any{"ok": false, "error": fl.error})
+	return true
+}
+
+// hidden reports whether a verification read must not return ts yet, and counts the read.
+func (f *fakeSlack) hidden(id fakeIdentity, args url.Values, ts string) bool {
+	if !verifyRead(id, args) || f.hiddenReads[ts] == 0 {
+		return false
+	}
+	if f.hiddenReads[ts] > 0 { // a negative count hides the message for ever
+		f.hiddenReads[ts]--
+	}
+	return true
+}
+
 func (f *fakeSlack) readable(w http.ResponseWriter, ch *fakeChannel, id fakeIdentity) bool {
 	// Bot token: "Any conversation the relevant bot is a member of"; user token: "all public
 	// conversations" (DocHistory usage table).
@@ -772,6 +810,14 @@ func (f *fakeSlack) readable(w http.ResponseWriter, ch *fakeChannel, id fakeIden
 // last page (DocPagination). has_more mirrors whether a further page exists (UNVERIFIED for the
 // cursor case).
 func (f *fakeSlack) history(w http.ResponseWriter, id fakeIdentity, args url.Values) {
+	if f.failVerifyRead(w, id, args) {
+		return
+	}
+	if f.beforeList != nil && id.bot && !verifyRead(id, args) && args.Get("cursor") == "" {
+		fn := f.beforeList
+		f.beforeList = nil
+		fn(f)
+	}
 	if len(f.failHistory) > 0 {
 		fl := f.failHistory[0]
 		f.failHistory = f.failHistory[1:]
@@ -799,6 +845,9 @@ func (f *fakeSlack) history(w http.ResponseWriter, id fakeIdentity, args url.Val
 	for i := len(ch.order) - 1; i >= 0; i-- {
 		m := ch.msgs[ch.order[i]]
 		if m.deleted || (m.threadTS != "" && m.threadTS != m.ts) || !inWindow(m.ts, args) {
+			continue
+		}
+		if f.hidden(id, args, m.ts) {
 			continue
 		}
 		if before != "" && m.ts >= before {
@@ -829,13 +878,16 @@ func (f *fakeSlack) history(w http.ResponseWriter, id fakeIdentity, args url.Val
 // referenced by ts will return". UNVERIFIED and chosen by the fake: the parent counts towards the
 // limit and appears on the first page only; oldest/latest filter replies, not the parent.
 func (f *fakeSlack) replies(w http.ResponseWriter, id fakeIdentity, args url.Values) {
+	if f.failVerifyRead(w, id, args) {
+		return
+	}
 	ch := f.channel(w, args.Get("channel"))
 	if ch == nil || !f.readable(w, ch, id) {
 		return
 	}
 	ts := args.Get("ts")
 	m, ok := ch.msgs[ts]
-	if !ok || m.deleted {
+	if !ok || m.deleted || f.hidden(id, args, ts) {
 		apiErr(w, "thread_not_found")
 		return
 	}

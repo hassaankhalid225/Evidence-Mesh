@@ -25,7 +25,7 @@ const maxFileBytes = 64 << 20
 //   - Register takes the exclusive lock <path>.lock (ADR-0014, internal/filelock), re-reads and
 //     checks the whole file, and writes the new file atomically (temporary file, fsync, rename),
 //     so concurrent processes on one store never lose or duplicate an entry, and a reader never
-//     sees half a line. On platforms without flock(2) Register refuses (filelock.ErrUnsupported).
+//     sees half a line. On platforms without a file lock Register refuses (filelock.ErrUnsupported).
 //   - Reading needs no lock: a reader sees the file before or after a rename, never between.
 //   - A file that does not read as valid entries with unique (name, version) is an error for
 //     every operation (fail closed): a registry that cannot be trusted refuses rather than

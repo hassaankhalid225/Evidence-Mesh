@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -826,4 +827,73 @@ func onlyGapLedger(t *testing.T) *drift.Ledger {
 		t.Fatal(err)
 	}
 	return l
+}
+
+// The runs search (q): every word a case-insensitive substring of the run ID or the stream,
+// over every run (not one page), in the unfiltered order, with paging; bounded length.
+func TestRunsSearch(t *testing.T) {
+	ts := newTestStore(t)
+	s := newServer(t, ts.root, Options{})
+	all := decode[RunsResponse](t, get(t, s, "/api/v1/runs")).Runs
+	// want is the unfiltered list narrowed by keep, in the same order.
+	want := func(keep func(RunSummary) bool) []RunSummary {
+		out := []RunSummary{}
+		for _, r := range all {
+			if keep(r) {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	runs := func(target string) []RunSummary { return decode[RunsResponse](t, get(t, s, target)).Runs }
+	oldest := ts.chat[0]
+	cases := map[string][]RunSummary{
+		// A run ID fragment, in upper case: exactly that run.
+		"q=" + strings.ToUpper(oldest[len(oldest)-12:]): want(func(r RunSummary) bool { return r.RunID == oldest }),
+		// A stream fragment: every run of that stream.
+		"q=mail-core": want(func(r RunSummary) bool { return strings.Contains(r.Stream, "mail-core") }),
+		// Two words: both must match (one in the stream, one in the run ID).
+		"q=" + url.QueryEscape("chat "+oldest[4:12]): want(func(r RunSummary) bool { return r.RunID == oldest }),
+		// Words that match only across the run ID and the stream joined together: none.
+		"q=" + url.QueryEscape(oldest[len(oldest)-4:]+"sim"): {},
+		// Blank: no search.
+		"q=" + url.QueryEscape("   "): all,
+		// Combined with another filter.
+		"q=run_&verdict=FAIL": want(func(r RunSummary) bool { return r.Verdict == "FAIL" }),
+		"q=no-such-text":      {},
+	}
+	for query, w := range cases {
+		got := runs("/api/v1/runs?" + query)
+		if !reflect.DeepEqual(got, w) {
+			t.Errorf("%s: got %d runs %+v, want %d %+v", query, len(got), got, len(w), w)
+		}
+	}
+	if len(cases["q=mail-core"]) == 0 || len(cases["q=run_&verdict=FAIL"]) == 0 {
+		t.Fatal("test store has no mail run or no FAIL run")
+	}
+	// Paging with a search walks exactly the matching runs, one at a time.
+	chat := want(func(r RunSummary) bool { return strings.Contains(r.Stream, "chat") })
+	var walked []RunSummary
+	next := ""
+	for i := 0; i <= len(chat); i++ {
+		target := "/api/v1/runs?q=chat&limit=1"
+		if next != "" {
+			target += "&cursor=" + url.QueryEscape(next)
+		}
+		page := decode[RunsResponse](t, get(t, s, target))
+		walked = append(walked, page.Runs...)
+		if page.NextCursor == nil {
+			break
+		}
+		next = *page.NextCursor
+	}
+	if !reflect.DeepEqual(walked, chat) {
+		t.Fatalf("paged search walked %+v, want %+v", walked, chat)
+	}
+	// Bounded: 200 bytes are accepted, 201 are refused.
+	if got := get(t, s, "/api/v1/runs?q="+strings.Repeat("a", 200)); got.Code != http.StatusOK {
+		t.Fatalf("200-byte search: %d %s", got.Code, got.Body.String())
+	}
+	problem(t, get(t, s, "/api/v1/runs?q="+strings.Repeat("a", 201)), http.StatusBadRequest, ProblemBadRequest)
+	problem(t, get(t, s, "/api/v1/runs?q=a&q=b"), http.StatusBadRequest, ProblemBadRequest)
 }

@@ -13,6 +13,7 @@ import { diffCounts, LineDiffTable } from "../components/LineDiff";
 import {
   buttonClass,
   Empty,
+  filterBarClass,
   inputClass,
   PageHeader,
   secondaryButtonClass,
@@ -77,7 +78,7 @@ function CompareForm({ a, b }: { a: string | undefined; b: string | undefined })
   return (
     <form
       aria-label="Runs to compare"
-      className="mb-6 flex flex-wrap items-end gap-3 rounded-md border border-border bg-surface p-3"
+      className={`em-no-print ${filterBarClass}`}
       onSubmit={(e) => {
         e.preventDefault();
         const na = field(e.currentTarget, "a").trim();
@@ -166,7 +167,11 @@ function RunsCompared({ da, db }: { da: RunDetail; db: RunDetail }) {
                 {d.verification.ok ? <Badge tone="pass">verifies</Badge> : <Badge tone="fail">does not verify</Badge>}
               </td>
               <td className={td}>
-                <Hash value={d.manifest?.configurationFingerprint ?? ""} empty="not shown" />
+                <Hash
+                  value={d.manifest?.configurationFingerprint ?? ""}
+                  empty="not shown"
+                  what="configuration fingerprint"
+                />
               </td>
             </tr>
           ))}
@@ -295,10 +300,10 @@ function ComponentsTable({ cmp }: { cmp: FingerprintComparison }) {
                 <StatusCell c={c} />
               </td>
               <td className={td}>
-                <Hash value={c.a?.sha256 ?? ""} empty="not recorded" />
+                <Hash value={c.a?.sha256 ?? ""} empty="not recorded" what="SHA-256 of run A" />
               </td>
               <td className={td}>
-                <Hash value={c.b?.sha256 ?? ""} empty="not recorded" />
+                <Hash value={c.b?.sha256 ?? ""} empty="not recorded" what="SHA-256 of run B" />
               </td>
             </tr>
           ))}
@@ -443,7 +448,7 @@ export function CompareRunsPage() {
       <p className="mb-2 text-sm">
         <Link to="/runs">All runs</Link>
       </p>
-      <PageHeader title="Compare runs">
+      <PageHeader title="Compare runs" summary="What changed on our side between two runs.">
         The configuration fingerprints of any two runs, component by component, from each run&apos;s signed manifest as
         the server verified it on this request. A component that changed says EvidenceMesh&apos;s own configuration (or
         the test&apos;s fixture, recipe or tenant settings) differs between the runs; it is not a test result.

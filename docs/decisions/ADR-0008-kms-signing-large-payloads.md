@@ -2,8 +2,8 @@
 
 - **Status:** Accepted (delegated, see ADR-0000). The digest-statement form is implemented in the
   pack writer and the verifiers (2026-12-15: `SignEnvelopeFile`, `VerifyEnvelopeResolved`,
-  `DirResolver`; tests with a signer that refuses messages over its limit). The KMS signer itself
-  is still to be built (M8).
+  `DirResolver`; tests with a signer that refuses messages over its limit). The KMS signer is
+  built (ADR-0020, 2026-12-16; tested against a contract fake only).
 - **Date:** 2026-12-15
 - **Related:** ADR-0004 (DSSE + Ed25519 + RFC 3161), ADR-0006 (production keys never leave the
   KMS; the 4096-byte limit), ADR-0007 (key history); `docs/architecture/EVIDENCE_PACK_SPEC.md`;

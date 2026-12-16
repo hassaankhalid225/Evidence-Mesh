@@ -5,18 +5,17 @@ import (
 	"strings"
 )
 
-// Font is one of the three standard 14 fonts the writer uses (ISO 32000-1 9.6.2.2). None is
-// embedded; see ADR-0011.
+// Font is one of the three fonts the writer embeds (font.go, ADR-0019).
 type Font int
 
 // Fonts.
 const (
-	Regular Font = iota // Helvetica
-	Bold                // Helvetica-Bold
-	Mono                // Courier
+	Regular Font = iota // Go Regular
+	Bold                // Go Bold
+	Mono                // Go Mono
 )
 
-// monoScale makes Courier (600/1000 em per glyph) sit visually with Helvetica of the same size.
+// monoScale makes Go Mono (600/1000 em per glyph) sit visually with Go Regular of the same size.
 const monoScale = 0.88
 
 // Color is an RGB colour. The zero value means the default ink colour.
@@ -69,7 +68,7 @@ func Plain(s string) Text { return Text{T(s)} }
 // silently and nothing is replaced by a look-alike.
 var fallbacks = map[rune]string{
 	'→': "->", '←': "<-", '↔': "<->", '⇒': "=>", '≥': ">=", '≤': "<=", '≠': "!=", '−': "-",
-	'€': "EUR", '\t': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ",
+	'\t': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ",
 	'‐': "-", '‑': "-",
 }
 
@@ -117,16 +116,10 @@ func Decode(b []byte) string {
 	return sb.String()
 }
 
-// glyphWidth is the advance width of code c in font f, in 1/1000 em.
+// glyphWidth is the advance width of code c in font f, in 1/1000 em: the value the font's /Widths
+// array gives, so that text is measured exactly as a reader draws it.
 func glyphWidth(f Font, c byte) float64 {
-	switch f {
-	case Bold:
-		return float64(helveticaBoldWidths[c])
-	case Mono:
-		return 600
-	default:
-		return float64(helveticaWidths[c])
-	}
+	return float64(fonts[f].width[c])
 }
 
 // fontSize is the size actually used for font f at nominal size.

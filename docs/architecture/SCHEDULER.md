@@ -201,8 +201,10 @@ the state file keeps only the stream state (no `queue` key). Everything else sta
   file's counters count the scheduler process's own jobs; the ledger is the record. Workers do
   not take over when the scheduler stops (slots are then recorded as missed): run it under a
   supervisor. Keep the store on a local filesystem: `flock` over NFS or SMB is **UNVERIFIED**.
-  On platforms without `flock(2)` in Go's standard library (Windows among them) every
-  lock-guarded write is refused with a message saying so (ADR-0014).
+  On Windows the locks are `LockFileEx` locks (ADR-0014 addendum "Windows file locks"; a
+  crashed holder's lock is released by Windows, though not necessarily at once). On platforms
+  with neither `flock(2)` nor `LockFileEx` (solaris, aix, plan9, wasm) every lock-guarded write
+  is refused with a message saying so (ADR-0014).
 
 Tests: `scripts/test-postgres.sh` starts a throwaway PostgreSQL 16 cluster (Unix socket only, in a
 temporary directory it removes afterwards), sets `EVIDENCEMESH_TEST_POSTGRES_DSN` and runs the

@@ -51,8 +51,9 @@ events, and a stolen key must not be able to add keys that then look legitimate.
 - Rotation is an `add` of the new key (signed by the old one) followed by a `retire` of the old key
   (signed by the new one). Old packs keep verifying against the root key and the current history.
 - The production signer (KMS, ADR-0006) signs key events exactly like manifests. The payload is
-  small, so the AWS KMS 4096-byte raw-message limit for Ed25519 is not reached (UNVERIFIED: limit
-  to be re-checked when the KMS signer is built).
+  small, so the AWS KMS 4096-byte raw-message limit for Ed25519 is not reached (limit re-checked
+  on the `Sign` page, 2026-12-16; the KMS signer, ADR-0020, refuses longer messages and
+  `emctl keys add-kms` adds a KMS key to the history).
 - Residual risk: a stolen *root* key can rewrite the history from event 0. Mitigations:
   - keep the root key offline and use it only to add or revoke operational keys;
   - publish the history head daily (NFR-REL-01, planned);

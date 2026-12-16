@@ -15,7 +15,8 @@ import { driftIssueQuery } from "../api/queries";
 import { Badge, DriftStatusBadge, VerdictBadge } from "../components/Badge";
 import { Hash } from "../components/Hash";
 import { LedgerPanel } from "../components/LedgerPanel";
-import { Empty, PageHeader, Section, TableRegion, td, tdNum, th, thNum } from "../components/Page";
+import { Empty, Field, Fields, PageHeader, Section, TableRegion, td, tdNum, th, thNum } from "../components/Page";
+import { HelpTip } from "../components/HelpTip";
 import { QueryView } from "../components/QueryView";
 import { Time } from "../components/Time";
 import { diffLines, jsonLines, sideBySide } from "../lib/diff";
@@ -34,18 +35,7 @@ function RunLink({ id }: { id: string }) {
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="font-semibold">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
-  );
-}
 
-function Fields({ children }: { children: ReactNode }) {
-  return <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">{children}</dl>;
-}
 
 // ---- Header -----------------------------------------------------------------------------------
 
@@ -513,10 +503,10 @@ function ConfigTable({ base, first, changed }: { base: ConfigSide; first: Config
               </th>
               <td className={td}>{changed.includes(n) ? <Badge tone="warn">changed</Badge> : <span>same</span>}</td>
               <td className={td}>
-                <Hash value={base.components[n] ?? ""} />
+                <Hash value={base.components[n] ?? ""} what={`baseline ${n}`} />
               </td>
               <td className={td}>
-                <Hash value={first.components[n] ?? ""} />
+                <Hash value={first.components[n] ?? ""} what={`first-seen ${n}`} />
               </td>
             </tr>
           ))}
@@ -565,18 +555,22 @@ function OurConfiguration({ d }: { d: DriftIssueDetail }) {
     );
   }
   return (
-    <Section title="Our configuration" id="config-heading">
+    <Section
+      title="Our configuration"
+      id="config-heading"
+      help={<HelpTip term="fingerprint" label="a configuration fingerprint" />}
+    >
       <div className="space-y-3">
         {summary}
         {c.baseline ? (
           <Fields>
             <Field label="Baseline fingerprint">
-              <Hash value={c.baseline.sha256} empty="not recorded" /> <span className="text-muted">run</span>{" "}
-              <RunLink id={c.baseline.runId} />
+              <Hash value={c.baseline.sha256} empty="not recorded" what="baseline SHA-256" />{" "}
+              <span className="text-muted">run</span> <RunLink id={c.baseline.runId} />
             </Field>
             <Field label="First run that saw the issue">
-              <Hash value={c.firstSeen.sha256} empty="not recorded" /> <span className="text-muted">run</span>{" "}
-              <RunLink id={c.firstSeen.runId} />
+              <Hash value={c.firstSeen.sha256} empty="not recorded" what="first-seen SHA-256" />{" "}
+              <span className="text-muted">run</span> <RunLink id={c.firstSeen.runId} />
             </Field>
           </Fields>
         ) : null}
@@ -688,10 +682,10 @@ function ExportChangeEvent({ d }: { d: DriftIssueDetail }) {
   return (
     <Section title="Export Change Event" id="export-heading">
       <p className="mb-3 max-w-3xl text-sm">
-        The Change Event holds this issue&apos;s facts for your own change impact assessment: what changed, severity
-        and error category, open since and age, the state history with ledger entries and runs, whether our
-        configuration changed, linked provider changes and a recommended action. Every assessment and decision field in
-        it, such as &ldquo;potential to influence results?&rdquo;, is empty: those are yours to fill in.
+        The Change Event holds this issue&apos;s facts for your own change impact assessment: what changed, severity and
+        error category, open since and age, the state history with ledger entries and runs, whether our configuration
+        changed, linked provider changes and a recommended action. Every assessment and decision field in it, such as
+        &ldquo;potential to influence results?&rdquo;, is empty: those are yours to fill in.
       </p>
       {blocked ? (
         <Empty>No Change Event can be exported: {blocked}. The server builds it only from verified input.</Empty>
@@ -719,7 +713,7 @@ function ExportChangeEvent({ d }: { d: DriftIssueDetail }) {
 
 function History({ events }: { events: DriftEvent[] }) {
   return (
-    <Section title="State history" id="history-heading">
+    <Section title="State history" id="history-heading" help={<HelpTip term="driftStatus" label="a drift status" />}>
       {events.length === 0 ? (
         <Empty>No status transitions are recorded for this issue.</Empty>
       ) : (
@@ -791,7 +785,10 @@ export function DriftIssuePage() {
   const issue = useQuery({ ...driftIssueQuery({ stream, signature }), enabled: ready });
   return (
     <>
-      <PageHeader title="Drift issue">
+      <PageHeader
+        title="Drift issue"
+        summary="One drift issue: what changed, since when, and whether our configuration changed too."
+      >
         What changed, since when, and whether anything on our side changed: one drift issue as replayed from the
         verified ledger, with findings and records from run packs verified on this request. These are test results, not
         statements about the provider.

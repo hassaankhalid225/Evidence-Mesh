@@ -5,6 +5,113 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Windows file locks** (ADR-0014 addendum). `internal/filelock` now locks with `LockFileEx` /
+  `UnlockFileEx` on Windows (exclusive; `Acquire` waits, `TryAcquire` uses
+  `LOCKFILE_FAIL_IMMEDIATELY`), so `emctl schedule` (scheduler and `--worker` processes),
+  `demo --store/--ledger`, `alerts`, `watch poll|link`, the fixture registry and key directory
+  creation run on Windows with the same protection against a second process as on Linux and
+  macOS, instead of being refused. The lock covers one byte beyond the holder note, so messages
+  still name the holding process. Platforms with neither `flock(2)` nor `LockFileEx` (solaris,
+  illumos, aix, plan9, wasm) still refuse. Build constraints are now explicit for the three cases
+  (unix flock, windows, other).
+  - CI job **`go-windows`** (`windows-latest`, `GOTOOLCHAIN=local`, actions pinned by SHA): `go vet`
+    for Windows, the tests of `internal/filelock`, `internal/drift`, `internal/fixture/registry`,
+    `internal/watch`, `internal/scheduler`, and the multi-process tests of `cmd/emctl`.
+  - New `filelock` tests: a waiting `Acquire` returns once the holder releases; the holder note
+    is readable while the lock is held; platforms without a lock refuse with `ErrUnsupported`.
+    The cross-process test retries for up to 10 s after the child exits, because Windows releases
+    a dead process's locks "depending upon available system resources" (Microsoft Learn).
+  - **Dependency:** `golang.org/x/sys` **v0.41.0** (pinned in `go.mod`/`go.sum`; newest release
+    that builds with Go 1.24, later ones require Go 1.25). Linked only into Windows builds; the
+    Linux and macOS binaries and their SBOMs are unchanged.
+  - Not verified on a Windows machine before merge: the code was cross-compiled
+    (`GOOS=windows go vet ./...`, `go test -c`); the `go-windows` job is its first real run. That
+    `LockFileEx` reports a held lock as `ERROR_LOCK_VIOLATION` is UNVERIFIED from documentation
+    and tested there.
+- **PDF/A-2b report PDFs** (ADR-0019). The run, period and weekly report PDFs embed subsets of
+  the Go fonts (Go Regular, Bold, Mono; BSD-style licence, `docs/legal/THIRD_PARTY_NOTICES.md`),
+  carry XMP metadata (`pdfaid:part` 2, `pdfaid:conformance` B, matching the Info dictionary) and
+  an sRGB output intent (ICC `sRGB2014.icc`). Output stays byte-for-byte deterministic (new golden
+  SHA-256). `€` is now shown as the euro sign, not `EUR`.
+- CI job **`pdfa`**: veraPDF 1.30.4 (pinned by SHA-256, OpenPGP signature checked against the
+  committed veraPDF key, `scripts/verapdf.sh`) validates the demo's PDFs and the report test
+  renders against PDF/A-2b and fails on any non-conformance. All ten files pass here.
+- CI job **`feeds`** (FR-FEED-02, "validate with standard validators"): the demo's drift feeds
+  (Atom, RSS, JSON Feed) and changelog feeds (RSS, JSON Feed) run through the W3C Feed
+  Validation Service's code (Atom, RSS) and the JSON Feed Validator (JSON Feed), both pinned by
+  commit, run offline (`scripts/feedvalidate.sh`, `docs/architecture/CHANGE_WATCHER.md` §6.1).
+- Demo step 9d writes the drift and changelog feeds from a simulated provider changelog served on
+  the loopback interface (`tools/loopserve`); `DEMO_ARTIFACTS=DIR` keeps the PDFs and feeds.
+- The PDF writer's golden hash is checked on Linux (amd64, 386), macOS and Windows.
+- **AWS KMS signer** (M8, ADR-0020; PRD FR-EVD-10/11). Tested against a local contract fake
+  only: no AWS account has been used yet.
+  - AWS KMS offers Ed25519 (key spec `ECC_NIST_EDWARDS25519`, algorithm `ED25519_SHA_512`,
+    `MessageType: RAW`; AWS docs accessed 2026-12-16), so **the pack format does not change**: a
+    KMS signature is a plain Ed25519 signature, and `emverify` and the in-repo verifier are
+    unchanged. No ECDSA P-256 signature type was added; P-256 and RSA KMS keys are refused.
+  - `internal/kmssign`: an `evidence.Signer` with the documented 4096-byte message limit (larger
+    payloads are signed through ADR-0008 digest statements). It checks the key's spec, usage,
+    algorithms and SPKI public key with `GetPublicKey`, pins the key ARN, and refuses any
+    signature that is not 64 bytes, names another key or algorithm, or fails local verification.
+  - Credentials only from the AWS SDK default chain (official `aws-sdk-go-v2`, pinned); no wire
+    logging; at most 3 attempts per call, so throttling surfaces as an error.
+  - `emctl keys add-kms --dir DIR --kms-key REF` adds the KMS key to the signed key history;
+    `emctl demo|bundle|heads --kms-key REF` sign with it only while the history allows it.
+  - `internal/kmssign/kmsfake`: an `httptest` server speaking the KMS JSON protocol for `Sign`
+    and `GetPublicKey`, used for end-to-end and negative tests (KMS errors, bounded throttling,
+    wrong key spec, wrong algorithm label, tampered statements, key not in the history).
+  - Docs: `docs/user-guide/KMS_SIGNING.md` (setup and the least-privilege IAM policy:
+    `kms:Sign` with `ED25519_SHA_512`/`RAW` conditions and `kms:GetPublicKey` on one key);
+    THREAT_MODEL §3.2a, R6 closed, R21 added.
+- **Request IDs** (API). Every response carries `X-Request-Id` (128 random bits from
+  `crypto/rand`, 32 hex digits, new per request), errors included; every problem document repeats
+  it as `requestId`; emserver writes one `request` log line per request with the ID, method, path
+  (without query), status, size and duration, and never a header, token, cookie or body. A
+  client-supplied `X-Request-Id` is ignored. Documented in `openapi.yaml` (header on every
+  response) and `docs/architecture/API.md` ("Request IDs"); the web app's error panels show the
+  ID (from the header, else from the problem's `requestId`).
+- **Runs search over every run** (API and web). `GET /api/v1/runs?q=` keeps runs where each word
+  of `q` is a case-insensitive substring of the run ID or stream (at most 200 bytes; same order,
+  works with the cursor and the other filters). The web Runs search box now sends `q`, so it finds
+  runs beyond the loaded page; a new search starts from the first page.
+- **Rows per page on Drift and Gaps** (web). The drift issues, drift events and gaps lists ask the
+  server for the Settings page size, and each has its own selector ("Issues per page" `limit`,
+  "Events per page" `elimit`, gaps `limit`), kept in the URL; a new size reloads that list from
+  its first page. The API already paged these lists (`limit` 1–500, default 100) and is
+  unchanged; a contract test pins every list's documented limits to the server's and checks that
+  all accept the web app's largest page size (200).
+- **Smaller first download** (web). Every page is a separate chunk loaded on first use
+  (`lazyRouteComponent`, a dynamic import), with the page skeleton while a slow chunk loads. The
+  entry chunk is 397 kB (125 kB gzip), down from 560 kB, so Vite no longer warns; `npm run
+  check:bundle` (part of `npm run check`) keeps it within 500 kB. emserver embeds and serves the
+  chunks unchanged under the same CSP.
+- **Seed verification for the real connectors** (PRD FR-SEED-02, FR-SEED-05): Microsoft 365
+  mail, Gmail and Slack implement `provider.SeedVerifier` and `provider.SeedSettler`, so their
+  plans pre-register the seed read-back, the settle window and the stability re-read of missed
+  items, like the simulator's. Tested against the contract fakes only, not live tenants.
+  - Read paths (each cited in the provider doc §7a, accessed 2026-12-16): M365
+    `GET /users/{u}/messages/{id}?$select=id,parentFolderId` (folder and kind compared); Gmail
+    `GET …/messages/{id}?format=minimal` (fixture label, trashed state and kind); Slack, which has
+    no get-by-ID method, the documented single-message `conversations.history` recipe
+    (`oldest=latest=ts`, `inclusive=true`, `limit=1`), and `conversations.replies` with the
+    reply's own `ts` for a threaded reply (channel, kind and thread parent).
+  - Each read uses a new, allow-listed `verify` role with the collection identity; scope
+    manifests `m365-mail-scopes-2`, `gmail-messages-scopes-2` and `slack-messages-scopes-2`
+    declare that identity's existing permission for it. **No new OAuth scope or permission.**
+  - Settle window 30 s (backoff 1, 2, 4, then 8 s) for all three. It is an **EvidenceMesh
+    choice, not a provider statement**: none of the three providers documents a read-after-write
+    delay. Its `source` says so and that 30 s is UNVERIFIED; the window can make a run
+    SEED_INCOMPLETE, never PASS or FAIL by itself.
+  - Rule set **`rs-1.6.0`**: a seeded item that is deleted and of a kind whose catalogue declares
+    deleted items not visible (Slack messages; M365 messages) is no longer required by the seed
+    or stability check; it is listed in `seedCheck.notObservable` / `stabilityCheck.notObservable`
+    instead of making the run SEED_INCOMPLETE. Same 22 rules and catalogue hash as `rs-1.5.0`.
+    Verifier V10 rejects `notObservable` in a pack of an earlier rule set. Run report lists the
+    not-required items. Committed test pack `internal/evidence/testdata/rulesets/rs-1.6.0/`.
+  - Contract fakes gained verification-only failures, late visibility and a pre-collection hook,
+    for positive and negative tests (visible, missing, visible only after the settle window,
+    retries and error paths, stability re-read confirming drift or suspecting tenant
+    instability, allow-list and scopes).
 - **Dual official-path runs** (PRD F-REC-04, FR-REC-05; ADR-0017), rule set **`rs-1.5.0`**.
   - The signed plan can pre-register a second official path to the same containers
     (`plan.pathB`: same provider, evidence type, containers and deleted-item setting, another
@@ -695,8 +802,32 @@ versioning: [SemVer](https://semver.org/).
     list can be filtered by `SEED_INCOMPLETE`, and the run report has a seed verification section;
   - simulator fault knobs `lostItemsPerContainer` and `lostItemId`, and the named profile
     `seed-item-lost` (`emctl demo --drift seed-item-lost`).
+- **Web app redesign: a professional, user-controlled dashboard** (no new dependency; no new API
+  endpoint, nothing written to the server).
+  - Design system refresh (`docs/product/03-DESIGN-SYSTEM.md`): new light and dark tokens with the
+    checked WCAG 2.2 AA contrast pairs, density, elevation and print styles; the public pages use
+    the same tokens.
+  - App shell: grouped sidebar with icons (collapsible, remembered; a drawer on phones), top bar
+    with breadcrumbs, the organisation name or switcher, Refresh with last-updated time and
+    optional auto-refresh, a command palette (Ctrl/Cmd+K: pages, streams, runs, drift issues) and
+    keyboard shortcuts (`?`, `g` then a page key; single-key shortcuts can be turned off).
+  - User control: Settings page (theme, density, motion, UTC or local time with its offset,
+    default page size, auto-refresh, shortcuts, saved views; this browser only); every list can be
+    searched, sorted, narrowed to chosen columns and exported as CSV (formula-injection guard);
+    filters, search, sort, page size and the runs ticked for comparison live in the URL, so a
+    reload or a shared link keeps them; saved views; copy buttons for run IDs and hashes.
+  - Help: a Getting started page with the usual path and a glossary, inline `?` help next to
+    technical terms, one-line page summaries, loading placeholders, Try again on errors (with the
+    server's request ID when it sends one), clearer empty states, print styles for report pages.
 
 ### Changed
+- Report PDFs: header `%PDF-1.7`, Producer `EvidenceMesh internal/report/pdf v2`; text widths
+  are the Go fonts' (layout differs slightly from v1 files; JSON and HTML unchanged). Files are
+  larger (demo weekly report 136 KB, was 16 KB). The Adobe AFM width tables were removed
+  (`docs/legal/OPEN_QUESTIONS.md` item 27 changed accordingly).
+- Atom drift feed: entries carry `<content type="text">` instead of `<summary>`, and the feed
+  has `self` and `alternate` links when a site URL is set (`emctl watch feed --self/--link`,
+  `emserver --public-url`).
 - Drift attribution ("the provider changed" or "we changed", FR-DRF-06): a changed `build` or
   `dependencies` component is our change; the `tsa` component is never counted
   (`evidence.NotAttributableComponents`), because the time-stamp authority cannot change what a
@@ -748,6 +879,12 @@ versioning: [SemVer](https://semver.org/).
 - CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.
 
 ### Fixed
+- Atom drift feed: entries had no `atom:content` and no alternate link, which RFC 4287 §4.1.1.1
+  forbids; found by the W3C feed validator.
+- Report PDFs: stream `/Length` counted the end-of-line before `endstream` (veraPDF rule
+  6.1.7.1-1).
+- Report PDFs: layout arithmetic could be fused into multiply-add instructions on arm64 and
+  give different bytes than on amd64; the products are now rounded explicitly.
 - PostgreSQL migrations: concurrent `Migrate` calls (job queue with job queue, or with the
   fixture registry) failed about once in ten with `42P07 relation "schema_version" already
   exists`, because `to_regclass` answered from a catalog cache not refreshed after the advisory

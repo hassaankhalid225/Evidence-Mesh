@@ -58,6 +58,7 @@ against the contract fake (`fakegraph_test.go`) and check:
 | Delete | `DELETE /users/{u}/messages/{id}` | 204 | https://learn.microsoft.com/graph/api/message-delete?view=graph-rest-1.0 |
 | Move | `POST /users/{u}/messages/{id}/move` `{destinationId}` | 201 message | https://learn.microsoft.com/graph/api/message-move?view=graph-rest-1.0 |
 | Seed read-back | `GET /users/{u}/messages/{id}?$select=…` | 200 message | https://learn.microsoft.com/graph/api/message-get?view=graph-rest-1.0 |
+| Seed verification and stability re-read (verify role, §7a) | `GET /users/{u}/messages/{id}?$select=id,parentFolderId` | 200 message ("If successful, this method returns a 200 OK response code and message object") | https://learn.microsoft.com/graph/api/message-get?view=graph-rest-1.0 (accessed 2026-12-16) |
 | Folder item count | `GET /users/{u}/mailFolders/{id}?$select=id,displayName,totalItemCount` | 200 mailFolder | https://learn.microsoft.com/graph/api/mailfolder-get?view=graph-rest-1.0 |
 | List messages | `GET /users/{u}/mailFolders/{id}/messages?$top=P&$select=…`, then each `@odata.nextLink` verbatim | 200 `{value, @odata.nextLink}` | https://learn.microsoft.com/graph/api/mailfolder-list-messages?view=graph-rest-1.0 , https://learn.microsoft.com/graph/api/user-list-messages?view=graph-rest-1.0 , https://learn.microsoft.com/graph/paging |
 | List attachments | `GET /users/{u}/messages/{id}/attachments` | 200 `{value}` (file attachments include `contentBytes`) | https://learn.microsoft.com/graph/api/message-list-attachments?view=graph-rest-1.0 |
@@ -75,7 +76,8 @@ hasAttachments`. The list page recommends `$select` because large pages "may tri
 timeout (HTTP 504)".
 
 **Allow-list (PRD FR-REC-02).** The table above is enforced in code: `m365.Endpoints()` lists
-each request with its role (collect, seed, auth) and its documentation page. Every request, every
+each request with its role (collect, seed, verify, auth) and its documentation page. The verify
+role may only `GET /users/{u}/messages/{id}`. Every request, every
 `@odata.nextLink` included, is checked against it before a token is requested; anything else, such
 as a seeding write from the collector or a nextLink to another path, fails the run with an
 allow-list error. `TestEndpointAllowListStatic` fails the build when the source builds a path that
@@ -116,7 +118,8 @@ permission changes take **30 minutes to 2 hours** to apply (cache).
 
 ### Scope manifest and `SCOPE_EXCESS` (PRD FR-SEED-04)
 
-The table above is declared in code as `m365.ScopeManifest()` (version `m365-mail-scopes-1`) and
+The table above is declared in code as `m365.ScopeManifest()` (version `m365-mail-scopes-2`; version 2
+adds the verify role) and
 recorded in every run's manifest (`configuration.scopes`) and configuration fingerprint
 (component `scopes`):
 
@@ -124,7 +127,7 @@ recorded in every run's manifest (`configuration.scopes`) and configuration fing
 |---|---|---|---|
 | seed | `Mail.ReadWrite` | seeder app registration, application permission, RBAC-scoped to the test mailbox | https://learn.microsoft.com/graph/api/message-post-attachments?view=graph-rest-1.0 (2026-12-16): Application, least privileged `Mail.ReadWrite`, higher "Not available" |
 | collect | `Mail.Read` | collector app registration, application permission, RBAC-scoped to the test mailbox | https://learn.microsoft.com/graph/api/message-list-attachments?view=graph-rest-1.0 (2026-12-16): Application `Mail.Read`; https://learn.microsoft.com/graph/api/mailfolder-list-messages?view=graph-rest-1.0 (2026-12-16): least privileged `Mail.ReadBasic.All`, higher `Mail.ReadWrite, Mail.Read` |
-| verify | none | none | No seed verifier yet (§7a) |
+| verify | `Mail.Read` | the collector app registration: the campaign verifies with the provider instance it collects with, so verification adds no identity and no permission | https://learn.microsoft.com/graph/api/message-get?view=graph-rest-1.0 (2026-12-16): Application permissions "Mail.ReadBasic.All, Mail.Read". `Mail.ReadBasic.All` would suffice for `id` and `parentFolderId`, but it would need a third app registration; reusing the collector's `Mail.Read` adds nothing. |
 
 **Granted permissions are not observed.** The client-credentials success response carries only
 `token_type`, `expires_in` and `access_token`, and the page warns: "Don't attempt to validate or
@@ -260,13 +263,56 @@ Documented caveats **not** encoded as limitations, and why:
 
 ### 7a. Settle window and stability re-read (FR-SEED-02, FR-SEED-05)
 
-**Not configured.** This connector does not implement seed verification (`provider.SeedVerifier`)
-yet, so its plans pre-register no seed read-back, no settle window (`plan.seedSettle`) and no
-stability re-read (`plan.stabilityReRead`); its COMP-001 drift is confirmed without a re-read
-(METHODOLOGY §3b, point 4). When it does, the direct read would be `GET /users/{u}/messages/{id}`. A settle window will be
-set only from Microsoft Graph official documentation stating how soon a written message can be read back that
-way (URL and access date). None has been cited: **UNVERIFIED** whether such a statement exists.
-No value is assumed meanwhile.
+**Implemented (2026-12-16)** in `internal/provider/m365/verify.go` (`provider.SeedVerifier`,
+`provider.SeedSettler`). Plans of this connector pre-register `seedVerification:
+read-back-by-provider-id`, `stabilityReRead: re-read-missed-by-provider-id` and the settle window
+below (`plan.seedSettle`); the manifest and `collection.json` record them (METHODOLOGY §3a, §3b).
+
+**Read path.** After seeding and before collection, every seeded message is read back by the
+immutable ID recorded at seed time with `GET /users/{u}/messages/{id}?$select=id,parentFolderId`
+on the verify role. "GET /users/{id | userPrincipalName}/messages/{id}" and "If successful, this
+method returns a 200 OK response code and message object" (https://learn.microsoft.com/graph/api/message-get?view=graph-rest-1.0,
+accessed 2026-12-16). `parentFolderId` is "The unique identifier for the message's parent
+mailFolder" (https://learn.microsoft.com/graph/api/resources/message?view=graph-rest-1.0, accessed
+2026-12-16). It is a different read path from the collector under test, which lists folders.
+Compared fields: `container` (the folder) and `kind`. A message is found only when the response is
+HTTP 200 with the same `id` (with `Prefer: IdType="ImmutableId"` on every request the ID does not
+change on move, https://learn.microsoft.com/graph/outlook-immutable-id). 429, 500, 502, 503 and
+504 are retried like collection requests; any other status (for example 404) once retries are
+used up is recorded as not found with its status and raw response.
+
+**Deleted messages are not read.** The catalogue declares deleted messages not visible
+(`deletedVisible: false`), and where a Graph `DELETE` puts a message is not documented (§9 item 7;
+the delete page says only "204 No Content", https://learn.microsoft.com/graph/api/message-delete?view=graph-rest-1.0,
+accessed 2026-12-16). No read could prove such a message as planted, so from rule set `rs-1.6.0`
+it is not required and is listed in `results.seedCheck.notObservable` (METHODOLOGY §3a).
+
+**Settle window: an EvidenceMesh choice, not a Microsoft statement.** 30 s window, first wait
+1 s, waits doubling to at most 8 s (`m365.SeedSettle`: `{30000, 1000, 8000, source}`). No Microsoft
+Graph page found states how soon a message created through Graph can be read back by ID: the
+get-message and create-message pages
+(https://learn.microsoft.com/graph/api/message-get?view=graph-rest-1.0 ,
+https://learn.microsoft.com/graph/api/mailfolder-post-messages?view=graph-rest-1.0 , both accessed
+2026-12-16) say nothing about it, and a search of learn.microsoft.com the same day found no such
+statement for Outlook mail (the eventual-consistency guidance found is about Entra directory
+objects, not mail, so it is not used). **UNVERIFIED** that 30 s is enough on a live tenant. The
+window cannot produce a PASS or FAIL on its own: a message still unreadable at the deadline is not
+proven and the run is `SEED_INCOMPLETE`.
+
+**Stability re-read.** After reconciliation, the messages of every COMP-001 finding not covered by
+a limitation are read again the same way (same verify role and endpoint). Readable and as planted:
+the drift is confirmed. Not readable: the run is `SEED_INCOMPLETE` with the label
+`tenant-instability-suspected`.
+
+**Identity and permission.** The campaign verifies with the provider instance it collects with, so
+verification uses the collector's token and `Mail.Read`; no identity and no permission are added
+(§3).
+
+**UNVERIFIED for this read path** (check against a live tenant): that `parentFolderId` returned by
+a message read uses the same ID format as the folder ID returned when the test folder was created
+(both requested with the immutable-ID preference; a different format reads as a container
+mismatch, so the run is `SEED_INCOMPLETE`, never PASS); the status Graph returns for an unknown
+message ID (§9 item 14; any non-200 counts as not found).
 
 ### 7b. Count caps (silent-cap probes, PRD F-FIX-04, FR-FIX-05)
 

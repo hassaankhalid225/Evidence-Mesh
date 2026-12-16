@@ -11,6 +11,10 @@ package main
 //	retired/              private keys replaced by `emctl keys rotate` (destroy them when no longer
 //	                      needed; a retired key can no longer sign anything verifiers accept)
 //	dev-tsa-*.pem         the development TSA, when no --tsa-url is given
+//
+// A key held in AWS KMS (ADR-0020) has no file here: commands that sign take --kms-key (a key
+// ID, key ARN, alias name or alias ARN), and the key must first be added to history.jsonl with
+// `emctl keys add-kms`. Its AWS credentials come from the standard AWS credential chain only.
 
 import (
 	"context"
@@ -27,6 +31,7 @@ import (
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/filelock"
+	"github.com/hassaankhalid225/evidence-mesh/internal/kmssign"
 )
 
 const (
@@ -43,7 +48,7 @@ const (
 // signatures, and the key history shipped in every pack it signs.
 type publisher struct {
 	Dir     string
-	Signer  *evidence.FileSigner
+	Signer  evidence.Signer // a file key, or a KMS key (*kmssign.Signer) with --kms-key
 	TSA     evidence.Timestamper
 	TSARoot []byte         // development TSA root PEM; nil for a real TSA
 	Roots   *x509.CertPool // TSA roots for checking the history; nil for a real TSA
@@ -52,10 +57,18 @@ type publisher struct {
 
 // openPublisher loads (or, when the directory has no key and keyPath is empty, creates) the
 // publisher of keyDir. A newly created key gets a root-key event in a new history. keyPath, when
-// given, overrides the key and its directory.
-func openPublisher(ctx context.Context, keyPath, keyDir, tsaURL string) (*publisher, error) {
+// given, overrides the key and its directory. kmsKey, when given, makes a key held in AWS KMS the
+// signer instead (ADR-0020): no key file is read or created, and the directory must already have
+// a key history, because a KMS key is trusted only through it.
+func openPublisher(ctx context.Context, keyPath, keyDir, tsaURL, kmsKey string) (*publisher, error) {
+	if keyPath != "" && kmsKey != "" {
+		return nil, errors.New("use either --key or --kms-key, not both")
+	}
 	if keyPath != "" {
 		keyDir = filepath.Dir(filepath.Clean(keyPath))
+	}
+	if kmsKey != "" && !exists(filepath.Join(keyDir, fileHistory)) {
+		return nil, fmt.Errorf("%s has no key history; a KMS key signs only once `emctl keys add-kms --dir %s --kms-key ...` has added it to one", keyDir, keyDir)
 	}
 	p := &publisher{Dir: keyDir}
 	// Creating the first key or the development TSA must happen once, even when several emctl
@@ -83,6 +96,8 @@ func openPublisher(ctx context.Context, keyPath, keyDir, tsaURL string) (*publis
 		}
 	}
 	switch {
+	case kmsKey != "":
+		p.Signer, err = openKMSSigner(ctx, kmsKey)
 	case keyPath != "":
 		p.Signer, err = evidence.LoadFileSigner(filepath.Clean(keyPath))
 	case exists(filepath.Join(keyDir, fileSigningKey)):
@@ -119,9 +134,11 @@ func (p *publisher) loadHistory() error {
 }
 
 // openSigningPublisher is openPublisher for commands that sign packs: it refuses a key that the
-// history does not allow to sign now, because every pack it signed would fail V17.
-func openSigningPublisher(ctx context.Context, keyPath, keyDir, tsaURL string) (*publisher, error) {
-	p, err := openPublisher(ctx, keyPath, keyDir, tsaURL)
+// history does not allow to sign now, because every pack it signed would fail V17. For a KMS key
+// this is also the check that the key KMS answers with is the one the history added: a key
+// re-pointed alias or another key's ARN gives another key ID, which the history does not hold.
+func openSigningPublisher(ctx context.Context, keyPath, keyDir, tsaURL, kmsKey string) (*publisher, error) {
+	p, err := openPublisher(ctx, keyPath, keyDir, tsaURL, kmsKey)
 	if err != nil || p.History == nil {
 		return p, err
 	}
@@ -133,6 +150,16 @@ func openSigningPublisher(ctx context.Context, keyPath, keyDir, tsaURL string) (
 		return nil, fmt.Errorf("signing key cannot sign now according to %s: %w", p.historyPath(), err)
 	}
 	return p, nil
+}
+
+// openKMSSigner connects to AWS KMS with the standard AWS credential chain (never a flag or a
+// file of ours) and opens the Ed25519 key kmsKey (ADR-0020).
+func openKMSSigner(ctx context.Context, kmsKey string) (*kmssign.Signer, error) {
+	client, err := kmssign.NewClient(ctx, kmsKey)
+	if err != nil {
+		return nil, err
+	}
+	return kmssign.Open(ctx, client, kmsKey)
 }
 
 // verifyKey is the public key a verifier should pin: the root key when there is a history.
@@ -206,7 +233,7 @@ func cmdKeygen(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	if exists(filepath.Join(*out, fileSigningKey)) {
 		return fmt.Errorf("%s already exists; refusing to overwrite a signing key (use `emctl keys rotate`)", filepath.Join(*out, fileSigningKey))
 	}
-	p, err := openPublisher(ctx, "", *out, *tsaURL)
+	p, err := openPublisher(ctx, "", *out, *tsaURL, "")
 	if err != nil {
 		return err
 	}
@@ -215,13 +242,13 @@ func cmdKeygen(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	return nil
 }
 
-// cmdKeys dispatches `emctl keys show|init|rotate|revoke`.
+// cmdKeys dispatches `emctl keys show|init|rotate|revoke|add-kms`.
 func cmdKeys(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	sub := map[string]func(context.Context, []string, io.Writer, io.Writer) error{
-		"show": keysShow, "init": keysInit, "rotate": keysRotate, "revoke": keysRevoke,
+		"show": keysShow, "init": keysInit, "rotate": keysRotate, "revoke": keysRevoke, "add-kms": keysAddKMS,
 	}
 	if len(args) == 0 || sub[args[0]] == nil {
-		fmt.Fprintln(stderr, "usage: emctl keys show|init|rotate|revoke --dir DIR [flags]")
+		fmt.Fprintln(stderr, "usage: emctl keys show|init|rotate|revoke|add-kms --dir DIR [flags]")
 		return errUsage
 	}
 	return sub[args[0]](ctx, args[1:], stdout, stderr)
@@ -247,7 +274,7 @@ func keysShow(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	if !exists(filepath.Join(*dir, fileSigningKey)) {
 		return fmt.Errorf("%s has no %s", *dir, fileSigningKey)
 	}
-	p, err := openPublisher(ctx, "", *dir, *tsaURL)
+	p, err := openPublisher(ctx, "", *dir, *tsaURL, "")
 	if err != nil {
 		return err
 	}
@@ -302,7 +329,7 @@ func keysInit(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	if !exists(filepath.Join(*dir, fileSigningKey)) {
 		return fmt.Errorf("%s has no %s (create one with `emctl keygen --out %s`)", *dir, fileSigningKey, *dir)
 	}
-	p, err := openPublisher(ctx, "", *dir, *tsaURL)
+	p, err := openPublisher(ctx, "", *dir, *tsaURL, "")
 	if err != nil {
 		return err
 	}
@@ -331,7 +358,7 @@ func keysRotate(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		fs.Usage()
 		return errUsage
 	}
-	p, err := openSigningPublisher(ctx, "", *dir, *tsaURL)
+	p, err := openSigningPublisher(ctx, "", *dir, *tsaURL, "")
 	if err != nil {
 		return err
 	}
@@ -398,7 +425,7 @@ func keysRevoke(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	if err != nil {
 		return fmt.Errorf("--since: %w", err)
 	}
-	p, err := openPublisher(ctx, "", *dir, *tsaURL)
+	p, err := openPublisher(ctx, "", *dir, *tsaURL, "")
 	if err != nil {
 		return err
 	}
@@ -421,6 +448,48 @@ func keysRevoke(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	if id == p.Signer.KeyID() {
 		fmt.Fprintln(stdout, "The current signing key is now revoked: it can sign nothing verifiers accept. Create a new key directory with `emctl keygen` and publish its root key.")
 	}
+	return nil
+}
+
+// keysAddKMS adds an Ed25519 key held in AWS KMS to the key history (FR-EVD-11, ADR-0020): an
+// add event with the KMS key's public key, signed by the directory's current key and
+// time-stamped like every other event. From then on `--kms-key` can sign packs, which verify
+// against the same root key. The KMS key's AWS credentials come from the standard AWS credential
+// chain; the private key never leaves KMS.
+func keysAddKMS(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs, dir, tsaURL := keysFlags("add-kms", stderr)
+	kmsKey := fs.String("kms-key", "", "AWS KMS key: key ID, key ARN, alias name (alias/NAME) or alias ARN of an ECC_NIST_EDWARDS25519 signing key (required)")
+	reason := fs.String("reason", "AWS KMS signing key", "reason recorded in the history")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dir == "" || *kmsKey == "" {
+		fs.Usage()
+		return errUsage
+	}
+	p, err := openSigningPublisher(ctx, "", *dir, *tsaURL, "")
+	if err != nil {
+		return err
+	}
+	if p.History == nil {
+		return fmt.Errorf("%s has no key history; start one with `emctl keys init --dir %s` first", *dir, *dir)
+	}
+	ks, err := openKMSSigner(ctx, *kmsKey)
+	if err != nil {
+		return err
+	}
+	h, err := evidence.EvaluateKeyHistory(p.History, nil, p.Roots)
+	if err != nil {
+		return err
+	}
+	if _, ok := h.Keys[ks.KeyID()]; ok {
+		return fmt.Errorf("KMS key %s (key id %s) is already in %s", ks.KeyARN(), ks.KeyID(), p.historyPath())
+	}
+	if err := evidence.AppendKeyEvent(ctx, p.historyPath(), evidence.AddKeyEvent(ks.Public(), *reason), p.Signer, p.TSA, p.Roots); err != nil {
+		return fmt.Errorf("add KMS key: %w", err)
+	}
+	fmt.Fprintf(stdout, "added KMS key %s (key id %s) to %s, signed by %s\n", ks.KeyARN(), ks.KeyID(), p.historyPath(), p.Signer.KeyID())
+	fmt.Fprintf(stdout, "Sign with --kms-key %s; verifiers keep pinning the root key %s.\n", *kmsKey, filepath.Join(*dir, fileRootPub))
 	return nil
 }
 

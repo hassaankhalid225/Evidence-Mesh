@@ -48,6 +48,11 @@ info:
     `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`
     and `Cache-Control: no-store` on every response.
 
+    **Request IDs.** Every response carries `X-Request-Id`, a random ID new for each request
+    (32 lowercase hex digits), and every problem document repeats it as `requestId`. The server
+    logs it with the method, path (without query), status, size and duration of the request.
+    The server never takes a request ID from the client.
+
     **Verified data only.** Every response that uses the drift ledger is computed from a ledger
     that verified completely on this request (hash chain, sequence, policy and replay; the
     verified result is cached by the SHA-256 of the file bytes). If the ledger does not verify,
@@ -107,6 +112,7 @@ paths:
         "200":
           description: The server is running.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             Content-Security-Policy: {$ref: "#/components/headers/ContentSecurityPolicy"}
             X-Content-Type-Options: {$ref: "#/components/headers/XContentTypeOptions"}
           content:
@@ -124,6 +130,8 @@ paths:
       responses:
         "200":
           description: The OpenAPI 3.1 document the server implements.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/yaml:
               schema: {type: string}
@@ -158,6 +166,8 @@ paths:
       responses:
         "200":
           description: The caller.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Me"}
@@ -181,6 +191,7 @@ paths:
         "200":
           description: Stream summaries from the verified ledger.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
@@ -218,6 +229,15 @@ paths:
           in: query
           description: Only runs at or before this time (RFC 3339).
           schema: {type: string, format: date-time}
+        - name: q
+          in: query
+          description: |
+            Text search over every run in the ledger, not just one page: only runs where each
+            whitespace-separated word of `q` is a substring of the run ID or of the stream,
+            ignoring case (for example `chat 3f2a`). Combines with the other filters and with
+            paging (send the same `q` with the cursor); the order is unchanged. At most 200
+            bytes; empty means no search.
+          schema: {type: string, maxLength: 200}
         - name: limit
           in: query
           schema: {type: integer, minimum: 1, maximum: 200, default: 50}
@@ -230,6 +250,7 @@ paths:
         "200":
           description: One page of runs.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
@@ -259,6 +280,8 @@ paths:
       responses:
         "200":
           description: The run and its verification result.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/RunDetail"}
@@ -287,6 +310,7 @@ paths:
         "200":
           description: The report.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             Content-Security-Policy: {$ref: "#/components/headers/ContentSecurityPolicy"}
             X-Content-Type-Options: {$ref: "#/components/headers/XContentTypeOptions"}
           content:
@@ -298,6 +322,8 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
           description: The pack is missing, does not match the ledger, or does not verify.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -325,6 +351,7 @@ paths:
         "200":
           description: The report as PDF.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
             Repr-Digest: {$ref: "#/components/headers/ReprDigest"}
             Content-Disposition: {$ref: "#/components/headers/ContentDisposition"}
@@ -338,6 +365,8 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
           description: The pack is missing, does not match the ledger, or does not verify.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -369,6 +398,7 @@ paths:
         "200":
           description: The pack as a ZIP archive.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
             Repr-Digest: {$ref: "#/components/headers/ReprDigest"}
             Content-Disposition: {$ref: "#/components/headers/ContentDisposition"}
@@ -386,6 +416,8 @@ paths:
             regular files of the pack layout, does not match the ledger, or does not verify.
             Problem type `pack-too-large`: the pack is over the server's download limit (this
             says nothing about whether it verifies).
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -413,6 +445,7 @@ paths:
         "200":
           description: One page of drift events, oldest first.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
@@ -453,6 +486,7 @@ paths:
         "200":
           description: One page of issues as replayed from the verified ledger, sorted by stream then signature.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
@@ -500,6 +534,7 @@ paths:
         "200":
           description: The issue and what the verified ledger and packs hold about it.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
@@ -510,6 +545,8 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404":
           description: The ledger has no such stream, or tracks no issue with this signature in it.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -563,6 +600,7 @@ paths:
         "200":
           description: The Change Event, as an attachment named `change-event-<id>.json` or `.html`.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
             Content-Disposition: {$ref: "#/components/headers/ContentDisposition"}
             Content-Security-Policy: {$ref: "#/components/headers/ContentSecurityPolicy"}
@@ -577,6 +615,8 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404":
           description: The ledger has no such stream, or tracks no issue with this signature in it.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -584,11 +624,15 @@ paths:
           description: |
             The pack of a run that recorded a transition of the issue is missing, does not match the
             ledger or does not verify (problem type `pack-not-verified`). No Change Event is produced.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
         "503":
           description: The ledger or the change watcher's logs do not verify, the store's trust files are unreadable, or no verification slot was free.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -615,6 +659,7 @@ paths:
         "200":
           description: One page of gaps recorded in the verified ledger, oldest first.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
@@ -678,6 +723,7 @@ paths:
         "200":
           description: The preview, computed from the verified ledger.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
@@ -689,6 +735,8 @@ paths:
             stream the ledger does not record up to the period end, or an unknown query parameter.
             There is no parameter that excludes a run; `exclude` and any other unknown name are
             refused with that explanation.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -721,6 +769,7 @@ paths:
         "200":
           description: The verified heads, oldest first (file order).
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
@@ -731,6 +780,8 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "503":
           description: The ledger or the heads file does not verify, or no independent trust is available.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -759,6 +810,7 @@ paths:
         "200":
           description: The registered fixture set versions (empty when none is registered).
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
@@ -777,6 +829,8 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "503":
           description: The fixture registry file does not verify.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -814,6 +868,7 @@ paths:
         "200":
           description: One page of change entries.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
@@ -825,6 +880,8 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         "503":
           description: The change log does not verify; no entries are served.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -840,10 +897,14 @@ paths:
         are not published), with the links people recorded and a note when EvidenceMesh's own
         configuration changed between the runs; plus provider changes flagged as drift
         candidates when a change watcher is configured. Deterministic: the same ledger and logs
-        give the same bytes. Items are test results, not statements about any provider.
+        give the same bytes. Items are test results, not statements about any provider. Each
+        entry's text is its atom:content (type text); with --public-url the feed also has
+        link rel="self" and rel="alternate".
       responses:
         "200":
           description: The feed.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/atom+xml:
               schema: {type: string}
@@ -852,6 +913,8 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "503":
           description: The ledger or the change watcher's logs do not verify.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -872,6 +935,8 @@ paths:
       responses:
         "200":
           description: The feed.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/feed+json:
               schema: {$ref: "#/components/schemas/JSONFeed"}
@@ -880,6 +945,8 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "503":
           description: The ledger or the change watcher's logs do not verify.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -902,6 +969,8 @@ paths:
       responses:
         "200":
           description: The feed.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/rss+xml:
               schema: {type: string}
@@ -911,6 +980,8 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         "503":
           description: The ledger or the change watcher's logs do not verify.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -934,6 +1005,7 @@ paths:
         "200":
           description: The report.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
@@ -944,6 +1016,8 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "503":
           description: The ledger or the change watcher's change log does not verify.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -964,6 +1038,7 @@ paths:
         "200":
           description: The report.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             Content-Security-Policy: {$ref: "#/components/headers/ContentSecurityPolicy"}
             X-Content-Type-Options: {$ref: "#/components/headers/XContentTypeOptions"}
           content:
@@ -974,6 +1049,8 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "503":
           description: The ledger or the change watcher's change log does not verify.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -995,6 +1072,7 @@ paths:
         "200":
           description: The report as PDF.
           headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
             ETag: {$ref: "#/components/headers/ETag"}
             Repr-Digest: {$ref: "#/components/headers/ReprDigest"}
             Content-Disposition: {$ref: "#/components/headers/ContentDisposition"}
@@ -1007,6 +1085,8 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "503":
           description: The ledger or the change watcher's change log does not verify.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -1043,6 +1123,8 @@ paths:
       responses:
         "200":
           description: The delivery history (empty, with `recorded` false, when nothing was ever delivered).
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/AlertDeliveryList"}
@@ -1051,6 +1133,8 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404":
           description: No delivery with this deliveryId (and state, when given) in the history.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -1112,6 +1196,14 @@ components:
       description: An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches.
       schema: {type: string}
   headers:
+    XRequestId:
+      description: |
+        The request ID: 128 random bits from a cryptographic source, as 32 lowercase hex digits,
+        new for every request and sent on every response, errors included. A problem document
+        repeats it as `requestId`. The server logs it on its request log line (method, path
+        without query, status, size, duration), so quote it when reporting a problem to the
+        operator. An `X-Request-Id` sent by the client is ignored.
+      schema: {type: string, pattern: "^[0-9a-f]{32}$"}
     ETag:
       description: Strong entity tag, the SHA-256 of the exact response body in hex, in double quotes.
       schema: {type: string, pattern: "^\"[0-9a-f]{64}\"$"}
@@ -1135,6 +1227,7 @@ components:
         Authentication is configured and the request has no valid session or API token (or the
         session expired). Problem type `unauthenticated`.
       headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
         WWW-Authenticate:
           description: Always `Bearer`, with no parameters.
           schema: {type: string, enum: [Bearer]}
@@ -1155,6 +1248,7 @@ components:
         operation no grant opens. Problem type `forbidden`. The detail names the missing
         permission, or says that the auditor grant does not cover the request.
       headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
         WWW-Authenticate:
           description: Sent only when the caller is an API token (with the missing scope) or an auditor grant token (RFC 6750 §3.1).
           schema: {type: string, pattern: "^Bearer error=\"insufficient_scope\"(, scope=\"[a-z:]+\")?$"}
@@ -1168,11 +1262,15 @@ components:
             detail: "the role \"External Auditor\" does not grant the permission \"read\""
     Error:
       description: Any other error, for example 403 (Host header not allowed) or 405 (this API is read-only).
+      headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
     BadRequest:
       description: A malformed or unknown query parameter, or a malformed run ID.
+      headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
@@ -1184,12 +1282,15 @@ components:
     NotModified:
       description: The response would be identical to the one whose `ETag` the request sent in `If-None-Match`. No body.
       headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
         ETag: {$ref: "#/components/headers/ETag"}
     LedgerChanged:
       description: |
         The page cursor names a ledger entry the served ledger no longer holds with the same hash
         (the ledger was replaced, rebuilt or truncated), or, for drift issues, the ledger has grown
         since the first page. Problem type `ledger-changed`. Start again from the first page.
+      headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
@@ -1200,11 +1301,15 @@ components:
             detail: "ledger entry 4 no longer has the hash the cursor was issued for (the ledger was replaced or rebuilt since then); start again from the first page (without cursor)"
     NotFound:
       description: The ledger has no such run.
+      headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
     LedgerUnverified:
       description: The drift ledger does not verify (or is missing while runs exist); no ledger data is served.
+      headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
@@ -1215,6 +1320,8 @@ components:
             detail: "the drift ledger does not verify, so no ledger data is served: drift: ledger line 2: entry content does not match its hash"
     Unavailable:
       description: The ledger does not verify, the store's trust files are unreadable, or the request was cancelled while waiting for a verification slot.
+      headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
@@ -1250,6 +1357,12 @@ components:
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
+        requestId:
+          description: |
+            The `X-Request-Id` of the response that carried this problem (an RFC 9457 §3.2
+            extension member). Every problem this server sends has it.
+          type: string
+          pattern: "^[0-9a-f]{32}$"
     JSONFeed:
       description: |
         JSON Feed 1.1 (https://www.jsonfeed.org/version/1.1/, accessed 2026-12-16). Only the

@@ -115,7 +115,9 @@ emctl changelog ... [--site-url https://example.org/changelog/]
 - The feeds hold exactly the changelog's entries (newest first) and nothing it withholds. They
   do not depend on the as-of time: an item's date is its confirmation, and the feed's last change
   is the newest confirmation (the Unix epoch when there is none). They pass the wording lint and
-  the JSON Feed 1.1 and RSS 2.0 checks of `internal/feedspec` (tests).
+  the JSON Feed 1.1 and RSS 2.0 checks of `internal/feedspec` (tests). In CI, the feeds the demo
+  writes also pass the JSON Feed Validator and the W3C Feed Validation Service's code, run
+  offline (`scripts/feedvalidate.sh`, `docs/architecture/CHANGE_WATCHER.md` §6.1).
 - These are the **public** feeds. The drift feeds of `emserver` (`/api/v1/feed.json`,
   `/api/v1/feed.rss`, `/api/v1/feed.atom`) are the **authenticated** feeds
   (`docs/architecture/CHANGE_WATCHER.md` §6).
@@ -125,4 +127,3 @@ emctl changelog ... [--site-url https://example.org/changelog/]
 - Serving the changelog and its feeds from `emserver`.
 - Feeds from `emctl schedule --changelog-out`: the scheduler keeps `changelog.html` and
   `changelog.json` current but does not write the feeds yet; run `emctl changelog` for them.
-- A run through an external feed validator (`UNVERIFIED`; the checks above are offline).

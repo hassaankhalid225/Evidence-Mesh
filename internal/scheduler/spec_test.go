@@ -30,7 +30,13 @@ spec:
 `
 
 func TestParseSpec(t *testing.T) {
-	s, err := ParseSpec([]byte(goodSpec), "/base")
+	// An absolute fixture path must be kept as written. "/abs/alpha.yaml" is absolute on Unix but
+	// not on Windows (no volume name), where filepath.Join would put it under the base directory,
+	// so the test uses a path that is absolute on the platform it runs on. Single-quoted YAML keeps
+	// Windows backslashes literal.
+	abs := filepath.Join(t.TempDir(), "alpha.yaml")
+	spec := strings.Replace(goodSpec, "fixture: /abs/alpha.yaml", "fixture: '"+abs+"'", 1)
+	s, err := ParseSpec([]byte(spec), "/base")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +47,7 @@ func TestParseSpec(t *testing.T) {
 	if a.Name != "alpha" || c.Name != "chat" {
 		t.Fatalf("streams not sorted by name: %s, %s", a.Name, c.Name)
 	}
-	if a.Profile != DefaultProfile || a.MaxAttempts != 5 || a.Interval != time.Minute || a.Fixture != "/abs/alpha.yaml" {
+	if a.Profile != DefaultProfile || a.MaxAttempts != 5 || a.Interval != time.Minute || a.Fixture != abs {
 		t.Errorf("alpha %+v", a)
 	}
 	if c.Fixture != filepath.Join("/base", "chat.yaml") || c.MaxAttempts != DefaultMaxAttempts || c.Profile != "edit-flag-removed" {
@@ -53,7 +59,7 @@ func TestParseSpec(t *testing.T) {
 	if _, ok := s.Stream("nope"); ok {
 		t.Error("Stream found an unknown name")
 	}
-	d, err := ParseSpec([]byte(strings.Replace(goodSpec, "  confirmDelay: 15m\n", "", 1)), "/base")
+	d, err := ParseSpec([]byte(strings.Replace(spec, "  confirmDelay: 15m\n", "", 1)), "/base")
 	if err != nil || d.ConfirmDelay != DefaultConfirmDelay {
 		t.Errorf("default confirmDelay: %v %v", d, err)
 	}

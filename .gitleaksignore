@@ -13,3 +13,10 @@ bff38725835c4a973a366c86dba4e2a3fbe22926:internal/evidence/testdata/rulesets/rs-
 # The same public hash in the rs-1.5.0 test packs (standard run and dual-path run).
 6a98370c5a5fc00923b3afa67cf9c591ad14f958:internal/evidence/testdata/rulesets/rs-1.5.0/pack/manifest.json:generic-api-key:1
 6a98370c5a5fc00923b3afa67cf9c591ad14f958:internal/evidence/testdata/rulesets/rs-1.5.0/dual-path/pack/manifest.json:generic-api-key:1
+# KMS contract fake (internal/kmssign/kmsfake): the AWS documentation example key ID, a dummy
+# test secret that is not an AWS credential, and the signing-algorithm names. No real secret.
+fd2d01d61c26c34ed26fee433ce335669827bbb4:internal/kmssign/kmsfake/kmsfake.go:generic-api-key:54
+fd2d01d61c26c34ed26fee433ce335669827bbb4:internal/kmssign/kmsfake/kmsfake.go:generic-api-key:62
+fd2d01d61c26c34ed26fee433ce335669827bbb4:internal/kmssign/kmsfake/kmsfake.go:generic-api-key:160
+# The same public hash in the rs-1.6.0 test pack.
+906fcd14038f70d1bce5a030a65177f149d97ed2:internal/evidence/testdata/rulesets/rs-1.6.0/pack/manifest.json:generic-api-key:1

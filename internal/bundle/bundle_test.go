@@ -337,7 +337,7 @@ func contains(xs []string, x string) bool {
 // limitedSigner declares a KMS-style message limit and refuses larger messages. The test uses a
 // limit below the size of a small period index (KMS: 4096 bytes).
 type limitedSigner struct {
-	*evidence.FileSigner
+	evidence.Signer
 	limit int
 }
 
@@ -347,7 +347,7 @@ func (l limitedSigner) Sign(msg []byte) ([]byte, error) {
 	if len(msg) > l.limit {
 		return nil, os.ErrInvalid
 	}
-	return l.FileSigner.Sign(msg)
+	return l.Signer.Sign(msg)
 }
 
 // A period index larger than the signer's limit is signed via a digest statement (ADR-0008) and
