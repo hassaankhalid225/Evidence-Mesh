@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 )
 
 var now = time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
@@ -215,5 +217,71 @@ func TestExpiry(t *testing.T) {
 	}
 	if !(Entry{Expires: "garbage"}).Expired(now) {
 		t.Error("unparsable expiry must count as expired")
+	}
+}
+
+// Token scopes (ADR-0013): a record without scopes is a pre-ADR-0013 token and has exactly
+// "read"; new tokens record their scopes explicitly, in canonical order; unknown, repeated,
+// empty and out-of-order scope lists make the file malformed.
+func TestScopes(t *testing.T) {
+	h1 := strings.Repeat("a", 64)
+	old := `{"name":"old","sha256":"` + h1 + `","created":"2026-12-15T09:00:00Z","expires":"2027-03-15T09:00:00Z"}` + "\n"
+	es, err := Parse([]byte(old))
+	if err != nil || es[0].Scopes != nil {
+		t.Fatalf("old file: %v %v", es, err)
+	}
+	if got := es[0].EffectiveScopes(); len(got) != 1 || got[0] != authz.Read {
+		t.Fatalf("old token scopes %v, want exactly read", got)
+	}
+	withScopes := func(list string) string {
+		return `{"name":"s","sha256":"` + h1 + `","created":"2026-12-15T09:00:00Z","scopes":` + list + `}` + "\n"
+	}
+	es, err = Parse([]byte(withScopes(`["read","pack:generate","alerts:admin"]`)))
+	if err != nil || len(es[0].EffectiveScopes()) != 3 {
+		t.Fatalf("all scopes: %v %v", es, err)
+	}
+	for _, bad := range []string{`[]`, `["write"]`, `["read","read"]`, `["pack:generate","read"]`, `["users:admin"]`, `["READ"]`, `"read"`, `[1]`} {
+		if _, err := Parse([]byte(withScopes(bad))); err == nil {
+			t.Errorf("scopes %s accepted", bad)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "tokens.jsonl")
+	// The old record keeps working next to new ones.
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	def, err := Add(path, "default", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen, err := AddScoped(path, "gen", now, time.Time{}, []string{"pack:generate", "read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]string{{"write"}, {"read", "read"}, {"users:admin"}} {
+		if _, err := AddScoped(path, "bad", now, time.Time{}, bad); err == nil {
+			t.Errorf("AddScoped %q accepted", bad)
+		}
+	}
+	entries, err := ReadFile(path)
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("%v %v", entries, err)
+	}
+	if entries[0].Scopes != nil || strings.Join(entries[1].Scopes, ",") != "read" || strings.Join(entries[2].Scopes, ",") != "read,pack:generate" {
+		t.Fatalf("stored scopes %q %q %q", entries[0].Scopes, entries[1].Scopes, entries[2].Scopes)
+	}
+	b, _ := os.ReadFile(path) // #nosec G304 -- test temp dir
+	if !strings.HasPrefix(string(b), old) {
+		t.Fatal("the old record must be kept as written")
+	}
+	set, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, err := set.Lookup(def); err != nil || len(e.EffectiveScopes()) != 1 || e.EffectiveScopes()[0] != authz.Read {
+		t.Fatalf("default token: %v %v", e, err)
+	}
+	if e, err := set.Lookup(gen); err != nil || len(e.EffectiveScopes()) != 2 || e.EffectiveScopes()[1] != authz.PackGenerate {
+		t.Fatalf("scoped token: %v %v", e, err)
 	}
 }

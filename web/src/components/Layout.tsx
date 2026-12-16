@@ -74,10 +74,14 @@ function CurrentUser() {
   // /me (404), or no valid session (401). API tokens are for automation, not browsers.
   if (me.isError || !me.data || me.data.method !== "session") return null;
   const who = me.data.email || me.data.name || me.data.subject;
+  // The role comes from the server's roles file (ADR-0013). No role and no permissions means the
+  // file does not name this person: every data page will answer 403.
+  const role = me.data.role ?? (me.data.permissions.length === 0 ? "no role" : null);
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <span>
         Signed in as <strong className="break-all">{who}</strong>
+        {role ? <span className="text-muted"> ({role})</span> : null}
       </span>
       <button
         type="button"

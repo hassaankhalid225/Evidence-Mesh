@@ -4,7 +4,7 @@
 //	         [--key-history history.jsonl] [--allowed-host host:port]... [--watch-dir DIR] [--public-url URL]
 //	         [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL
 //	          [--oidc-client-secret-env NAME] (--oidc-allow-email E | --oidc-allow-domain D | --oidc-allow-subject S)...]
-//	         [--api-tokens FILE] [--no-auth-behind-proxy] [--no-web-app]
+//	         [--api-tokens FILE] [--roles FILE] [--no-auth-behind-proxy] [--no-web-app]
 //
 // Authentication (ADR-0010) is optional: OpenID Connect sign-in for people (server-side session,
 // opaque cookie) and API tokens for automation (`emctl tokens`). OIDC needs at least one allow
@@ -12,6 +12,10 @@
 // non-loopback --addr with no authentication method, emserver refuses to start unless
 // --no-auth-behind-proxy says an authenticating reverse proxy is in front. Loopback with no
 // authentication is allowed, as before.
+// Authorisation (ADR-0013): every route needs a permission. API tokens have the scopes recorded
+// with them (`emctl tokens new --scope`); signed-in people have the role --roles gives them (a
+// strict JSON file, re-read when it changes; an invalid file stops the start). Without --roles,
+// every allowed person can read, as before.
 // When built with -tags webui (make build-full) it also serves the web app at /, unless --no-web-app.
 // The API contract is internal/api/openapi.yaml, also served at /api/v1/openapi.yaml.
 // SIGINT or SIGTERM shuts the server down gracefully.
@@ -125,13 +129,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	fs.Var(&allowDomains, "oidc-allow-domain", "allow emails in this domain to sign in (exact domain; needs email_verified); repeatable")
 	fs.Var(&allowSubjects, "oidc-allow-subject", "allow this subject (the ID token's sub claim) to sign in; repeatable")
 	tokensFile := fs.String("api-tokens", "", "API token file (JSON Lines of SHA-256 hashes, written by emctl tokens); enables Bearer tokens")
+	rolesFile := fs.String("roles", "", "roles file (JSON: which signed-in person has which role, ADR-0013); needs --oidc-issuer. Without it every allowed person can read")
 	noWebApp := fs.Bool("no-web-app", false, "serve the API only, even when this binary embeds the web app")
 	behindProxy := fs.Bool("no-auth-behind-proxy", false, "allow a non-loopback --addr with no authentication, because an authenticating reverse proxy is in front")
 	showVersion := fs.Bool("version", false, "print version and exit")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: emserver --store DIR [--addr 127.0.0.1:8080] [--key PUB.pem]... [--tsa-root ROOT.pem]... [--key-history FILE] [--allowed-host HOST:PORT]... [--watch-dir DIR] [--public-url URL]")
 		fmt.Fprintln(stderr, "                [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL [--oidc-client-secret-env NAME] --oidc-allow-email|--oidc-allow-domain|--oidc-allow-subject ...]")
-		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--no-auth-behind-proxy] [--no-web-app]")
+		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--roles FILE] [--no-auth-behind-proxy] [--no-web-app]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -146,7 +151,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		return 2
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
-	opts := api.Options{Logger: logger, AllowedHosts: hosts, WatchDir: *watchDir, APITokensFile: *tokensFile, PublicURL: *publicURL}
+	opts := api.Options{Logger: logger, AllowedHosts: hosts, WatchDir: *watchDir, APITokensFile: *tokensFile, RolesFile: *rolesFile, PublicURL: *publicURL}
 	if !*noWebApp {
 		opts.SPA = webui.FS // nil unless built with -tags webui (make build-full)
 	}
@@ -156,6 +161,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		return 2
 	}
 	opts.OIDC = oidcOpts
+	if opts.RolesFile != "" && opts.OIDC == nil {
+		fmt.Fprintln(stderr, "emserver: --roles needs --oidc-issuer (roles are for signed-in people; API tokens have scopes)")
+		return 2
+	}
 	authMethods := authMethodNames(opts)
 	switch {
 	case *behindProxy && authMethods != "none":
@@ -220,7 +229,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	hs := srv.HTTPServer(bound)
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
-	logger.Info("emserver listening (read-only)", "addr", "http://"+bound, "auth", authMethods, "webApp", opts.SPA != nil, "store", *store, "version", version.Version)
+	roles := "none (every allowed person can read)"
+	if opts.RolesFile != "" {
+		roles = opts.RolesFile
+	} else if opts.OIDC == nil {
+		roles = "n/a"
+	}
+	logger.Info("emserver listening (read-only)", "addr", "http://"+bound, "auth", authMethods, "roles", roles, "webApp", opts.SPA != nil, "store", *store, "version", version.Version)
 	if ready != nil {
 		ready <- bound
 	}

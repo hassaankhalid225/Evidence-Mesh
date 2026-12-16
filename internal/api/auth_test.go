@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -226,7 +227,8 @@ func TestLoginFlowBrowser(t *testing.T) {
 	if err != nil || resp.StatusCode != http.StatusOK || resp.Request.URL.Path != "/api/v1/me" {
 		t.Fatalf("after sign-in: %d %s %v", resp.StatusCode, resp.Request.URL, err)
 	}
-	if me.Method != "session" || me.Subject != "user-1" || me.Email != "alice@example.com" || me.Name != "Alice" || me.ExpiresAt == "" {
+	if me.Method != "session" || me.Subject != "user-1" || me.Email != "alice@example.com" || me.Name != "Alice" || me.ExpiresAt == "" ||
+		me.Role != "" || !reflect.DeepEqual(me.Permissions, []string{"read"}) {
 		t.Fatalf("me %+v", me)
 	}
 	// The browser holds the opaque session cookie only: no token in any cookie.
@@ -616,7 +618,7 @@ func TestBearerTokens(t *testing.T) {
 		return do(t, s, http.MethodGet, target, "Authorization", value)
 	}
 	me := decode[MeResponse](t, bearer("/api/v1/me", "Bearer "+tok))
-	if me != (MeResponse{Method: "token", Subject: "token:ci", TokenName: "ci"}) {
+	if !reflect.DeepEqual(me, MeResponse{Method: "token", Subject: "token:ci", TokenName: "ci", Scopes: []string{"read"}, Permissions: []string{"read"}}) {
 		t.Fatalf("me %+v", me)
 	}
 	if rec := bearer("/api/v1/streams", "bearer "+tok); rec.Code != http.StatusOK {
@@ -691,7 +693,7 @@ func TestPublicAndProtectedRoutes(t *testing.T) {
 	hs := newServer(t, ts.root, Options{APITokensFile: s.auth.tokens.Path(), AllowedHosts: []string{"127.0.0.1:8080"}})
 	problem(t, do(t, hs, http.MethodGet, "/api/v1/streams", "Host", "evil.example"), http.StatusForbidden, ProblemHostNotAllowed)
 	// No auth configured: /me says so.
-	if me := decode[MeResponse](t, get(t, newServer(t, ts.root, Options{}), "/api/v1/me")); me != (MeResponse{Method: "none"}) {
+	if me := decode[MeResponse](t, get(t, newServer(t, ts.root, Options{}), "/api/v1/me")); !reflect.DeepEqual(me, MeResponse{Method: "none", Permissions: []string{"read"}}) {
 		t.Fatalf("me %+v", me)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
+	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 	"github.com/hassaankhalid225/evidence-mesh/internal/oidc"
 )
 
@@ -65,18 +66,25 @@ type OIDCOptions struct {
 
 // identity is the authenticated caller of one request.
 type identity struct {
-	method    string // "session" or "token"
-	subject   string
-	email     string
-	name      string
-	tokenName string
-	expiresAt time.Time
+	method        string // "session" or "token"
+	subject       string
+	email         string
+	emailVerified bool
+	name          string
+	tokenName     string
+	expiresAt     time.Time
+	// Authorisation (ADR-0013), filled in by resolvePermissions.
+	scopes  []authz.Permission // token: its scopes
+	role    authz.Role         // session: the role from the roles file ("" when none)
+	roleErr error              // session: the roles file cannot be used
+	perms   []authz.Permission // what the caller may do
 }
 
 type identityKey struct{}
 
 type session struct {
 	subject, email, name string
+	emailVerified        bool // for email entries of the roles file
 	created, lastSeen    time.Time
 }
 
@@ -99,6 +107,7 @@ type authState struct {
 	allow    allowList
 	origins  map[string]bool // for POST /auth/logout
 	tokens   *apitoken.Set
+	roles    *authz.RoleSet // nil: no roles file; every allowed person has "read"
 
 	mu       sync.Mutex
 	sessions map[[32]byte]*session // keyed by SHA-256 of the session ID
@@ -187,6 +196,9 @@ func normOrigin(scheme, hostport string) string {
 
 // newAuth builds the authentication state from opts; nil when no method is configured.
 func newAuth(opts *Options) (*authState, error) {
+	if opts.RolesFile != "" && opts.OIDC == nil {
+		return nil, errors.New("api: a roles file needs OIDC sign-in (roles are for people; API tokens have scopes)")
+	}
 	if opts.OIDC == nil && opts.APITokensFile == "" {
 		return nil, nil
 	}
@@ -197,6 +209,13 @@ func newAuth(opts *Options) (*authState, error) {
 			return nil, fmt.Errorf("api: API tokens: %w", err)
 		}
 		a.tokens = set
+	}
+	if opts.RolesFile != "" {
+		roles, err := authz.OpenRoles(opts.RolesFile)
+		if err != nil {
+			return nil, fmt.Errorf("api: roles: %w", err)
+		}
+		a.roles = roles
 	}
 	if o := opts.OIDC; o != nil {
 		ru, err := oidc.CheckURL(o.RedirectURL)
@@ -282,11 +301,14 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*identity
 			return nil, unauthenticated("the bearer token is not valid")
 		}
 		s.log.Info("api token used", "token", e.Name, "method", r.Method, "path", r.URL.Path)
-		return &identity{method: "token", subject: "token:" + e.Name, tokenName: e.Name}, nil
+		id := &identity{method: "token", subject: "token:" + e.Name, tokenName: e.Name, scopes: e.EffectiveScopes()}
+		s.resolvePermissions(id)
+		return id, nil
 	}
 	if a.provider != nil {
 		if c, err := r.Cookie(SessionCookie); err == nil {
 			if id := s.lookupSession(c.Value); id != nil {
+				s.resolvePermissions(id)
 				return id, nil
 			}
 			clearCookie(w, SessionCookie)
@@ -335,7 +357,7 @@ func (s *Server) lookupSession(cookieValue string) *identity {
 		return nil
 	}
 	ss.lastSeen = now
-	return &identity{method: "session", subject: ss.subject, email: ss.email, name: ss.name, expiresAt: ss.expiry()}
+	return &identity{method: "session", subject: ss.subject, email: ss.email, emailVerified: ss.emailVerified, name: ss.name, expiresAt: ss.expiry()}
 }
 
 func setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) {
@@ -525,7 +547,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 		s.log.Error("sign-in refused: session limit reached", "limit", MaxSessions)
 		return newProblem(http.StatusServiceUnavailable, ProblemBusy, "too many active sessions")
 	}
-	a.sessions[key] = &session{subject: claims.Subject, email: claims.Email, name: claims.Name, created: now, lastSeen: now}
+	a.sessions[key] = &session{subject: claims.Subject, email: claims.Email, emailVerified: claims.EmailVerified, name: claims.Name, created: now, lastSeen: now}
 	a.mu.Unlock()
 	s.log.Info("sign-in succeeded", "subject", claims.Subject, "email", claims.Email, "rule", rule)
 	clearCookie(w, loginCookie)
@@ -567,9 +589,13 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) *Problem {
 	}
 	id, _ := r.Context().Value(identityKey{}).(*identity)
 	if id == nil {
-		return writeJSON(w, MeResponse{Method: "none"})
+		return writeJSON(w, MeResponse{Method: "none", Permissions: authz.Sorted(unauthenticatedPermissions)})
 	}
-	out := MeResponse{Method: id.method, Subject: id.subject, Email: id.email, Name: id.name, TokenName: id.tokenName}
+	out := MeResponse{Method: id.method, Subject: id.subject, Email: id.email, Name: id.name, TokenName: id.tokenName,
+		Role: string(id.role), Permissions: authz.Sorted(id.perms)}
+	if id.method == "token" {
+		out.Scopes = authz.Sorted(id.scopes)
+	}
 	if !id.expiresAt.IsZero() {
 		out.ExpiresAt = id.expiresAt.UTC().Format(time.RFC3339)
 	}

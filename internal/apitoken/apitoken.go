@@ -2,9 +2,12 @@
 //
 // A token is "emt_" followed by the unpadded base64url encoding of 32 random bytes (43
 // characters). The server never stores a token: the token file holds one JSON object per line,
-// {"name": ..., "sha256": ..., "created": ..., "expires": ...}, where sha256 is the lowercase hex
-// SHA-256 of the whole token string (prefix included) and expires (optional, RFC 3339) is the time
-// after which the token is refused. Tokens are shown once, when created by `emctl tokens new`.
+// {"name": ..., "sha256": ..., "created": ..., "expires": ..., "scopes": [...]}, where sha256 is the
+// lowercase hex SHA-256 of the whole token string (prefix included), expires (optional, RFC 3339)
+// is the time after which the token is refused, and scopes (optional, ADR-0013) lists what the
+// token may do: a non-empty list of authz.TokenScopes. A record without scopes (every file written
+// before ADR-0013) has exactly the scope "read". Tokens are shown once, when created by
+// `emctl tokens new`.
 //
 // A Set re-reads its file when the file changes (size, modification time or identity), so a
 // token removed with `emctl tokens revoke` stops working without a restart. A file that becomes
@@ -28,6 +31,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 )
 
 // Prefix starts every token, so leaked tokens are easy to recognise (for example by secret scanners).
@@ -49,6 +54,21 @@ type Entry struct {
 	Created string `json:"created"`
 	// Expires is the RFC 3339 time from which the token is refused; empty means it never expires.
 	Expires string `json:"expires,omitempty"`
+	// Scopes are the token's permissions (ADR-0013), in the canonical order of authz.TokenScopes.
+	// Absent (nil) means exactly "read"; present, it must be non-empty, known and unrepeated.
+	Scopes []string `json:"scopes,omitempty"`
+}
+
+// EffectiveScopes returns what the token may do: its scopes, or "read" when the record has none.
+func (e Entry) EffectiveScopes() []authz.Permission {
+	if e.Scopes == nil {
+		return append([]authz.Permission{}, authz.DefaultTokenScopes...)
+	}
+	out := make([]authz.Permission, len(e.Scopes))
+	for i, s := range e.Scopes {
+		out[i] = authz.Permission(s)
+	}
+	return out
 }
 
 // Expired reports whether the entry has an expiry time and now is at or after it.
@@ -143,6 +163,17 @@ func (e Entry) check() error {
 			return errors.New("expires must be after created")
 		}
 	}
+	if e.Scopes != nil {
+		norm, err := authz.NormalizeScopes(e.Scopes)
+		if err != nil {
+			return fmt.Errorf("scopes: %w", err)
+		}
+		for i, p := range norm {
+			if string(p) != e.Scopes[i] {
+				return fmt.Errorf("scopes must be in the order %v", authz.ScopeNames())
+			}
+		}
+	}
 	return nil
 }
 
@@ -179,15 +210,29 @@ func readBounded(path string) ([]byte, error) {
 	return b, nil
 }
 
-// Add creates a token named name that never expires. See AddExpiring.
+// Add creates a token named name that never expires, with the default scope (read). See
+// AddScoped.
 func Add(path, name string, now time.Time) (string, error) {
-	return AddExpiring(path, name, now, time.Time{})
+	return AddScoped(path, name, now, time.Time{}, nil)
 }
 
-// AddExpiring creates a token named name, records its hash (and expiry, unless expires is the
-// zero time) in the file at path (created with mode 0600 if missing) and returns the token. The
-// file is rewritten atomically.
+// AddExpiring creates a token named name with the default scope (read). See AddScoped.
 func AddExpiring(path, name string, now, expires time.Time) (string, error) {
+	return AddScoped(path, name, now, expires, nil)
+}
+
+// AddScoped creates a token named name, records its hash, its scopes and (unless expires is the
+// zero time) its expiry in the file at path (created with mode 0600 if missing) and returns the
+// token. scopes are checked against authz.TokenScopes and stored in canonical order; nil or empty
+// means the default, "read", which is written out explicitly. The file is rewritten atomically.
+func AddScoped(path, name string, now, expires time.Time, scopes []string) (string, error) {
+	if len(scopes) == 0 {
+		scopes = authz.Sorted(authz.DefaultTokenScopes)
+	}
+	norm, err := authz.NormalizeScopes(scopes)
+	if err != nil {
+		return "", fmt.Errorf("apitoken: %w", err)
+	}
 	if !ValidName(name) {
 		return "", fmt.Errorf("apitoken: name %q is not 1-64 characters of A-Z a-z 0-9 . _ -", name)
 	}
@@ -204,7 +249,7 @@ func AddExpiring(path, name string, now, expires time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	e := Entry{Name: name, SHA256: Hash(tok), Created: now.UTC().Format(time.RFC3339)}
+	e := Entry{Name: name, SHA256: Hash(tok), Created: now.UTC().Format(time.RFC3339), Scopes: authz.Sorted(norm)}
 	if !expires.IsZero() {
 		e.Expires = expires.UTC().Format(time.RFC3339)
 	}

@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/watch"
@@ -91,6 +92,10 @@ type Options struct {
 	// APITokensFile, when set, enables API tokens: the JSON Lines file of token hashes written by
 	// `emctl tokens` (internal/apitoken). It is re-read when it changes.
 	APITokensFile string
+	// RolesFile, when set, gives signed-in people their roles (ADR-0013): the JSON file read by
+	// authz.ParseRoles, re-read when it changes. It needs OIDC. Without it, every person the
+	// allow-list admits has the permission "read" only.
+	RolesFile string
 	// SPA is the built web app (index.html and assets/), served without authentication for every
 	// path outside /api/ and /auth/. Nil = no web app (emserver built without the webui tag).
 	SPA fs.FS
@@ -115,6 +120,9 @@ type Server struct {
 type route struct {
 	Method  string
 	Pattern string // path pattern, as in the OpenAPI document ({name} wildcards)
+	// Perm is what the caller needs (ADR-0013): permPublic, permAuthenticated or one of
+	// authz.Permissions. New refuses a route without one, so no route can skip the check.
+	Perm    authz.Permission
 	Handler func(w http.ResponseWriter, r *http.Request) *Problem
 }
 
@@ -172,28 +180,28 @@ func New(storeDir string, opts Options) (*Server, error) {
 		}
 	}
 	s.routes = []route{
-		{http.MethodGet, "/api/v1/health", s.handleHealth},
-		{http.MethodGet, "/api/v1/openapi.yaml", s.handleOpenAPI},
-		{http.MethodGet, "/api/v1/me", s.handleMe},
-		{http.MethodGet, "/api/v1/streams", s.handleStreams},
-		{http.MethodGet, "/api/v1/runs", s.handleRuns},
-		{http.MethodGet, "/api/v1/runs/{runId}", s.handleRun},
-		{http.MethodGet, "/api/v1/runs/{runId}/report", s.handleReport},
-		{http.MethodGet, "/api/v1/runs/{runId}/report.pdf", s.handleReportPDF},
-		{http.MethodGet, "/api/v1/runs/{runId}/pack", s.handlePack},
-		{http.MethodGet, "/api/v1/drift/events", s.handleDriftEvents},
-		{http.MethodGet, "/api/v1/drift/issues", s.handleDriftIssues},
-		{http.MethodGet, "/api/v1/drift/issues/detail", s.handleDriftIssueDetail},
-		{http.MethodGet, "/api/v1/gaps", s.handleGaps},
-		{http.MethodGet, "/api/v1/packs/preview", s.handlePackPreview},
-		{http.MethodGet, "/api/v1/heads", s.handleHeads},
-		{http.MethodGet, "/api/v1/changes", s.handleChanges},
-		{http.MethodGet, "/api/v1/feed.atom", s.handleFeed},
-		{http.MethodGet, "/api/v1/feed.json", s.handleJSONFeed},
-		{http.MethodGet, "/api/v1/feed.rss", s.handleRSSFeed},
-		{http.MethodGet, "/api/v1/weekly", s.handleWeekly},
-		{http.MethodGet, "/api/v1/weekly/report", s.handleWeeklyReport},
-		{http.MethodGet, "/api/v1/weekly/report.pdf", s.handleWeeklyReportPDF},
+		{http.MethodGet, "/api/v1/health", permPublic, s.handleHealth},
+		{http.MethodGet, "/api/v1/openapi.yaml", permPublic, s.handleOpenAPI},
+		{http.MethodGet, "/api/v1/me", permAuthenticated, s.handleMe},
+		{http.MethodGet, "/api/v1/streams", authz.Read, s.handleStreams},
+		{http.MethodGet, "/api/v1/runs", authz.Read, s.handleRuns},
+		{http.MethodGet, "/api/v1/runs/{runId}", authz.Read, s.handleRun},
+		{http.MethodGet, "/api/v1/runs/{runId}/report", authz.Read, s.handleReport},
+		{http.MethodGet, "/api/v1/runs/{runId}/report.pdf", authz.Read, s.handleReportPDF},
+		{http.MethodGet, "/api/v1/runs/{runId}/pack", authz.Read, s.handlePack},
+		{http.MethodGet, "/api/v1/drift/events", authz.Read, s.handleDriftEvents},
+		{http.MethodGet, "/api/v1/drift/issues", authz.Read, s.handleDriftIssues},
+		{http.MethodGet, "/api/v1/drift/issues/detail", authz.Read, s.handleDriftIssueDetail},
+		{http.MethodGet, "/api/v1/gaps", authz.Read, s.handleGaps},
+		{http.MethodGet, "/api/v1/packs/preview", authz.Read, s.handlePackPreview},
+		{http.MethodGet, "/api/v1/heads", authz.Read, s.handleHeads},
+		{http.MethodGet, "/api/v1/changes", authz.Read, s.handleChanges},
+		{http.MethodGet, "/api/v1/feed.atom", authz.Read, s.handleFeed},
+		{http.MethodGet, "/api/v1/feed.json", authz.Read, s.handleJSONFeed},
+		{http.MethodGet, "/api/v1/feed.rss", authz.Read, s.handleRSSFeed},
+		{http.MethodGet, "/api/v1/weekly", authz.Read, s.handleWeekly},
+		{http.MethodGet, "/api/v1/weekly/report", authz.Read, s.handleWeeklyReport},
+		{http.MethodGet, "/api/v1/weekly/report.pdf", authz.Read, s.handleWeeklyReportPDF},
 	}
 	if s.auth, err = newAuth(&opts); err != nil {
 		return nil, err
@@ -202,14 +210,23 @@ func New(storeDir string, opts Options) (*Server, error) {
 	if s.auth != nil && s.auth.provider != nil {
 		// The sign-in flow is not part of the JSON API contract (openapi.yaml); see API.md.
 		all = append(all[:len(all):len(all)],
-			route{http.MethodGet, PathLogin, s.handleLogin},
-			route{http.MethodGet, PathCallback, s.handleCallback},
-			route{http.MethodPost, PathLogout, s.handleLogout})
+			route{http.MethodGet, PathLogin, permPublic, s.handleLogin},
+			route{http.MethodGet, PathCallback, permPublic, s.handleCallback},
+			route{http.MethodPost, PathLogout, permPublic, s.handleLogout})
 	}
 	s.mux = http.NewServeMux()
 	for _, rt := range all {
-		h := rt.Handler
+		if err := checkRoutePerm(rt); err != nil {
+			return nil, err
+		}
+		h, perm := rt.Handler, rt.Perm
+		// The one place permissions are enforced (ADR-0013): every route goes through authorize
+		// before its handler runs.
 		s.mux.HandleFunc(rt.Method+" "+rt.Pattern, func(w http.ResponseWriter, r *http.Request) {
+			if p := s.authorize(w, r, perm); p != nil {
+				writeProblem(w, p)
+				return
+			}
 			if p := h(w, r); p != nil {
 				writeProblem(w, p)
 			}

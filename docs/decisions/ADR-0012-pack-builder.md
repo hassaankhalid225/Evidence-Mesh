@@ -12,7 +12,8 @@
   hidden from a pack") and §4 item 4 (selective publication).
 - **Related:** ADR-0002 (job queue), ADR-0006 (keys in a KMS), ADR-0007 (key history), ADR-0008
   (digest statements for signers with a message limit), ADR-0009 (published ledger heads),
-  ADR-0010 (authentication; "scopes come with the write endpoints"), ADR-0011 (PDF reports).
+  ADR-0010 (authentication; "scopes come with the write endpoints"), ADR-0011 (PDF reports),
+  ADR-0013 (authorisation: answers slice 2 questions 2, 3 and 8).
 
 ## Context
 - A period Validation Evidence Pack is built today by `emctl bundle --store --out [--from] [--to]
@@ -146,7 +147,9 @@ Each question needs an answer before the server may sign anything in the publish
    - storage and retention of generated packs;
    - automatic P10 continuity against the previous pack of the same streams.
 2. **Token scopes** (FR-API-04, UJ-6 step 3; ADR-0010 deferred them to this point). Proposal:
-   `read`, `pack`, `alerts-admin`, stored with each token in the token file.
+   `read`, `pack`, `alerts-admin`, stored with each token in the token file. _Answered by
+   ADR-0013 §3: built as `read`, `pack:generate`, `alerts:admin`; old tokens are `read`;
+   `emctl tokens new --scope`, `tokens list` shows scopes._
    - Existing tokens and tokens created without `--scope` become `read` only, so no token gains
      signing rights silently.
    - Open: the file format change and how `emctl tokens` shows scopes.
@@ -156,6 +159,10 @@ Each question needs an answer before the server may sign anything in the publish
      server-side mapping file next to the allow-list; whether Entra and Google
      expose groups in the same way is `UNVERIFIED`: check it against their documentation.
    - Today every allowed person has the same read-only access.
+   - _Answered by ADR-0013 §2 and §5: the six PRD roles, from a server-side roles file
+     (`emserver --roles`); identity-provider groups were checked and are `UNVERIFIED` future
+     work. Slice 2's generation route declares `pack:generate` (Owner, Admin, Quality Reviewer,
+     tokens with that scope)._
 4. **Audit log** (UJ-4 step 6, FR-ADM-03): who generated which pack. A record would hold the
    subject or token name, the `bundleId`, the SHA-256 of the signed index, the period, streams,
    preview ETag, time and result.
@@ -183,14 +190,16 @@ Each question needs an answer before the server may sign anything in the publish
    templates (`emctl templates`). These are listed so slice 2 does not forget them; they need no
    new trust.
 8. **External Auditor access** (UJ-4 step 7, FR-ADM-05): pack-scoped, time-boxed read access. It
-   depends on roles and on stored packs.
+   depends on roles and on stored packs. _ADR-0013 §4: the role exists and grants nothing until
+   pack-scoped, expiring grants are built with stored packs._
 
 ## Consequences
 - The web app covers UJ-4 steps 1–3 for reading: period, streams, preview, and the command. Steps
   4–7 still happen on the command line (`emctl bundle`, `emctl report --period`, `emctl
   templates`) on a machine that holds the key.
 - **The server's trust does not change.** It holds no key, the API stays read-only, and the
-  preview adds no write path. ADR-0010's "no scopes yet" stays accurate.
+  preview adds no write path. ADR-0010's "no scopes yet" stayed accurate until ADR-0013 added
+  scopes and roles (still with no write path).
 - **The preview cannot promise a pack without the failing runs.** The run set is the signed
   index's, there is no way to remove a run, and the shown command reproduces the previewed
   run list, as the emctl test shows.

@@ -65,16 +65,61 @@ describe("authentication", () => {
   it("shows the signed-in user and signs out with a same-origin POST", async () => {
     const fetchMock = mockApi((url) => {
       if (url.pathname === "/api/v1/me")
-        return { body: { method: "session", subject: "u-1", email: "qa@example.com" } };
+        return {
+          body: { method: "session", subject: "u-1", email: "qa@example.com", role: "Quality Reviewer", permissions: ["read"] },
+        };
       if (url.pathname === "/auth/logout") return { body: {} };
       return ok(url);
     });
     renderApp("/");
     expect(await screen.findByText("qa@example.com")).toBeInTheDocument();
+    expect(screen.getByText("(Quality Reviewer)")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /sign out/i }));
     await waitFor(() => expect(nav.assign).toHaveBeenCalledWith("/"));
     const call = fetchMock.mock.calls.find((c) => String(c[0]) === "/auth/logout");
     expect(call?.[1]).toMatchObject({ method: "POST", credentials: "same-origin" });
+  });
+});
+
+describe("Signed-in role", () => {
+  it("says so when the roles file gives the person no role", async () => {
+    mockApi((url) =>
+      url.pathname === "/api/v1/me"
+        ? { body: { method: "session", subject: "u-2", email: "new@example.com", permissions: [] } }
+        : ok(url),
+    );
+    renderApp("/");
+    expect(await screen.findByText("new@example.com")).toBeInTheDocument();
+    expect(screen.getByText("(no role)")).toBeInTheDocument();
+  });
+
+  it("explains a 403 forbidden answer without redirecting to sign-in", async () => {
+    const forbidden = {
+      status: 403,
+      body: fx.problem("forbidden", 403, "your account has no role on this server; ask the server's operator to give you one"),
+    };
+    mockApi((url) =>
+      url.pathname === "/api/v1/me"
+        ? { body: { method: "session", subject: "u-2", email: "new@example.com", permissions: [] } }
+        : url.pathname.startsWith("/api/v1/") && url.pathname !== "/api/v1/health"
+          ? forbidden
+          : ok(url),
+    );
+    renderApp("/");
+    expect((await screen.findAllByText("You do not have access to this.")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/no role on this server/).length).toBeGreaterThan(0);
+    expect(nav.assign).not.toHaveBeenCalled();
+  });
+
+  it("shows no role when the server has no roles file (permissions: read)", async () => {
+    mockApi((url) =>
+      url.pathname === "/api/v1/me"
+        ? { body: { method: "session", subject: "u-3", email: "any@example.com", permissions: ["read"] } }
+        : ok(url),
+    );
+    renderApp("/");
+    expect(await screen.findByText("any@example.com")).toBeInTheDocument();
+    expect(screen.queryByText(/\(.*role.*\)/)).toBeNull();
   });
 });
 
