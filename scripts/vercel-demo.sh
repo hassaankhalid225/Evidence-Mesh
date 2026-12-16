@@ -9,7 +9,8 @@
 # `emctl schedule` against the SIMULATED provider only (a week of daily runs with one drift that
 # is suspected, confirmed and resolved). Only public keys are copied; private keys stay behind.
 # Deploying needs a Vercel token in $VERCEL_TOKEN (never printed). Where a proxy injects the
-# token for api.vercel.com, any placeholder value works.
+# token for api.vercel.com, any placeholder value works, but the CLI only accepts letters and
+# digits (a "-" is refused), e.g. VERCEL_TOKEN=proxyinjected.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO=$PWD
@@ -96,6 +97,9 @@ if [[ $DEPLOY -eq 1 ]]; then
   [[ -n "${VERCEL_TOKEN:-}" ]] || { echo "--deploy needs VERCEL_TOKEN" >&2; exit 2; }
   echo "== deploy to Vercel (project $PROJECT)"
   cd "$OUT"
-  npx --yes "vercel@$VERCEL_CLI_VERSION" link --yes --project "$PROJECT" --token "$VERCEL_TOKEN" >/dev/null
-  npx --yes "vercel@$VERCEL_CLI_VERSION" deploy --prod --yes --token "$VERCEL_TOKEN"
+  npx --yes "vercel@$VERCEL_CLI_VERSION" link --yes --project "$PROJECT" --token "$VERCEL_TOKEN"
+  # One tgz archive instead of one upload per file: the staged project has about 6,000 files and
+  # the free plan refuses more than 5,000 file uploads a day (error code api-upload-free,
+  # observed 2026-12-16).
+  npx --yes "vercel@$VERCEL_CLI_VERSION" deploy --prod --yes --archive=tgz --token "$VERCEL_TOKEN"
 fi
