@@ -63,8 +63,9 @@ jobs:
           go env GOOS GOARCH
           go test -count=1 -run 'Golden|Determinism|Schema' -v ./internal/fixture/
   postgres:
-    # ADR-0002: the PostgreSQL job queue (internal/queue/pgqueue) runs the same conformance suite
-    # as the in-memory queue, plus the emctl schedule --queue-dsn-env test, against a real server.
+    # ADR-0002: the PostgreSQL job queue (internal/queue/pgqueue) and fixture registry
+    # (internal/fixture/registry/pgregistry) run the same conformance suites as their in-memory
+    # versions, plus the emctl Postgres tests, against a real server.
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -92,11 +93,11 @@ jobs:
           go-version-file: go.mod
       - name: wait for PostgreSQL
         run: timeout 60 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/5432) 2>/dev/null; do sleep 1; done'
-      - name: queue conformance and emctl schedule --queue-dsn-env against PostgreSQL 16
+      - name: queue and fixture registry conformance, emctl against PostgreSQL 16
         env:
           EVIDENCEMESH_TEST_POSTGRES_REQUIRED: "1" # fail instead of skipping without a database
         run: |
-          go test -race -count=1 ./internal/queue/...
+          go test -race -count=1 ./internal/queue/... ./internal/fixture/registry/...
           go test -race -count=1 -run Postgres ./cmd/emctl/
   reproducible:
     # FR-CLI-02: every release binary (6 platforms) is built twice, from copies of the commit at
