@@ -613,6 +613,37 @@ their slots per stream (`gapSlots`); P05 recomputes both from the ledger, so a g
 out of a pack without verification failing. A gap entry's absence proves nothing by itself: it is
 written by the publisher's own scheduler (see VERIFYING_EVIDENCE.md, limits).
 
+### 12.6 Period Validation Evidence Report (readable view)
+
+`emctl report --period DIR` (`internal/report.BuildPeriod`) renders a period pack as HTML and,
+with `--pdf`, as PDF. The report is **not** part of the signed pack and adds nothing to it: it is
+produced only after P01–P09 (and P10/P11 when asked) pass, and every value in it comes from the
+verified index, the verified run manifests, and each run's `plan.json` and `ground-truth.json`,
+which are used only when their SHA-256 equals the `planPayloadSha256` and `groundTruthSha256` of
+the verified manifest. Where the report and the signed pack differ, the pack is authoritative.
+
+Sections, in the order of PRD FR-EVD-05. Each is always present; an empty one says so ("None: …").
+Each carries its clause tags in the margin (FR-EVD-06; `report.PeriodSections`).
+
+| | Section | Content and source |
+|---|---|---|
+| A | Scope and applicability | Title, pack ID, period, index time-stamp, report date; covered streams with run counts (index `streams`, `summary`); the completeness statement (P05, P06) and the P10/P11 outcomes |
+| B | Customer requirement profile | Placeholder supplied by the customer; never filled in by EvidenceMesh (plans of format version 1 record no profile) |
+| C | Test specification | Per stream, "these results apply to" from the runs' plans and fixture counts; "these results do not cover" (shared with the run report) |
+| D | Pre-registered test plans | Per stream, runs grouped by plan content (fixture, recipe, rule set and catalogue hash, engine version, acceptance criteria, declared limitation IDs) with the plan time-stamps (V05) |
+| E | Methodology reference and version | Methodology version, rule sets named in the manifests |
+| F | Fixture summary | Per fixture: hashes, expected items and child objects, objects by kind, stress data (lifecycle states, non-ASCII, right-to-left, combining marks, format characters, characters outside the BMP), from the ground truth of the first run that used it |
+| G | Configuration fingerprints | Per stream, distinct `configurationFingerprint.sha256` in order of first use, with versions, run counts and the components changed since the previous one (V16) |
+| H | Results | Results by stream (index `summary`) and every run with its verdict, findings count and rules |
+| I | Performance characteristics | Per stream: item and child-object completeness and repeatability over the *N* conclusive runs; formulas in `docs/methodology/METHODOLOGY.md` §8 |
+| J | Drift | Index `driftEvents` and `openIssuesAtPeriodEnd` |
+| K | Anomalies | Flaky signatures (events to `flaky` in the period, or flaky at its end) with their presence pattern over the period's conclusive runs and the ledger window; INCONCLUSIVE runs; index `gaps` |
+| L | Limitations | Known-limitation entries declared in the plans; findings classed `expected` by stream, limitation and signature, with the number of runs |
+| M | References | Methodology, verification guide, this specification, rule catalogue, limitations registry, provider documents for the providers in the period, NIST CFTT CDX for comparison |
+| N | Personnel and roles | System roles; packs of format version 1 record no named personnel (§11); reviewer roles left to the recipient |
+| O | Signed manifests, time-stamps and raw-data access | Every check outcome, ledger head and hash, and where the raw data lies in the pack |
+| P | Clause map | Every section's clause tags and who supplies it, plus the records only the customer completes (review, risk assessment, statement on validity) |
+
 ## 13. Published ledger heads (`heads.jsonl`, ADR-0009)
 
 Not part of any pack: obtained independently and passed to `emverify --heads` (check P11).

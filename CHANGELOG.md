@@ -270,6 +270,25 @@ versioning: [SemVer](https://semver.org/).
   server uses for `GET /api/v1/runs/{runId}/pack` and the reader, sharing one set of layout rules
   (`evidence.PackPathAllowed`, `bundle.PathAllowed`). Documented in VERIFYING_EVIDENCE.md
   ("Verifying a ZIP archive"), with the manual `unzip` alternative.
+- Period Validation Evidence Report: every pack-content section of PRD FR-EVD-05, in its order
+  (A–P), in HTML and PDF, each with its clause tags in the margin (FR-EVD-06) and an explicit
+  "none" statement when empty:
+  - scope and applicability (cover), customer requirement profile (a placeholder supplied by
+    the customer, never filled in), test specification ("applies to / does not cover", shared
+    with the run report), pre-registered plans grouped by content, methodology version and rule
+    sets, fixture summary (objects by kind, stress data), configuration fingerprints with the
+    components that changed, run table;
+  - **performance characteristics** per stream (F-ENG-08, FR-ENG-08): item and child-object
+    completeness and repeatability over the N conclusive runs of the period, with N and the
+    period stated; deterministic formulas in METHODOLOGY.md §8;
+  - drift, anomalies (flaky signatures with their presence pattern, INCONCLUSIVE runs, gaps),
+    limitations (entries declared in the plans and findings observed under them), references,
+    personnel and roles, integrity checks with raw-data access, and a clause map that also lists
+    the records only the customer completes.
+
+  Every value comes from the verified period pack: the verified index and run manifests, and
+  plan and ground-truth files used only when they hash to what the verified manifest commits
+  to. The signed pack format is unchanged.
 
 ### Changed
 - A locked ledger append (`drift.LedgerFile`) verifies only the entries added since the process

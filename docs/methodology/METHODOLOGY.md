@@ -1,6 +1,6 @@
 # EvidenceMesh test methodology (v1)
 
-_Status: public, versioned with the rule set (`rs-1.0.0`). Last reviewed 2026-12-15.
+_Status: public, versioned with the rule set (`rs-1.0.0`). Last reviewed 2026-12-16.
 This is the document a quality manager, examiner, opposing expert or court-appointed reviewer
 reads to understand exactly what an EvidenceMesh test proves and what it does not._
 
@@ -146,9 +146,67 @@ Read these limits alongside any result:
 | Specific configuration (FSR Code 97.4.10) | Manifest `configuration`, `versions`, `recipe` |
 | Testing at time of use for cloud tools (SWGDE 18-Q-001 v2.1 §5.1.2.4) | Scheduled runs; pack time-stamps |
 | Records kept 30 years after last use (FSR Code 24.10) | Offline-verifiable format built on published standards |
+| Performance characteristics of the method (ISO/IEC 17025 7.2.2.4 c) | Period Validation Evidence Report, section I; formulas in §8 |
 
 ## 7. Change control
 
 The rule set, fixture language and pack format are versioned. Any change that could alter a
 verdict gets a new rule-set version and a new rule-catalogue hash. Older packs remain verifiable
 with the rule set they name. Changes are listed in `CHANGELOG.md`.
+
+## 8. Performance characteristics over a period
+
+The period Validation Evidence Report (`emctl report --period`, section I) gives each test stream
+two kinds of **descriptive test statistics** over the runs of the period (PRD FR-ENG-08;
+ISO/IEC 17025 7.2.2.4 c lists "determination of the performance characteristics of the method"
+among the validation records). They describe what the tests observed. They are **not** a
+statement that any method is fit for a purpose, and EvidenceMesh sets no threshold for them.
+
+Every input comes from the verified period pack: the index (P02–P06) and the run manifests
+(P08), whose results the verifier recomputed (V14). The computation uses integers only, visits
+runs in ledger order and has no randomness, so the same pack always gives the same figures.
+
+**Definitions** for one stream *S* and the pack's period [*from*, *to*]:
+
+| Symbol | Definition |
+|---|---|
+| *R* | The runs of *S* in the period pack (manifest time-stamp in [*from*, *to*]). |
+| *C*, *N* | *C* = the runs in *R* whose verdict is not INCONCLUSIVE; *N* = \|*C*\|. An INCONCLUSIVE run had degraded transport, so its result says nothing about the provider; it is listed under anomalies instead. |
+| *E*(r), *M*(r) | `results.stats.expectedItems` and `matchedItems` of run r: expected items, and expected items that were returned and identified (by provider ID or marker). Whether an item kept its meaning is measured by the findings, not here. |
+| *Ec*(r), *Mc*(r) | `expectedChildren` and `matchedChildren`: child objects (attachments, reactions, …) of the items that were returned, and those of them that were returned. |
+| *F*(r) | The set of finding signatures (`rule\|container\|key\|childKey\|field`) of run r, leaving out findings classed `expected` (documented limitations) or `transport`. This is the set the drift tracker uses. |
+
+**Formulas**
+
+- Item completeness = Σ<sub>r∈C</sub> *M*(r) / Σ<sub>r∈C</sub> *E*(r).
+- Child-object completeness = Σ<sub>r∈C</sub> *Mc*(r) / Σ<sub>r∈C</sub> *Ec*(r).
+- For each distinct set *X* among {*F*(r) : r ∈ *C*}: count(*X*) = \|{r ∈ *C* : *F*(r) = *X*}\|.
+  The **reference set** *X\** is the set with the largest count; when several sets share the
+  largest count, it is the one whose first run comes earliest in ledger order.
+- Repeatability = count(*X\**) / *N*.
+
+**Display.** A ratio *a*/*b* is shown as the percentage ⌊10000·*a*/*b*⌋ / 100 with two decimals,
+next to *a* and *b*. It is truncated, never rounded up, so a rate below 100% is never shown as
+100.00%. A ratio with *b* = 0 is shown as "–". When *N* = 0 the stream's figures are "not
+computed". *N*, the number of runs and the period are always stated.
+
+**Worked example** (also a unit test, `internal/report/periodsections_test.go`): a stream has four
+runs. Runs 1 and 4 PASS with no findings and 10 of 10 items; run 2 FAILs with 9 of 10 items and
+the finding `COMP-001|c|a||`; run 3 is INCONCLUSIVE. Child objects: 4 of 4, 3 of 4, 3 of 3.
+Then *N* = 3; item completeness = 29/30 = **96.66%**; child-object completeness = 10/11 =
+**90.90%**; the sets are {} twice and {`COMP-001|c|a||`} once, so *X\** = {} and repeatability =
+2/3 = **66.66%**.
+
+**How to read them.**
+
+1. Repeatability measures how consistent the results were, not whether they were correct. A
+   stream that misses the same item in every run has 100% repeatability and less than 100%
+   completeness.
+2. A small *N* says little. The figures cover only the period, the configurations and the
+   synthetic tenant of these runs (§5).
+3. Completeness is a recall-style figure for presence only. The findings and verdicts (§3) show
+   whether returned items kept their meaning.
+
+The same report lists **flaky signatures** with their presence pattern: one character per
+conclusive run of the stream in the period, oldest first, `X` when the signature was present and
+`-` when it was absent, with the number of changes between neighbouring runs ("flips").
