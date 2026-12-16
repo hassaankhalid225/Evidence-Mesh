@@ -219,6 +219,11 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   pre-filled (structural check), and a validity-language lint runs on all our text. Every clause
   and quotation traces to `docs/research/01-standards-validation.md`. Checked in LibreOffice and
   pandoc; not yet opened in Microsoft Word (`UNVERIFIED`).
+- **Public provider changelog** (F-FEED-01, `emctl changelog`, `docs/user-guide/PUBLIC_CHANGELOG.md`):
+  HTML and JSON listing only confirmed drift with no configuration change in the episode and a
+  person-recorded documented or undocumented link, after a publication delay (default 7 days).
+  Writes files only; publishing waits on legal question #12 (founder). The public daily
+  provider × evidence-type matrix is not built yet.
 - **Change watcher and drift feed** (M6, `internal/watch`, `docs/architecture/CHANGE_WATCHER.md`):
   `emctl watch poll` reads 8 published sources (Graph changelog and `$metadata` CSDL,
   Gmail/Drive/Vault Discovery documents, Gmail release notes, Workspace updates, Slack changelog) into a hash-chained change

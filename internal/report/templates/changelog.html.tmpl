@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EvidenceMesh provider changelog</title>
+<style>{{template "style"}}</style>
+</head>
+<body>
+<main>
+<h1>Provider changelog</h1>
+<p class="sub">As of {{day .AsOf}} · confirmations up to {{day .Cutoff}} (publication delay {{.Delay}}) · rule set {{.RuleSet}}</p>
+
+<div class="notice"><strong>What this changelog is.</strong> {{.Note}}</div>
+
+<h2>Entries</h2>
+{{if .Entries}}<table>
+<thead><tr><th>Date</th><th>Provider</th><th>Evidence type</th><th>What our tests found</th><th>Severity</th><th>Error category</th><th>Provider notice</th></tr></thead>
+<tbody>
+{{range .Entries}}<tr id="{{.ID}}">
+ <td>{{.Date}}{{with .ResolvedAt}}<br><span class="sub">resolved {{day .}}</span>{{end}}</td>
+ <td>{{.Provider}}</td>
+ <td>{{.EvidenceType}}</td>
+ <td>{{.Description}}<br><span class="sub">Class {{.Class}} · stream <code>{{.Stream}}</code></span></td>
+ <td>{{.Severity}}</td>
+ <td>{{.ErrorCategory}}</td>
+ <td>{{if .Notices}}{{range .Notices}}{{if .Link}}<a href="{{.Link}}" rel="noopener noreferrer">{{.Title}}</a>{{else}}{{.Title}} ({{.ChangeID}}){{end}}<br>{{end}}{{else}}No provider notice found (undocumented){{end}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>No entries: no confirmed drift with provider attribution is older than the publication delay.</p>{{end}}
+
+<h2>Inclusion rules</h2>
+<p>An entry appears only when all of these hold:</p>
+<ol>{{range .Rules}}<li>{{.}}</li>{{end}}</ol>
+<p class="sub">Computed from a drift ledger of {{.LedgerLen}} entries{{with .LedgerTip}} (head <code>{{.}}</code>){{end}}. The same ledger, logs and as-of time give the same changelog.</p>
+</main>
+</body>
+</html>
