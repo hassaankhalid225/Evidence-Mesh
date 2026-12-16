@@ -5,6 +5,30 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Several organisations on one server** (PRD F-ADM-06, FR-ADM-04; ADR-0017). `emserver --orgs
+  FILE` serves several organisations, each from its own run store, key material, change watcher
+  directory and API token, roles and auditor grants files, in place of `--store` and the
+  per-store flags.
+  - The organisation is taken from the credential, never from the request: a token belongs to
+    the organisation whose file holds its hash, and a session to the organisation it was bound
+    to at sign-in (`/auth/login?org=<id>`; the person must be named in that organisation's roles
+    file). No route takes an organisation; an `org` query parameter is 400.
+  - Each organisation has its own handler set built at start; its permission check refuses an
+    identity of another organisation (500, logged).
+  - The organisations file (`internal/orgs`) is strict JSON. Stores, watcher directories and
+    credential files may not be shared or nested (also through hard and symbolic links), and a
+    token or grant token may not be in two organisations' files. `emctl orgs check --config FILE`
+    runs the same checks without starting a server.
+  - `GET /api/v1/me` adds `organisation` and, for a session, `organisations` (multi-organisation
+    servers only). The web app shows the organisation's name in the header and, for a person in
+    several, switches by signing in again.
+  - Tests: for every route of the route table and every credential kind, a credential of one
+    organisation gets exactly what a single-store server over its own store answers, and
+    nothing of the other organisation's (`TestOrgIsolationRouteTable`, `FuzzOrgIsolation`);
+    token and session binding; start-up refusals; E2E with two organisations
+    (`web/e2e/orgs.spec.ts`).
+  - `emserver --store` and `api.New` are unchanged. **Not built:** per-organisation OIDC issuers
+    and allow-lists, organisation administration over HTTP, the per-organisation audit log.
 - **Compare any two runs' configuration** (PRD FR-EVD-04) in the web app: `/runs/compare?a=&b=`
   shows every configuration fingerprint component of both runs side by side with its hash, which
   components changed or are recorded for one run only, and the changed values as a line diff.
