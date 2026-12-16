@@ -1,8 +1,13 @@
 // Command emverify verifies an EvidenceMesh Validation Evidence Pack completely offline.
 //
-//	emverify [--key publisher.pub.pem]... [--tsa-root root.pem] [--json] <pack-dir | period-pack-dir>
+//	emverify [--key publisher.pub.pem]... [--tsa-root root.pem] [--json] <pack-dir | period-pack-dir | pack.zip>
 //
-// Exit status: 0 verified, 1 verification failed, 2 usage or I/O error.
+// A pack may be given as its directory or as a ZIP archive (recognised by its signature, not its
+// name), such as the file GET /api/v1/runs/{runId}/pack serves. An archive is read into memory
+// under the rules and limits of internal/packzip and verified there; nothing is extracted to disk.
+//
+// Exit status: 0 verified, 1 verification failed, 2 usage or I/O error, or an archive refused
+// before verification (unsafe, malformed, over a limit or not laid out as a pack).
 // It needs no network access and no EvidenceMesh account. The procedure is documented in
 // docs/methodology/VERIFYING_EVIDENCE.md so it can be re-implemented independently.
 package main
@@ -10,15 +15,18 @@ package main
 import (
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/packzip"
 	"github.com/hassaankhalid225/evidence-mesh/internal/version"
 )
 
@@ -30,29 +38,42 @@ func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("emverify", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	flags := flag.NewFlagSet("emverify", flag.ContinueOnError)
+	flags.SetOutput(stderr)
 	var keys, roots multi
-	fs.Var(&keys, "key", "independently obtained publisher public key (PEM): the root key of its key history, or the signing key itself; repeatable")
-	fs.Var(&roots, "tsa-root", "trusted RFC 3161 TSA root certificate (PEM); repeatable")
-	asJSON := fs.Bool("json", false, "print the report as JSON")
-	keyHistory := fs.String("key-history", "", "the publisher's key history (history.jsonl) obtained independently; overrides the copy shipped in the pack (check V17 / P02)")
-	previous := fs.String("previous", "", "period packs only: an earlier period pack from the same publisher; check P10 (this ledger continues the earlier one)")
-	heads := fs.String("heads", "", "period packs only: the publisher's published ledger heads (heads.jsonl) obtained independently; check P11 (this ledger extends every head published before the pack)")
-	showVersion := fs.Bool("version", false, "print version and exit")
-	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: emverify [--key root.pub.pem]... [--tsa-root root.pem]... [--key-history history.jsonl] [--json] [--previous earlier-period-pack] [--heads heads.jsonl] <pack-dir | period-pack-dir>")
-		fs.PrintDefaults()
+	flags.Var(&keys, "key", "independently obtained publisher public key (PEM): the root key of its key history, or the signing key itself; repeatable")
+	flags.Var(&roots, "tsa-root", "trusted RFC 3161 TSA root certificate (PEM); repeatable")
+	asJSON := flags.Bool("json", false, "print the report as JSON")
+	keyHistory := flags.String("key-history", "", "the publisher's key history (history.jsonl) obtained independently; overrides the copy shipped in the pack (check V17 / P02)")
+	previous := flags.String("previous", "", "period packs only: an earlier period pack (directory or ZIP) from the same publisher; check P10 (this ledger continues the earlier one)")
+	heads := flags.String("heads", "", "period packs only: the publisher's published ledger heads (heads.jsonl) obtained independently; check P11 (this ledger extends every head published before the pack)")
+	showVersion := flags.Bool("version", false, "print version and exit")
+	flags.Usage = func() {
+		fmt.Fprintln(stderr, "usage: emverify [--key root.pub.pem]... [--tsa-root root.pem]... [--key-history history.jsonl] [--json] [--previous earlier-period-pack] [--heads heads.jsonl] <pack-dir | period-pack-dir | pack.zip>")
+		fmt.Fprintf(stderr, `
+A pack is a directory or a ZIP archive of one (a run pack or a period pack). An archive is
+recognised by its ZIP signature and verified in memory. It is refused, with exit status 2 and
+nothing verified, if any entry is not a regular file under one top-level directory and inside the
+pack layout; if a name is absolute, contains "..", a backslash or a colon, or repeats another
+name (also ignoring letter case); if an entry is encrypted or compressed other than Store or
+Deflate; or if it is over a limit: %d entries, %d MiB per file, %d MiB in all (uncompressed),
+%d MiB of central directory. Over a limit, unzip the archive and verify the directory.
+--previous also accepts a directory or a ZIP archive.
+
+Exit status: 0 verified, 1 verification failed, 2 usage or I/O error or archive refused.
+
+`, packzip.MaxEntries, packzip.MaxFileBytes>>20, packzip.MaxTotalBytes>>20, packzip.MaxDirectoryBytes>>20)
+		flags.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 	if *showVersion {
 		fmt.Fprintln(stdout, "emverify", version.Version)
 		return 0
 	}
-	if fs.NArg() != 1 {
-		fs.Usage()
+	if flags.NArg() != 1 {
+		flags.Usage()
 		return 2
 	}
 	opts := evidence.VerifyOptions{}
@@ -91,12 +112,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}
-	dir := fs.Arg(0)
-	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		fmt.Fprintf(stderr, "emverify: %s is not a pack directory\n", dir)
+	pk, err := openPack(flags.Arg(0))
+	if err != nil {
+		fmt.Fprintf(stderr, "emverify: %s: %v\n", flags.Arg(0), err)
 		return 2
 	}
-	if _, err := os.Stat(filepath.Join(dir, bundle.FileIndex)); err == nil {
+	if pk.period {
 		var headsData []byte
 		if *heads != "" {
 			b, err := os.ReadFile(filepath.Clean(*heads))
@@ -106,13 +127,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 			headsData = b
 		}
-		return verifyBundle(dir, *previous, headsData, opts, *asJSON, stdout)
+		var prev fs.FS
+		if *previous != "" {
+			pp, err := openPack(*previous)
+			if err != nil {
+				fmt.Fprintf(stderr, "emverify: --previous %s: %v\n", *previous, err)
+				return 2
+			}
+			prev = pp.fsys
+		}
+		return verifyBundle(pk, prev, headsData, opts, *asJSON, stdout)
 	}
 	if *previous != "" || *heads != "" {
 		fmt.Fprintln(stderr, "emverify: --previous and --heads apply to period packs only")
 		return 2
 	}
-	rep := evidence.Verify(dir, opts)
+	rep := evidence.VerifyFS(pk.fsys, opts)
+	if c, ok := pk.archiveCheck(); ok {
+		rep.Checks = append(rep.Checks, c)
+		rep.OK = rep.OK && c.OK
+	}
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -128,14 +162,72 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// pack is the pack to verify: a directory, or the in-memory copy of a ZIP archive.
+type pack struct {
+	fsys   fs.FS
+	period bool          // bundle.json at the root
+	zip    *packzip.Pack // nil for a directory
+}
+
+// openPack opens a pack directory, or reads a ZIP archive (recognised by its signature, whatever
+// its name) under packzip's rules and limits.
+func openPack(target string) (*pack, error) {
+	st, err := os.Stat(target)
+	if err != nil {
+		return nil, fmt.Errorf("not a pack directory or ZIP archive: %w", err)
+	}
+	if st.IsDir() {
+		fsys := os.DirFS(target)
+		_, err := fs.Stat(fsys, bundle.FileIndex)
+		return &pack{fsys: fsys, period: err == nil}, nil
+	}
+	zp, err := packzip.Open(target, packzip.Limits{})
+	if errors.Is(err, packzip.ErrNotZip) {
+		return nil, errors.New("neither a pack directory nor a ZIP archive (no ZIP signature)")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &pack{fsys: zp.FS, period: zp.Kind == packzip.KindPeriod, zip: zp}, nil
+}
+
+// archiveCheck reports, for a pack read from a ZIP archive, check Z01: every entry's data
+// matches the CRC-32 the archive records. A mismatch fails verification even if every evidence
+// check passes; the evidence checks still run on the bytes read, so the report says which file
+// was changed.
+func (p *pack) archiveCheck() (evidence.Check, bool) {
+	if p.zip == nil {
+		return evidence.Check{}, false
+	}
+	z := p.zip
+	c := evidence.Check{ID: "Z01", Title: "ZIP archive read safely; entries match their CRC-32", OK: len(z.ChecksumMismatch) == 0}
+	c.Detail = fmt.Sprintf("%s under %s/: %d files, %d bytes uncompressed, %d entries", z.Kind, z.Prefix, z.Files, z.Bytes, z.Entries)
+	if !c.OK {
+		c.Detail += fmt.Sprintf("; CRC-32 mismatch in %d entr%s: %s", len(z.ChecksumMismatch), plural(len(z.ChecksumMismatch)),
+			strings.Join(z.ChecksumMismatch, ", "))
+	}
+	return c, true
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return "y"
+	}
+	return "ies"
+}
+
 // verifyBundle verifies a period Validation Evidence Pack (detected by bundle.json).
-func verifyBundle(dir, previous string, heads []byte, opts evidence.VerifyOptions, asJSON bool, stdout io.Writer) int {
-	rep := bundle.Verify(dir, opts)
-	if previous != "" {
-		rep = bundle.VerifyAfter(dir, previous, opts)
+func verifyBundle(pk *pack, previous fs.FS, heads []byte, opts evidence.VerifyOptions, asJSON bool, stdout io.Writer) int {
+	rep := bundle.VerifyFS(pk.fsys, opts)
+	if previous != nil {
+		rep = bundle.VerifyAfterFS(pk.fsys, previous, opts)
 	}
 	if heads != nil {
-		rep.CheckPublishedHeads(dir, heads, opts)
+		rep.CheckPublishedHeadsFS(pk.fsys, heads, opts)
+	}
+	if c, ok := pk.archiveCheck(); ok {
+		rep.Checks = append(rep.Checks, c)
+		rep.OK = rep.OK && c.OK
 	}
 	if asJSON {
 		enc := json.NewEncoder(stdout)
