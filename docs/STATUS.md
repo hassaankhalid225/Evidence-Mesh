@@ -378,8 +378,13 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   15-object page, the simulator's 25-item listing cap) is a `cap` entry in the known-limitations
   registry (`lr-1.1.0`) with source and access date, and has a probe fixture at cap−1, cap and
   cap+1. `emctl probe caps [--coverage]` runs the deterministic count check; coverage is a test
-  in CI. Open: crossing a cap still FAILs (FR-ENG-04 needs rule set `rs-1.4.0`, in progress);
-  no Teams/Drive probes; no live runs.
+  in CI. No Teams/Drive probes; no live runs.
+- **Documented listing caps classed `expected`** (FR-ENG-04; rule set **`rs-1.4.0`**, switch
+  `ListingCaps`): an item missing beyond a documented listing cap is `expected` and does not fail
+  the run; one missing before the cap still fails. Where the provider does not document the
+  listing order, items are covered only when exactly N were returned. Earlier rule sets recompute
+  unchanged; committed `rs-1.4.0` packs include a listing-cap run (PASS, one expected finding).
+  No live cap is in any plan yet (no M365 delta or `$search` collector).
 - **Scope manifests and `SCOPE_EXCESS`** (FR-SEED-04, part of F-EVD-04): each connector declares
   its least-privilege scopes per role with sources; each run records the granted scopes in the
   signed manifest and the fingerprint; verifier **V19** recomputes the warning. M365 grants are
@@ -389,6 +394,19 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   §7.3.3 purpose-built note; optional customer requirement profile); the manifest records met /
   not met per criterion; verifier **V20** recomputes it. Shown in the run and period reports, the
   API and the web run page. Verdict and result hash unchanged.
+- **Fixture versioning enforced** (F-FIX-01, FR-FIX-01/03/04): JSON Schema for the Fixture
+  Definition Language (`emctl fixtures schema`), kept in step with the loader by tests; all 13
+  shipped sets pinned by version and hash; a CI job runs the golden hashes on Linux amd64/386,
+  macOS and Windows; an immutable fixture registry (store file, memory, PostgreSQL with triggers)
+  that refuses a changed set under a used version, checked before every `demo --store` and
+  `schedule` run; `GET /api/v1/fixtures`. Open: no `POST` returning `409 immutable` (write
+  endpoints wait on the audit log). Also fixed a concurrent-migration race in PostgreSQL.
+- **Public methodology and limitations pages** (F-WEB-08, ADR-0016): `emctl public` writes static,
+  accessible, deterministic HTML with every limitation's source and access date. Publishing them
+  is a founder decision.
+- **Feed checks** (F-FEED-02, FR-FEED-02): offline tests against JSON Feed 1.1 and RSS 2.0 (specs
+  read 2026-12-16); the public changelog now has its own JSON Feed and RSS. Not run through an
+  external validator (third-party service).
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).

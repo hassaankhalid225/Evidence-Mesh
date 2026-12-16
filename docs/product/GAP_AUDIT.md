@@ -32,7 +32,7 @@ Work in progress on the audit date, by other agents (not marked Built anywhere):
 - **Seed settle window** (FR-SEED-02) and the **FR-SEED-05 stability re-read** before a drift is
   confirmed (F-SEED-05, F-DRF-04).
 
-**Changes since the audit commit** (same day, branch head `b5cd196`). The tables below are the
+**Changes since the audit commit** (same day). The tables below are the
 audit as of `979dfd4` and are not re-counted; these rows moved:
 - **Built:** Playwright E2E (28 tests, CI job `e2e`); settle window and stability re-read for the
   simulator (`rs-1.2.0`); FR-FIX-06 synthetic-content validator; FR-ENG-06 finding traceability
@@ -42,10 +42,13 @@ audit as of `979dfd4` and are not re-counted; these rows moved:
   cap−1/cap/cap+1, coverage test; no Teams/Drive probes, no live runs); F-EVD-03 (criteria done;
   plan still signed after seeding, no plan versioning); F-EVD-04 (granted scopes done; build
   digests, SKU, region, SDK versions, TSA identity still missing).
-- **In progress:** FR-ENG-04 for caps (crossing a documented listing cap is classed `expected`,
-  rule set `rs-1.4.0`); fixture JSON Schema, registry (`409 immutable`), M365/Slack/Gmail golden
-  pins and a cross-OS golden job (F-FIX-01, FR-FIX-01/03/04); public limitations and methodology
-  pages and feed validation tests (F-WEB-08, F-FEED-02).
+- **Built (later the same day, head `72495cd`):** FR-ENG-04 for listing caps (`rs-1.4.0`);
+  F-FIX-01 JSON Schema; FR-FIX-01 cross-OS golden job (defined; not yet run, CI billing);
+  FR-FIX-03 pins for all 13 sets; F-WEB-08 public pages (generated, not published);
+  F-FEED-02 / FR-FEED-02 offline spec checks and public changelog feeds.
+- **Partly built:** FR-FIX-04 (immutable registry enforced in `emctl` and three stores; no HTTP
+  `POST` / `409 immutable` until the audit log exists); FR-FEED-02 not run through an external
+  validator.
 
 ## 2. Feature rows (§8) that are not fully built
 
