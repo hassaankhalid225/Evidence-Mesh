@@ -225,6 +225,11 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 		rep.add("V18", "Finding evidence links resolve", true,
 			"not applicable: findings carry no evidence links under "+rs.ID+" (from rs-1.3.0); V10 rejects any that are present")
 	}
+
+	// 9. Per-assertion acceptance criteria (PRD FR-EVD-03): the recorded assessment is the one the
+	// explicit rules give for the pre-registered criteria and the recomputed results.
+	ok, detail := checkCriteria(&plan, &man, rs, res, &gt)
+	rep.add("V19", "Acceptance criteria assessed", ok, detail)
 	rep.finish()
 	return rep
 }
@@ -592,6 +597,9 @@ func (r *Report) Text() string {
 		fmt.Fprintf(&b, "Recorded test verdict: %s (%d findings) for %s/%s fixture %s@%s.\n",
 			r.Manifest.Results.Verdict, len(r.Manifest.Results.Findings), r.Manifest.Provider, r.Manifest.EvidenceType,
 			r.Manifest.Fixture.Name, r.Manifest.Fixture.Version)
+		if a := r.Manifest.CriteriaAssessment; a != nil {
+			b.WriteString(a.Summary() + "\n")
+		}
 		if sc := r.Manifest.Results.SeedCheck; sc != nil && !sc.Complete() {
 			fmt.Fprintf(&b, "Seed verification: %d of %d seeded items not proven present as planted (%s); "+
 				"the ground truth is not proven intact, so the run gives no PASS or FAIL.\n",

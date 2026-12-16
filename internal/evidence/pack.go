@@ -59,14 +59,35 @@ func BuildPlan(gt *provider.GroundTruth, r provider.Recipe, lims []reconcile.Lim
 	if lims == nil {
 		lims = []reconcile.Limitation{}
 	}
-	return &Plan{
+	p := &Plan{
 		Schema: PlanSchema, PlanID: NewID("plan_"), CreatedAt: model.FormatTime(now),
 		Provider: gt.Provider, EvidenceType: gt.FixtureSet.EvidenceType, Tenant: gt.Tenant,
 		Fixture:         FixtureRef{gt.FixtureSet.Name, gt.FixtureSet.Version, gt.SourceHash, gt.ExpectedHash},
 		GroundTruthRoot: root, GroundTruthItems: len(gt.Items), GroundTruthSHA256: gtHash,
 		Recipe: r, RuleSet: reconcile.RuleSetVersion, RuleCatalogueHash: rch, Limitations: lims,
 		EngineVersion: engineVersion, Acceptance: DefaultAcceptance,
-	}, nil
+	}
+	if err := p.RegisterCriteria(gt, nil); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// RegisterCriteria derives the plan's per-assertion acceptance criteria (DeriveCriteria) from the
+// ground truth, the plan's recipe, rule set and baseline, and the optional customer requirement
+// profile. Call it again after changing the recipe, the baseline or the profile, and before
+// CommitPlan: the criteria are pre-registered with the plan.
+func (p *Plan) RegisterCriteria(gt *provider.GroundTruth, profile *RequirementProfile) error {
+	rs, err := reconcile.LookupRuleSet(p.RuleSet)
+	if err != nil {
+		return err
+	}
+	ac, err := DeriveCriteria(gt, p.Recipe, rs, len(p.BaselineSchema) > 0, profile)
+	if err != nil {
+		return err
+	}
+	p.AssertionCriteria = ac
+	return nil
 }
 
 // Writer writes one evidence pack directory.
@@ -246,6 +267,9 @@ func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
 		Evidence: EvidenceRoots{CollectionRoot: colRoot, CollectionItems: len(in.Collection.Items), CollectionSHA256: colHash,
 			CapturesRoot: capRoot, CaptureCount: len(digests)},
 		Results: *in.Result, ResultHash: rh, TSA: w.TSA.Name(), Verification: VerificationText, Wording: WordingText,
+	}
+	if m.CriteriaAssessment, err = AssessCriteria(in.Plan.AssertionCriteria, in.Result, rh, in.GroundTruth); err != nil {
+		return nil, err
 	}
 	if m.Fingerprint, err = ComputeFingerprint(m); err != nil {
 		return nil, err

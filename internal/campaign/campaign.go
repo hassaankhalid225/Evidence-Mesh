@@ -46,7 +46,10 @@ type Config struct {
 	TenantSettings map[string]string
 	// Baseline raw-schema fingerprint from a previous run (optional) for STRUCT-001.
 	BaselineSchema []string
-	Now            func() time.Time
+	// RequirementProfile is the customer requirement profile applied to the plan's per-assertion
+	// acceptance criteria (optional; PRD FR-EVD-03).
+	RequirementProfile *evidence.RequirementProfile
+	Now                func() time.Time
 	// Sleep waits during the seed read-back's settle window (default: a real wait that ends early
 	// when ctx is done). Tests inject one that advances their clock.
 	Sleep func(ctx context.Context, d time.Duration) error
@@ -80,6 +83,10 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 		return nil, err
 	}
 	plan.BaselineSchema = c.BaselineSchema
+	// The criteria depend on the baseline (STRUCT-001) and the profile, so they are derived again.
+	if err := plan.RegisterCriteria(c.GroundTruth, c.RequirementProfile); err != nil {
+		return nil, fmt.Errorf("campaign: acceptance criteria: %w", err)
+	}
 	sv, verifies := c.Provider.(provider.SeedVerifier)
 	if verifies {
 		plan.SeedVerification = provider.SeedVerificationReadBack

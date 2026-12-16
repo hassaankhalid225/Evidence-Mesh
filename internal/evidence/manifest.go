@@ -64,6 +64,11 @@ type Plan struct {
 	// collection missed (COMP-001) must then be re-read after collection; one that is absent, or
 	// has no recorded re-read, is tenant instability suspected and the verdict is SEED_INCOMPLETE.
 	StabilityReRead string `json:"stabilityReRead,omitempty"`
+	// AssertionCriteria pre-registers one explicit acceptance criterion per assertion (PRD
+	// FR-EVD-03), derived from the ground truth, recipe, rule catalogue and an optional customer
+	// requirement profile (criteria.go). The manifest records whether each is met
+	// (criteriaAssessment, check V19). Absent in plans built before CriteriaVersion.
+	AssertionCriteria *AssertionCriteria `json:"assertionCriteria,omitempty"`
 }
 
 // DefaultAcceptance is the verdict policy recorded in every plan (docs/architecture/RULES.md).
@@ -135,6 +140,11 @@ type Manifest struct {
 	TSA               string            `json:"tsa"`
 	Verification      string            `json:"verification"`
 	Wording           string            `json:"wording"`
+	// CriteriaAssessment is the criterion-by-criterion assessment of compliance with the plan's
+	// assertionCriteria (PRD FR-EVD-03; FSR Code 24.12.2 i), computed from the results by the
+	// explicit rules of AssessCriteria and recomputed by check V19. It is outside results, so it
+	// changes neither resultHash nor the verdict. Absent when the plan has no criteria.
+	CriteriaAssessment *CriteriaAssessment `json:"criteriaAssessment,omitempty"`
 }
 
 // VerificationText is embedded in every manifest.
