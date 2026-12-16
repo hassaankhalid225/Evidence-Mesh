@@ -106,6 +106,70 @@ func (k KindSpec) SizeThreshold(name string) (SizeThreshold, bool) {
 	return SizeThreshold{}, false
 }
 
+// CapBehaviour is what a provider documents for the items beyond a count cap.
+type CapBehaviour string
+
+const (
+	// CapPage: at most N items per page; the remaining items follow on later pages behind a
+	// continuation (next link, page token, cursor). A correct collection returns every item.
+	CapPage CapBehaviour = "page"
+	// CapListing: at most N items per listing; the items beyond are not returned. A correct
+	// collection returns the first N items and no more.
+	CapListing CapBehaviour = "listing"
+)
+
+// CountCap is a registry entry of type cap (PRD F-FIX-04, FR-FIX-05): a documented limit on how
+// many items of a kind one page or one listing of a container returns. A cap that cuts a listing
+// short without signalling it (no continuation, no error, a total that agrees) is a silent cap:
+// only a count against ground truth shows it. Each cap has a probe fixture that seeds Items-1,
+// Items and Items+1 items into separate containers (the fixture "caps" generator) and a
+// deterministic count check (ExpectedCount). Caps are listed in the known-limitations registry
+// (internal/limits); they are not reconciliation limitations and reclassify no finding.
+type CountCap struct {
+	// ID is unique in the registry and starts with the provider name, e.g. "m365-mail-delta-filter".
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+	// Kind is the item kind the listing returns; ContainerKind the kind of the listed container.
+	Kind          string `json:"kind"`
+	ContainerKind string `json:"containerKind"`
+	// API is the documented request the cap applies to (method and path, with the parameter).
+	API string `json:"api"`
+	// Items is the documented number.
+	Items     int          `json:"items"`
+	Behaviour CapBehaviour `json:"behaviour"`
+	// Recipe is the collection method of this build that sends the API request ("list",
+	// "history"); empty when no collector does yet, so the probe is defined but cannot run.
+	Recipe string `json:"recipe,omitempty"`
+	// Description quotes or paraphrases the source.
+	Description string `json:"description"`
+	// Source is the documentation the number comes from; AccessDate is when it was read
+	// (YYYY-MM-DD).
+	Source     string `json:"source"`
+	AccessDate string `json:"accessDate,omitempty"`
+	// Unverified says what about the entry is not confirmed by the source (empty: nothing).
+	Unverified string `json:"unverified,omitempty"`
+	// Probe is the repository path of the fixture set that crosses the cap.
+	Probe string `json:"probe"`
+}
+
+// ExpectedCount is how many of n items in one container a collection returns if the provider
+// behaves exactly as the cap documents: all n for a page cap, at most Items for a listing cap.
+func (c CountCap) ExpectedCount(n int) int {
+	if c.Behaviour == CapListing && n > c.Items {
+		return c.Items
+	}
+	return n
+}
+
+// ProbePageSize is the page size a probe collection must request: the cap itself for a page cap
+// (so that a full page sits exactly at the cap), 0 (the recipe's own) for a listing cap.
+func (c CountCap) ProbePageSize() int {
+	if c.Behaviour == CapPage {
+		return c.Items
+	}
+	return 0
+}
+
 // ListOrder declares the listing order a provider's collection method returns.
 type ListOrder string
 

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +16,13 @@ import (
 
 // maxGenerated bounds a single generator to keep seeding cost predictable.
 const maxGenerated = 5000
+
+// maxCapItems bounds one container of the caps generator. It is larger than maxGenerated because
+// a probe must reach one item past a documented cap (Microsoft Graph's 5,000-message delta cap).
+const maxCapItems = 10000
+
+// capIDRE is the shape of a registry cap ID (internal/limits): lower-case words joined by '-'.
+var capIDRE = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)+$`)
 
 // Bounds of the sizes generator: the content of one item, and all content of one generator. The
 // expanded set keeps every blob in memory and seeders upload each one.
@@ -50,14 +58,19 @@ func (x *expander) runGenerator(g Generator) {
 	if g.Sizes != nil {
 		modes++
 	}
+	if g.Caps != nil {
+		modes++
+	}
 	if modes != 1 {
-		x.fail("%s: exactly one of count, pageEdges, corpus, sizes must be set", where)
+		x.fail("%s: exactly one of count, pageEdges, corpus, sizes, caps must be set", where)
 		return
 	}
 
 	switch {
 	case g.Sizes != nil:
 		x.emitSizes(where, g, rng)
+	case g.Caps != nil:
+		x.emitCaps(where, g, rng)
 	case g.PageEdges != nil:
 		pe := g.PageEdges
 		if pe.PageSize < 1 || g.ContainerKind == "" {
@@ -92,6 +105,49 @@ func (x *expander) runGenerator(g Generator) {
 		x.emit(where, g, rng, g.Container, g.Key, len(dstCorpus), dstCorpus)
 	default:
 		x.fail("%s: unknown corpus %q (known: unicode, dst)", where, g.Corpus)
+	}
+}
+
+// emitCaps creates one container per offset holding cap+offset items (FIXTURE_LANGUAGE.md §5.1).
+// Containers are keyed and named "<generator key>-n<count>", a name every provider accepts for a
+// folder, label or channel.
+func (x *expander) emitCaps(where string, g Generator, rng *detrand.Source) {
+	c := g.Caps
+	switch {
+	case !capIDRE.MatchString(c.Cap):
+		x.fail("%s: caps.cap %q must be a registry cap ID (lower-case words joined by '-')", where, c.Cap)
+		return
+	case c.Items < 1 || c.Items > maxCapItems:
+		x.fail("%s: caps.items %d out of range [1,%d]", where, c.Items, maxCapItems)
+		return
+	case g.ContainerKind == "":
+		x.fail("%s: caps needs containerKind", where)
+		return
+	case g.Container != "":
+		x.fail("%s: caps creates its own containers; container must not be set", where)
+		return
+	case len(c.Offsets) == 0:
+		x.fail("%s: caps needs at least one offset", where)
+		return
+	}
+	seen := map[int]bool{}
+	for _, off := range c.Offsets {
+		n := c.Items + off
+		switch {
+		case seen[off]:
+			x.fail("%s: duplicate offset %d", where, off)
+			return
+		case n < 0 || n > maxCapItems:
+			x.fail("%s: container size %d (cap %d %+d) out of range [0,%d]", where, n, c.Items, off, maxCapItems)
+			return
+		}
+		seen[off] = true
+	}
+	for _, off := range c.Offsets {
+		n := c.Items + off
+		ck := fmt.Sprintf("%s-n%d", g.Key, n)
+		x.addContainer(Container{Key: ck, Kind: g.ContainerKind, Name: ck})
+		x.emit(where, g, rng, ck, ck, n, nil)
 	}
 }
 

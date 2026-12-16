@@ -83,6 +83,9 @@ type Generator struct {
 	Corpus string `yaml:"corpus,omitempty" json:"corpus,omitempty"`
 	// Sizes creates one item per offset around a size threshold the kind catalogue declares.
 	Sizes *Sizes `yaml:"sizes,omitempty" json:"sizes,omitempty"`
+	// Caps creates one container per offset holding a documented count cap + offset items: a
+	// silent-cap probe (FIXTURE_LANGUAGE.md §5.1). Needs ContainerKind.
+	Caps *CapEdges `yaml:"caps,omitempty" json:"caps,omitempty"`
 	// Template maps field → template; placeholders: {{index}} {{word}} {{sentence}} {{unicode}}
 	// {{time}}, and {{size}} (content bytes) for the sizes generator.
 	Template map[string]string `yaml:"template,omitempty" json:"template,omitempty"`
@@ -97,6 +100,17 @@ type PageEdges struct {
 	PageSize  int   `yaml:"pageSize" json:"pageSize"`
 	Offsets   []int `yaml:"offsets" json:"offsets"`
 	ManyPages int   `yaml:"manyPages,omitempty" json:"manyPages,omitempty"`
+}
+
+// CapEdges creates one container per offset holding Items+offset items, where Items is the
+// documented count cap called Cap in the known-limitations registry (a model.CountCap). The
+// loader checks the shape; `emctl fixtures validate` and the registry's coverage check
+// (internal/limits) check that Cap names a registered cap of this provider, kind and container
+// kind with exactly this number of items.
+type CapEdges struct {
+	Cap     string `yaml:"cap" json:"cap"`
+	Items   int    `yaml:"items" json:"items"`
+	Offsets []int  `yaml:"offsets" json:"offsets"`
 }
 
 // Sizes creates one item per offset whose content is exactly Threshold+offset bytes, where
