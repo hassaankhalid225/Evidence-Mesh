@@ -142,6 +142,14 @@ func (d *Doc) gap(h float64) {
 
 // --- drawing primitives -------------------------------------------------------------------------
 
+// noFMA: the Go specification lets a compiler fuse x*y+z into one fused multiply-add with a
+// single rounding ("Floating-point operators"), and the arm64 compiler does so, which can change a
+// layout value in its last bit and so, rarely, a line or page break. "An explicit floating-point
+// type conversion rounds to the precision of the target type, preventing fusion", so every
+// product that is added to or subtracted from something in the layout is wrapped in float64().
+// The result: the same bytes on amd64, 386 and arm64 (TestGoldenSHA256 runs on all of them in CI;
+// `go tool objdump` of an arm64 build of this package shows no FMADD/FMSUB instruction).
+
 func num(x float64) string {
 	s := strconv.FormatFloat(math.Round(x*100)/100, 'f', 2, 64)
 	s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
@@ -232,7 +240,7 @@ func (d *Doc) wrap(t Text, w, size float64) []line {
 
 // flow writes wrapped lines at x within width w, breaking pages between lines.
 func (d *Doc) flow(ls []line, x, size float64) {
-	lead := size * leading
+	lead := float64(size * leading) // see noFMA
 	for _, l := range ls {
 		d.ensure(lead)
 		d.drawLine(l, x, d.y-size, size)
@@ -272,7 +280,7 @@ func recolor(t Text, c Color) Text {
 func (d *Doc) Section(title string, clauses []string) {
 	d.EndSection()
 	ls := d.wrap(Text{B(title)}, contentWidth, 12.5)
-	h := float64(len(ls))*12.5*1.3 + 8
+	h := float64(float64(len(ls))*12.5*1.3) + 8 // see noFMA
 	d.gap(16)
 	d.ensure(h + 4*bodySize*leading) // keep the heading with what follows
 	d.flow(ls, marginLeft, 12.5)
@@ -338,7 +346,7 @@ func (d *Doc) Heading(t Text) {
 		}
 	}
 	d.gap(8)
-	d.ensure(float64(len(ls))*10*leading + 3*bodySize*leading)
+	d.ensure(float64(float64(len(ls))*10*leading) + 3*bodySize*leading) // see noFMA
 	d.flow(ls, marginLeft, 10)
 	d.y -= 1
 	d.record(plainText(ls))
@@ -424,7 +432,7 @@ func (d *Doc) Stats(stats []Stat) {
 		return
 	}
 	g := 8.0
-	w := (d.width() - g*float64(len(stats)-1)) / float64(len(stats))
+	w := (d.width() - float64(g*float64(len(stats)-1))) / float64(len(stats)) // see noFMA
 	var labels [][]line
 	maxL := 1
 	for _, s := range stats {
@@ -434,11 +442,11 @@ func (d *Doc) Stats(stats []Stat) {
 			maxL = len(ls)
 		}
 	}
-	h := 10 + 15 + 4 + float64(maxL)*6.4*leading + 6
+	h := 10 + 15 + 4 + float64(float64(maxL)*6.4*leading) + 6 // see noFMA
 	d.gap(4)
 	d.ensure(h)
 	for i, s := range stats {
-		x := marginLeft + float64(i)*(w+g)
+		x := marginLeft + float64(float64(i)*(w+g)) // see noFMA
 		d.strokeRect(x, d.y-h, w, h, Rule, 0.8, false)
 		vl := d.wrap(Text{B(s.Value).In(s.Color)}, w-14, 14)
 		d.drawLine(vl[0], x+7, d.y-10-14*0.8, 14)
@@ -536,7 +544,7 @@ func (d *Doc) table(t Table, size, pad float64, box *boxLook) {
 		xs[i] = x
 		x += ws[i]
 	}
-	lead := size * leading
+	lead := float64(size * leading) // see noFMA
 	layout := func(cells []Text, bold bool) [][]line {
 		out := make([][]line, len(t.Columns))
 		for i := range t.Columns {
@@ -571,7 +579,7 @@ func (d *Doc) table(t Table, size, pad float64, box *boxLook) {
 				n = len(c)
 			}
 		}
-		return float64(n)*lead + 2*pad
+		return float64(float64(n)*lead) + float64(2*pad) // see noFMA
 	}
 	drawRow := func(cells [][]line, fill bool) {
 		h := height(cells)
@@ -592,7 +600,7 @@ func (d *Doc) table(t Table, size, pad float64, box *boxLook) {
 				if t.Columns[i].Align == Right {
 					lx = xs[i] + ws[i] - pad - l.w
 				}
-				d.drawLine(l, lx, d.y-pad-float64(j)*lead-size, size)
+				d.drawLine(l, lx, d.y-pad-float64(float64(j)*lead)-size, size) // see noFMA
 			}
 		}
 		d.y -= h
@@ -607,7 +615,7 @@ func (d *Doc) table(t Table, size, pad float64, box *boxLook) {
 		headerH = height(header)
 	}
 	// Keep the header with the first row (or with its first line, if the row is taller than a page).
-	first := lead + 2*pad
+	first := lead + float64(2*pad) // see noFMA
 	if len(t.Rows) > 0 {
 		escaped := d.subs // measuring only: the row is laid out again below
 		if h := height(layout(t.Rows[0], false)); h <= PageHeight-marginTop-marginBottom-headerH {
