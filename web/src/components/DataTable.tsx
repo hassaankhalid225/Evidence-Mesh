@@ -227,9 +227,7 @@ export function DataTable<R>({
         {control.q
           ? `${shown.length} of ${rows.length} loaded ${rows.length === 1 ? one : many} match “${control.q}”.`
           : `${rows.length} ${rows.length === 1 ? one : many} loaded.`}
-        {sortCol && sort
-          ? ` Sorted by ${sortCol.header.toLowerCase()}, ${sort.dir === "asc" ? "ascending" : "descending"}.`
-          : ""}
+        {sortCol && sort ? ` Sorted by ${sortCol.header}, ${sort.dir === "asc" ? "ascending" : "descending"}.` : ""}
         {control.q || sortCol ? (
           <>
             {" "}
