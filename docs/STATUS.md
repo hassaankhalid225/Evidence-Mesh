@@ -131,7 +131,9 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   variable), Slack or Microsoft Teams messages (`--chat slack|teams`, webhook URL from an
   environment variable, paced to each tool's documented rate limit), and email over SMTP with
   STARTTLS or implicit TLS (`--email-to`). `emctl alerts`, or
-  `emctl schedule --alerts` to send them after every job.
+  `emctl schedule --alerts` to send them after every job. A routes file (`--routes`) sends
+  matching alerts to further destinations by provider, evidence type, stream, kind, state and
+  severity; `--dry-run` shows where each pending alert would go.
 - **API authentication** (ADR-0010, `docs/architecture/API.md`): people sign in with OpenID
   Connect through the server (authorization code + PKCE, state bound to the browser, nonce,
   RFC 9207 issuer check). The browser holds only an opaque HttpOnly session cookie, never a
@@ -225,7 +227,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 3. Postgres queue and checkpointed campaign steps (ADR-0002), and M365 streams in `emctl schedule`
    once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
-5. Alerts and the weekly report: per-stream routing, PDF/A (embedded font, XMP, veraPDF in CI), PDFs over the API, the weekly report to chat;
+5. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP, veraPDF in CI), PDFs over the API, the weekly report to chat;
    a first live Slack, Teams or email delivery. API: period-pack endpoints, write endpoints, token
    scopes; more web app pages on the OpenAPI contract. Change watcher: an OpenAPI YAML
    differ if ever needed.

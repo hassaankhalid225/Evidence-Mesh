@@ -131,6 +131,11 @@ versioning: [SemVer](https://semver.org/).
   attachment and the ledger head hash, and a Message-ID derived from the report. The scheduler sends
   each week once and records it in `weekly-<week>.sent.json`. New `alert.MailMessage` (deterministic
   MIME multipart) and `Email.SendMail`, over the alert email transport.
+- Alert routing (PRD UJ-5): `emctl alerts --routes FILE` and `emctl schedule --alert-routes FILE`
+  send matching alerts to further webhooks, Slack/Teams chats or email addresses, filtered by
+  provider, evidence type, stream pattern, kind, drift state and severity. The file names
+  environment variables for credentials and is checked before anything is sent.
+  `emctl alerts --dry-run` shows which routes each pending alert would go to.
 
 ### Changed
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots

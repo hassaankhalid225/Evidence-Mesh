@@ -4,7 +4,7 @@ EvidenceMesh tells an operator when the drift state of a test stream changes or 
 slot got no run. Alerts are **test results**, not verdicts about any case or any tool's fitness:
 every alert carries that statement (`note`).
 
-Code: `internal/alert`; commands: `emctl alerts`, `emctl schedule --alerts | --alert-webhook URL | --alert-chat slack|teams | --alert-email-to ADDRS`.
+Code: `internal/alert`; commands: `emctl alerts`, `emctl schedule --alerts | --alert-webhook URL | --alert-chat slack|teams | --alert-email-to ADDRS | --alert-routes FILE`.
 
 ## 1. Source: the ledger is the outbox
 
@@ -75,7 +75,47 @@ stops evidence collection; undelivered alerts stay behind the cursor.
   - A refused recipient or an unreachable server is an error: the cursor stays and the next
     dispatch retries.
 
-### Chat formats (sources read 2026-12-15)
+### Routes: who gets which alert
+
+The sinks above receive every alert at or above `--min-severity`. A **routes file**
+(`--routes FILE`, `--alert-routes FILE` in `emctl schedule`; `alert.LoadRoutes`, `alert.Routed`)
+adds destinations that receive only the alerts matching a filter, for example drift on Microsoft
+365 mail to the mail-collection team and missed slots to operations (PRD UJ-5 subscriptions by
+provider, evidence type, severity and state):
+
+```yaml
+version: 1
+routes:
+  - name: m365-mail-confirmed          # lower-case letters, digits, '-'
+    match:
+      providers: [m365]                # first part of the stream ID
+      evidenceTypes: [mail]            # second part
+      kinds: [drift]                   # drift, gap
+      states: [confirmed, flaky]       # drift alerts only; gap alerts have no state
+      minSeverity: medium              # info, low, medium, high
+    email: {to: [dfir@lab.example]}    # SMTP server and sender from --smtp-addr, --email-from
+  - name: ops-gaps
+    match: {kinds: [gap], streams: ["gws/*/*/*"]}   # path.Match patterns; '*' stops at '/'
+    chat: {format: slack, urlEnv: EVIDENCEMESH_OPS_SLACK_URL}
+  - name: siem
+    webhook: {url: "https://siem.lab.example/hook", secretEnv: EVIDENCEMESH_SIEM_SECRET}
+```
+
+- Every list is optional; an empty list matches everything, and the lists combine with AND. A
+  route applies on top of `--min-severity`. The PRD default "confirmed only" is
+  `states: [confirmed]` (or `minSeverity: high`); a route without a filter gets every alert.
+- Each route has exactly one destination. The file holds no credentials: a chat URL and a webhook
+  secret are read from the environment variables it names (a webhook without `secretEnv` uses
+  `EVIDENCEMESH_ALERT_SECRET`). The file is checked as a whole before anything is sent: unknown
+  fields, duplicate names, bad patterns, addresses with display names and missing environment
+  variables are errors.
+- Routing changes who is told, never the alert: the same alerts, IDs and cursor. An alert that a
+  route does not match counts as accepted by that route. A matching route that fails stops
+  delivery like any sink, so the entry is retried for every sink (receivers deduplicate by ID).
+- `emctl alerts --routes FILE --dry-run` prints each pending alert with the routes it would go to
+  (or `(no route)`), sends nothing and leaves the cursor where it is.
+
+
 
 | | Slack incoming webhook | Microsoft Teams Workflows webhook |
 |---|---|---|
@@ -152,6 +192,6 @@ never customer data (there is none in v1) and never credentials.
 
 ## 5. Not built yet
 
-Per-stream routing, alert digests, and an alerts page in the web app
-(M7). The weekly summary of the same ledger is the Weekly Drift Report (`WEEKLY_REPORT.md`); it is
-written to files, not sent. Delivery from `emserver` (when the scheduler role moves there) will use the same cursor.
+Alert digests, routes managed from the web app (an alerts page, M7) and a test-send of one route.
+The weekly summary of the same ledger is the Weekly Drift Report (`WEEKLY_REPORT.md`); it can be
+emailed (`WEEKLY_REPORT.md` §6). Delivery from `emserver` (when the scheduler role moves there) will use the same cursor.
