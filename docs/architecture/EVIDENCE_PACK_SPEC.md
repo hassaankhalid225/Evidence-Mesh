@@ -354,6 +354,8 @@ Written by `Writer.Seal` after collection and reconciliation.
 | `tenantSettings` | map string→string | Operator-supplied tenant settings (retention, holds, licence). Demo: `{"holds":"none","retention":"none (simulated tenant)"}`. |
 | `environment` | map string→string | `os` and `arch` of the machine that sealed the pack. |
 | `scopes` | object `ScopeRecord`, optional | Scope manifest record (PRD FR-SEED-04). Present when the provider declares a scope manifest (`provider.ScopeReporter`: the simulator, M365, Gmail, Slack); absent in packs sealed before scope recording. See below. |
+| `build` | object `BuildRecord`, optional | The build of the program that sealed the run (PRD FR-EVD-04: build digest, SDK/client library versions). Present in packs sealed by a binary that carries Go build information (`evidence.CurrentBuild`); absent in packs sealed before build recording. See below. |
+| `tsaIdentity` | object `TSAIdentity`, optional | The time-stamp authority as observed in `plan.tsr` (PRD FR-EVD-04: TSA identity). Absent in packs sealed before TSA identity recording. See below. |
 
 `configuration.scopes` (`evidence.ScopeRecord`):
 
@@ -365,6 +367,40 @@ Written by `Writer.Seal` after collection and reconciliation.
 
 The record is configuration, not a result: it never changes findings, the verdict or `resultHash`,
 so it needs no rule set. V19 recomputes `warnings`.
+
+`configuration.build` (`evidence.BuildRecord`), read once per process from the Go build information
+embedded in the running binary (`runtime/debug.ReadBuildInfo`; types `BuildInfo`, `Module`,
+`BuildSetting` as documented by `go doc runtime/debug` for go1.24.7, the same text as
+<https://pkg.go.dev/runtime/debug>, accessed 2026-12-16):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `path` | string | Package path of the main package (`BuildInfo.Path`), e.g. `github.com/hassaankhalid225/evidence-mesh/cmd/emctl`. |
+| `module` | object `{path, version, sum?, replace?}` | The main module (`BuildInfo.Main`). `version` is `(devel)` for a build from a source tree (all `make build` and release builds); the release version is in `versions.engine`. |
+| `goVersion` | string | Toolchain that built the binary (`BuildInfo.GoVersion`). |
+| `settings` | array of `{key, value}` | Build settings whose key is in `evidence.BuildSettingKeys` (`-asan`, `-buildmode`, `-compiler`, `-msan`, `-race`, `-tags`, `-trimpath`, `CGO_ENABLED`, `DefaultGODEBUG`, `GOARCH`, `GOOS`, the architecture level keys `GO386`/`GOAMD64`/`GOARM`/…, `GOEXPERIMENT`, `GOFIPS140`, `vcs`, `vcs.modified`, `vcs.revision`, `vcs.time`), sorted by key. Flags that can carry free text (`-ldflags`, `-gcflags`, `-asmflags`, `CGO_*FLAGS`, `-pgo`) are left out: they can name local paths, and the executable digest covers their effect. Our builds use `-buildvcs=false`, so the `vcs*` keys are normally absent. |
+| `executableSha256` | string (hex) | SHA-256 of the running executable file: on Linux `/proc/self/exe` ("attempting to open it will open the executable", proc_pid_exe(5) <https://man7.org/linux/man-pages/man5/proc_pid_exe.5.html>, accessed 2026-12-16), elsewhere the file at the path `os.Executable()` returns, which may have been replaced since the process started. Hashed once per process. Empty when it could not be read. For a release binary it equals the binary's line in `SHA256SUMS` and the hash in its CycloneDX SBOM (`docs/RELEASING.md`); release builds are reproducible, so anyone can rebuild the binary from the tagged tree and compare. |
+| `executableNote` | string, optional | Present only when `executableSha256` is empty: a fixed text saying the executable could not be read (never an error message, which could carry a local path). |
+| `dependencies` | array of `{path, version, sum?, replace?}` | Every module that contributed packages to the binary (`BuildInfo.Deps`), sorted by path. The connectors use no provider SDK (they call the providers' HTTP APIs with the Go standard library, whose version is `goVersion`), so this list is the binary's client libraries (today `digitorus/pkcs7`, `digitorus/timestamp`, `lib/pq`, `yaml.v3`). |
+
+The verifier cannot prove that the binary that ran had this digest: the record is the sealing
+process's own statement, bound by the publisher's signature (V03). V16 checks that it is well
+formed and that the fingerprint commits to it.
+
+`configuration.tsaIdentity` (`evidence.TSAIdentity`), read from `plan.tsr` when the plan is
+committed (the first token of the run, and the only one that exists before the manifest is
+sealed):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | The run's name for its TSA (`Timestamper.Name`: the TSA's URL, or `local-development-tsa`); equal to the manifest's `tsa`. |
+| `subject`, `issuer` | string | Distinguished names (Go `pkix.Name.String`, RFC 2253 style) of the certificate that signed the token's CMS SignedData: the certificate the single SignerInfo identifies (its `sid`: issuer and serial number, or subject key identifier; RFC 5652 §5.3) and embedded in the token (RFC 3161 §2.4.1 `certReq`), the same one `VerifyToken` chain-checks (§7). |
+| `serial` | string | That certificate's serial number, lowercase hex without leading zeros (Go `big.Int.Text(16)`). |
+| `certSha256` | string (hex) | SHA-256 of that certificate's DER encoding. |
+| `policy` | string | `TSTInfo.policy` (RFC 3161 §2.4.2), dotted OID: the TSA policy under which the token was issued. |
+
+RFC 3161 <https://www.rfc-editor.org/rfc/rfc3161> and RFC 5652 <https://www.rfc-editor.org/rfc/rfc5652>,
+accessed 2026-12-16.
 
 `configurationFingerprint` (PRD FR-EVD-04): `components` maps each name to the SHA-256 (hex) of the
 canonical JSON of:
@@ -381,10 +417,19 @@ canonical JSON of:
 | `tenant` | `configuration.tenantSettings` |
 | `environment` | `configuration.environment` |
 | `scopes` | Only when `configuration.scopes` is present: `{"provider": manifest.provider, "manifest": manifest.version, "declared": {role: sorted declared names}, "granted": {role: sorted granted scopes}}` (citations and wording are left out; warnings are derived). Absent otherwise, so older packs recompute exactly as before. |
+| `build` | Only when `configuration.build` is present: `{"path", "module", "goVersion", "settings", "executableSha256"}` from it (`settings` `[]` when absent; `dependencies` and `executableNote` left out). |
+| `dependencies` | Only when `configuration.build` is present: `configuration.build.dependencies` (`[]` when empty). |
+| `tsa` | Only when `configuration.tsaIdentity` is present: `configuration.tsaIdentity`. |
 
 `sha256` is the SHA-256 of the canonical JSON of the `components` map. Drift tracking compares
 components between runs, so a drift event that coincides with one of our own changes names the
-changed components (FR-DRF-06).
+changed components (FR-DRF-06). A changed `build` (a new binary) or `dependencies` (a module
+version) is our change. `tsa` is the only component drift attribution leaves out
+(`evidence.NotAttributableComponents`): the TSA stamps signatures after the plan and after the
+results exist, so a renewed TSA certificate cannot change what a run collects. The drift tracker,
+the drift issue detail and the Change Event export all use `evidence.AttributableChanges`; the
+period report's configuration history (§12.6, section G) lists every changed component, `tsa`
+included.
 
 `counts`:
 
@@ -524,6 +569,9 @@ Each `.tsr` file is a DER-encoded RFC 3161 `TimeStampToken` (CMS SignedData), **
   signer certificate to them at the token's `genTime` with the time-stamping EKU.
 - A pack stamped by `LocalTSA` carries subject `EvidenceMesh DEVELOPMENT TSA (untrusted)`. Such
   timestamps prove internal consistency only, not time to a third party.
+- The identity of the TSA (signer certificate subject, issuer, serial, SHA-256, and the token's
+  policy) is read from `plan.tsr` and recorded in `configuration.tsaIdentity` (§6); V16 reads it
+  again from `plan.tsr` and compares.
 
 ---
 
@@ -625,7 +673,7 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V13 | Raw captures integrity | Every capture file is named by 64 lowercase hex characters under its two-character shard and hashes to its name; every referenced digest is present; no files outside the §2 layout; `CapturesRoot == evidence.capturesRoot`; file count `== evidence.captureCount`. |
 | V14 | Results recomputed independently | Under the pack's rule set (V10; unknown rule set ⇒ FAIL, not recomputed), `reconcile.ReconcileUnder(ruleSet, groundTruth, collection, {plan.limitations, plan.baselineSchema vs. fingerprint of shipped captures, seedVerification: plan.seedVerification != "", seedSettle: plan.seedSettle, stabilityReRead: plan.stabilityReRead != ""})` gives a result whose `ResultHash == manifest.resultHash`; also `ResultHash(manifest.results) == manifest.resultHash` and the recomputed verdict equals `manifest.results.verdict`. The seed check from `collection.seedReadBack` is part of the recomputation from `rs-1.1.0`; the settle window and the stability check from `collection.stabilityReadBack` from `rs-1.2.0`; the findings' evidence links (`category`, `requests`, the first request showing a new schema path) from `rs-1.3.0`; the classification of COMP-001 findings beyond a documented listing cap (`plan.limitations[].beyondListingPosition`) as `expected`, and the access date in limitation annotations, from `rs-1.4.0`. Under an earlier rule set these inputs are ignored (and their presence fails V10). |
 | V15 | Readable copies match | `plan.json` and `manifest.json` are byte-identical to the signed payloads. |
-| V16 | Configuration fingerprint | Recomputing `configurationFingerprint` from the manifest fields gives exactly the recorded value. |
+| V16 | Configuration fingerprint | Recomputing `configurationFingerprint` from the manifest fields gives exactly the recorded value. When `configuration.build` is present it is well formed (`BuildRecord.Problems`: Go version and paths set, settings only from `BuildSettingKeys` and sorted by key, dependencies sorted by path, unique, each with a version, `executableSha256` 64 lowercase hex or empty with `executableNote`). When `configuration.tsaIdentity` is present its `name` equals the manifest's `tsa` and the rest equals what `TSAIdentityFromToken` reads from `plan.tsr`; if `manifest.tsr` was signed by a different certificate the check passes **with a warning** naming it (the TSA renewed its certificate between the two stamps). Packs without these records are checked exactly as before. |
 | V17 | Signing key valid at signing time | With a key history (supplied via `VerifyOptions.KeyHistory`, else `keys/history.jsonl`): the history chains to a supplied root key and the plan and manifest signers are valid at their V05/V06 times (ADR-0007). No history: warning. |
 | V18 | Finding evidence links resolve | Rule set `rs-1.3.0` and later (earlier packs: passes as "not applicable"; V10 rejects links in them). For every finding in `manifest.results.findings`: `category` equals the verifier's catalogue category of `rule`; every `requests` entry is the `seq` of a row in `collection.json` → `telemetry.requests`, and that row's `captureRef` (if any) is a capture in the pack; `rawRef` (if any) is a capture in the pack (PRD FR-ENG-06, NFR-AUD-01). V14 already binds the links to the recomputation; V18 states, finding by finding, that each link resolves inside the pack. |
 | V19 | Scope manifest and SCOPE_EXCESS warnings | No `configuration.scopes`: passes as "not recorded". Otherwise the manifest is well formed (`ScopeManifest.Validate`), `granted` is in canonical order (known roles, each once, scopes sorted and unique) and `warnings` equals `provider.CheckScopes(manifest, granted)`. A consistent record with a `SCOPE_EXCESS` passes **with a warning** naming the role and the extra scopes (PRD FR-SEED-04: "the pack shows it"); it does not affect the verdict. The record itself is bound by the manifest signature (V03, V15) and the `scopes` fingerprint component (V16). |
@@ -681,12 +729,16 @@ Rules:
    window and the stability re-read; `results.findings[].category` and `.requests` for finding
    traceability; `plan.limitations[].accessDate` and `.beyondListingPosition` for documented
    listing caps; `configuration.scopes` and the optional `scopes` fingerprint component for the
-   scope manifest; `plan.assertionCriteria` and `manifest.criteriaAssessment` for per-assertion
+   scope manifest; `configuration.build`, `configuration.tsaIdentity` and the optional `build`,
+   `dependencies` and `tsa` fingerprint components for the build digest, dependency modules and
+   TSA identity; `plan.assertionCriteria` and `manifest.criteriaAssessment` for per-assertion
    acceptance criteria, checked by V20 and not tied to a rule set). A verifier that does not know these semantics is stopped by
    V10 (it does not have rule set `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0` or `rs-1.4.0`), not by the schema identifier.
    `configuration.scopes` is not tied to a rule set, because it changes no result: a verifier
    that predates it does not hash the `scopes` component and so fails V16 on a pack that records
-   scopes; it never accepts the pack silently. The drift ledger
+   scopes; it never accepts the pack silently. The same holds for `configuration.build` and
+   `configuration.tsaIdentity` (components `build`, `dependencies`, `tsa`): no rule set, no change
+   to results or verdicts, and an older verifier fails V16 on a pack that records them. The drift ledger
    (`ledger.jsonl`, §12.3) likewise gained optional `observation.tenantInstability`,
    `observation.stabilityVerified` and `events[].stabilityVerified` within its v1 format; entries
    without them hash and replay exactly as before. The first published pack freezes v1; from then on rule 2 applies strictly.
@@ -770,7 +822,7 @@ Rules:
 | FR-EVD-01 #17 drift-state transitions; #18 personnel/roles; #7 settle window; #8 counts per container | Not in the manifest. |
 | FR-SEED-02 seed verification after a **settle window** via an independent read path | Built for the simulated provider: read-back by provider ID before collection with the pre-registered settle window (`plan.seedSettle`, `seedReadBack.settle`, `results.seedCheck`, `SEED_INCOMPLETE`). M365, Slack and Gmail connectors implement neither `provider.SeedVerifier` nor a settle window yet; no real provider's window is configured (none cited from official documentation). |
 | FR-SEED-05 stability re-read before a drift is confirmed | Built for the simulated provider (`plan.stabilityReRead`, `collection.stabilityReadBack`, `results.stabilityCheck`, ledger `tenantInstability` / `stabilityVerified`). Only COMP-001 triggers a re-read; providers without seed verification have none. |
-| FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; declared and granted scopes (`configuration.scopes`, component `scopes`, FR-SEED-04, V19); no build digests, SKU or region yet. M365 granted permissions are not observed (the token response carries none; see `docs/providers/m365-mail.md` §3). |
+| FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; declared and granted scopes (`configuration.scopes`, component `scopes`, FR-SEED-04, V19); build digest and dependency modules (`configuration.build`, components `build` and `dependencies`) and TSA identity (`configuration.tsaIdentity`, component `tsa`), checked by V16. **Not built: tenant licence SKUs and tenant region**, which can only be read from live tenants (none exist yet); `tenantSettings` is operator-supplied text. No run-environment container image digest either (runs do not execute in an image yet). M365 granted permissions are not observed (the token response carries none; see `docs/providers/m365-mail.md` §3). |
 | FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Built: `keys/history.jsonl` (ADR-0007), check V17 (and P02 for period packs); `emverify --key-history` for an independently obtained copy. |
 | FR-EVD-13 per-item inclusion proofs (`emverify --item`) | Built (§14): proofs are exported **on request** with `emctl proof` for any item of any v1 pack and checked with `emverify --proof FILE [--item KEY]`. Packs do not ship pre-computed proofs: a proof is computed from the pack on request (about 19 KB for one message of the 209-item demo mail run, most of it the signed plan and manifest), so the "evidence types selected by the user" become a per-request choice of item and tree. |
 | FR-EVD-03 explicit acceptance criteria per assertion | Built (§5.1, §6.2, V20): criteria derived from the fixture and the rule catalogue (thresholds 0 = 100%, with the purpose-built note) and optionally a customer requirement profile, pre-registered in the signed plan, assessed met / not met in the manifest. Criteria are fixed after seeding like the rest of the plan (see FR-EVD-02 above); timestamp precision (the PRD example "at ≥ s precision") is part of each timestamp field's criterion ("without loss of timestamp precision", rule TIME-002), not a separate minimum precision. |

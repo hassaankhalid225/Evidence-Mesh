@@ -949,8 +949,51 @@ export interface components {
             configurationFingerprint: string;
             /** @description Every component of the configuration fingerprint (PRD FR-EVD-04) as the signed manifest records it: first in the engine's canonical order, then any other recorded component by name, so a component added later is listed too. Two runs are compared component by component from these (the web app's run comparison). */
             configurationComponents: components["schemas"]["FingerprintComponent"][];
+            /** @description Build of the program that sealed the run (configuration.build; PRD FR-EVD-04 build digest and dependency versions), fingerprint components build and dependencies, checked by V16; null when the pack records none (sealed before build recording). */
+            build: components["schemas"]["BuildSummary"] | null;
+            /** @description How the run named its time-stamp authority (its URL, or local-development-tsa). */
             tsa: string;
+            /** @description Time-stamp authority as observed in the plan's RFC 3161 token (configuration.tsaIdentity; PRD FR-EVD-04), fingerprint component tsa, derived again from plan.tsr by V16; null when the pack records none. */
+            tsaIdentity: components["schemas"]["TSAIdentity"] | null;
             wording: string;
+        };
+        /** @description Go build information of the sealing binary (runtime/debug.BuildInfo) and the SHA-256 of its executable. */
+        BuildSummary: {
+            /** @description Package path of the main package. */
+            path: string;
+            /** @description Main module path. */
+            module: string;
+            /** @description Main module version; (devel) for a local build. */
+            version: string;
+            goVersion: string;
+            /** @description Allow-listed build settings, sorted by key. */
+            settings: {
+                key: string;
+                value: string;
+            }[];
+            /** @description SHA-256 of the running executable; empty when it could not be read. */
+            executableSha256: string;
+            /** @description Why the executable digest is missing; empty when it is recorded. */
+            executableNote: string;
+            /** @description Modules linked into the binary, sorted by path. */
+            dependencies: {
+                path: string;
+                version: string;
+                /** @description Replacement module as path@version; null when not replaced. */
+                replace: string | null;
+            }[];
+        };
+        /** @description The certificate that signed the plan's RFC 3161 time-stamp token, and the token's TSA policy. */
+        TSAIdentity: {
+            name: string;
+            subject: string;
+            issuer: string;
+            /** @description Certificate serial number, lowercase hex. */
+            serial: string;
+            /** @description SHA-256 of the certificate's DER encoding. */
+            certSha256: string;
+            /** @description TSA policy OID from TSTInfo. */
+            policy: string;
         };
         /**
          * @description One component of a run's configuration fingerprint.
@@ -1029,7 +1072,7 @@ export interface components {
             runId: components["schemas"]["RunId"];
             /** Format: date-time */
             at: string;
-            /** @description Our own configuration components that changed since the stream's previous conclusive run; empty = only the provider side can explain the transition. */
+            /** @description Our own configuration components that changed since the stream's previous conclusive run (a changed build digest or dependency list counts; the TSA identity does not, as it cannot change what a run collects); empty = only the provider side can explain the transition. */
             configChanged: string[];
         };
         DriftEventList: {
@@ -1225,7 +1268,7 @@ export interface components {
                 firstSeen: components["schemas"]["ConfigSide"];
                 /** @description Both sides have a recorded fingerprint. */
                 compared: boolean;
-                /** @description Components that differ between the baseline and the first run that saw the issue; empty = nothing on our side changed (or not compared). */
+                /** @description Components that differ between the baseline and the first run that saw the issue, without the TSA identity (component tsa, which cannot change what a run collects); empty = nothing on our side changed (or not compared). */
                 changed: string[];
             };
             /** @description Provider change entries a person linked to this issue (emctl watch link). Links are statements by the named person; they decide nothing. */

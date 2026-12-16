@@ -100,6 +100,14 @@ type Configuration struct {
 	// were granted and any SCOPE_EXCESS warning (PRD FR-SEED-04). Absent when the provider
 	// declares no scope manifest, and in packs sealed before scope recording.
 	Scopes *ScopeRecord `json:"scopes,omitempty"`
+	// Build identifies the build of the program that sealed the run: main module, Go version,
+	// allow-listed build settings, the executable's SHA-256 and the dependency modules (PRD
+	// FR-EVD-04 build digest and SDK/client library versions). Absent in packs sealed before
+	// build recording, and when the binary carries no Go build information.
+	Build *BuildRecord `json:"build,omitempty"`
+	// TSAIdentity is the time-stamp authority as observed in the plan's RFC 3161 token (PRD
+	// FR-EVD-04 TSA identity). Absent in packs sealed before TSA identity recording.
+	TSAIdentity *TSAIdentity `json:"tsaIdentity,omitempty"`
 }
 
 // Counts summarises the run.

@@ -85,8 +85,14 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
    *tenant instability suspected*, not provider drift, and the run is SEED_INCOMPLETE.
 7. **Sealing.** A manifest records hashes of everything (ground truth, collection, raw responses),
    the configuration fingerprint (API version headers, tenant settings such as retention and holds,
-   software versions, and the provider identities' declared and granted API scopes), the findings
-   and the verdict. It is signed and time-stamped.
+   software versions, the provider identities' declared and granted API scopes, the build that
+   sealed the run with the SHA-256 of its executable and the versions of the modules linked into
+   it, and the time-stamp authority's certificate as seen in the plan's time-stamp), the findings
+   and the verdict. It is signed and time-stamped. The verifier recomputes the fingerprint (V16)
+   and reads the time-stamp authority's certificate again from the plan's time-stamp. The
+   executable digest of a release binary equals its line in the published `SHA256SUMS`; it is
+   the sealing program's own statement, which the publisher's signature covers, not something the
+   verifier can check.
 7a. **Least privilege** (PRD FR-SEED-04). Each provider declares a scope manifest: the API
    permissions each role (seed, collect, verify) needs, each cited to the provider's documentation
    with its access date. The run records the scopes the identities were actually granted where the
@@ -161,6 +167,14 @@ found that item still present in the tenant (§3b); the ledger records this for 
 (`stabilityVerified`, `tenantInstability`) and each COMP-001 transition says whether it was
 checked (`stabilityVerified`). Cross-run tracking is in `internal/drift` (`docs/architecture/RULES.md`,
 "Drift").
+
+**Our change or the provider's.** Each drift transition names the components of our own
+configuration fingerprint that changed since the stream's previous conclusive run (PRD
+FR-DRF-06). A new build of our software (a different executable digest) or a different version of
+a module linked into it counts as our change, like a new rule set or recipe, so the drift is not
+blamed on the provider until that is ruled out. A different time-stamp authority certificate does
+not count: the time-stamp is applied to signatures after collection and cannot change what was
+collected. The comparison is by fixed rule (`evidence.AttributableChanges`), never by judgement.
 
 ## 3a. Seed verification: what it proves and what it does not
 
@@ -383,8 +397,10 @@ Read these limits alongside any result:
 1. **Scope.** Only the evidence types, fields, lifecycle events and comparison modes declared in
    the fixture were tested. Anything not declared was not tested.
 2. **Configuration.** The result applies to the recorded configuration (API version, recipe,
-   tenant settings, licence tier, collector version). FSR Code 97.4.10: methods "are validated to a
-   specific configuration".
+   tenant settings, licence tier, collector version and build). FSR Code 97.4.10: methods "are
+   validated to a specific configuration". Tenant licence SKUs and region are not yet read from
+   the tenant: until live tenants exist they are only what the operator records in the tenant
+   settings.
 3. **Synthetic tenants.** Our tenants hold only synthetic data, at a smaller scale than real
    tenants. Behaviour that depends on volume, age of data, licence tier or tenant-specific policy
    may differ.

@@ -172,7 +172,7 @@ fixture YAML ──Parse──▶ Set ──Expand──▶ Expanded (expected s
         ──Collector.Collect──▶ Collection (canonical items + telemetry) + raw captures (SHA-256)
         ──Fingerprint + Reconcile──▶ Result (findings, verdict)
         ──Seal──▶ ground-truth.json, collection.json, captures/, keys/, manifest.* ← signed + timestamped
-        ──emverify (offline)──▶ V01–V16 report
+        ──emverify (offline)──▶ V01–V20 report
 ```
 
 Step by step (code references in brackets):

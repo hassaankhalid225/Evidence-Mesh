@@ -153,3 +153,30 @@ func TestReportShowsScopeExcess(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// PRD FR-EVD-04: section B shows the build that sealed the run (module, Go version, executable
+// SHA-256, dependency modules) and the time-stamp authority read from plan.tsr, in HTML and PDF.
+func TestReportShowsBuildAndTSA(t *testing.T) {
+	dir := makePack(t, sim.DefaultProfile())
+	d, err := Build(dir, evidence.VerifyOptions{}, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, id := d.Manifest.Configuration.Build, d.Manifest.Configuration.TSAIdentity
+	if b == nil || id == nil || len(d.BuildRows) == 0 || len(d.TSARows) == 0 {
+		t.Fatalf("build %+v, TSA %+v", b, id)
+	}
+	html, err := RenderHTML(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wants := []string{"Build: executable SHA-256", b.ExecutableSHA256, b.GoVersion, "Dependency modules", "TSA certificate SHA-256",
+		id.CertSHA256, id.Policy, "recomputed offline by check V16"}
+	for _, w := range wants {
+		if !strings.Contains(string(html), w) {
+			t.Errorf("HTML report lacks %q", w)
+		}
+	}
+	_, text := renderTwice(t, "run-build", func() ([]byte, error) { return RenderPDF(d) })
+	wantAll(t, text, wants...)
+}

@@ -261,6 +261,54 @@ func TestNoBackfill(t *testing.T) {
 	}
 }
 
+// PRD FR-EVD-04 / FR-DRF-06: a changed build digest or dependency list is our change and is named
+// on the drift event; a changed TSA identity alone is not (it cannot change what a run collects),
+// so the event reads as provider-side. Components first recorded by a newer build (absent before)
+// count as changed.
+func TestDriftAttributionBuildDependenciesTSA(t *testing.T) {
+	base := map[string]string{"recipe": "r1", "collector": "c1", "build": "b1", "dependencies": "d1", "tsa": "t1"}
+	with := func(k, v string) map[string]string {
+		m := map[string]string{}
+		for x, y := range base {
+			m[x] = y
+		}
+		if v == "" {
+			delete(m, k)
+		} else {
+			m[k] = v
+		}
+		return m
+	}
+	cases := []struct {
+		name string
+		prev map[string]string
+		cur  map[string]string
+		want []string
+	}{
+		{"build digest changed", base, with("build", "b2"), []string{"build"}},
+		{"dependency versions changed", base, with("dependencies", "d2"), []string{"dependencies"}},
+		{"TSA certificate changed", base, with("tsa", "t2"), nil},
+		{"TSA and build changed", with("tsa", "t2"), with("build", "b2"), []string{"build"}},
+		{"build first recorded", with("build", ""), base, []string{"build"}},
+		{"TSA first recorded", with("tsa", ""), base, nil},
+		{"nothing changed", base, base, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tr, _ := NewTracker(DefaultPolicy)
+			o1 := obs(1)
+			o1.Config = c.prev
+			tr.Observe(o1)
+			o2 := obs(2, a)
+			o2.Config = c.cur
+			ev := tr.Observe(o2)
+			if len(ev) != 1 || !reflect.DeepEqual(ev[0].ConfigChanged, c.want) {
+				t.Fatalf("events %+v, want configChanged %v", ev, c.want)
+			}
+		})
+	}
+}
+
 func TestDriftAttributedToOurConfigChange(t *testing.T) {
 	tr, _ := NewTracker(DefaultPolicy)
 	cfg := func(recipe string) map[string]string {

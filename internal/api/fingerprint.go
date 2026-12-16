@@ -49,6 +49,25 @@ func componentDetails(m *evidence.Manifest) map[string]any {
 		}
 		d["scopes"] = map[string]any{"provider": r.Manifest.Provider, "manifest": r.Manifest.Version, "declared": declared, "granted": granted}
 	}
+	// Build, dependency modules and TSA identity (PRD FR-EVD-04). These mirror what
+	// evidence.ComputeFingerprint hashes; as for every component, a detail is shown only when
+	// its canonical JSON hashes to the recorded component hash.
+	if b := m.Configuration.Build; b != nil {
+		settings := b.Settings
+		if settings == nil {
+			settings = []evidence.BuildSetting{}
+		}
+		deps := b.Dependencies
+		if deps == nil {
+			deps = []evidence.BuildModule{}
+		}
+		d["build"] = map[string]any{"path": b.Path, "module": b.Module, "goVersion": b.GoVersion,
+			"settings": settings, "executableSha256": b.ExecutableSHA256}
+		d["dependencies"] = deps
+	}
+	if t := m.Configuration.TSAIdentity; t != nil {
+		d["tsa"] = t
+	}
 	return d
 }
 

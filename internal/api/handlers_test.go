@@ -393,6 +393,14 @@ func TestRunDetailVerifies(t *testing.T) {
 		a.Met+a.NotMet+a.NotAssessed != a.Criteria {
 		t.Fatalf("criteria assessment %+v", a)
 	}
+	// PRD FR-EVD-04: the build that sealed the run and the TSA seen in plan.tsr.
+	if b := d.Manifest.Build; b == nil || b.GoVersion == "" || b.Path == "" || len(b.ExecutableSHA256) != 64 || b.Settings == nil || b.Dependencies == nil {
+		t.Fatalf("build %+v", b)
+	}
+	if id := d.Manifest.TSAIdentity; id == nil || id.Name != d.Manifest.TSA || !strings.Contains(id.Subject, "DEVELOPMENT TSA") ||
+		len(id.CertSHA256) != 64 || id.Serial == "" || id.Policy == "" {
+		t.Fatalf("TSA identity %+v", id)
+	}
 	// Deterministic: the same request gives the same bytes.
 	if again := get(t, s, "/api/v1/runs/"+ts.chat[1]); again.Body.String() != rec.Body.String() {
 		t.Fatal("run detail is not deterministic")

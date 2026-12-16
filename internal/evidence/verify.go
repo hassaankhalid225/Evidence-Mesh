@@ -126,10 +126,9 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 		reflect.DeepEqual(plan.Recipe, man.Recipe) && plan.RuleSet == man.Versions.RuleSet
 	rep.add("V09", "Method unchanged since plan", same,
 		"fixture, ground truth (items root and full file hash incl. catalogue and seed log), recipe and rule set match the pre-registered plan")
-	if fp, err := ComputeFingerprint(&man); err == nil {
-		rep.add("V16", "Configuration fingerprint", reflect.DeepEqual(fp, man.Fingerprint),
-			fmt.Sprintf("recomputed %s, recorded %s", short(fp.SHA256), short(man.Fingerprint.SHA256)))
-	}
+	// V16: the fingerprint is recomputed from the manifest; a recorded build record is well
+	// formed and a recorded TSA identity is the one plan.tsr shows.
+	checkFingerprint(rep, fsys, &man)
 	// V19: the scope record (PRD FR-SEED-04) is consistent; configuration-level, so it does not
 	// depend on the rule set.
 	checkScopes(rep, &man)
@@ -630,8 +629,25 @@ func (r *Report) Text() string {
 			fmt.Fprintf(&b, "Scope check: %s. The identities held more than the declared least-privilege scopes; "+
 				"this is a configuration warning, the findings and the verdict do not depend on it.\n", warningsText(sc.Warnings))
 		}
+		if bd := r.Manifest.Configuration.Build; bd != nil {
+			deps := make([]string, len(bd.Dependencies))
+			for i, d := range bd.Dependencies {
+				deps[i] = d.String()
+			}
+			fmt.Fprintf(&b, "Sealed by build: %s. Dependency modules: %s.\n", bd.Summary(), orNone(strings.Join(deps, ", ")))
+		}
+		if t := r.Manifest.Configuration.TSAIdentity; t != nil {
+			fmt.Fprintf(&b, "Time-stamp authority (as in plan.tsr): %s.\n", t.Summary())
+		}
 	} else {
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
 }

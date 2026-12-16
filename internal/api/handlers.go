@@ -361,6 +361,25 @@ func manifestSummary(m *evidence.Manifest) *ManifestSummary {
 		ms.SeedCheck = &SeedSummary{Method: sc.Method, Items: sc.Items, Verified: sc.Verified, Complete: sc.Complete(),
 			Missing: issueKeys(sc.Missing), Mismatched: issueKeys(sc.Mismatched)}
 	}
+	if b := m.Configuration.Build; b != nil {
+		bs := &BuildSummary{Path: b.Path, Module: b.Module.Path, Version: b.Module.Version, GoVersion: b.GoVersion,
+			Settings: []BuildSetting{}, ExecutableSHA256: b.ExecutableSHA256, ExecutableNote: b.ExecutableNote, Dependencies: []BuildDependency{}}
+		for _, x := range b.Settings {
+			bs.Settings = append(bs.Settings, BuildSetting{Key: x.Key, Value: x.Value})
+		}
+		for _, d := range b.Dependencies {
+			dep := BuildDependency{Path: d.Path, Version: d.Version}
+			if d.Replace != nil {
+				r := d.Replace.String()
+				dep.Replace = &r
+			}
+			bs.Dependencies = append(bs.Dependencies, dep)
+		}
+		ms.Build = bs
+	}
+	if t := m.Configuration.TSAIdentity; t != nil {
+		ms.TSAIdentity = &TSAIdentity{Name: t.Name, Subject: t.Subject, Issuer: t.Issuer, Serial: t.Serial, CertSHA256: t.CertSHA256, Policy: t.Policy}
+	}
 	if a := m.CriteriaAssessment; a != nil {
 		cs := &CriteriaSummary{Version: a.Version, Outcome: a.Outcome, Criteria: len(a.Criteria), Met: a.Met, NotMet: a.NotMet,
 			NotAssessed: a.NotAssessed, NotMetIDs: []string{}}

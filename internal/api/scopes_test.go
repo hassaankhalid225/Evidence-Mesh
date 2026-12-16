@@ -1,6 +1,7 @@
 package api
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -40,5 +41,26 @@ func TestRunDetailShowsScopeExcess(t *testing.T) {
 	rec := get(t, s, "/api/v1/runs/"+id+"/report")
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "SCOPE_EXCESS: sim.containers.write, sim.items.write") {
 		t.Errorf("report: %d, scope warning missing", rec.Code)
+	}
+}
+
+// PRD FR-EVD-04 / FR-DRF-06: the drift issue's configuration comparison names a changed build
+// digest or dependency list, and not a TSA identity change alone.
+func TestCompareConfigAttribution(t *testing.T) {
+	cfg := func(build, deps, tsa string) map[string]string {
+		return map[string]string{"recipe": "r", "build": build, "dependencies": deps, "tsa": tsa}
+	}
+	for name, c := range map[string]struct {
+		first map[string]string
+		want  []string
+	}{
+		"build digest":        {cfg("b2", "d1", "t1"), []string{"build"}},
+		"dependency versions": {cfg("b1", "d2", "t1"), []string{"dependencies"}},
+		"TSA only":            {cfg("b1", "d1", "t2"), []string{}},
+	} {
+		got := compareConfig("run_a", "run_b", map[string]map[string]string{"run_a": cfg("b1", "d1", "t1"), "run_b": c.first})
+		if !got.Compared || !reflect.DeepEqual(got.Changed, c.want) {
+			t.Errorf("%s: compared %v changed %v, want %v", name, got.Compared, got.Changed, c.want)
+		}
 	}
 }

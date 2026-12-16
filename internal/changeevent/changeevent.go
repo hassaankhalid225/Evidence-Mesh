@@ -391,9 +391,12 @@ func statusMeaning(s drift.Status, p drift.Policy) string {
 
 var configDetail = map[string]string{
 	ConfigUnchanged: "No component of EvidenceMesh's own configuration fingerprint (engine, rule set, collector, normalisers, " +
-		"fixture, recipe, API, tenant settings, environment) differs between the baseline run and the run that first saw the issue.",
+		"fixture, recipe, API, tenant settings, environment, and where recorded scopes, build digest and dependency modules) " +
+		"differs between the baseline run and the run that first saw the issue. The time-stamp authority's identity is not " +
+		"compared: it cannot change what a run collects.",
 	ConfigChanged: "Components of EvidenceMesh's own configuration fingerprint differ between the baseline run and the run " +
-		"that first saw the issue (listed in changed), so the drift may come from our side as well as from the provider.",
+		"that first saw the issue (listed in changed), so the drift may come from our side as well as from the provider. " +
+		"The time-stamp authority's identity is not counted: it cannot change what a run collects.",
 	ConfigNotCompared: "Not compared: the stream has no PASS run before the issue first appeared, or one of the two runs " +
 		"has no configuration fingerprint in the ledger.",
 }
@@ -562,7 +565,7 @@ func configuration(l *drift.Ledger, stream, firstSeen string) Configuration {
 		b := configSide(baseline, configs[baseline])
 		c.Baseline = &b
 		if b.Recorded && c.FirstSeen.Recorded {
-			c.Changed = nonNil(evidence.DiffFingerprints(b.Components, c.FirstSeen.Components))
+			c.Changed = nonNil(evidence.AttributableChanges(b.Components, c.FirstSeen.Components))
 			c.Answer = ConfigUnchanged
 			if len(c.Changed) > 0 {
 				c.Answer = ConfigChanged

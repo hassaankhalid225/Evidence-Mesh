@@ -51,7 +51,10 @@ Supply the publisher's key and a trusted TSA root to <code>emverify</code> to re
 {{range $k, $v := .Manifest.Configuration.APIMeta}}<tr><th>API: {{$k}}</th><td><code>{{$v}}</code></td></tr>{{end}}
 {{range $k, $v := .Manifest.Configuration.TenantSettings}}<tr><th>Tenant: {{$k}}</th><td>{{$v}}</td></tr>{{end}}
 {{range $k, $v := .Manifest.Configuration.Environment}}<tr><th>Environment: {{$k}}</th><td>{{$v}}</td></tr>{{end}}
+{{range .BuildRows}}<tr><th>{{.Key}}</th><td>{{if .Mono}}<code>{{.Value}}</code>{{else}}{{.Value}}{{end}}</td></tr>{{end}}
+{{range .TSARows}}<tr><th>{{.Key}}</th><td>{{if .Mono}}<code>{{.Value}}</code>{{else}}{{.Value}}{{end}}</td></tr>{{end}}
 </table>
+{{if or .BuildRows .TSARows}}<p>The build, its dependency modules and the time-stamp authority are configuration fingerprint components (<code>build</code>, <code>dependencies</code>, <code>tsa</code>), recomputed offline by check V16; the TSA identity is read again from the plan's time-stamp token. A changed build or dependency module is reported as our change in drift tracking; a changed TSA is not, as it cannot change what a run collects.</p>{{end}}
 {{if .Scopes}}<h3>Provider identities and scopes (least privilege)</h3>
 <table>
 <thead><tr><th>Role</th><th>Identity</th><th>Declared scopes</th><th>Granted scopes</th><th>Warning</th></tr></thead>

@@ -220,6 +220,8 @@ export function runDetail(ok = true): S["RunDetail"] {
       resultHash: "3c2b50bef75c482c96f0881e1c591613c4f6698af79d13e63d51dd176cbc4380",
       configurationFingerprint: "75be91cecad12ae3de930f91c1135a2525cd76f433d6f3bae1c69674808500e3",
       configurationComponents: componentsA,
+      build: null, // a pack sealed before build recording (PRD FR-EVD-04)
+      tsaIdentity: null,
       tsa: "local-development-tsa",
       wording: "Objective test results for use in the recipient's own method validation or verification.",
     },

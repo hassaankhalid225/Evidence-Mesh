@@ -86,7 +86,20 @@ func RenderPDF(d *Data) ([]byte, error) {
 	for _, k := range sortedKeys(m.Configuration.Environment) {
 		cfg = append(cfg, pdf.KV{Key: "Environment: " + k, Value: pdf.Plain(m.Configuration.Environment[k])})
 	}
+	for _, r := range append(append([]ConfigRow(nil), d.BuildRows...), d.TSARows...) {
+		v := pdf.Plain(r.Value)
+		if r.Mono {
+			v = pdf.Line(pdf.M(r.Value))
+		}
+		cfg = append(cfg, pdf.KV{Key: r.Key, Value: v})
+	}
 	doc.KeyValues(cfg)
+	if len(d.BuildRows)+len(d.TSARows) > 0 {
+		doc.Para(pdf.Plain("The build, its dependency modules and the time-stamp authority are configuration fingerprint components " +
+			"(build, dependencies, tsa), recomputed offline by check V16; the TSA identity is read again from the plan's time-stamp " +
+			"token. A changed build or dependency module is reported as our change in drift tracking; a changed TSA is not, as it " +
+			"cannot change what a run collects."))
+	}
 	if len(d.Scopes) > 0 {
 		doc.Heading(pdf.Plain("Provider identities and scopes (least privilege)"))
 		st := pdf.Table{Columns: []pdf.Column{{Header: "Role", Width: 0.7}, {Header: "Identity", Width: 1.6},
