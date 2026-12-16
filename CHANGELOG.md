@@ -328,8 +328,8 @@ versioning: [SemVer](https://semver.org/).
     missing or mismatched the verdict is `SEED_INCOMPLETE`, never PASS, WARN or FAIL (findings are
     kept); the plan pre-registers it (`seedVerification`) and `emverify` recomputes it (V14);
   - SEED_INCOMPLETE runs change no drift state, raise a `seed-incomplete` ops alert naming the
-    items, and are counted as inconclusive in period packs, the API, the weekly report and the
-    provider changelog matrix; the API run detail and the web app show the seed check, the run
+    items, and are counted as inconclusive in period packs, the period report (HTML, PDF and JSON: listed
+    under anomalies, left out of N), the API, the weekly report and the provider changelog matrix; the API run detail and the web app show the seed check, the run
     list can be filtered by `SEED_INCOMPLETE`, and the run report has a seed verification section;
   - simulator fault knobs `lostItemsPerContainer` and `lostItemId`, and the named profile
     `seed-item-lost` (`emctl demo --drift seed-item-lost`).

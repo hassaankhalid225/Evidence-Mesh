@@ -240,7 +240,7 @@ func RenderPeriodPDF(d *PeriodData) ([]byte, error) {
 	// I. Performance characteristics.
 	section("performance")
 	doc.Para(pdf.Plain("Descriptive test statistics over the N conclusive runs of each stream between " + utcDay(idx.PeriodFrom) + " and " +
-		utcDay(idx.PeriodTo) + " (INCONCLUSIVE runs are left out). They describe what these tests observed. They are not a statement that any " +
+		utcDay(idx.PeriodTo) + " (INCONCLUSIVE and SEED_INCOMPLETE runs are left out). They describe what these tests observed. They are not a statement that any " +
 		"method is fit for a purpose. Formulas: docs/methodology/METHODOLOGY.md §8. Rates are truncated, never rounded up, to two decimals."))
 	pt := pdf.Table{Columns: []pdf.Column{{Header: "Stream", Width: 1.5}, {Header: "N (of runs)", Width: 0.8, Align: pdf.Right},
 		{Header: "Item completeness", Width: 1.1}, {Header: "Child-object completeness", Width: 1.1}, {Header: "Repeatability", Width: 1},
@@ -336,7 +336,7 @@ func RenderPeriodPDF(d *PeriodData) ([]byte, error) {
 	} else {
 		none("None: no finding signature was flaky in this period.")
 	}
-	doc.Heading(pdf.Plain("INCONCLUSIVE runs"))
+	doc.Heading(pdf.Plain("INCONCLUSIVE and SEED_INCOMPLETE runs"))
 	doc.Para(pdf.Plain("A run is INCONCLUSIVE when failure conditions coincided with degraded transport (throttling or server errors). " +
 		"It neither confirms nor resolves drift and is left out of the performance characteristics."))
 	if len(d.Inconclusive) > 0 {

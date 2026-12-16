@@ -255,6 +255,13 @@ func periodReports(t *testing.T) map[string]*PeriodData {
 		Reason: drift.GapSkipped, Detail: "the previous run had not finished"})
 	build("flaky-limited-gap", f, bundletest.T0.Add(-time.Hour), bundletest.T0.Add(6*time.Hour))
 
+	// A run whose seeded ground truth could not be read back: SEED_INCOMPLETE, listed with the
+	// INCONCLUSIVE runs and left out of N.
+	si := bundletest.New(t)
+	si.Run(t, bundletest.T0, sim.DefaultProfile())
+	si.Run(t, bundletest.T0.Add(time.Hour), sim.NamedProfiles()["seed-item-lost"])
+	build("seed-incomplete", si, bundletest.T0.Add(-time.Hour), bundletest.T0.Add(2*time.Hour))
+
 	// Everything that can be empty, emptied (a verified pack never leaves runs, plans, fixtures
 	// and configurations empty; the document still states "none" for them).
 	e := *out["quiet-stream"]
@@ -301,6 +308,21 @@ func TestPeriodJSONValidatesAgainstSchema(t *testing.T) {
 				t.Errorf("schema section %d %s = %v, want %q", i, field, got, want)
 			}
 		}
+	}
+}
+
+// TestPeriodJSONSeedIncomplete: a SEED_INCOMPLETE run is a valid verdict in the document, is
+// listed under anomalies (section K) and is left out of N (section J), like an INCONCLUSIVE run.
+func TestPeriodJSONSeedIncomplete(t *testing.T) {
+	d := periodReports(t)["seed-incomplete"]
+	if len(d.Inconclusive) != 1 || d.Inconclusive[0].Verdict != reconcile.SeedIncomplete {
+		t.Fatalf("anomalies: %+v, want the one SEED_INCOMPLETE run", d.Inconclusive)
+	}
+	if len(d.Performance) != 1 || d.Performance[0].Runs != 2 || d.Performance[0].N != 1 {
+		t.Fatalf("performance: %+v, want 2 runs with N = 1", d.Performance)
+	}
+	if !strings.Contains(string(mustPeriodJSON(t, d)), `"verdict": "SEED_INCOMPLETE"`) {
+		t.Error("the JSON does not carry the SEED_INCOMPLETE verdict")
 	}
 }
 

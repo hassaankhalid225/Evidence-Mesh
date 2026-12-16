@@ -421,7 +421,7 @@
           }
         ],
         "formulas": "docs/methodology/METHODOLOGY.md §8",
-        "rates": "Percentages of part / whole, truncated (never rounded up) to two decimals; null when the whole is 0. Computed over the conclusive runs of each stream (INCONCLUSIVE runs are left out)."
+        "rates": "Percentages of part / whole, truncated (never rounded up) to two decimals; null when the whole is 0. Computed over the conclusive runs of each stream (INCONCLUSIVE and SEED_INCOMPLETE runs are left out)."
       }
     },
     {

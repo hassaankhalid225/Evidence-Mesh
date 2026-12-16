@@ -480,7 +480,7 @@ func performance(streams []string, in []periodInput) []PerfRow {
 				continue
 			}
 			row.Runs++
-			if r.Ref.Verdict == reconcile.Inconclusive {
+			if !r.Ref.Verdict.Conclusive() {
 				continue
 			}
 			row.N++
@@ -549,7 +549,7 @@ func flakySignatures(idx *bundle.Index, in []periodInput) []FlakyRow {
 	for k, r := range rows {
 		var seen []bool
 		for _, p := range in {
-			if p.Ref.Stream != k.stream || p.Ref.Verdict == reconcile.Inconclusive {
+			if p.Ref.Stream != k.stream || !p.Ref.Verdict.Conclusive() {
 				continue
 			}
 			found := false

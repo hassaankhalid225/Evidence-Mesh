@@ -132,7 +132,7 @@ Supply the publisher's root key, a trusted TSA root and the publisher's key hist
 
 {{with sec "performance"}}<h2>{{.Heading}}</h2>{{end}}
 <div class="sec"><div>
-<p>Descriptive test statistics over the <em>N</em> conclusive runs of each stream between {{day .Index.PeriodFrom}} and {{day .Index.PeriodTo}} (INCONCLUSIVE runs are left out). They describe what these tests observed. They are not a statement that any method is fit for a purpose. Formulas: <code>docs/methodology/METHODOLOGY.md</code> §8. Rates are truncated, never rounded up, to two decimals.</p>
+<p>Descriptive test statistics over the <em>N</em> conclusive runs of each stream between {{day .Index.PeriodFrom}} and {{day .Index.PeriodTo}} (INCONCLUSIVE and SEED_INCOMPLETE runs are left out). They describe what these tests observed. They are not a statement that any method is fit for a purpose. Formulas: <code>docs/methodology/METHODOLOGY.md</code> §8. Rates are truncated, never rounded up, to two decimals.</p>
 <table><tr><th>Stream</th><th class="num">N (of runs)</th><th>Item completeness</th><th>Child-object completeness</th><th>Repeatability</th><th class="num">Distinct finding sets</th><th>Reference finding set</th></tr>
 {{range .Performance}}<tr{{if not .N}} class="quiet"{{end}}><td class="mono">{{.Stream}}</td><td class="num">{{.N}} (of {{.Runs}})</td>
 {{if .N}}<td>{{.ItemRate}} ({{.MatchedItems}} / {{.ExpectedItems}})</td><td>{{.ChildRate}} ({{.MatchedChildren}} / {{.ExpectedChildren}})</td><td>{{.Repeatability}} ({{.SameSet}} / {{.N}})</td><td class="num">{{.DistinctSets}}</td><td class="mono">{{if .Reference}}{{join .Reference "; "}}{{else}}no findings{{end}}</td>
@@ -164,7 +164,7 @@ Supply the publisher's root key, a trusted TSA root and the publisher's key hist
 </table>
 <p><small>Presence, oldest run first: X = the finding was present, - = absent. A flaky signature is tracked, never dropped; its significance is for the recipient to assess.</small></p>
 {{else}}<p>None: no finding signature was flaky in this period.</p>{{end}}
-<h3>INCONCLUSIVE runs</h3>
+<h3>INCONCLUSIVE and SEED_INCOMPLETE runs</h3>
 <p>A run is INCONCLUSIVE when failure conditions coincided with degraded transport (throttling or server errors). It neither confirms nor resolves drift and is left out of the performance characteristics.</p>
 {{if .Inconclusive}}<table><tr><th>Time (RFC 3161)</th><th>Stream</th><th>Run</th><th class="num">Findings</th><th>Rules</th></tr>
 {{range .Inconclusive}}<tr><td class="mono">{{day .At}}</td><td class="mono">{{.Stream}}</td><td class="mono">{{.RunID}}</td><td class="num">{{.Findings}}</td><td>{{.Rules}}</td></tr>{{end}}

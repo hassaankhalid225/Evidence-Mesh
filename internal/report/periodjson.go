@@ -463,7 +463,7 @@ var emptyStatements = map[string]string{
 	"runs":          "None: no run was recorded in this period.",
 	"performance":   "Not computed: no conclusive run of any stream in the period.",
 	"drift":         "No drift state changes in this period, and no drift issue was open at the end of the period.",
-	"anomalies":     "None: no finding signature was flaky, no run was INCONCLUSIVE and no scheduled slot without a run was recorded in this period.",
+	"anomalies":     "None: no finding signature was flaky, no run was INCONCLUSIVE or SEED_INCOMPLETE and no scheduled slot without a run was recorded in this period.",
 	"limitations":   "None: no plan in this period declared a known limitation, and no finding was classed expected.",
 }
 
@@ -628,7 +628,7 @@ func (d *PeriodData) runsJSON() (any, bool) {
 func (d *PeriodData) performanceJSON() (any, bool) {
 	p := performanceData{Rows: []perfJSON{}, Formulas: "docs/methodology/METHODOLOGY.md §8",
 		Rates: "Percentages of part / whole, truncated (never rounded up) to two decimals; null when the whole is 0. " +
-			"Computed over the conclusive runs of each stream (INCONCLUSIVE runs are left out)."}
+			"Computed over the conclusive runs of each stream (INCONCLUSIVE and SEED_INCOMPLETE runs are left out)."}
 	empty := true
 	for _, r := range d.Performance {
 		empty = empty && r.N == 0

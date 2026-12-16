@@ -238,7 +238,7 @@ runs in ledger order and has no randomness, so the same pack always gives the sa
 | Symbol | Definition |
 |---|---|
 | *R* | The runs of *S* in the period pack (manifest time-stamp in [*from*, *to*]). |
-| *C*, *N* | *C* = the runs in *R* whose verdict is not INCONCLUSIVE; *N* = \|*C*\|. An INCONCLUSIVE run had degraded transport, so its result says nothing about the provider; it is listed under anomalies instead. |
+| *C*, *N* | *C* = the runs in *R* whose verdict is PASS, WARN or FAIL (not INCONCLUSIVE or SEED_INCOMPLETE); *N* = \|*C*\|. An INCONCLUSIVE run had degraded transport and a SEED_INCOMPLETE run's ground truth was not proven intact (§3a), so neither result says anything about the provider; both are listed under anomalies instead. |
 | *E*(r), *M*(r) | `results.stats.expectedItems` and `matchedItems` of run r: expected items, and expected items that were returned and identified (by provider ID or marker). Whether an item kept its meaning is measured by the findings, not here. |
 | *Ec*(r), *Mc*(r) | `expectedChildren` and `matchedChildren`: child objects (attachments, reactions, …) of the items that were returned, and those of them that were returned. |
 | *F*(r) | The set of finding signatures (`rule\|container\|key\|childKey\|field`) of run r, leaving out findings classed `expected` (documented limitations) or `transport`. This is the set the drift tracker uses. |

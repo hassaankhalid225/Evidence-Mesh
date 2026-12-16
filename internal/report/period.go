@@ -131,7 +131,7 @@ func BuildPeriod(dir string, checks PeriodChecks, opts evidence.VerifyOptions, n
 			pr.Findings, pr.Rules = summariseFindings(m.Results.Findings)
 		}
 		d.Runs = append(d.Runs, pr)
-		if r.Verdict == reconcile.Inconclusive {
+		if !r.Verdict.Conclusive() { // INCONCLUSIVE or SEED_INCOMPLETE
 			d.Inconclusive = append(d.Inconclusive, pr)
 		}
 	}

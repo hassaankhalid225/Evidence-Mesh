@@ -1008,7 +1008,7 @@
                 "minimum": 0
               },
               "conclusiveRuns": {
-                "description": "N: runs other than INCONCLUSIVE.",
+                "description": "N: runs other than INCONCLUSIVE and SEED_INCOMPLETE.",
                 "type": "integer",
                 "minimum": 0
               },
@@ -1276,7 +1276,8 @@
             "PASS",
             "WARN",
             "FAIL",
-            "INCONCLUSIVE"
+            "INCONCLUSIVE",
+            "SEED_INCOMPLETE"
           ]
         },
         "manifestSha256": {
