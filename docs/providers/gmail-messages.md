@@ -343,6 +343,16 @@ avoided instead:
 | Insert bypasses "most scanning and classification" | ref/users.messages/insert | Seeded mail is not a perfect stand-in for delivered mail; this is noted in validation evidence, not hidden |
 | `SENT` is added when the inserted From is the mailbox user | guides/labels | `labelIds` is captured, so it is part of ground truth |
 
+### 7a. Settle window and stability re-read (FR-SEED-02, FR-SEED-05)
+
+**Not configured.** This connector does not implement seed verification (`provider.SeedVerifier`)
+yet, so its plans pre-register no seed read-back, no settle window (`plan.seedSettle`) and no
+stability re-read (`plan.stabilityReRead`); its COMP-001 drift is confirmed without a re-read
+(METHODOLOGY §3b, point 4). When it does, the direct read would be `GET …/messages/{id}`. A settle window will be
+set only from the Gmail API official documentation stating how soon a written message can be read back that
+way (URL and access date). None has been cited: **UNVERIFIED** whether such a statement exists.
+No value is assumed meanwhile.
+
 ## 8. What needs the founder
 
 1. **A Google Workspace tenant used only for testing**, with one licensed test user mailbox that

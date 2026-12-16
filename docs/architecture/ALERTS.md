@@ -20,11 +20,14 @@ Every alert is derived from one drift-ledger entry (`internal/drift`):
 | Drift transition to `resolved` | `drift` | info |
 | Gap `missed` or `failed` | `gap` | medium |
 | Gap `skipped` | `gap` | low |
-| Run with verdict `SEED_INCOMPLETE` (seeded ground truth not proven intact; PRD FR-SEED-02) | `seed-incomplete` | medium |
+| Run with verdict `SEED_INCOMPLETE` (seeded ground truth not proven intact; PRD FR-SEED-02, or tenant instability found by the stability re-read, FR-SEED-05) | `seed-incomplete` | medium |
 
 A `seed-incomplete` alert is an ops alert: the run gave no PASS/FAIL and changed no drift state,
 and the fixture has to be re-seeded. It names the run and the seeded items not proven present
-(`seed`). Other runs without transitions yield no alert. One more kind, `test`, comes from no ledger entry (see
+(`seed`). When the stability re-read did not find items the collection missed, the alert also
+lists them as `seed.tenantInstability` and its summary says they are `tenant-instability-suspected`
+and not confirmed as provider drift. A COMP-001 `drift` alert whose run's re-read found the item
+still present says so in its summary (`drift.stabilityVerified`). Other runs without transitions yield no alert. One more kind, `test`, comes from no ledger entry (see
 "Delivery test" below). The mapping is fixed; alerts decide nothing
 (ground rule 5). A `drift` alert says whether **our own configuration** changed between the runs
 (`drift.configChanged`); if it did, check that before blaming the provider.
@@ -327,7 +330,7 @@ def verify(secret: bytes, ts: str, sig: str, body: bytes, tolerance=300) -> bool
 | `ledgerSeq`, `entryHash`, `at` | the source ledger entry and its time |
 | `drift` | the `drift.Event` (rule, signature, from, to, run, configChanged) for `drift` alerts |
 | `gap` | the `drift.Gap` (from, to, slots, reason, detail) for `gap` alerts |
-| `seed` | `{runId, items}` for `seed-incomplete` alerts: the run and the sorted keys of the seeded items not proven present |
+| `seed` | `{runId, items, tenantInstability?}` for `seed-incomplete` alerts: the run, the sorted keys of the seeded items not proven present, and (optional) those of them the stability re-read did not find after collection |
 | `note` | fixed scope statement |
 
 Alerts contain stream names, rule IDs and fixture item signatures from the synthetic test data,

@@ -110,6 +110,13 @@ operation takes `now` or a `Clock`; tests use `scheduler.FakeClock`.
   `Confirmations: 2`) moves the issue to `confirmed` if the finding is still there, or to
   `resolved` if it is gone. The scheduler only decides *when* to re-collect; it never decides a
   drift status or a verdict (ground rule 5).
+- **Stability re-read before confirmation** (PRD FR-SEED-05). Every run, the confirmation run
+  included, re-reads by ID the items its collection missed (COMP-001). If the tenant no longer
+  holds one, the run is SEED_INCOMPLETE (`tenant-instability-suspected`) and neither confirms nor
+  resolves anything, so a drift is never confirmed by a run in which the tenant lost the item; the
+  issue waits for the next regular run (each scheduled simulator run seeds a fresh tenant). The
+  runner prints a `stability` line, and the ledger entry records `stabilityVerified` /
+  `tenantInstability` (RULES.md, "Drift").
 - **Runner errors** fail the job with backoff and count in the stream's `failures`. A job for a
   stream that is no longer in the spec, or with an unreadable payload, fails permanently without
   calling the runner.

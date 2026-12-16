@@ -16,6 +16,33 @@ versioning: [SemVer](https://semver.org/).
   changes, the alerts:admin 403 explanation, the CSP, the theme and keyboard-only journeys. CI job
   `e2e`. Dev dependencies `@playwright/test` and `playwright-core` 1.63.0, `@axe-core/playwright`
   4.14.1. web/README.md, "E2E tests", lists what is not covered yet and why.
+- Settle window before the seed read-back (PRD FR-SEED-02). A seed verifier may declare a
+  provider-specific window (`provider.SeedSettler`); the plan pre-registers it
+  (`plan.seedSettle`: window, first and maximum backoff in milliseconds, source), so it cannot be
+  changed after the results are known. Items not yet read back as planted are re-read with
+  doubling backoff until all are proven or the window, counted from the first round, ends; no
+  round starts after the deadline; every round's raw responses ship in the pack. The read-back
+  records the window it followed (`seedReadBack.settle`, per-read `round`, `readAt`,
+  `earlierCaptureRefs`); `reconcile.CheckSeed` proves nothing when the record does not match the
+  plan and ignores a read from a round after the deadline. Simulator: documented window 2 s,
+  knob `Profile.VisibilityDelay` with an injectable clock, profiles
+  `visibility-lag-within-settle` (scored as usual) and `visibility-lag-beyond-settle`
+  (SEED_INCOMPLETE). Microsoft 365, Gmail and Slack: not configured, because no official
+  documentation stating a read-after-write delay has been cited (UNVERIFIED) and they do not
+  implement seed verification yet.
+- Stability re-read before a drift is confirmed (PRD FR-SEED-05). After collection, every item
+  of a COMP-001 finding not covered by a limitation is read back again by provider ID
+  (`collection.stabilityReadBack`, pre-registered as `plan.stabilityReRead`);
+  `reconcile.CheckStability` records `results.stabilityCheck`. An item absent or changed on the
+  re-read is labelled `tenant-instability-suspected` and the run is SEED_INCOMPLETE, so it is
+  never confirmed as provider drift; a pre-registered re-read that is missing leaves the items
+  unproven. The drift ledger records `tenantInstability` and `stabilityVerified` per run and
+  `stabilityVerified` on COMP-001 events; the `seed-incomplete` alert lists the items as tenant
+  instability and a COMP-001 drift alert says the item was still present on a direct read;
+  `emctl demo` and `emctl schedule` print `settle` and `stability` lines; `emverify` prints the
+  re-read. Simulator knob `Profile.LostAtFirstListing`, profile
+  `seed-item-lost-during-collection`. `scripts/demo.sh` step 5c. METHODOLOGY §3a and §3b,
+  RULES.md, EVIDENCE_PACK_SPEC §5, §6.1, §10, §11.
 - `emctl report --as-of RFC3339` (with `--period` or `--pack`, HTML, JSON and PDF): fixes the
   report time (`generatedAt`, section A `reportDate`) so two reports of the same pack are
   byte-identical. UTC with a `Z` suffix and whole seconds only; anything else exits 2. Default
@@ -408,6 +435,13 @@ versioning: [SemVer](https://semver.org/).
     `seed-item-lost` (`emctl demo --drift seed-item-lost`).
 
 ### Changed
+- Rule set `rs-1.2.0`: SEED_INCOMPLETE also when the read-back does not follow the plan's settle
+  window and when the stability re-read does not find an item the collection missed; the 20 rules
+  and the rule catalogue hash are unchanged. Packs and plans gained optional fields within v1
+  (`plan.seedSettle`, `plan.stabilityReRead`, `results.stabilityCheck`,
+  `collection.stabilityReadBack`, `seedReadBack.settle`); the drift ledger gained optional
+  `observation.tenantInstability`, `observation.stabilityVerified` and `events[].stabilityVerified`
+  (older entries replay unchanged). A verifier built for `rs-1.1.0` stops at V10 on new packs.
 - Fixture files with an unquoted float (`1.5`, `1e3`, `.inf`, `.nan`, `!!float`) are now refused
   by the loader (`FDL-FLOAT`); FDL v1 never had a float type, but such a value used to reach a
   string field as its text. Quote it if it is text. All shipped fixture sets load unchanged.

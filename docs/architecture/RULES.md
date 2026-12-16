@@ -1,4 +1,4 @@
-# Reconciliation & drift rule catalogue — rule set `rs-1.1.0`
+# Reconciliation & drift rule catalogue — rule set `rs-1.2.0`
 
 _Status: draft v1 · 2026-12-15_
 
@@ -71,11 +71,16 @@ Rule set **`rs-1.2.0`**.
 
 ## Verdict
 Evaluated in this order; the first that applies is the verdict.
-- **SEED_INCOMPLETE** (since `rs-1.1.0`, PRD FR-SEED-02): seed verification was performed and at
-  least one seeded item was not proven present as planted (`results.seedCheck.missing` or
-  `.mismatched` is not empty). Seed verification runs when the plan pre-registers it
-  (`plan.seedVerification`) or a read-back is recorded; a pre-registered check with no read-back
-  leaves every item unproven. Findings are still computed and kept. See "Seed verification" below.
+- **SEED_INCOMPLETE** (since `rs-1.1.0`, PRD FR-SEED-02; extended in `rs-1.2.0`, FR-SEED-02 settle
+  window and FR-SEED-05): seed verification was performed and at least one seeded item was not
+  proven present as planted (`results.seedCheck.missing` or `.mismatched` is not empty), **or** the
+  stability re-read was performed and at least one item the collection missed was not proven
+  present after collection (`results.stabilityCheck`, label `tenant-instability-suspected`). Seed
+  verification runs when the plan pre-registers it (`plan.seedVerification`) or a read-back is
+  recorded; a pre-registered check with no read-back leaves every item unproven. The stability
+  re-read runs when the plan pre-registers it (`plan.stabilityReRead`) and there is at least one
+  COMP-001 finding, or when a re-read is recorded. Findings are still computed and kept. See
+  "Seed verification" and "Stability re-read" below.
 - **FAIL**: any `completeness` or `meaning` finding of severity ≥ major not covered by the known-limitations registry.
 - **INCONCLUSIVE**: FAIL conditions coincide with degraded transport (XPORT-001: throttling or
   server errors during collection). _(Planned: also when missing items are still inside a
@@ -92,6 +97,32 @@ A pure function of the ground truth and the provider's read-back (`collection.js
 | missing | no provider ID recorded at seed time; no read recorded for the key (or for another provider ID); the read did not find the item (404, 5xx after retries, malformed response) | `seedCheck.missing` (with HTTP status and raw capture digest) |
 | mismatched | the item was read back but an identity field the read path declares (`compared`: `container`, `deleted`, `kind`, `parent`) differs from ground truth | `seedCheck.mismatched` (one entry per field, with expected and observed values) |
 | verified | otherwise | counted in `seedCheck.verified` |
+
+**Settle window** (since `rs-1.2.0`). When the plan pre-registers one (`plan.seedSettle`), these
+outcomes come first, in this order:
+
+| Outcome | When | Explanation |
+|---|---|---|
+| missing (every item) | the read-back's `settle` record is absent, records another window, has `rounds` < 1, an unparseable time, or a `deadline` other than `startedAt` + window; or the plan pre-registers no window but the read-back records one | "does not record following the settle window pre-registered in the plan" |
+| missing | the item's read has `round` > 1 and its `readAt` is after the deadline (or unparseable, or no window is pre-registered) | "read back only in a re-read round that the pre-registered settle window does not cover" |
+| missing | not found after the last round | "could not be read back … within the pre-registered settle window (HTTP n)" |
+
+The engine (`campaign.verifySeedSettled`) re-reads the items not yet proven (missing or mismatched,
+with a provider ID) after waiting `firstBackoffMillis`, doubling up to `maxBackoffMillis`, each
+wait capped at the time left; no round starts after the deadline. These waits decide nothing;
+only the rules above do. Examples and tests: `internal/reconcile/stability_test.go`
+(`TestCheckSeedSettle*`), `internal/campaign/settle_test.go` (fake clock, boundary).
+
+## Stability re-read (`reconcile.CheckStability`, since `rs-1.2.0`)
+PRD FR-SEED-05. The items to re-read are the item keys of the COMP-001 findings not reclassified
+as `expected` (`reconcile.StabilityKeys`, sorted, unique). The check is the seed check above,
+restricted to those items (parents are still resolved through the whole ground truth), on the
+re-read recorded in `collection.json` → `stabilityReadBack`, with no settle window. A missing or
+mismatched item is labelled `tenant-instability-suspected` (`stabilityCheck.label`) and makes the
+verdict SEED_INCOMPLETE; with the plan's `stabilityReRead` set and no re-read recorded, every
+item to re-read is missing. `stabilityCheck.keys` lists the items to re-read. Tests:
+`internal/reconcile/stability_test.go` (present keeps FAIL; absent, deleted since, not covered,
+not recorded; limitation-covered keys; order independence).
 
 Content fields, children and timestamps are **not** compared here; they are reconciliation's job.
 Lists are sorted by key, provider ID, then field, so the result hash is independent of read order.
@@ -111,3 +142,9 @@ A *finding signature* = `(rule ID, fixture set, item key or field path)`.
 - Signature that flips ≥3 times in 10 runs → **flaky** (tracked separately; never silently dropped).
 - INCONCLUSIVE and SEED_INCOMPLETE runs neither advance nor reset any of these counters
   (FR-DRF-03); a SEED_INCOMPLETE run raises a `seed-incomplete` ops alert instead.
+- Stability re-read (FR-SEED-05): a COMP-001 signature only counts in a run whose stability
+  re-read found the item present; otherwise that run is SEED_INCOMPLETE (above) and counts for
+  nothing. Each run's ledger entry records `stabilityVerified` (missed items found present) and
+  `tenantInstability` (missed items not found); a COMP-001 event carries `stabilityVerified: true`
+  when its run's re-read found the item. Runs of providers without seed verification record
+  neither, and their COMP-001 events carry no flag.
