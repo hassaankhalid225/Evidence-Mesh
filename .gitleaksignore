@@ -10,3 +10,6 @@ bff38725835c4a973a366c86dba4e2a3fbe22926:internal/evidence/testdata/rulesets/rs-
 # The same public hash in the rs-1.4.0 test packs (standard run and listing-cap run).
 02db85ca110b39aab973c6ce873adaffbb5355e7:internal/evidence/testdata/rulesets/rs-1.4.0/pack/manifest.json:generic-api-key:1
 02db85ca110b39aab973c6ce873adaffbb5355e7:internal/evidence/testdata/rulesets/rs-1.4.0/listing-cap/pack/manifest.json:generic-api-key:1
+# The same public hash in the rs-1.5.0 test packs (standard run and dual-path run).
+6a98370c5a5fc00923b3afa67cf9c591ad14f958:internal/evidence/testdata/rulesets/rs-1.5.0/pack/manifest.json:generic-api-key:1
+6a98370c5a5fc00923b3afa67cf9c591ad14f958:internal/evidence/testdata/rulesets/rs-1.5.0/dual-path/pack/manifest.json:generic-api-key:1
