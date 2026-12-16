@@ -31,6 +31,7 @@ func cmdProfiles(_ context.Context, _ []string, stdout, _ io.Writer) error {
 }
 
 const fixturesUsage = `usage: emctl fixtures validate [--tenant-domain D]... [--allow-number N]... PATH...   (files or directories)
+       emctl fixtures schema                 print the FDL v1 JSON Schema (for editors)
 
 Fixture content must be synthetic (PRD FR-FIX-06): addresses and hosts on reserved test domains
 (RFC 2606, RFC 6761) only, IP addresses in the documentation ranges, no phone-number-like digit
@@ -39,11 +40,28 @@ runs, persona fields from the fabricated-persona list (FIXTURE_LANGUAGE.md §1.2
                       local part of such an address must be a fabricated persona
   --allow-number N    accept the digit run N although it looks like a phone number (repeatable)`
 
-func cmdFixtures(_ context.Context, args []string, stdout, stderr io.Writer) error {
-	if len(args) < 1 || args[0] != "validate" {
+func cmdFixtures(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) < 1 {
 		fmt.Fprintln(stderr, fixturesUsage)
 		return errUsage
 	}
+	switch args[0] {
+	case "validate":
+		return fixturesValidate(args, stdout, stderr)
+	case "schema":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, fixturesUsage)
+			return errUsage
+		}
+		_, err := stdout.Write(fixture.Schema())
+		return err
+	}
+	fmt.Fprintln(stderr, fixturesUsage)
+	return errUsage
+}
+
+// fixturesValidate is `emctl fixtures validate`; args[0] is "validate".
+func fixturesValidate(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("fixtures validate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprintln(stderr, fixturesUsage) }

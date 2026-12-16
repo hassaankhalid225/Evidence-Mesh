@@ -61,7 +61,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           go env GOOS GOARCH
-          go test -count=1 -run 'Golden|Determinism' -v ./internal/fixture/
+          go test -count=1 -run 'Golden|Determinism|Schema' -v ./internal/fixture/
   postgres:
     # ADR-0002: the PostgreSQL job queue (internal/queue/pgqueue) runs the same conformance suite
     # as the in-memory queue, plus the emctl schedule --queue-dsn-env test, against a real server.
