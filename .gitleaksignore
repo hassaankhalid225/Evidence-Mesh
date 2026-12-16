@@ -6,3 +6,4 @@
 # A public hash, not a credential.
 1b4b29433d55fe896a02c5fd8898109e3106c5c7:internal/evidence/testdata/rulesets/rs-1.0.0/pack/manifest.json:generic-api-key:1
 1b4b29433d55fe896a02c5fd8898109e3106c5c7:internal/evidence/testdata/rulesets/rs-1.1.0/pack/manifest.json:generic-api-key:1
+bff38725835c4a973a366c86dba4e2a3fbe22926:internal/evidence/testdata/rulesets/rs-1.3.0/pack/manifest.json:generic-api-key:1
