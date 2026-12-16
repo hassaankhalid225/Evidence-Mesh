@@ -77,17 +77,25 @@ type LoopOptions struct {
 	Persist func() error
 	// OnResult is called after every processed job, before Persist.
 	OnResult func(Result)
+	// WorkOnly makes Once and Loop run due jobs without ticking: the process is an extra worker
+	// beside the one scheduler process that owns the stream state (`emctl schedule --worker`
+	// with a shared queue, ADR-0014). Its stream state is not used for wake-ups; when no job is
+	// queued it looks again after MaxSleep.
+	WorkOnly bool
 }
 
 // Once runs one tick at clock.Now() and drains every job that is due, then returns.
+// With o.WorkOnly it only drains.
 func (s *Scheduler) Once(ctx context.Context, clock Clock, o LoopOptions) ([]Result, error) {
-	jobs, err := s.Tick(ctx, clock.Now())
-	if err != nil {
-		return nil, err
-	}
-	if len(jobs) > 0 && o.Persist != nil {
-		if err := o.Persist(); err != nil {
+	if !o.WorkOnly {
+		jobs, err := s.Tick(ctx, clock.Now())
+		if err != nil {
 			return nil, err
+		}
+		if len(jobs) > 0 && o.Persist != nil {
+			if err := o.Persist(); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return s.Drain(ctx, clock, func(r Result) error {
@@ -118,7 +126,15 @@ func (s *Scheduler) Loop(ctx context.Context, clock Clock, o LoopOptions) error 
 		if err != nil {
 			return err
 		}
-		wake, ok, err := s.NextWake(ctx)
+		var wake time.Time
+		var ok bool
+		if o.WorkOnly {
+			if wake, ok, err = s.cfg.Queue.NextDue(ctx); err == nil && !ok {
+				wake, ok = clock.Now().Add(o.MaxSleep), true // other processes enqueue: look again later
+			}
+		} else {
+			wake, ok, err = s.NextWake(ctx)
+		}
 		if err != nil {
 			return err
 		}

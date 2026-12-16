@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
+	"github.com/hassaankhalid225/evidence-mesh/internal/filelock"
 )
 
 var ctx = context.Background()
@@ -565,5 +566,31 @@ func TestSuggestLinksAndFeed(t *testing.T) {
 	odd := []Change{{ID: "c9", Title: "t", Published: "2026-12-01T00:00:00Z", Candidate: []string{"k"}, Link: "javascript:alert(1)"}}
 	if b, _ := RenderDriftJSONFeed("x", FeedSite{}, nil, odd, nil); strings.Contains(string(b), "javascript:") {
 		t.Errorf("non-web link published as url:\n%s", b)
+	}
+}
+
+// Two processes never poll one watch directory at once (ADR-0014): while another holds the
+// directory's lock, Poll fails with ErrBusy and records nothing; afterwards it polls normally.
+func TestPollRefusesBusyDirectory(t *testing.T) {
+	if !filelock.Supported {
+		t.Skip("no flock(2)")
+	}
+	dir := t.TempDir()
+	f := &fakeFetcher{docs: map[string]string{"https://example.test/rss": rss, "https://example.test/atom": atom, "https://example.test/spec": specV1}}
+	w := &Watcher{Dir: dir, Fetcher: f}
+	held, err := filelock.Acquire(filepath.Join(dir, LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	if _, err := w.Poll(ctx, sources(), now); !errors.Is(err, ErrBusy) {
+		t.Fatalf("poll of a busy directory: %v, want ErrBusy", err)
+	}
+	if changes, _ := LoadChanges(dir); len(changes) != 0 {
+		t.Fatalf("a refused poll recorded %d changes", len(changes))
+	}
+	_ = held.Release()
+	if res, err := w.Poll(ctx, sources(), now); err != nil || res[0].New != 2 {
+		t.Fatalf("poll after release: %+v %v", res, err)
 	}
 }

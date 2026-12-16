@@ -10,13 +10,17 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/alert"
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
+	"github.com/hassaankhalid225/evidence-mesh/internal/filelock"
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
 	"github.com/hassaankhalid225/evidence-mesh/internal/queue"
@@ -46,12 +50,21 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	changelogOut := fs.String("changelog-out", "", "after jobs, write the public provider changelog (changelog.html, changelog.json; see emctl changelog) into this directory when its content changed. Writes files only; it never publishes")
 	changelogDelay := fs.Duration("changelog-delay", report.DefaultChangelogDelay, "publication delay of the changelog (needs --changelog-out)")
 	queueDSNEnv := fs.String("queue-dsn-env", "", "keep the job queue in PostgreSQL (ADR-0002): name of the environment variable holding the connection string; the DSN itself is never a flag and never printed. Default: the queue lives in the state file")
+	workerOnly := fs.Bool("worker", false, "run jobs only, beside the one scheduler process of this store and schedule (needs --queue-dsn-env; ADR-0014): no ticking, no state file, no side tasks")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *specPath == "" || *storeDir == "" || fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339] [--alerts] [--alert-webhook URL] [--alert-chat slack|teams] [--alert-email-to ADDRS] [--weekly-out DIR [--weekly-email-to ADDRS]] [--changelog-out DIR [--changelog-delay 168h]] [--queue-dsn-env NAME]")
+		fmt.Fprintln(stderr, "usage: emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339] [--alerts] [--alert-webhook URL] [--alert-chat slack|teams] [--alert-email-to ADDRS] [--weekly-out DIR [--weekly-email-to ADDRS]] [--changelog-out DIR [--changelog-delay 168h]] [--queue-dsn-env NAME [--worker]]")
 		return errUsage
+	}
+	if *workerOnly {
+		if *queueDSNEnv == "" {
+			return errors.New("--worker needs --queue-dsn-env: the file-backed queue lives in the scheduler process's state file, so it cannot be shared")
+		}
+		if *alerts || alertCfg.enabled() || *watchSources != "" || *weeklyOut != "" || *weeklyEmailTo != "" || *changelogOut != "" {
+			return errors.New("--worker runs jobs only: alerts, the change watcher, the weekly report and the changelog run in the scheduler process")
+		}
 	}
 	if *weeklyEmailTo != "" && *weeklyOut == "" {
 		return errors.New("--weekly-email-to needs --weekly-out")
@@ -80,17 +93,26 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
+	if !*workerOnly {
+		// One scheduler process per store and schedule (ADR-0014): it alone ticks, owns the state
+		// file and runs the side tasks. The OS releases the lock when the process ends, however.
+		lock, err := lockScheduler(*storeDir, spec.Name)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = lock.Release() }()
+	}
 	runner, err := newStoreRunner(ctx, spec, *storeDir, stdout)
 	if err != nil {
 		return err
 	}
 	statePath := filepath.Join(*storeDir, scheduleDir, spec.Name+".state.json")
-	sq, err := openScheduleQueue(ctx, *queueDSNEnv, statePath, spec.Name)
+	sq, err := openScheduleQueue(ctx, *queueDSNEnv, statePath, spec.Name, *workerOnly)
 	if err != nil {
 		return err
 	}
 	defer sq.close()
-	s, err := scheduler.New(scheduler.Config{Spec: spec, Queue: sq.queue, Runner: runner.run, Gaps: runner.recordGap, Log: stdout}, sq.prior)
+	s, err := scheduler.New(scheduler.Config{Spec: spec, Queue: sq.queue, Runner: runner.run, Gaps: runner.recordGap, Log: stdout, Worker: sq.worker}, sq.prior)
 	if err != nil {
 		return err
 	}
@@ -126,6 +148,9 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		}
 	}
 	persist := func() error {
+		if *workerOnly {
+			return nil // the scheduler process owns the state file and the side tasks
+		}
 		if err := scheduler.SaveState(statePath, s, sq.memory); err != nil {
 			return err
 		}
@@ -147,8 +172,13 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		}
 		return nil
 	}
-	opts := scheduler.LoopOptions{Persist: persist}
-	fmt.Fprintf(stdout, "schedule %s: %d stream(s), clock %s, state %s, queue %s\n", spec.Name, len(spec.Streams), clockName(clock), statePath, sq.name)
+	jobs := 0
+	opts := scheduler.LoopOptions{Persist: persist, WorkOnly: *workerOnly, OnResult: func(scheduler.Result) { jobs++ }}
+	if *workerOnly {
+		fmt.Fprintf(stdout, "schedule %s: worker %s, %d stream(s), clock %s, queue %s\n", spec.Name, sq.worker, len(spec.Streams), clockName(clock), sq.name)
+	} else {
+		fmt.Fprintf(stdout, "schedule %s: %d stream(s), clock %s, state %s, queue %s\n", spec.Name, len(spec.Streams), clockName(clock), statePath, sq.name)
+	}
 	switch {
 	case *once:
 		_, err = s.Once(ctx, clock, opts)
@@ -159,6 +189,9 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		}
 		if _, simulated := clock.(*scheduler.FakeClock); !simulated {
 			opts.MaxSleep = 0 // default cap for the wall clock
+			if *workerOnly {
+				opts.MaxSleep = time.Minute // a worker cannot see new jobs coming: look every minute
+			}
 			var stop context.CancelFunc
 			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 			defer stop()
@@ -174,8 +207,34 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
+	if *workerOnly {
+		fmt.Fprintf(stdout, "\nworker %s: %d job(s) run; stream state is kept by the scheduler process\n", sq.worker, jobs)
+		return nil
+	}
 	printScheduleState(stdout, spec, s.States())
 	return nil
+}
+
+// lockScheduler takes the scheduler lock of a store and schedule, or explains who holds it.
+func lockScheduler(store, schedule string) (*filelock.Lock, error) {
+	dir := filepath.Join(store, scheduleDir)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, schedule+".lock")
+	lock, ok, err := filelock.TryAcquire(path)
+	if err != nil {
+		return nil, fmt.Errorf("schedule %s: %w", schedule, err)
+	}
+	if !ok {
+		holder := filelock.Holder(path)
+		if holder == "" {
+			holder = "unknown process"
+		}
+		return nil, fmt.Errorf("schedule %s: another emctl schedule process (%s) is already the scheduler of this store (lock %s); "+
+			"stop it first, or, with --queue-dsn-env, add this process as a worker with --worker", schedule, holder, path)
+	}
+	return lock, nil
 }
 
 // scheduleQueue is the job queue of `emctl schedule` and the stream state that goes with it.
@@ -185,6 +244,7 @@ type scheduleQueue struct {
 	prior  map[string]scheduler.StreamState
 	name   string // for the log: never contains the DSN
 	close  func()
+	worker string // lease holder ID; empty: scheduler.DefaultWorker
 }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -192,7 +252,9 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // openScheduleQueue opens the file-backed in-memory queue (dsnEnv empty) or the PostgreSQL queue
 // whose DSN is in the environment variable dsnEnv. The DSN is a credential: it is read only from
 // the environment, and no message or error here or in pgqueue contains it.
-func openScheduleQueue(ctx context.Context, dsnEnv, statePath, schedule string) (*scheduleQueue, error) {
+//
+// A worker (workerOnly) reads no state file: the scheduler process owns it.
+func openScheduleQueue(ctx context.Context, dsnEnv, statePath, schedule string, workerOnly bool) (*scheduleQueue, error) {
 	if dsnEnv == "" {
 		prior, q, err := scheduler.LoadState(statePath, schedule, queue.DefaultBackoff)
 		if err != nil {
@@ -207,9 +269,12 @@ func openScheduleQueue(ctx context.Context, dsnEnv, statePath, schedule string) 
 	if dsn == "" {
 		return nil, fmt.Errorf("--queue-dsn-env: environment variable %s is empty or not set", dsnEnv)
 	}
-	prior, err := scheduler.LoadStreams(statePath, schedule)
-	if err != nil {
-		return nil, err
+	prior := map[string]scheduler.StreamState{}
+	if !workerOnly {
+		var err error
+		if prior, err = scheduler.LoadStreams(statePath, schedule); err != nil {
+			return nil, err
+		}
 	}
 	pq, err := pgqueue.Open(ctx, dsn, queue.DefaultBackoff)
 	if err != nil {
@@ -219,8 +284,22 @@ func openScheduleQueue(ctx context.Context, dsnEnv, statePath, schedule string) 
 		pq.Close()
 		return nil, fmt.Errorf("queue database from $%s: %w", dsnEnv, err)
 	}
-	return &scheduleQueue{queue: pq, prior: prior, name: "postgres (DSN from $" + dsnEnv + ")", close: pq.Close}, nil
+	return &scheduleQueue{queue: pq, prior: prior, name: "postgres (DSN from $" + dsnEnv + ")", close: pq.Close, worker: processWorkerID()}, nil
 }
+
+// processWorkerID names this process in the leases of a shared queue, so that the queue's
+// records (lease holder, "lease held by … expired") say which process ran a job. It is recorded
+// only in the queue, never in evidence. The counter tells apart schedulers started within one
+// process (tests); a command-line process has one.
+func processWorkerID() string {
+	host, err := os.Hostname()
+	if err != nil || host == "" || !utf8.ValidString(host) || strings.ContainsRune(host, 0) {
+		host = "host"
+	}
+	return fmt.Sprintf("emctl-%s-%d-%d", host, os.Getpid(), workerSeq.Add(1))
+}
+
+var workerSeq atomic.Int64
 
 func scheduleClock(now string) (scheduler.Clock, error) {
 	if now == "" {
@@ -263,7 +342,7 @@ type storeRunner struct {
 	store      string
 	sets       map[string]*fixture.Set // by stream name
 	pub        *publisher
-	ledger     *drift.Ledger
+	ledger     *drift.LedgerFile // every append re-reads and extends the file under its lock (ADR-0014)
 	ledgerPath string
 	stdout     io.Writer
 }
@@ -281,7 +360,7 @@ func newStoreRunner(ctx context.Context, spec *scheduler.Spec, store string, std
 	if err != nil {
 		return nil, err
 	}
-	ledger, err := drift.LoadFile(ledgerPath, drift.DefaultPolicy)
+	ledger, _, err := drift.OpenLedgerFile(ledgerPath, drift.DefaultPolicy)
 	if err != nil {
 		return nil, fmt.Errorf("ledger: %w", err)
 	}
@@ -333,9 +412,6 @@ func (r *storeRunner) run(ctx context.Context, st scheduler.StreamSpec) (schedul
 	if err != nil {
 		return scheduler.RunOutcome{}, err
 	}
-	if err := r.ledger.SaveFile(r.ledgerPath); err != nil {
-		return scheduler.RunOutcome{}, err
-	}
 	return scheduler.RunOutcome{RunID: res.Outcome.Manifest.RunID, Verdict: string(res.Outcome.Result.Verdict), Events: res.Events}, nil
 }
 
@@ -348,23 +424,27 @@ func (r *storeRunner) streamID(st scheduler.StreamSpec) string {
 
 // recordGap appends a scheduler gap to the store's ledger and saves it before returning, so a
 // crash cannot lose it. Slots the ledger already records as gaps (the scheduler state was lost
-// after the ledger was saved) are left out rather than refused, so recording is idempotent.
+// after the ledger was saved, or another process recorded them first) are left out rather than
+// refused, so recording is idempotent. The check and the append happen under one ledger lock.
 func (r *storeRunner) recordGap(_ context.Context, st scheduler.StreamSpec, g drift.Gap) error {
 	stream := r.streamID(st)
-	parts, err := uncoveredGaps(g, st.Interval, r.ledger.Gaps(stream))
-	if err != nil {
-		return err
-	}
-	if len(parts) == 0 {
-		fmt.Fprintf(r.stdout, "gap      %s..%s of %s is already in the ledger\n", g.From, g.To, stream)
-		return nil
-	}
-	for _, p := range parts {
-		if _, err := r.ledger.Append(drift.GapObservation(stream, ledgerNow(r.ledger, stream), p)); err != nil {
+	_, err := r.ledger.Update(func(l *drift.Ledger) error {
+		parts, err := uncoveredGaps(g, st.Interval, l.Gaps(stream))
+		if err != nil {
 			return err
 		}
-	}
-	return r.ledger.SaveFile(r.ledgerPath)
+		if len(parts) == 0 {
+			fmt.Fprintf(r.stdout, "gap      %s..%s of %s is already in the ledger\n", g.From, g.To, stream)
+			return nil
+		}
+		for _, p := range parts {
+			if _, err := l.Append(drift.GapObservation(stream, ledgerNow(l, stream), p)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return err
 }
 
 // ledgerNow is the wall-clock time for a new entry of stream, never before the stream's latest

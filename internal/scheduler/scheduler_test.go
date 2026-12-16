@@ -606,3 +606,56 @@ func TestExternalQueueState(t *testing.T) {
 		t.Errorf("external load of a drained file-backed state: %+v %v", streams, err)
 	}
 }
+
+// A WorkOnly scheduler (emctl schedule --worker) shares the queue with the scheduler that ticks:
+// it runs jobs that scheduler enqueued, never enqueues regular runs itself, and its Loop waits
+// for jobs instead of ending when its own (empty) stream state has nothing due.
+func TestWorkOnlyRunsSharedQueueWithoutTicking(t *testing.T) {
+	spec := testSpec(stream("a", "ta", time.Hour), stream("b", "tb", time.Hour))
+	q := queue.NewMemory(queue.Backoff{Base: time.Minute, Max: time.Hour})
+	leaderRun := &fakeRunner{}
+	leader, err := New(Config{Spec: spec, Queue: q, Runner: leaderRun.run, Worker: "leader"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerRun := &fakeRunner{script: map[string][]RunOutcome{"a": {suspected("a")}}}
+	worker, err := New(Config{Spec: spec, Queue: q, Runner: workerRun.run, Worker: "worker-2"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := leader.Tick(ctx, t0); err != nil {
+		t.Fatal(err)
+	}
+	res, err := worker.Once(ctx, NewFakeClock(t0), LoopOptions{WorkOnly: true})
+	if err != nil || len(res) != 2 {
+		t.Fatalf("worker pass: %d results, %v", len(res), err)
+	}
+	if res[0].Confirm == nil {
+		t.Error("the worker should enqueue the confirmation of the run it ran")
+	}
+	for n, st := range worker.States() {
+		if !st.NextRun.IsZero() {
+			t.Errorf("worker ticked stream %s: %+v", n, st)
+		}
+	}
+	if len(q.Jobs()) != 3 { // two runs and one confirmation; no regular run from the worker
+		t.Errorf("jobs %v", ids(q.Jobs()))
+	}
+	// Loop with WorkOnly: it runs the confirmation when due, then waits (simulated) until Until.
+	clock := NewFakeClock(t0)
+	if err := worker.Loop(ctx, clock, LoopOptions{WorkOnly: true, Until: t0.Add(30 * time.Minute), MaxSleep: 5 * time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(workerRun.calls, ","); got != "a,b,a" {
+		t.Errorf("worker calls %s, want a,b,a", got)
+	}
+	if len(leaderRun.calls) != 0 {
+		t.Errorf("leader ran %v", leaderRun.calls)
+	}
+	if clock.Now().Before(t0.Add(30 * time.Minute)) {
+		t.Errorf("worker loop ended at %s, before Until", clock.Now())
+	}
+	if len(q.Jobs()) != 3 {
+		t.Errorf("worker loop enqueued: %v", ids(q.Jobs()))
+	}
+}

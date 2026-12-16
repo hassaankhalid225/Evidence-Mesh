@@ -15,6 +15,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/alert"
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
+	"github.com/hassaankhalid225/evidence-mesh/internal/filelock"
 	"github.com/hassaankhalid225/evidence-mesh/internal/report"
 	"github.com/hassaankhalid225/evidence-mesh/internal/watch"
 )
@@ -150,6 +151,9 @@ func writeWeekly(ledgerPath, watchDir, week, out string) (*report.Weekly, string
 	return w, base, nil
 }
 
+// fileWeeklyLock in a weekly report directory serialises the scheduler's report writing.
+const fileWeeklyLock = ".weekly.lock"
+
 // maybeWeekly writes the report of the last complete week (UTC) into out unless it is already
 // there: run from `emctl schedule --weekly-out`, it produces one report each Monday (FR-ALR-04).
 // With em it then emails that report once (`--weekly-email-to`). Failures are printed and retried
@@ -157,6 +161,21 @@ func writeWeekly(ledgerPath, watchDir, week, out string) (*report.Weekly, string
 func maybeWeekly(ctx context.Context, store, watchDir, out string, now time.Time, em *alert.Email, stdout io.Writer) {
 	week := report.LastCompleteWeek(now)
 	base := filepath.Join(out, "weekly-"+week)
+	// Two schedulers writing into one report directory would write and email the same week
+	// twice (ADR-0014). Whoever holds the lock does it; the other skips this time.
+	if err := os.MkdirAll(out, 0o750); err != nil {
+		fmt.Fprintf(stdout, "weekly   %s not written (will retry): %v\n", week, err)
+		return
+	}
+	lock, ok, err := filelock.TryAcquire(filepath.Join(out, fileWeeklyLock))
+	if err != nil || !ok {
+		if err == nil {
+			err = errors.New("another process is writing reports into " + out)
+		}
+		fmt.Fprintf(stdout, "weekly   %s skipped (will retry): %v\n", week, err)
+		return
+	}
+	defer func() { _ = lock.Release() }()
 	if !ensureWeekly(store, watchDir, out, week, base, stdout) || em == nil {
 		return
 	}
