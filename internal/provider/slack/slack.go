@@ -100,6 +100,10 @@ type Provider struct {
 	// shared file when files.completeUploadExternal did not return it (UNVERIFIED whether the
 	// share is synchronous). 0 means no lookup: the seed fails.
 	ShareLookups int
+
+	// scopes records the x-oauth-scopes header per role (GrantedScopes, PRD FR-SEED-04).
+	// It is a pointer, created on first use, so a Provider value can still be copied.
+	scopes *scopeObservations
 }
 
 var _ provider.Provider = (*Provider)(nil)
@@ -235,6 +239,7 @@ func (p *Provider) callAPI(ctx context.Context, role provider.Role, tokens Token
 	if err != nil {
 		return nil, err
 	}
+	p.scopeObs().observe(role, ex.header)
 	_ = json.Unmarshal(ex.body, &ex.env) // a non-JSON body leaves ok=false and is reported below
 	return ex, nil
 }
