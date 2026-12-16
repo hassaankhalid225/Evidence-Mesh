@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -53,21 +55,53 @@ func cmdChangelog(_ context.Context, args []string, stdout, stderr io.Writer) er
 	if dir == "" {
 		dir = filepath.Join(*store, "watch")
 	}
+	cl, err := buildChangelogFiles(path, dir, asOf, *delay)
+	if err != nil {
+		return err
+	}
+	if err := cl.write(*out); err != nil {
+		return err
+	}
+	c, held := cl.c, cl.held
+	fmt.Fprintf(stdout, "provider changelog as of %s: %d entr%s (confirmations up to %s)\n", c.AsOf, len(c.Entries), map[bool]string{true: "y", false: "ies"}[len(c.Entries) == 1], c.Cutoff)
+	fmt.Fprintf(stdout, "withheld: %d internal change(s), %d not attributed by a person, %d within the publication delay\n",
+		held.InternalChange, held.NotAttributed, held.Delayed)
+	fmt.Fprintf(stdout, "wrote %s and %s (not published: publishing is the founder's decision, legal question #12)\n",
+		filepath.Join(*out, "changelog.html"), filepath.Join(*out, "changelog.json"))
+	return nil
+}
+
+// changelogFiles is a computed changelog and its two files, rendered but not yet written.
+type changelogFiles struct {
+	c          *report.Changelog
+	held       report.ChangelogWithheld
+	json, html []byte
+}
+
+// errNoLinkLog is returned when the change watcher has no link log yet.
+var errNoLinkLog = errors.New("the changelog needs the change watcher's link log: record a link with `emctl watch link` (the first link creates it)")
+
+// buildChangelogFiles verifies the ledger, change log and link log and renders the changelog as
+// of asOf. It writes nothing. The same inputs, asOf and delay give the same bytes.
+func buildChangelogFiles(ledgerPath, watchDir string, asOf time.Time, delay time.Duration) (*changelogFiles, error) {
 	// Attribution comes only from the link log, so a changelog without one would always be empty.
-	if _, err := os.Stat(watch.LinkLogPath(dir)); err != nil {
-		return fmt.Errorf("the changelog needs the change watcher's link log (emctl watch link), %w", err)
+	if _, err := os.Stat(watch.LinkLogPath(watchDir)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%w; %s does not exist", errNoLinkLog, watch.LinkLogPath(watchDir))
+		}
+		return nil, fmt.Errorf("link log: %w", err)
 	}
-	l, err := drift.LoadFile(path, drift.DefaultPolicy)
+	l, err := drift.LoadFile(ledgerPath, drift.DefaultPolicy)
 	if err != nil {
-		return fmt.Errorf("ledger: %w", err)
+		return nil, fmt.Errorf("ledger: %w", err)
 	}
-	cs, err := watch.LoadChanges(dir)
+	cs, err := watch.LoadChanges(watchDir)
 	if err != nil {
-		return fmt.Errorf("change log: %w", err)
+		return nil, fmt.Errorf("change log: %w", err)
 	}
-	ls, err := watch.LoadLinks(dir)
+	ls, err := watch.LoadLinks(watchDir)
 	if err != nil {
-		return fmt.Errorf("link log: %w", err)
+		return nil, fmt.Errorf("link log: %w", err)
 	}
 	var changes []report.WeeklyChangeInput
 	for _, c := range cs {
@@ -78,30 +112,52 @@ func cmdChangelog(_ context.Context, args []string, stdout, stderr io.Writer) er
 	for _, x := range ls {
 		links = append(links, report.ChangelogLinkInput{ChangeID: x.ChangeID, Type: x.Type, Stream: x.Stream, Signature: x.Signature, Linker: x.Linker, At: x.At})
 	}
-	c, held, err := report.BuildChangelog(l, changes, links, asOf, *delay)
+	c, held, err := report.BuildChangelog(l, changes, links, asOf, delay)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	j, err := report.ChangelogJSON(c)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	h, err := report.RenderChangelogHTML(c)
 	if err != nil {
+		return nil, err
+	}
+	return &changelogFiles{c: c, held: held, json: j, html: h}, nil
+}
+
+// write writes changelog.html, then changelog.json, into out, each atomically. The JSON goes
+// last: when it is there, the HTML next to it was written from the same changelog.
+func (f *changelogFiles) write(out string) error {
+	if err := os.MkdirAll(out, 0o750); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(*out, 0o750); err != nil {
+	if err := writeFileAtomic(filepath.Join(out, "changelog.html"), f.html); err != nil {
 		return err
 	}
-	for name, b := range map[string][]byte{"changelog.json": j, "changelog.html": h} {
-		if err := os.WriteFile(filepath.Join(*out, name), b, 0o600); err != nil {
-			return err
-		}
+	return writeFileAtomic(filepath.Join(out, "changelog.json"), f.json)
+}
+
+// writeFileAtomic writes data to a temporary file in path's directory, syncs it and renames it
+// over path, so a reader sees the old or the new content, never a partial file.
+func writeFileAtomic(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
 	}
-	fmt.Fprintf(stdout, "provider changelog as of %s: %d entr%s (confirmations up to %s)\n", c.AsOf, len(c.Entries), map[bool]string{true: "y", false: "ies"}[len(c.Entries) == 1], c.Cutoff)
-	fmt.Fprintf(stdout, "withheld: %d internal change(s), %d not attributed by a person, %d within the publication delay\n",
-		held.InternalChange, held.NotAttributed, held.Delayed)
-	fmt.Fprintf(stdout, "wrote %s and %s (not published: publishing is the founder's decision, legal question #12)\n",
-		filepath.Join(*out, "changelog.html"), filepath.Join(*out, "changelog.json"))
-	return nil
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }() // no-op after a successful rename
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
