@@ -14,10 +14,10 @@ import (
 // identity"), as observed in the plan's RFC 3161 token (plan.tsr), the first token of the run and
 // the only one that exists before the manifest is sealed. The certificate fields are those of the
 // certificate that actually signed the token's CMS SignedData (RFC 3161 §2.4.2: a TimeStampToken
-// is a ContentInfo with SignedData whose signer is the TSA; RFC 5652 §5.3 SignerInfo names it by
-// issuer and serial number; RFC 3161 and RFC 5652, accessed 2026-12-16), the same certificate
-// VerifyToken chain-checks. The policy is TSTInfo.policy (RFC 3161 §2.4.2), the TSA policy under
-// which the token was issued.
+// is a ContentInfo whose content is SignedData; RFC 5652 §5.3: the SignerInfo's sid identifies
+// the signer's certificate; RFC 3161 and RFC 5652, accessed 2026-12-16), the same certificate
+// VerifyToken chain-checks. The policy is TSTInfo.policy, which "MUST indicate the TSA's policy
+// under which the response was produced" (RFC 3161 §2.4.2).
 //
 // The record is signed with the manifest and hashed into the configuration fingerprint
 // (component "tsa"). V16 derives it again from plan.tsr. A TSA identity change never changes

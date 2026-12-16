@@ -142,9 +142,10 @@ func buildModule(m *debug.Module) BuildModule {
 	return out
 }
 
-// executableSHA256 hashes the running executable. On Linux /proc/self/exe is the image that is
-// running even if the file at its path was replaced since (proc(5)); elsewhere the file at
-// os.Executable's path is read.
+// executableSHA256 hashes the running executable. On Linux it opens /proc/self/exe
+// ("attempting to open it will open the executable", proc_pid_exe(5), man7.org, accessed
+// 2026-12-16), not a path that may have been replaced since start-up; elsewhere it reads the file
+// at os.Executable's path.
 func executableSHA256() (string, error) {
 	path := "/proc/self/exe"
 	if runtime.GOOS != "linux" {

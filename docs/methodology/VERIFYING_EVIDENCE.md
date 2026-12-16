@@ -192,7 +192,28 @@ This is the check that catches a validly signed but **false** result.
 payloads.
 
 **V16 Configuration fingerprint.** Recompute `configurationFingerprint` from the manifest fields as
-defined in `docs/architecture/EVIDENCE_PACK_SPEC.md`. It must equal the recorded value exactly.
+defined in `docs/architecture/EVIDENCE_PACK_SPEC.md` §6. It must equal the recorded value exactly.
+The components `scopes`, `build`, `dependencies` and `tsa` are hashed only when the manifest
+records `configuration.scopes`, `configuration.build` or `configuration.tsaIdentity`; a pack
+without them is checked exactly as before. Then:
+1. If `configuration.build` is present, check it is well formed: `goVersion`, `path` and
+   `module.path` are set; every `settings[].key` is one of the keys the spec lists and keys are
+   in ascending order without repeats; `dependencies` are in ascending `path` order without
+   repeats and each has a `version`; `executableSha256` is 64 lowercase hex characters, or empty
+   with an `executableNote`. You cannot check from the pack that the binary that ran had this
+   digest; to tie the run to a release, compare `executableSha256` with that release's
+   `SHA256SUMS` (and rebuild the release if you want to check the binary itself,
+   `docs/RELEASING.md`).
+2. If `configuration.tsaIdentity` is present, check that its `name` equals the manifest's `tsa`,
+   then parse `plan.tsr` (for example `openssl ts -reply -in plan.tsr -token_in -text` for the
+   policy, and `openssl pkcs7 -inform DER -in plan.tsr -print_certs` for the certificates), take
+   the certificate the token's single SignerInfo identifies, and compare its subject, issuer,
+   serial number, the SHA-256 of its DER encoding, and the token's policy OID with the recorded
+   values (`openssl x509 -noout -serial -fingerprint -sha256` prints the serial and the SHA-256 in
+   upper case, the SHA-256 with colons and the serial with a leading zero where its byte needs
+   one; the pack records both in lower case, without colons or leading zeros). Any difference fails the check. If `manifest.tsr` was signed by a
+   different certificate, the check passes with a warning: the TSA changed its signing
+   certificate between the two stamps.
 
 **V17 Signing key valid at signing time.** Take the key history: the independently obtained one
 if you have it, else `keys/history.jsonl` from the pack. Then check it:

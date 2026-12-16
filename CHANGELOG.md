@@ -5,6 +5,20 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- Configuration fingerprint: **build digest, dependency modules and TSA identity** (PRD
+  F-EVD-04 / FR-EVD-04). Each run records `configuration.build` (the sealing binary's main
+  package and module, Go version, allow-listed build settings, the SHA-256 of the running
+  executable, and every module linked into it, from `runtime/debug.ReadBuildInfo`) and
+  `configuration.tsaIdentity` (subject, issuer, serial and SHA-256 of the certificate that signed
+  `plan.tsr`, and the token's TSA policy OID, with the TSA's name). New optional fingerprint
+  components `build`, `dependencies` and `tsa`, hashed only when present, so older packs (and the
+  committed rule-set test packs) recompute exactly as before. V16 also checks that the build
+  record is well formed and reads the TSA identity again from `plan.tsr`; a `manifest.tsr` signed
+  by another certificate passes with a warning. Shown in the run report (HTML and PDF, section B),
+  `emverify` output and the API run detail (`manifest.build`, `manifest.tsaIdentity`; null for
+  older packs). Free-text build flags (`-ldflags`, `CGO_*FLAGS`) are not recorded. Rule set,
+  results and verdicts are unchanged. **Not built:** tenant licence SKUs and region (need live
+  tenants).
 - Rule set **`rs-1.4.0`** (PRD FR-ENG-04): documented **listing caps** are known limitations. A
   registry cap of behaviour `listing` generates a COMP-001 limitation (`limits.CapLimitation`) with
   the cap's ID, kind, source, access date and `beyondListingPosition` = its number; a `page` cap
@@ -597,6 +611,11 @@ versioning: [SemVer](https://semver.org/).
     `seed-item-lost` (`emctl demo --drift seed-item-lost`).
 
 ### Changed
+- Drift attribution ("the provider changed" or "we changed", FR-DRF-06): a changed `build` or
+  `dependencies` component is our change; the `tsa` component is never counted
+  (`evidence.NotAttributableComponents`), because the time-stamp authority cannot change what a
+  run collects. Applies to drift events, the drift issue detail ("No change on our side") and the
+  Change Event export ("Did our configuration change?").
 - The fixture loader refuses implicit string conversions and empty values (FDL-TYPE): an
   unquoted number or boolean where text is expected (`name: 123`), and `null` or an empty value
   for any key. Quote the text or leave the key out. No shipped fixture changed.
