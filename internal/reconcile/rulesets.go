@@ -55,6 +55,14 @@ type RuleSet struct {
 	// verdict is the worst of the two paths' and the comparison's (F-REC-04, FR-REC-05, ADR-0017).
 	// Since rs-1.5.0.
 	DualPath bool
+	// DeletedNotObservable: seed verification and the stability re-read do not require a read-back
+	// of a seeded item that is deleted when the provider's catalogue declares deleted items of its
+	// kind not visible (model.Observability.DeletedVisible false: Slack messages, Microsoft 365
+	// mail). Such an item is listed in seedCheck.notObservable with a fixed explanation and counts
+	// neither as verified nor as missing; a read of it, if recorded, is ignored. Before, it could
+	// only count as missing, so every run of such a provider with a deleted fixture item would be
+	// SEED_INCOMPLETE. Since rs-1.6.0.
+	DeletedNotObservable bool
 	// Summary says, in one sentence, what the rule set is or what it changed.
 	Summary string
 
@@ -99,8 +107,8 @@ func CatalogueSHA256(catalogue []Rule) (string, error) {
 // the plan.ruleCatalogueHash of packs sealed by the builds that used those rule sets.
 const catalogueRS1SHA256 = "36431f61edcd9ad511b896fa8ad06652af0da68e29ed58615a94cdc7b03f226d"
 
-// catalogueRS15SHA256 is the hash of the 22-rule catalogue of rs-1.5.0 (rulesRS1 plus XPATH-001
-// and XPATH-002).
+// catalogueRS15SHA256 is the hash of the 22-rule catalogue of rs-1.5.0 and rs-1.6.0 (rulesRS1
+// plus XPATH-001 and XPATH-002).
 const catalogueRS15SHA256 = "72b00a14ef93b72e5e97d33c61a9569c41dd43676019461abd9b0df0cd75f7a1"
 
 // released is the registry of released rule sets, oldest first. The last entry is the rule set
@@ -154,6 +162,14 @@ var released = []RuleSet{
 		Summary: "rs-1.4.0 plus dual official-path reconciliation (plan.pathB): both paths are reconciled against the " +
 			"ground truth and with each other (new rules XPATH-001, XPATH-002), findings carry their path, and the verdict " +
 			"is the worst of the two paths' and the comparison's. 22 rules, new catalogue hash.",
+	},
+	{
+		ID: "rs-1.6.0", CatalogueSHA256: catalogueRS15SHA256, catalogue: rules,
+		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}, SeedCheck: true, SettleWindow: true, StabilityReRead: true,
+		FindingTrace: true, ListingCaps: true, DualPath: true, DeletedNotObservable: true,
+		Summary: "rs-1.5.0 plus seed verification of providers that do not show deleted items: a deleted seeded item whose " +
+			"kind the provider's catalogue declares deleted items not visible for is not required to read back " +
+			"(seedCheck.notObservable) instead of counting as missing. Same 22 rules and catalogue hash as rs-1.5.0.",
 	},
 }
 

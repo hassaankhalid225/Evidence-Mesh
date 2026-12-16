@@ -59,7 +59,7 @@ Field definitions: `EVIDENCE_PACK_SPEC.md` §6.1; the verifier checks them (V18)
 ## Rules
 
 <!-- BEGIN GENERATED RULE TABLE (emctl rules) -->
-Rule set **`rs-1.5.0`**.
+Rule set **`rs-1.6.0`**.
 
 | ID | Name | Fires when | Class | Severity | Error category |
 |---|---|---|---|---|---|

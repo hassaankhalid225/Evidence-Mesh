@@ -324,6 +324,16 @@ func ruleSetProblems(rs reconcile.RuleSet, plan *Plan, man *Manifest, col *provi
 			out = append(out, fmt.Sprintf("plan.limitations[%d] (%s) is a listing cap but names rule %s field %q: a listing cap covers only COMP-001", i, l.ID, l.Rule, l.Field))
 		}
 	}
+	// A deleted item that the provider's catalogue declares not visible is listed as not
+	// observable only from rs-1.6.0 (DeletedNotObservable); before, it could only be missing.
+	if !rs.DeletedNotObservable {
+		if sc := man.Results.SeedCheck; sc != nil && len(sc.NotObservable) > 0 {
+			out = append(out, fmt.Sprintf("results.seedCheck.notObservable is present, but it is not part of %s", rs.ID))
+		}
+		if sc := man.Results.StabilityCheck; sc != nil && len(sc.NotObservable) > 0 {
+			out = append(out, fmt.Sprintf("results.stabilityCheck.notObservable is present, but it is not part of %s", rs.ID))
+		}
+	}
 	out = append(out, dualPathProblems(rs, plan, man, col)...)
 	if man.Results.RuleSet != plan.RuleSet {
 		out = append(out, fmt.Sprintf("results.ruleSet %q differs from plan.ruleSet %q", man.Results.RuleSet, plan.RuleSet))
