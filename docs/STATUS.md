@@ -247,7 +247,9 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   person-recorded documented or undocumented link, after a publication delay (default 7 days).
   Writes files only; publishing waits on legal question #12 (founder). It includes the
   provider × evidence-type matrix as of the cutoff; drift we cannot attribute to a provider is
-  shown as "under review", never as the provider's.
+  shown as "under review", never as the provider's. `emctl schedule --changelog-out DIR` keeps the
+  files current after each pass (atomic writes; rewritten only when the content changes, so an
+  idle pass leaves them alone; a missing link log stops the schedule at start-up).
 - **Change watcher and drift feed** (M6, `internal/watch`, `docs/architecture/CHANGE_WATCHER.md`):
   `emctl watch poll` reads 8 published sources (Graph changelog and `$metadata` CSDL,
   Gmail/Drive/Vault Discovery documents, Gmail release notes, Workspace updates, Slack changelog) into a hash-chained change
@@ -306,8 +308,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    endpoint with server-side signing (KMS).
 6. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP,
    veraPDF in CI); a first live Slack, Teams or email delivery. Feeds: run the three drift
-   feeds through an external validator (FR-FEED-02 acceptance; `UNVERIFIED` today); run
-   `emctl changelog` from the scheduler. Change watcher: an OpenAPI YAML differ if ever needed.
+   feeds through an external validator (FR-FEED-02 acceptance; `UNVERIFIED` today). Change watcher: an OpenAPI YAML differ if ever needed.
 
 ## Founder actions (things only you can do)
 1. **Buy test tenants** (about US$82.50/month in total; see `docs/research/00-SYNTHESIS.md`). Start
