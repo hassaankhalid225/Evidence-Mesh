@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +39,8 @@ type alertConfig struct {
 	emailTo                         *string
 	smtp                            smtpFlags
 	routes                          *string
+	retries                         *int
+	retryBase                       *time.Duration
 }
 
 // smtpFlags configure an SMTP server and a sender, shared by alert email and the weekly report.
@@ -88,6 +91,8 @@ func addAlertFlags(fs *flag.FlagSet, prefix string) alertConfig {
 		emailTo:     fs.String(prefix+"email-to", "", "also email alerts to these comma-separated addresses (needs --"+prefix+"email-from and --"+prefix+"smtp-addr)"),
 		smtp:        addSMTPFlags(fs, prefix, "alert emails"),
 		routes:      fs.String(prefix+"routes", "", "routes file (YAML): send matching alerts to further webhooks, chats or email addresses by provider, evidence type, stream, kind, state and severity"),
+		retries:     fs.Int(prefix+"retries", alert.DefaultRetryPolicy.MaxAttempts-1, "retries per delivery within one dispatch, with exponential backoff and jitter (0: one attempt)"),
+		retryBase:   fs.Duration(prefix+"retry-base", alert.DefaultRetryPolicy.BaseDelay, "backoff before the first retry; it doubles per retry (up to 30s)"),
 	}
 }
 
@@ -97,6 +102,48 @@ type alerter struct {
 	min    alert.Severity
 	sinks  []alert.Sink
 	routes []*alert.Routed
+	policy alert.RetryPolicy
+	out    io.Writer
+}
+
+// dispatcher returns a Dispatcher over the store's delivery history (in memory when the store
+// does not exist yet, as for a delivery test before any run). Every attempt that did not deliver
+// is printed: destination name (host only), outcome, status and error class, never a URL.
+func (a *alerter) dispatcher() *alert.Dispatcher {
+	hp := ""
+	if fi, err := os.Stat(a.store); err == nil && fi.IsDir() {
+		hp = filepath.Join(a.store, alert.FileHistory)
+	}
+	return &alert.Dispatcher{Min: a.min, Sinks: a.sinks, Policy: a.policy, History: alert.NewHistory(hp),
+		OnAttempt: func(at alert.Attempt) {
+			if at.Outcome == alert.OutcomeDelivered {
+				return
+			}
+			fmt.Fprintf(a.out, "alerts   %s: delivery %s attempt %d %s (%s)%s\n", at.Destination, at.DeliveryID, at.Attempt,
+				at.Outcome, attemptDetail(at), retryNote(at))
+		}}
+}
+
+// attemptDetail is "<class>[ <status>]: <redacted error>".
+func attemptDetail(at alert.Attempt) string {
+	s := at.ErrorClass
+	if at.HTTPStatus != 0 {
+		s += " " + strconv.Itoa(at.HTTPStatus)
+	}
+	if at.Error != "" {
+		s += ": " + at.Error
+	}
+	return s
+}
+
+func retryNote(at alert.Attempt) string {
+	switch {
+	case at.RetryInMs > 0:
+		return fmt.Sprintf(", retry in %s", (time.Duration(at.RetryInMs) * time.Millisecond).String())
+	case at.NotBefore != "":
+		return ", next dispatch not before " + at.NotBefore
+	}
+	return ""
 }
 
 // newAlerter builds the sinks: always a text line on out, plus the signed webhook, the chat
@@ -106,7 +153,12 @@ func newAlerter(store string, c alertConfig, out io.Writer) (*alerter, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &alerter{store: store, min: min, sinks: []alert.Sink{alert.TextSink{W: out}}}
+	if *c.retries < 0 || *c.retries > 10 || *c.retryBase <= 0 || *c.retryBase > time.Minute {
+		return nil, errors.New("retries must be 0 to 10 and the retry base above 0 and at most 1m")
+	}
+	pol := alert.DefaultRetryPolicy
+	pol.MaxAttempts, pol.BaseDelay = *c.retries+1, *c.retryBase
+	a := &alerter{store: store, min: min, sinks: []alert.Sink{alert.TextSink{W: out}}, policy: pol, out: out}
 	if *c.webhook != "" {
 		secret := os.Getenv(*c.secretEnv)
 		if secret == "" {
@@ -187,6 +239,8 @@ func routeSink(rt alert.Route, c alertConfig) (alert.Sink, error) {
 // failed.
 func (a *alerter) testSend(ctx context.Context, out io.Writer) error {
 	t := alert.TestAlert(time.Now())
+	d := a.dispatcher()
+	d.OnAttempt = nil // the result is printed per destination below
 	var failed []string
 	n := 0
 	for _, s := range a.sinks {
@@ -195,11 +249,8 @@ func (a *alerter) testSend(ctx context.Context, out io.Writer) error {
 		}
 		n++
 		name := s.Name()
-		if r, ok := s.(*alert.Routed); ok {
-			s = r.Destination() // bypass the route's filter
-		}
 		fmt.Fprintf(out, "%s: ", name)
-		if err := s.Send(ctx, t); err != nil {
+		if err := d.SendTest(ctx, t, s); err != nil { // one attempt, a route's filter bypassed, recorded
 			fmt.Fprintf(out, "FAILED: %v\n", err)
 			failed = append(failed, name)
 			continue
@@ -263,29 +314,54 @@ func (a *alerter) dispatch(ctx context.Context) (alert.Result, error) {
 	// One deliverer at a time per store (ADR-0014): two processes moving the same cursor would
 	// send every alert twice and could move the cursor backwards. A busy cursor is not an error
 	// worth retrying at once: the other process is delivering the same alerts.
-	lock, ok, err := filelock.TryAcquire(statePath + ".lock")
+	lock, err := a.lock()
 	if err != nil {
 		return alert.Result{}, err
-	}
-	if !ok {
-		return alert.Result{}, fmt.Errorf("another process (%s) is delivering this store's alerts", filelock.Holder(statePath+".lock"))
 	}
 	defer func() { _ = lock.Release() }()
 	st, err := alert.LoadState(statePath)
 	if err != nil {
 		return alert.Result{}, err
 	}
-	res, derr := alert.Dispatch(ctx, l, st, a.min, a.sinks)
+	res, derr := a.dispatcher().Dispatch(ctx, l, st)
 	if res.Entries > 0 {
 		if err := alert.SaveState(statePath, st); err != nil {
 			return res, err
 		}
 	}
+	// A delivery that failed for good is an ops alert of its own: printed like an alert, kept in
+	// the delivery history (emctl alerts history --state failed) and redeliverable.
+	for _, f := range res.Failed {
+		fmt.Fprintf(a.out, "ALERT ops    delivery-failed %s  alert %s (%s, ledger entry %d) was not delivered after %d attempt(s): %s; see emctl alerts history --state failed, then emctl alerts redeliver --delivery %s  [delivery %s]\n",
+			f.Destination, f.AlertID, f.Kind, f.LedgerSeq, f.Attempts, attemptDetail(f.Last), f.DeliveryID, f.DeliveryID)
+	}
 	return res, derr
+}
+
+// lock takes the store's delivery lock (ADR-0014), held while the cursor or the delivery history
+// is written.
+func (a *alerter) lock() (*filelock.Lock, error) {
+	p := filepath.Join(a.store, fileAlertState) + ".lock"
+	lock, ok, err := filelock.TryAcquire(p)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("another process (%s) is delivering this store's alerts", filelock.Holder(p))
+	}
+	return lock, nil
 }
 
 // cmdAlerts delivers the alerts of every ledger entry recorded since the last delivery.
 func cmdAlerts(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "history":
+			return cmdAlertsHistory(args[1:], stdout, stderr)
+		case "redeliver":
+			return cmdAlertsRedeliver(ctx, args[1:], stdout, stderr)
+		}
+	}
 	fs := flag.NewFlagSet("alerts", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	store := fs.String("store", ".em/store", "run store whose ledger is the alert source")
@@ -296,7 +372,7 @@ func cmdAlerts(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		return err
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl alerts [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--chat-url-env NAME] [--email-to ADDRS --email-from ADDR --smtp-addr HOST:PORT] [--routes FILE [--dry-run]] [--test] [--min-severity low]")
+		fmt.Fprintln(stderr, "usage: emctl alerts [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--chat-url-env NAME] [--email-to ADDRS --email-from ADDR --smtp-addr HOST:PORT] [--routes FILE [--dry-run]] [--test] [--min-severity low] [--retries 3] [--retry-base 1s]\n       emctl alerts history [--store DIR] [--state delivered|pending|failed] [--delivery ID] [--attempts] [--json]\n       emctl alerts redeliver --delivery ID [--store DIR] [destination flags as above]")
 		return errUsage
 	}
 	a, err := newAlerter(*store, cfg, stdout)
@@ -313,9 +389,13 @@ func cmdAlerts(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		return a.testSend(ctx, stdout)
 	}
 	res, err := a.dispatch(ctx)
-	fmt.Fprintf(stdout, "alerts: %d ledger entries processed, %d alert(s) sent, %d below %s\n", res.Entries, res.Sent, res.Filtered, a.min)
+	fmt.Fprintf(stdout, "alerts: %d ledger entries processed, %d alert(s) sent, %d below %s, %d delivery attempt(s), %d delivery(ies) failed for good\n",
+		res.Entries, res.Sent, res.Filtered, a.min, res.Attempts, len(res.Failed))
 	if errors.Is(err, alert.ErrLedgerReplaced) {
 		return fmt.Errorf("%w; the ledger was rebuilt since alerts were last sent. Investigate before resetting %s", err, fileAlertState)
+	}
+	if err == nil && len(res.Failed) > 0 {
+		return fmt.Errorf("%d delivery(ies) failed for good; see emctl alerts history --state failed", len(res.Failed))
 	}
 	return err
 }
