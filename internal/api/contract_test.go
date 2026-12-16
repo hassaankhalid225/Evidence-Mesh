@@ -775,6 +775,15 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		} else if etag != "" {
 			t.Errorf("%s %d: undeclared ETag header", label, resp.StatusCode)
 		}
+		// X-Request-Id: on every response, declared for every response, valid against its schema.
+		rid := resp.Header.Get(headerRequestID)
+		if decl, ok := headers[headerRequestID].(map[string]any); ok {
+			for _, e := range sp.validate(t, sp.resolve(t, decl)["schema"].(map[string]any), rid, label+" X-Request-Id") {
+				t.Error(e)
+			}
+		} else {
+			t.Errorf("%s %d: X-Request-Id is not declared for this response", label, resp.StatusCode)
+		}
 		if resp.StatusCode == http.StatusNotModified {
 			if len(body) != 0 || resp.Header.Get("Content-Type") != "" {
 				t.Errorf("%s: 304 with a body or a Content-Type", label)
@@ -809,6 +818,12 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		}
 		for _, e := range sp.validate(t, media["schema"].(map[string]any), decodeJSON(t, body), fmt.Sprintf("%s %d", label, resp.StatusCode)) {
 			t.Error(e)
+		}
+		if mt == "application/problem+json" {
+			var p Problem
+			if err := json.Unmarshal(body, &p); err != nil || p.RequestID != rid {
+				t.Errorf("%s %d: problem requestId %q, want the X-Request-Id %q (%v)", label, resp.StatusCode, p.RequestID, rid, err)
+			}
 		}
 	}
 	for op, list := range samples {

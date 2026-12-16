@@ -5,6 +5,13 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Request IDs** (API). Every response carries `X-Request-Id` (128 random bits from
+  `crypto/rand`, 32 hex digits, new per request), errors included; every problem document repeats
+  it as `requestId`; emserver writes one `request` log line per request with the ID, method, path
+  (without query), status, size and duration, and never a header, token, cookie or body. A
+  client-supplied `X-Request-Id` is ignored. Documented in `openapi.yaml` (header on every
+  response) and `docs/architecture/API.md` ("Request IDs"); the web app's error panels show the
+  ID (from the header, else from the problem's `requestId`).
 - **Dual official-path runs** (PRD F-REC-04, FR-REC-05; ADR-0017), rule set **`rs-1.5.0`**.
   - The signed plan can pre-register a second official path to the same containers
     (`plan.pathB`: same provider, evidence type, containers and deleted-item setting, another

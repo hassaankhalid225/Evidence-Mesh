@@ -79,6 +79,8 @@ export interface ProblemDetails {
   title: string;
   status: number;
   detail: string;
+  /** The request ID (RFC 9457 extension member), equal to the X-Request-Id header. */
+  requestId?: string;
 }
 
 /** The short name of a problem type, e.g. "ledger-unverified"; "" when not one of ours. */
@@ -141,12 +143,17 @@ export function apiUrl(path: string, query?: Record<string, string | number | bo
   return API_BASE + path + (qs ? `?${qs}` : "");
 }
 
-/** GETs JSON from the API. Throws ApiError for anything but a 2xx JSON response. */
-/** The X-Request-Id header, when present and printable (at most 128 characters). */
-function requestIdOf(res: Response): string | null {
-  const v = res.headers.get("X-Request-Id");
+/** A request ID worth showing: printable ASCII without spaces, at most 128 characters. */
+function printableId(v: string | null | undefined): string | null {
   return v && /^[\x21-\x7e]{1,128}$/.test(v) ? v : null;
 }
+
+/** The X-Request-Id header (emserver sends one on every response), when present and printable. */
+function requestIdOf(res: Response): string | null {
+  return printableId(res.headers.get("X-Request-Id"));
+}
+
+/** GETs JSON from the API. Throws ApiError for anything but a 2xx JSON response. */
 
 export async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
   let res: Response;
@@ -175,7 +182,9 @@ export async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> 
         // not a problem document; reported with the status only
       }
     }
-    throw new ApiError(problem?.detail ?? `HTTP ${res.status}`, res.status, problem, url, requestId);
+    // The header first; a problem document repeats it as requestId (kept when a proxy drops headers).
+    const id = requestId ?? printableId(problem?.requestId);
+    throw new ApiError(problem?.detail ?? `HTTP ${res.status}`, res.status, problem, url, id);
   }
   if (!contentType.includes("application/json")) {
     throw new ApiError(`Unexpected response type "${contentType}".`, res.status, null, url, requestId);

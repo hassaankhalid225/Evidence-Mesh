@@ -14,6 +14,10 @@ type Problem struct {
 	Title  string `json:"title"`
 	Status int    `json:"status"`
 	Detail string `json:"detail"`
+	// RequestID is the X-Request-Id of the response (requestid.go), an RFC 9457 §3.2 extension
+	// member, so a problem copied out of its response still names the request in the server log.
+	// writeProblem fills it in; it is empty only for a problem never sent.
+	RequestID string `json:"requestId,omitempty"`
 }
 
 const problemBase = "https://evidencemesh.io/problems/"
@@ -65,8 +69,13 @@ func internalError() *Problem {
 	return newProblem(http.StatusInternalServerError, ProblemInternal, "internal error; see the server log")
 }
 
+// writeProblem sends p as application/problem+json. The request ID comes from the response's own
+// X-Request-Id header, which the server sets before any handler runs, so every problem names its
+// request without each caller passing the request along. p itself is not modified.
 func writeProblem(w http.ResponseWriter, p *Problem) {
-	b, err := json.Marshal(p)
+	out := *p
+	out.RequestID = w.Header().Get(headerRequestID)
+	b, err := json.Marshal(&out)
 	if err != nil { // cannot happen: Problem has only strings and an int
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

@@ -327,7 +327,11 @@ func LoopbackHosts(addr string) []string {
 	return out
 }
 
-func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
+func (s *Server) serveHTTP(rw http.ResponseWriter, r *http.Request) {
+	// First of all: the request ID header (so every response below carries it) and the request
+	// log line, written when this function returns, after any recovered panic's 500.
+	w, r, logRequest := s.withRequestID(rw, r)
+	defer logRequest()
 	h := w.Header()
 	h.Set(headerContentSecurityPolicy, cspJSON)
 	h.Set("X-Content-Type-Options", "nosniff")

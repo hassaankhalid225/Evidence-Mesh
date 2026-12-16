@@ -326,10 +326,34 @@ depends only on the registry file), and the Change Event export
 - Not tagged: `health`, `openapi.yaml`, `me`, the run detail (it re-verifies the pack each time),
   the HTML reports and the Atom feed.
 
+## Request IDs (`X-Request-Id`)
+
+Every response the server writes carries `X-Request-Id`: 128 bits from `crypto/rand`, as 32
+lowercase hex digits, new for every request (`internal/api/requestid.go`). That includes data,
+`304`, every problem document, the Host check's `403`, a recovered panic's `500`, the web app's
+files and the sign-in routes; it is set before routing, authentication or any handler runs.
+
+- **In problem documents**, as the RFC 9457 §3.2 extension member `requestId`, equal to the
+  header. A problem copied out of the browser therefore still names its request.
+- **In the log**: one `request` line per request (slog, info), written when the response is
+  complete, with `request_id`, `method`, `path`, `status`, `bytes` and `duration`. The path is
+  logged **without the query string** (the sign-in callback's query holds the authorisation code
+  and `state`); no header, cookie, token or body is logged. The other log lines of a request
+  (permission denied, an I/O error behind a `500`) come just before its request line.
+- **Client IDs are ignored.** An `X-Request-Id` sent by the client is neither echoed nor logged:
+  accepting one would let a caller choose what the server log says (log forging, making one
+  request look like another, colliding IDs on purpose). A reverse proxy that assigns its own IDs
+  keeps them in its own log.
+- The web app shows the ID in its error panels ("Request ID"), so a user can quote it to the
+  operator, who finds the request with `grep request_id=<id>` in emserver's log.
+- Not covered: a request `net/http` rejects before the handler runs (a malformed request line or
+  headers over `MaxHeaderBytes`) gets Go's own plain-text `400`/`431` without an ID.
+
 ## Errors
 
-RFC 9457 problem details (`application/problem+json`, `{type, title, status, detail}`) for every
-error, including unknown routes (404) and wrong methods (405 with `Allow`). Types are identifiers
+RFC 9457 problem details (`application/problem+json`, `{type, title, status, detail,
+requestId}`) for every error, including unknown routes (404) and wrong methods (405 with `Allow`).
+`requestId` is the response's `X-Request-Id` (see "Request IDs"). Types are identifiers
 under `https://evidencemesh.io/problems/` (the same convention as the schema IDs; RFC 9457
 §3.1.1 allows non-resolvable type URIs; the pages are not published).
 
@@ -611,7 +635,8 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
 - **Headers on every response:** `Content-Security-Policy` (JSON: `default-src 'none';
   frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox`), `X-Content-Type-Options:
   nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`,
-  `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy: same-origin`.
+  `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy: same-origin`; and
+  `X-Request-Id` (a fresh random ID; see "Request IDs").
 - **The report** is served with `default-src 'none'; style-src 'unsafe-inline'; … sandbox`. The
   template uses an inline `<style>` block and `style` attributes and has no scripts, images or
   forms. Scripts are blocked by `default-src 'none'` and by the sandbox. The sign-in pages
@@ -626,11 +651,21 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
   IdleTimeout 2 min, MaxHeaderBytes 32 KiB. A panic in a handler becomes a 500 problem. Calls to
   the identity provider: 10 s each, 1 MiB bodies, redirects only to the same host.
 - **Determinism.** Response structs fix the field order and every list is sorted, so the same
-  store gives byte-identical responses. The report's "generated at" time is the only clock input
+  store gives byte-identical responses (problem documents differ only in their random
+  `requestId`; data responses carry the ID in the header only, so their bodies and `ETag`s do
+  not change). The report's "generated at" time is the only clock input
   (`Options.Now`). Authentication never changes what an authenticated caller sees.
 
 ## Tests
 
+- **Request IDs** (`requestid_test.go`, `contract_test.go`): `X-Request-Id` on a 200, a 304, a
+  400, a 404, a 405, the Host check's 403 and the web app's files, 32 hex digits and never
+  repeated (also across 200 concurrent requests); every problem's `requestId` equals the header
+  (checked by every test that reads a problem); one `request` log line per request, in order,
+  with the ID, method, status and the path without its query; a client-supplied `X-Request-Id`,
+  a bearer token, a session cookie and a query string never reach the log. The contract test
+  checks that every sampled response declares the header in `openapi.yaml` and matches its
+  pattern.
 - **Contract** (`contract_test.go`): loads `openapi.yaml` with `gopkg.in/yaml.v3`. It checks that
   every path and method in the spec is routed and every route is in the spec. It then sends
   samples to every operation (200s plus 400/404/409/503 against real stores, some tampered) and
