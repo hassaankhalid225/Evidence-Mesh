@@ -136,6 +136,9 @@ versioning: [SemVer](https://semver.org/).
   provider, evidence type, stream pattern, kind, drift state and severity. The file names
   environment variables for credentials and is checked before anything is sent.
   `emctl alerts --dry-run` shows which routes each pending alert would go to.
+- `emctl alerts --test`: one delivery-test alert (kind `test`, no ledger entry, no test result) to
+  every destination, routes included whatever their filter; reports each and exits 1 on any
+  failure (PRD FR-WEB-05 test-send).
 - Customer templates (FR-EVD-10, F-EVD-09, F-DRF-07): `emctl templates` writes four separate,
   editable, unsigned documents as DOCX and Markdown, marked "To be completed and signed by the
   customer": end-user requirements, statement of validation/verification completion (FSR Code

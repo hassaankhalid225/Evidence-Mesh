@@ -21,6 +21,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/canon"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
@@ -38,6 +39,9 @@ const Note = "Test results from EvidenceMesh known-answer testing of evidence co
 const (
 	KindDrift = "drift"
 	KindGap   = "gap"
+	// KindTest is a delivery test (emctl alerts --test). It comes from no ledger entry and
+	// carries no test result.
+	KindTest = "test"
 )
 
 // Severity orders alerts for filtering.
@@ -114,6 +118,17 @@ func FromEntry(e drift.Entry) []Alert {
 		out = append(out, a)
 	}
 	return out
+}
+
+// TestAlert returns a delivery-test alert for the time now. Its ID is derived from the time, so
+// each test is a new alert for receivers that deduplicate by ID. LedgerSeq is -1: it comes from
+// no ledger entry.
+func TestAlert(now time.Time) Alert {
+	at := now.UTC().Format(time.RFC3339Nano)
+	sum := sha256.Sum256([]byte("test:" + at))
+	return Alert{Schema: Schema, ID: hex.EncodeToString(sum[:16]), Kind: KindTest, Severity: Info.String(), sev: Info,
+		Stream: "(delivery test)", LedgerSeq: -1, At: at, Note: Note,
+		Summary: "Delivery test from EvidenceMesh: this message checks that alerts reach this destination. It carries no test result."}
 }
 
 func driftSeverity(to drift.Status) Severity {

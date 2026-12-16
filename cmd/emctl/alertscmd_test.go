@@ -326,3 +326,53 @@ routes:
 		t.Errorf("plain http webhook: %d %q", code, e)
 	}
 }
+
+func TestAlertsDeliveryTest(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(b))
+		mu.Unlock()
+	}))
+	defer hook.Close()
+	smtp := startPlainSMTP(t)
+	t.Setenv(defaultSecretEnv, testSecret)
+	dir := t.TempDir()
+	store := filepath.Join(dir, "store") // no ledger needed: a delivery test reads none
+	routes := filepath.Join(dir, "routes.yaml")
+	// The route only takes confirmed drift; a delivery test reaches it anyway.
+	if err := os.WriteFile(routes, []byte("version: 1\nroutes:\n  - name: confirmed-mail\n    match: {kinds: [drift], states: [confirmed]}\n    email: {to: [dfir@lab.example]}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"alerts", "--store", store, "--test", "--webhook", hook.URL + "/hook", "--routes", routes,
+		"--email-from", "alerts@lab.example", "--smtp-addr", smtp.addr}
+	code, out, e := runCLI(args...)
+	if code != 0 || !strings.Contains(out, "route confirmed-mail (email "+smtp.addr+"): ok") || !strings.Contains(out, "sent to 2 destination(s), 0 failed") {
+		t.Fatalf("test: %d %q %q", code, out, e)
+	}
+	mu.Lock()
+	if len(bodies) != 1 || !strings.Contains(bodies[0], `"kind":"test"`) || !strings.Contains(bodies[0], `"ledgerSeq":-1`) {
+		t.Errorf("webhook bodies: %q", bodies)
+	}
+	mu.Unlock()
+	msgs, _ := smtp.received()
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "INFO test alert") || strings.Contains(msgs[0], "Ledger entry") {
+		t.Errorf("mail: %q", msgs)
+	}
+	if _, err := os.Stat(filepath.Join(store, fileAlertState)); err == nil {
+		t.Error("a delivery test wrote the alert cursor")
+	}
+	// A destination that fails is reported, the others are still tried, and the exit code is 1.
+	bad := append(args[:len(args)-1:len(args)-1], "127.0.0.1:1")
+	if code, out, e := runCLI(bad...); code != 1 || !strings.Contains(out, "FAILED") || !strings.Contains(out, "1 failed") || !strings.Contains(e, "confirmed-mail") {
+		t.Errorf("failing destination: %d %q %q", code, out, e)
+	}
+	if code, _, e := runCLI("alerts", "--store", store, "--test"); code != 1 || !strings.Contains(e, "no destination") {
+		t.Errorf("no destination: %d %q", code, e)
+	}
+	if code, _, e := runCLI("alerts", "--store", store, "--test", "--dry-run"); code != 1 || !strings.Contains(e, "not both") {
+		t.Errorf("both: %d %q", code, e)
+	}
+}

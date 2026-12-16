@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/alert"
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
@@ -180,6 +181,40 @@ func routeSink(rt alert.Route, c alertConfig) (alert.Sink, error) {
 	}
 }
 
+// testSend sends one delivery-test alert to every destination: each sink, and each route's
+// destination regardless of its filter. Every destination is tried; the error names those that
+// failed.
+func (a *alerter) testSend(ctx context.Context, out io.Writer) error {
+	t := alert.TestAlert(time.Now())
+	var failed []string
+	n := 0
+	for _, s := range a.sinks {
+		if _, ok := s.(alert.TextSink); ok {
+			continue // standard output is not a destination
+		}
+		n++
+		name := s.Name()
+		if r, ok := s.(*alert.Routed); ok {
+			s = r.Destination() // bypass the route's filter
+		}
+		fmt.Fprintf(out, "%s: ", name)
+		if err := s.Send(ctx, t); err != nil {
+			fmt.Fprintf(out, "FAILED: %v\n", err)
+			failed = append(failed, name)
+			continue
+		}
+		fmt.Fprintln(out, "ok")
+	}
+	fmt.Fprintf(out, "alerts: delivery test %s sent to %d destination(s), %d failed\n", t.ID, n, len(failed))
+	if n == 0 {
+		return errors.New("no destination configured (use --webhook, --chat, --email-to or --routes)")
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("delivery test failed for %s", strings.Join(failed, ", "))
+	}
+	return nil
+}
+
 // preview prints, for every alert not yet delivered, which routes it would go to. It sends
 // nothing and does not move the cursor.
 func (a *alerter) preview(out io.Writer) error {
@@ -244,19 +279,26 @@ func cmdAlerts(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	store := fs.String("store", ".em/store", "run store whose ledger is the alert source")
 	cfg := addAlertFlags(fs, "")
 	dryRun := fs.Bool("dry-run", false, "print which routes each pending alert would go to; send nothing")
+	test := fs.Bool("test", false, "send one delivery-test alert to every configured destination (routes included, whatever their filter) and report each; the ledger and cursor are not used")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl alerts [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--chat-url-env NAME] [--email-to ADDRS --email-from ADDR --smtp-addr HOST:PORT] [--routes FILE [--dry-run]] [--min-severity low]")
+		fmt.Fprintln(stderr, "usage: emctl alerts [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--chat-url-env NAME] [--email-to ADDRS --email-from ADDR --smtp-addr HOST:PORT] [--routes FILE [--dry-run]] [--test] [--min-severity low]")
 		return errUsage
 	}
 	a, err := newAlerter(*store, cfg, stdout)
 	if err != nil {
 		return err
 	}
+	if *dryRun && *test {
+		return errors.New("use either --dry-run or --test, not both")
+	}
 	if *dryRun {
 		return a.preview(stdout)
+	}
+	if *test {
+		return a.testSend(ctx, stdout)
 	}
 	res, err := a.dispatch(ctx)
 	fmt.Fprintf(stdout, "alerts: %d ledger entries processed, %d alert(s) sent, %d below %s\n", res.Entries, res.Sent, res.Filtered, a.min)
