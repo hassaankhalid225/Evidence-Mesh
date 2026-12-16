@@ -1,3 +1,8 @@
 # Reviewed false positives (gitleaks fingerprints: commit:file:rule:line).
 # A fixed, test-only webhook secret in a test; replaced with a non-key-like value in a later commit.
 89f50da59a6354e731817a6e6d6b7d764666ad10:cmd/emctl/alertscmd_test.go:generic-api-key:17
+# The configuration fingerprint's "api" component: the SHA-256 of the simulated provider's API
+# metadata, in committed test packs from earlier rule sets (internal/evidence/testdata/rulesets).
+# A public hash, not a credential.
+1b4b29433d55fe896a02c5fd8898109e3106c5c7:internal/evidence/testdata/rulesets/rs-1.0.0/pack/manifest.json:generic-api-key:1
+1b4b29433d55fe896a02c5fd8898109e3106c5c7:internal/evidence/testdata/rulesets/rs-1.1.0/pack/manifest.json:generic-api-key:1
