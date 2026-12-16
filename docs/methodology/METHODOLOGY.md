@@ -69,6 +69,12 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
 8. **Verification.** Anyone can check the pack offline (`docs/methodology/VERIFYING_EVIDENCE.md`).
    The verifier **recomputes the result** from the recorded data, so a signed but false result
    is detected.
+9. **One item without the whole pack.** An item inclusion proof (`emctl proof`, checked with
+   `emverify --proof`) shows that one collected or expected record, for example one message, is
+   part of a sealed run's signed Merkle commitment, without disclosing the other records. It proves
+   inclusion only. It does not re-check the run's result (that needs the full pack, step 8), and
+   it says nothing about the other items or about whether a method is valid
+   (`docs/methodology/VERIFYING_EVIDENCE.md`, "Verifying an item inclusion proof").
 
 ## 3. Rules and verdicts
 

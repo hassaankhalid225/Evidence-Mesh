@@ -110,10 +110,11 @@ from `internal/reconcile/rules.go`.
 
 **V11 Ground truth.** `ground-truth.json` must be canonical JSON. Its SHA-256 must equal
 `manifest.groundTruthSha256`. The RFC 6962 root over `items` (leaf = canonical JSON of each item,
-in file order) must equal `manifest.groundTruthRoot`.
+in file order) must equal `manifest.groundTruthRoot`, and the number of items must equal
+`plan.groundTruthItems`.
 
-**V12 Collection.** Same for `collection.json` against `manifest.evidence.collectionSha256` and
-`manifest.evidence.collectionRoot`.
+**V12 Collection.** Same for `collection.json` against `manifest.evidence.collectionSha256`,
+`manifest.evidence.collectionRoot` and `manifest.evidence.collectionItems`.
 
 **V13 Raw captures.** Every file under `captures/` must sit at `captures/<d[0:2]>/<d>`, where
 `<d>` is 64 lowercase hex characters, and its SHA-256 must equal `<d>`. The set of digests must include every `captureRef` in
@@ -268,6 +269,81 @@ never recorded gaps (or whose scheduler did not run at all) leaves none. Compare
 schedule you were told about: a stream with fewer runs than its schedule implies and no gap entries
 for the difference is a question to ask the publisher.
 
+## Verifying an item inclusion proof
+
+An item proof (`*.proof.json`, schema `item-proof/v1`) shows that **one item record**, for
+example one collected message, was part of a sealed run, without the rest of the pack. The
+publisher (or anyone holding the pack) exports it with `emctl proof`; the recipient checks it
+offline:
+
+```
+emctl proof --pack run_<id> --item bulk-0001 --key root.pub.pem --tsa-root tsa-root.pem --out bulk-0001.proof.json
+emverify --proof bulk-0001.proof.json --item bulk-0001 --run run_<id> --key root.pub.pem --tsa-root tsa-root.pem
+```
+
+`--item` is the fixture key of the item. `emctl proof --tree ground-truth` proves the expected
+record (from the pre-registered plan) instead of the collected one; `--provider-id` and `--index`
+select an item by provider ID or position. The format is `EVIDENCE_PACK_SPEC.md` §14.
+
+**What a proof shows.** The item record in the proof is exactly leaf `leafIndex` of the
+collection (or ground-truth) Merkle tree whose root and size the run's signed, time-stamped
+manifest (and plan) carry. It is the same check V12 (or V11) makes for every item of a full pack,
+for one item.
+
+**What it does not show.** Anything about the other items, the verdict being right (that needs
+the full pack: V14 recomputes it), or that any method is valid. The manifest inside the proof
+states the recorded verdict and findings, but only full-pack verification checks them. A proof
+discloses the signed plan and manifest, including findings about other items (§14.3 of the
+specification).
+
+**Procedure.** Use the inputs listed under "Inputs you need" (the publisher's key and a trusted TSA
+root, obtained independently). Run every check:
+
+**I01 Proof file format.** The file is JSON with exactly the members `schema`, `runId`, `tree`,
+`leafIndex`, `treeSize`, `item`, `auditPath`, `files`, `wording` and nothing after it. `schema` is
+`https://evidencemesh.io/schemas/item-proof/v1`; `tree` is `collection` or `ground-truth`;
+`0 ≤ leafIndex < treeSize`; each `auditPath` entry is 64 lowercase hex characters; `item` is a JSON
+object that canonicalises under RFC 8785 (integers only, as in all packs). `files` maps pack paths
+to standard base64: only `plan.dsse.json`, `plan.tsr`, `manifest.dsse.json`, `manifest.tsr` (all
+four required), `plan.json`, `manifest.json`, `keys/<id>.pub.pem`, `keys/history.jsonl` and
+`tsa/tsa-root.pem` are allowed. If I01 fails, stop: nothing in the file can be relied on.
+
+**I02–I09.** Decode `files` and apply V01 (I02), V02 (I03), V03 (I04), V04 (I05), V05 (I06), V06
+(I07), V07 (I08) and V17 (I09) exactly as for a pack, treating `files` as the pack's files. A
+digest-statement envelope is resolved against `plan.json` / `manifest.json` in `files`.
+
+**I10 Plan and run.** The plan and manifest payloads have the v1 schemas,
+`manifest.planPayloadSha256` = SHA-256 of the plan payload, `plan.groundTruthRoot` =
+`manifest.groundTruthRoot`, and `manifest.runId` = the proof's `runId`.
+
+**I11 Inclusion.** Take root and size from the signed payloads: for `collection`,
+`manifest.evidence.collectionRoot` and `manifest.evidence.collectionItems`; for `ground-truth`,
+`manifest.groundTruthRoot` and `plan.groundTruthItems`. `treeSize` must equal the size. Compute
+`leaf = RFC 8785 canonical bytes of item` and `r = SHA-256(0x00 ‖ leaf)`, then apply RFC 9162
+§2.1.3.2:
+
+```
+fn = leafIndex; sn = treeSize − 1
+for each p in auditPath:
+    if sn == 0: fail
+    if fn is odd or fn == sn:
+        r = SHA-256(0x01 ‖ p ‖ r)
+        if fn is even: while fn is even and fn ≠ 0: fn >>= 1; sn >>= 1
+    else:
+        r = SHA-256(0x01 ‖ r ‖ p)
+    fn >>= 1; sn >>= 1
+pass if sn == 0 and r == root
+```
+
+**I12 Expected item and run** (only if you were told which item and run to expect). The item's
+fixture key must be the one you expect: its `key`, or for a collected item (which has none) the
+part of its `marker` after `EM1-<first 8 characters of plan.fixture.sourceHash>-`. The run ID must
+be the one you expect. Without this check, a valid proof of a *different* item or run would pass.
+
+The proof **verifies** if and only if no check failed and I11 was performed. Show warnings (I02,
+I05, I09) to the reader. Exit status of `emverify --proof`: `0` verified, `1` verification failed,
+`2` usage or I/O error.
+
 ## Verifying a ZIP archive
 
 `emverify` accepts a ZIP archive wherever it accepts a pack directory, for run packs and period
@@ -359,6 +435,7 @@ emverify --key root.pub.pem --tsa-root tsa-root.pem --key-history history.jsonl 
 emverify --key root.pub.pem --tsa-root tsa-root.pem --key-history history.jsonl run_<id>.zip
 emverify --json path/to/pack > report.json
 emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/period-pack
+emverify --key root.pub.pem --tsa-root tsa-root.pem --proof item.proof.json --item KEY --run run_<id>
 ```
 
 Exit status: `0` verified, `1` verification failed, `2` usage or I/O error, or a ZIP archive

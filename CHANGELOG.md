@@ -21,6 +21,14 @@ versioning: [SemVer](https://semver.org/).
 - `GET /api/v1/alerts/deliveries`: the alert delivery history, read only. The first route that
   needs `alerts:admin` (ADR-0013 "Manage subscriptions"); a caller with `read` only, including a
   loopback server without authentication, gets 403.
+- Per-item Merkle inclusion proofs (PRD F-EVD-11 / FR-EVD-13): `emctl proof --pack DIR|ZIP
+  (--item KEY | --provider-id ID | --index N) [--tree collection|ground-truth]` exports a
+  self-contained proof (schema `item-proof/v1`) that one item record was part of a sealed run,
+  without the other items; `emverify --proof FILE [--item KEY] [--run RUNID]` verifies it offline
+  with checks I01–I12. Proofs use the roots and counts the signed manifest and plan already carry,
+  so every existing v1 pack can produce them. EVIDENCE_PACK_SPEC.md §14; VERIFYING_EVIDENCE.md;
+  demo step 4b. The Merkle code is tested against the 98 inclusion-proof probes of the
+  transparency-dev/merkle reference implementation.
 - Period Validation Evidence Report as JSON: `emctl report --period DIR --format json` writes
   schema `period-report/v1` (`internal/report/period-report-v1.schema.json`, embedded) from the
   same model as the HTML and PDF. Every FR-EVD-05 section A–P is present in order with its clause
@@ -351,6 +359,9 @@ versioning: [SemVer](https://semver.org/).
     `seed-item-lost` (`emctl demo --drift seed-item-lost`).
 
 ### Changed
+- Verifier checks V11 and V12 also require the number of ground-truth and collected items to
+  equal the signed counts (`plan.groundTruthItems`, `manifest.evidence.collectionItems`), which
+  item proofs use as tree sizes. Packs written by EvidenceMesh always had matching counts.
 - A locked ledger append (`drift.LedgerFile`) verifies only the entries added since the process
   last verified the ledger, after checking the SHA-256 of the bytes it verified then; any
   mismatch falls back to the full verification, which refuses the same tampered ledgers as

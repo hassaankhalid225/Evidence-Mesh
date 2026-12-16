@@ -1,7 +1,7 @@
 # Evidence Pack Specification — format version 1
 
 _Status: normative for format v1 · 2026-12-15 · Source of truth: `internal/evidence/` (`pack.go`,
-`manifest.go`, `dsse.go`, `tsa.go`, `verify.go`), `internal/canon`, `internal/merkle`,
+`manifest.go`, `dsse.go`, `tsa.go`, `verify.go`, `proof.go`), `internal/canon`, `internal/merkle`,
 `internal/capture`, `internal/model`, `internal/provider`, `internal/reconcile`._
 
 This document describes **what the code writes and checks today**. Where this text and the code
@@ -419,6 +419,10 @@ Leaves are taken **in the order of the `items` array in the file**:
 
 Only top-level items are leaves; children are inside their parent's leaf.
 
+The number of leaves is signed too: `plan.groundTruthItems` for the ground-truth tree and
+`manifest.evidence.collectionItems` for the collection tree (V11, V12). An item inclusion proof
+(§14) uses these counts as the tree size.
+
 `model.Item` JSON fields: `key`?, `kind`, `container`?, `parent`?, `providerId`?, `marker`?,
 `fields` (map string→string, canonical text forms), `expect`? (map field→mode), `deleted` (bool),
 `edited` (bool), `history`? (array of maps), `children`? (array of items), `rawRef`?, `position`
@@ -480,8 +484,8 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V08 | Manifest references this plan | `SHA-256(plan payload) == manifest.planPayloadSha256`. |
 | V09 | Method unchanged since plan | `plan.fixture == manifest.fixture`, `plan.groundTruthRoot == manifest.groundTruthRoot`, `plan.groundTruthSha256 == manifest.groundTruthSha256`, `plan.recipe` deep-equals `manifest.recipe`, `plan.ruleSet == manifest.versions.ruleSet`. |
 | V10 | Rule catalogue matches this verifier | `plan.ruleCatalogueHash` equals the verifier's own `RuleCatalogueHash()` **and** `plan.ruleSet` equals the verifier's `RuleSetVersion`. |
-| V11 | Ground truth integrity | File parses as JSON (else FAIL); `SHA-256(ground-truth.json) == manifest.groundTruthSha256`, `ItemsRoot == manifest.groundTruthRoot`, file is canonical. |
-| V12 | Collection integrity | File parses as JSON (else FAIL); `SHA-256(collection.json) == evidence.collectionSha256`, `ItemsRoot == evidence.collectionRoot`, file is canonical. |
+| V11 | Ground truth integrity | File parses as JSON (else FAIL); `SHA-256(ground-truth.json) == manifest.groundTruthSha256`, `ItemsRoot == manifest.groundTruthRoot`, number of items `== plan.groundTruthItems`, file is canonical. |
+| V12 | Collection integrity | File parses as JSON (else FAIL); `SHA-256(collection.json) == evidence.collectionSha256`, `ItemsRoot == evidence.collectionRoot`, number of items `== evidence.collectionItems`, file is canonical. |
 | V13 | Raw captures integrity | Every capture file is named by 64 lowercase hex characters under its two-character shard and hashes to its name; every referenced digest is present; no files outside the §2 layout; `CapturesRoot == evidence.capturesRoot`; file count `== evidence.captureCount`. |
 | V14 | Results recomputed independently | Running the verifier's own `reconcile.Reconcile(groundTruth, collection, {plan.limitations, plan.baselineSchema vs. fingerprint of shipped captures, seedVerification: plan.seedVerification != ""})` (which includes the seed check from `collection.seedReadBack`) gives a result whose `ResultHash == manifest.resultHash`; also `ResultHash(manifest.results) == manifest.resultHash` and the recomputed verdict equals `manifest.results.verdict`. |
 | V15 | Readable copies match | `plan.json` and `manifest.json` are byte-identical to the signed payloads. |
@@ -500,6 +504,10 @@ close three verifier gaps", regression tests in `internal/evidence/evidence_test
    after the plan.
 3. Capture file names must be 64 lowercase hex characters (V13).
 4. Unparseable `ground-truth.json` / `collection.json` now fail V11 / V12 explicitly.
+5. _(2026-12-16, with item proofs.)_ V11 / V12 also compare the number of items with the signed
+   counts `plan.groundTruthItems` / `evidence.collectionItems`, which item proofs use as tree sizes
+   (§14). Before, a wrong count was not detected. Honest packs always had the right counts, so no
+   existing pack is affected.
 
 Still by design: V07 allows equal timestamps; with one-second TSA resolution, plan and manifest often share a time.
 
@@ -512,6 +520,7 @@ Still by design: V07 allows equal timestamps; with one-second TSA resolution, pl
 | Plan schema | `https://evidencemesh.io/schemas/test-plan/v1` | Any field added, removed or re-typed in `evidence.Plan`. |
 | Manifest schema | `https://evidencemesh.io/schemas/run-manifest/v1` | Any field added, removed or re-typed in `evidence.Manifest` or the types it embeds. |
 | DSSE payload types | `…; version=1` | Bumped together with the schema identifier of the same document. |
+| Item proof | `https://evidencemesh.io/schemas/item-proof/v1` (§14) | Any field added, removed or re-typed in `evidence.ItemProof`, a new tree, or a change to the leaf or audit-path rules. The proof is unsigned; it carries signed files and is verified against them. |
 | Rule set | `rs-1.1.0` (+ `ruleCatalogueHash`) | Any change in rule behaviour, verdict policy or catalogue text. `rs-1.1.0` added the `SEED_INCOMPLETE` verdict; the catalogue (and its hash) is unchanged from `rs-1.0.0`. |
 | Fixture language | `apiVersion: evidencemesh.io/v1` | Breaking change to the fixture format. |
 | Marker format | `EM1-<sourceHash[0:8]>-<key>` | Change of marker layout. |
@@ -555,7 +564,7 @@ Rules:
 | FR-SEED-02 seed verification after a **settle window** via an independent read path | Read-back by provider ID before collection (simulated provider only; `results.seedCheck`, `SEED_INCOMPLETE`). No settle-window wait yet; M365, Slack and Gmail connectors do not implement `provider.SeedVerifier` yet. |
 | FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; no build digests, no scopes/SKU/region yet. |
 | FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Built: `keys/history.jsonl` (ADR-0007), check V17 (and P02 for period packs); `emverify --key-history` for an independently obtained copy. |
-| FR-EVD-13 per-item inclusion proofs (`emverify --item`) | `merkle.InclusionProof` / `VerifyInclusion` exist and are tested; not wired into packs or CLI. |
+| FR-EVD-13 per-item inclusion proofs (`emverify --item`) | Built (§14): proofs are exported **on request** with `emctl proof` for any item of any v1 pack and checked with `emverify --proof FILE [--item KEY]`. Packs do not ship pre-computed proofs: a proof is computed from the pack on request (about 19 KB for one message of the 209-item demo mail run, most of it the signed plan and manifest), so the "evidence types selected by the user" become a per-request choice of item and tree. |
 | ADR-0004 `result_hash` | Implemented as `resultHash` (camelCase). |
 | `docs/methodology/VERIFYING_EVIDENCE.md` (referenced by `manifest.verification`, `VERIFY.md`, code comments) | Written (V01–V16, period packs P01–P09). |
 | Demo recipe `evidenceType` | Set to the fixture set name (`sim-mail-core`) while `plan.evidenceType` is `mail`. |
@@ -727,3 +736,80 @@ payload is the RFC 8785 canonical JSON
 
 The token is over SHA-256 of the first signature's bytes, as for every other envelope (§4).
 `emctl heads` writes `<store>/heads.jsonl` and refuses to append a head the ledger contradicts.
+
+## 14. Item inclusion proofs (`item-proof/v1`)
+
+PRD F-EVD-11 / FR-EVD-13, ADR-0004. Built by `evidence.BuildItemProofFS` (`emctl proof`),
+verified by `evidence.VerifyItemProof` (`emverify --proof`).
+
+An item proof is a self-contained JSON file that shows **one item record was part of a sealed
+run** without the other items: the recipient gets the item, its Merkle audit path, and the signed
+plan and manifest with their time-stamps. It needs no change to the pack format: the leaves are
+exactly the §8.1 leaves, and the roots and sizes are the ones the signed plan and manifest already
+carry. So every pack of format v1, including packs sealed before proofs existed, can produce
+proofs.
+
+### 14.1 Trees
+
+| `tree` | Leaves (§8.1) | Root | Size |
+|---|---|---|---|
+| `collection` | `collection.json` items, in collection order | `manifest.evidence.collectionRoot` | `manifest.evidence.collectionItems` |
+| `ground-truth` | `ground-truth.json` items, sorted (`model.SortItems`) | `manifest.groundTruthRoot` (= `plan.groundTruthRoot`, pre-registered) | `plan.groundTruthItems` |
+
+A `collection` proof shows what the method under test returned for the item; a `ground-truth`
+proof shows what was expected for it, as fixed in the plan before collection.
+
+### 14.2 File format
+
+The file is UTF-8 JSON (indented, two spaces, trailing newline; members in this order; `files`
+sorted by name; `<`, `>`, `&` not escaped). It is **not** signed and need not be canonical; the
+verifier decodes it strictly (unknown members and trailing data are rejected).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema` | string | `https://evidencemesh.io/schemas/item-proof/v1` |
+| `runId` | string | The run the proof is for; must equal the signed `manifest.runId` |
+| `tree` | string | `collection` or `ground-truth` (§14.1) |
+| `leafIndex` | integer | Zero-based position of the leaf, `0 ≤ leafIndex < treeSize` |
+| `treeSize` | integer | Number of leaves; must equal the signed size (§14.1) |
+| `item` | object | The item (`model.Item`, §8.1). **The leaf is the RFC 8785 canonical form of this object** (§3) |
+| `auditPath` | array of string | RFC 6962 audit path (`PATH(m, D[n])`, RFC 6962 §2.1.1) from the leaf's sibling up to the root's child, each 64 lowercase hex characters; `[]` for a one-leaf tree |
+| `files` | object | Pack files by their pack path (§2), each the standard base64 (RFC 4648 §4, padded) of the file's exact bytes. Always `plan.dsse.json`, `plan.tsr`, `manifest.dsse.json`, `manifest.tsr`; `plan.json` / `manifest.json` only when the matching envelope signs a digest statement (§4.4); every `keys/<keyid>.pub.pem` and `keys/history.jsonl` of the pack; `tsa/tsa-root.pem` when present. No other name is allowed. |
+| `wording` | string | `evidence.ProofWording`: what the proof shows and does not show (informational, not checked) |
+
+A collected item carries no `key`; its fixture key is the end of its marker
+`EM1-<plan.fixture.sourceHash[0:8]>-<key>` (`evidence.ItemKey`). `emctl proof --item KEY` selects
+by that key (key or marker), `--provider-id` by provider ID, `--index` by leaf index; criteria that
+match several leaves (a duplicated item) must be narrowed with `--index`. `emctl proof` verifies
+the pack first (V01–V17) and checks the proof before writing it; the export is deterministic.
+
+### 14.3 Disclosure
+
+A proof discloses the one item, the hashes of sibling subtrees, and the whole signed plan and
+manifest. The manifest holds the run's results, so findings about **other** items (their keys,
+provider IDs and the compared values, clipped to 512 bytes) are disclosed with it; the other
+items' records, the ground truth, the collection and the raw captures are not. Leaves are not
+salted: someone who can guess another item's exact canonical record can confirm the guess against
+a sibling hash. Items are synthetic test fixtures in isolated test tenants (THREAT_MODEL.md §3.6).
+
+### 14.4 Verification (checks I01–I12)
+
+| ID | Check | Passes when |
+|---|---|---|
+| I01 | Proof file format | §14.2 holds: known schema, known tree, `0 ≤ leafIndex < treeSize`, hex audit path, the item canonicalises (§3) to a JSON object, only allowed file names, valid base64, the four required files present. **If I01 fails, no other check is run.** |
+| I02 | Publisher key | As V01, for the keys in `files` (or the supplied keys). |
+| I03 | Plan signature | As V02 for `plan.dsse.json` (a digest statement is resolved against `files`). |
+| I04 | Manifest signature | As V03 for `manifest.dsse.json`. |
+| I05 | TSA trust | As V04, for `tsa/tsa-root.pem` in `files` (or the supplied roots). |
+| I06 | Plan time-stamp | As V05. |
+| I07 | Manifest time-stamp | As V06. |
+| I08 | Plan registered before results | As V07. |
+| I09 | Signing key valid at signing time | As V17, with the supplied key history or `keys/history.jsonl` in `files`. |
+| I10 | Manifest belongs to this plan and run | Plan and manifest payloads have the v1 schemas; `SHA-256(plan payload) == manifest.planPayloadSha256`; `plan.groundTruthRoot == manifest.groundTruthRoot`; `manifest.runId == runId`. |
+| I11 | Item included in the signed Merkle tree | `treeSize` equals the signed size (§14.1), and RFC 9162 §2.1.3.2 verification of `LeafHash(JCS(item))` at `leafIndex` in a tree of `treeSize` with `auditPath` gives exactly the signed root. |
+| I12 | Proof is for the expected item and run | Only with expectations (`emverify --item KEY`, `--run RUNID`): the item's fixture key (`evidence.ItemKey`) and the run ID equal them. |
+
+The proof **verifies** if and only if no check failed and I11 ran. Warnings (I02, I05, I09) must be
+shown. Exit status of `emverify --proof`: `0` verified, `1` verification failed, `2` usage or I/O
+error. The Merkle code is tested against the 98 inclusion-proof probes of the transparency-dev
+reference implementation (`internal/merkle/testdata/`).
