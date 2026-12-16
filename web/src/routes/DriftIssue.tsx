@@ -18,7 +18,8 @@ import { LedgerPanel } from "../components/LedgerPanel";
 import { Empty, PageHeader, Section, TableRegion, td, tdNum, th, thNum } from "../components/Page";
 import { QueryView } from "../components/QueryView";
 import { Time } from "../components/Time";
-import { diffLines, jsonLines, sideBySide, type DiffCell } from "../lib/diff";
+import { diffLines, jsonLines, sideBySide } from "../lib/diff";
+import { diffCounts, LineDiffTable } from "../components/LineDiff";
 import { ExternalIcon } from "../components/icons";
 import { formatAge, plural, safeHttpUrl } from "../lib/format";
 
@@ -340,41 +341,6 @@ function WhatChanged({ d }: { d: DriftIssueDetail }) {
 
 // ---- Before / after ---------------------------------------------------------------------------
 
-const marker: Record<DiffCell["kind"], string> = { same: " ", del: "-", add: "+" };
-const srMarker: Record<DiffCell["kind"], string> = { same: "", del: "removed:", add: "added:" };
-const cellTone: Record<DiffCell["kind"], string> = {
-  same: "",
-  del: "bg-fail-bg text-fail-fg",
-  add: "bg-pass-bg text-pass-fg",
-};
-
-function DiffSide({ cell }: { cell: DiffCell | null }) {
-  if (!cell) {
-    return (
-      <>
-        <td className="border-b border-border px-2 align-top" />
-        <td className="border-b border-border px-2 align-top" />
-      </>
-    );
-  }
-  return (
-    <>
-      <td className="border-b border-border px-2 text-right align-top text-xs text-muted tabular-nums select-none">
-        {cell.line}
-      </td>
-      <td
-        className={`border-b border-border px-2 align-top font-mono text-xs whitespace-pre-wrap break-all ${cellTone[cell.kind]}`}
-      >
-        <span aria-hidden="true" className="select-none">
-          {marker[cell.kind]}{" "}
-        </span>
-        {srMarker[cell.kind] ? <span className="sr-only">{srMarker[cell.kind]}</span> : null}
-        {cell.text}
-      </td>
-    </>
-  );
-}
-
 function snapshotLabel(s: ItemSnapshot | null, side: "before" | "after"): string {
   if (!s) return side === "before" ? "no baseline record" : "no record";
   return s.runId;
@@ -449,8 +415,7 @@ function ItemDiff({ it, d, index }: { it: AffectedItem; d: DriftIssueDetail; ind
     );
   }
   const rows = sideBySide(diffLines(jsonLines(before), jsonLines(after)));
-  const removed = rows.filter((r) => r.left?.kind === "del").length;
-  const added = rows.filter((r) => r.right?.kind === "add").length;
+  const { removed, added } = diffCounts(rows);
   return (
     <div className="space-y-2">
       <h3 id={headingId} className="text-base font-semibold">
@@ -468,38 +433,26 @@ function ItemDiff({ it, d, index }: { it: AffectedItem; d: DriftIssueDetail; ind
           ? "The two records are identical."
           : `${plural(removed, "line")} removed, ${plural(added, "line")} added (marked - and +).`}
       </p>
-      <TableRegion label={`Before and after of item ${name}`}>
-        <table className="w-full border-collapse">
-          <caption className="sr-only">
+      <LineDiffTable
+        label={`Before and after of item ${name}`}
+        caption={
+          <>
             Canonical record of item {name}: before (run {snapshotLabel(it.before, "before")}) and after (run{" "}
             {snapshotLabel(it.after, "after")}), line by line
-          </caption>
-          <thead>
-            <tr>
-              <th scope="col" className={thNum}>
-                Line
-              </th>
-              <th scope="col" className={th}>
-                Before: <span className="font-mono normal-case">{snapshotLabel(it.before, "before")}</span>
-              </th>
-              <th scope="col" className={thNum}>
-                Line
-              </th>
-              <th scope="col" className={th}>
-                After: <span className="font-mono normal-case">{snapshotLabel(it.after, "after")}</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r, k) => (
-              <tr key={k}>
-                <DiffSide cell={r.left} />
-                <DiffSide cell={r.right} />
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </TableRegion>
+          </>
+        }
+        left={
+          <>
+            Before: <span className="font-mono normal-case">{snapshotLabel(it.before, "before")}</span>
+          </>
+        }
+        right={
+          <>
+            After: <span className="font-mono normal-case">{snapshotLabel(it.after, "after")}</span>
+          </>
+        }
+        rows={rows}
+      />
       <div className="grid gap-4 sm:grid-cols-2">
         {it.before ? <RequestFacts s={it.before} label="Before: recorded request" /> : <div />}
         {it.after ? <RequestFacts s={it.after} label="After: recorded request" /> : null}
