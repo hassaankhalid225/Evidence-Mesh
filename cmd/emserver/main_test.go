@@ -317,3 +317,78 @@ func (s *safeBuffer) String() string {
 	defer s.mu.Unlock()
 	return s.b.String()
 }
+
+// --orgs (ADR-0017): each organisation's token reads that organisation only; the per-store flags
+// and running without authentication are refused.
+func TestServeWithOrgs(t *testing.T) {
+	dir := t.TempDir()
+	tok := map[string]string{}
+	for _, id := range []string{"acme", "beta"} {
+		if err := os.MkdirAll(filepath.Join(dir, id, "store"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if tok[id], err = apitoken.Add(filepath.Join(dir, id, "tokens.jsonl"), id+"-ci", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	orgsFile := write("orgs.json", `{"version":1,"organisations":[
+	  {"id":"acme","name":"Acme","store":"acme/store","apiTokens":"acme/tokens.jsonl"},
+	  {"id":"beta","name":"Beta","store":"beta/store","apiTokens":"beta/tokens.jsonl"}]}`)
+	addr, stop, logs := start(t, "--orgs", orgsFile, "--addr", "127.0.0.1:0")
+	client := &http.Client{Timeout: 5 * time.Second}
+	me := func(authz string) (int, string) {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+addr+"/api/v1/me", nil)
+		if authz != "" {
+			req.Header.Set("Authorization", authz)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	for id, want := range map[string]string{"acme": `"organisation":{"id":"acme","name":"Acme"}`, "beta": `"organisation":{"id":"beta","name":"Beta"}`} {
+		if code, body := me("Bearer " + tok[id]); code != 200 || !strings.Contains(body, want) {
+			t.Errorf("%s: %d %s", id, code, body)
+		}
+	}
+	if code, _ := me(""); code != http.StatusUnauthorized {
+		t.Errorf("no credential: %d", code)
+	}
+	if code := stop(); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if l := logs.String(); !strings.Contains(l, "orgs=acme,beta") || !strings.Contains(l, "auth=tokens") || strings.Contains(l, tok["acme"]) {
+		t.Fatalf("log: %s", l)
+	}
+
+	rolesOnly := write("roles-only.json", `{"version":1,"organisations":[{"id":"acme","name":"Acme","store":"acme/store","roles":"acme/roles.json"}]}`)
+	shared := write("shared.json", `{"version":1,"organisations":[
+	  {"id":"acme","name":"Acme","store":"acme/store","apiTokens":"acme/tokens.jsonl"},
+	  {"id":"beta","name":"Beta","store":"acme/store","apiTokens":"beta/tokens.jsonl"}]}`)
+	for name, args := range map[string][]string{
+		"orgs and store":    {"--orgs", orgsFile, "--store", dir},
+		"orgs and tokens":   {"--orgs", orgsFile, "--api-tokens", filepath.Join(dir, "acme", "tokens.jsonl")},
+		"orgs and watch":    {"--orgs", orgsFile, "--watch-dir", dir},
+		"orgs and key":      {"--orgs", orgsFile, "--key", orgsFile},
+		"orgs behind proxy": {"--orgs", orgsFile, "--no-auth-behind-proxy"},
+		"missing file":      {"--orgs", filepath.Join(dir, "nope.json")},
+		"shared store":      {"--orgs", shared},
+		"no authentication": {"--orgs", rolesOnly},
+	} {
+		var stderr bytes.Buffer
+		if code := run(context.Background(), append(args, "--addr", "127.0.0.1:0"), io.Discard, &stderr, nil); code != 2 {
+			t.Errorf("%s: exit %d, want 2 (%s)", name, code, stderr.String())
+		}
+	}
+}
