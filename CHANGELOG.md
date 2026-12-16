@@ -5,6 +5,26 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **AWS KMS signer** (M8, ADR-0019; PRD FR-EVD-10/11). Tested against a local contract fake
+  only: no AWS account has been used yet.
+  - AWS KMS offers Ed25519 (key spec `ECC_NIST_EDWARDS25519`, algorithm `ED25519_SHA_512`,
+    `MessageType: RAW`; AWS docs accessed 2026-12-16), so **the pack format does not change**: a
+    KMS signature is a plain Ed25519 signature, and `emverify` and the in-repo verifier are
+    unchanged. No ECDSA P-256 signature type was added; P-256 and RSA KMS keys are refused.
+  - `internal/kmssign`: an `evidence.Signer` with the documented 4096-byte message limit (larger
+    payloads are signed through ADR-0008 digest statements). It checks the key's spec, usage,
+    algorithms and SPKI public key with `GetPublicKey`, pins the key ARN, and refuses any
+    signature that is not 64 bytes, names another key or algorithm, or fails local verification.
+  - Credentials only from the AWS SDK default chain (official `aws-sdk-go-v2`, pinned); no wire
+    logging; at most 3 attempts per call, so throttling surfaces as an error.
+  - `emctl keys add-kms --dir DIR --kms-key REF` adds the KMS key to the signed key history;
+    `emctl demo|bundle|heads --kms-key REF` sign with it only while the history allows it.
+  - `internal/kmssign/kmsfake`: an `httptest` server speaking the KMS JSON protocol for `Sign`
+    and `GetPublicKey`, used for end-to-end and negative tests (KMS errors, bounded throttling,
+    wrong key spec, wrong algorithm label, tampered statements, key not in the history).
+  - Docs: `docs/user-guide/KMS_SIGNING.md` (setup and the least-privilege IAM policy:
+    `kms:Sign` with `ED25519_SHA_512`/`RAW` conditions and `kms:GetPublicKey` on one key);
+    THREAT_MODEL §3.2a, R6 closed, R21 added.
 - **Dual official-path runs** (PRD F-REC-04, FR-REC-05; ADR-0017), rule set **`rs-1.5.0`**.
   - The signed plan can pre-register a second official path to the same containers
     (`plan.pathB`: same provider, evidence type, containers and deleted-item setting, another

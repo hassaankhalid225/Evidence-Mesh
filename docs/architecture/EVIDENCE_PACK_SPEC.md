@@ -25,7 +25,7 @@ statement that any method is valid and makes no claim about admissibility (manif
 | **Manifest** | The signed record of the run (`evidence.Manifest`). |
 | **JCS** | RFC 8785 JSON Canonicalization Scheme, restricted to the EvidenceMesh profile (§3). |
 | **hex** | Lowercase hexadecimal, no prefix. Every hash in a pack is SHA-256 rendered as 64 hex characters. |
-| **Publisher** | Whoever holds the Ed25519 signing key that signed the plan and manifest. |
+| **Publisher** | Whoever holds the Ed25519 signing key that signed the plan and manifest (a key file, or a key in AWS KMS, ADR-0019). |
 | **Key ID** | `hex(SHA-256(raw 32-byte Ed25519 public key))` (`evidence.KeyID`). |
 
 ---
@@ -159,7 +159,9 @@ is the canonical JSON
 
 The real payload is the pack file `file`, byte for byte (`plan.json`, `manifest.json` or
 `bundle.json`). Signers without a limit, such as the file key used offline, always sign inline,
-so both forms occur.
+so both forms occur. The AWS KMS signer (ADR-0019) declares the 4096-byte limit; it produces pure
+Ed25519 signatures (`ED25519_SHA_512`), so its envelopes, key IDs and key-history events are
+indistinguishable in format from a file key's, and nothing else in this specification changes.
 
 Where the expected type is T, a verifier MUST (`VerifyEnvelopeResolved`):
 1. if `payloadType` is the digest-statement type, verify its signature as in §4.3 over
