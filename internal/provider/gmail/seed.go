@@ -299,7 +299,7 @@ func (p *Provider) Seed(ctx context.Context, exp *fixture.Expanded, store captur
 // retried because a non-idempotent insert might have been applied and would then be duplicated.
 func (s *seeder) call(ctx context.Context, st fixture.Step, action, key, method, rawURL string, body []byte, contentType string) (*exchange, error) {
 	for attempt := 0; ; attempt++ {
-		ex, err := s.p.send(ctx, method, rawURL, body, contentType)
+		ex, err := s.p.send(ctx, provider.RoleSeed, method, rawURL, body, contentType)
 		if err != nil {
 			return nil, fmt.Errorf("gmail seed: step %d %s %s: %w", st.Seq, action, key, err)
 		}

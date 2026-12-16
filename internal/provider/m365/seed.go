@@ -169,7 +169,7 @@ func (s *seeder) call(ctx context.Context, st fixture.Step, action, key, method,
 		payload = b
 	}
 	for attempt := 0; ; attempt++ {
-		ex, err := s.p.send(ctx, method, rawURL, payload, preferTextBody)
+		ex, err := s.p.send(ctx, provider.RoleSeed, method, rawURL, payload, preferTextBody)
 		if err != nil {
 			return nil, fmt.Errorf("m365 seed: step %d %s %s: %w", st.Seq, action, key, err)
 		}

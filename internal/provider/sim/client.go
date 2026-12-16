@@ -51,8 +51,16 @@ func (p *Provider) client() *http.Client {
 	return http.DefaultClient
 }
 
-// call performs one JSON request and returns status, body. Raw bodies are captured when store != nil.
-func (p *Provider) call(ctx context.Context, method, path string, body any) (int, []byte, http.Header, error) {
+// call performs one JSON request for role and returns status, body. path is relative to BaseURL
+// and is refused before anything is sent unless it is on the allow-list for role (FR-REC-02).
+func (p *Provider) call(ctx context.Context, role provider.Role, method, path string, body any) (int, []byte, http.Header, error) {
+	u, err := url.Parse(path)
+	if err != nil {
+		return 0, nil, nil, fmt.Errorf("sim: bad path: %w", err)
+	}
+	if err := Endpoints().Check(role, provider.OriginAPI, method, u.EscapedPath()); err != nil {
+		return 0, nil, nil, err
+	}
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -115,7 +123,7 @@ func (p *Provider) Seed(ctx context.Context, exp *fixture.Expanded, store captur
 		)
 		switch st.Action {
 		case "createContainer":
-			status, body, _, err = p.call(ctx, http.MethodPost, "/api/containers", map[string]string{"name": st.Name, "kind": st.Kind})
+			status, body, _, err = p.call(ctx, provider.RoleSeed, http.MethodPost, "/api/containers", map[string]string{"name": st.Name, "kind": st.Kind})
 			if err == nil && status < 300 {
 				var r struct{ ID string }
 				if err = json.Unmarshal(body, &r); err == nil {
@@ -137,7 +145,7 @@ func (p *Provider) Seed(ctx context.Context, exp *fixture.Expanded, store captur
 				children = append(children, childReq{Kind: c.Kind, Fields: cf, Content: cc})
 			}
 			req["children"] = children
-			status, body, _, err = p.call(ctx, http.MethodPost, "/api/containers/"+gt.ContainerIDs[st.Container]+"/items", req)
+			status, body, _, err = p.call(ctx, provider.RoleSeed, http.MethodPost, "/api/containers/"+gt.ContainerIDs[st.Container]+"/items", req)
 			if err == nil && status < 300 {
 				var w wireItem
 				if err = json.Unmarshal(body, &w); err == nil {
@@ -208,10 +216,10 @@ func (p *Provider) lifecycle(ctx context.Context, st fixture.Step, exp *fixture.
 	)
 	switch st.Action {
 	case "edit":
-		status, body, _, err = p.call(ctx, http.MethodPatch, "/api/items/"+id, map[string]any{"fields": st.Fields})
+		status, body, _, err = p.call(ctx, provider.RoleSeed, http.MethodPatch, "/api/items/"+id, map[string]any{"fields": st.Fields})
 	case "addVersion":
 		fields, content := splitContent(st.Fields, exp.Blobs)
-		status, body, _, err = p.call(ctx, http.MethodPatch, "/api/items/"+id, map[string]any{"fields": fields, "content": content, "version": true})
+		status, body, _, err = p.call(ctx, provider.RoleSeed, http.MethodPatch, "/api/items/"+id, map[string]any{"fields": fields, "content": content, "version": true})
 		if err == nil && status < 300 {
 			var w wireItem
 			if json.Unmarshal(body, &w) == nil && len(w.Children) > 0 && len(st.Children) == 1 {
@@ -219,14 +227,14 @@ func (p *Provider) lifecycle(ctx context.Context, st fixture.Step, exp *fixture.
 			}
 		}
 	case "delete":
-		status, body, _, err = p.call(ctx, http.MethodDelete, "/api/items/"+id, nil)
+		status, body, _, err = p.call(ctx, provider.RoleSeed, http.MethodDelete, "/api/items/"+id, nil)
 	case "restore":
-		status, body, _, err = p.call(ctx, http.MethodPost, "/api/items/"+id+"/restore", nil)
+		status, body, _, err = p.call(ctx, provider.RoleSeed, http.MethodPost, "/api/items/"+id+"/restore", nil)
 	case "move":
-		status, body, _, err = p.call(ctx, http.MethodPost, "/api/items/"+id+"/move", map[string]string{"containerId": gt.ContainerIDs[st.Container]})
+		status, body, _, err = p.call(ctx, provider.RoleSeed, http.MethodPost, "/api/items/"+id+"/move", map[string]string{"containerId": gt.ContainerIDs[st.Container]})
 	case "react":
 		c := st.Children[0]
-		status, body, _, err = p.call(ctx, http.MethodPost, "/api/items/"+id+"/children", childReq{Kind: c.Kind, Fields: c.Fields})
+		status, body, _, err = p.call(ctx, provider.RoleSeed, http.MethodPost, "/api/items/"+id+"/children", childReq{Kind: c.Kind, Fields: c.Fields})
 		if err == nil && status < 300 {
 			var w wireItem
 			if json.Unmarshal(body, &w) == nil && len(w.Children) > 0 {
@@ -234,7 +242,7 @@ func (p *Provider) lifecycle(ctx context.Context, st fixture.Step, exp *fixture.
 			}
 		}
 	case "unreact":
-		status, body, _, err = p.call(ctx, http.MethodDelete, "/api/items/"+id+"/children/"+childIDs[st.Key][st.ChildKey], nil)
+		status, body, _, err = p.call(ctx, provider.RoleSeed, http.MethodDelete, "/api/items/"+id+"/children/"+childIDs[st.Key][st.ChildKey], nil)
 	default:
 		return 0, nil, fmt.Errorf("sim seed: unsupported action %q", st.Action)
 	}
@@ -297,7 +305,7 @@ func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r prov
 			)
 			for attempt := 0; ; attempt++ {
 				started := time.Now()
-				status, body, hdr, err = p.call(ctx, http.MethodGet, path, nil)
+				status, body, hdr, err = p.call(ctx, provider.RoleCollect, http.MethodGet, path, nil)
 				elapsed := time.Since(started)
 				if err != nil {
 					return nil, fmt.Errorf("sim collect: %s: %w", path, err)
@@ -401,7 +409,7 @@ func (p *Provider) normalise(ctx context.Context, w wireItem, ck string, ref str
 	for i, c := range w.Children {
 		ci := model.Item{Kind: c.Kind, ProviderID: c.ID, Fields: copyFields(c.Fields), RawRef: ref, Position: i}
 		if r.DownloadContent && c.ContentURL != "" {
-			status, body, _, err := p.call(ctx, http.MethodGet, c.ContentURL, nil)
+			status, body, _, err := p.call(ctx, provider.RoleCollect, http.MethodGet, c.ContentURL, nil)
 			if err != nil {
 				return model.Item{}, fmt.Errorf("sim collect: download %s: %w", c.ContentURL, err)
 			}
@@ -449,7 +457,7 @@ func (p *Provider) VerifySeed(ctx context.Context, gt *provider.GroundTruth, sto
 		}
 		path := "/api/items/" + url.PathEscape(it.ProviderID)
 		for attempt := 0; ; attempt++ {
-			status, body, _, err := p.call(ctx, http.MethodGet, path, nil)
+			status, body, _, err := p.call(ctx, provider.RoleVerify, http.MethodGet, path, nil)
 			if err != nil {
 				return nil, fmt.Errorf("sim seed verification: %s: %w", path, err)
 			}

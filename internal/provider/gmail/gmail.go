@@ -197,12 +197,17 @@ func isLoopback(host string) bool {
 // base64url-encoded, so the bound is set above 4/3 of that.
 var maxResponseBytes int64 = 256 << 20 // a variable only so tests can lower it
 
-// send performs one request with the bearer token.
-func (p *Provider) send(ctx context.Context, method, rawURL string, body []byte, contentType string) (*exchange, error) {
+// send performs one request for role with the bearer token. It is refused before anything is sent
+// unless it is on the allow-list for role (FR-REC-02).
+func (p *Provider) send(ctx context.Context, role provider.Role, method, rawURL string, body []byte, contentType string) (*exchange, error) {
 	if p.Tokens == nil {
 		return nil, errors.New("gmail: no TokenSource configured")
 	}
 	if err := p.checkOrigin(rawURL); err != nil {
+		return nil, err
+	}
+	base, _ := url.Parse(p.BaseURL) // parsed by checkOrigin
+	if err := Endpoints().CheckURL(role, provider.OriginAPI, method, rawURL, base.EscapedPath()); err != nil {
 		return nil, err
 	}
 	var rdr io.Reader

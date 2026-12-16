@@ -53,6 +53,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 )
 
 // DefaultTokenURL is Google's OAuth 2.0 token endpoint; it is also the required "aud" claim.
@@ -219,6 +221,9 @@ func (s *ServiceAccount) fetch(ctx context.Context) (string, time.Time, error) {
 		return "", time.Time{}, err
 	}
 	endpoint, _ := s.tokenURL()
+	if err := Endpoints().CheckURL(provider.RoleAuth, provider.OriginAuth, http.MethodPost, endpoint, ""); err != nil {
+		return "", time.Time{}, err
+	}
 	issued := s.now()
 	assertion, err := s.assertion(issued)
 	if err != nil {

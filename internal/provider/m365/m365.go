@@ -188,12 +188,17 @@ func isLoopback(host string) bool {
 // truncated: a truncated page or attachment would be recorded as if it were complete.
 var maxResponseBytes int64 = 64 << 20 // a variable only so tests can lower it
 
-// send performs one request. rawURL is used verbatim (it may be an @odata.nextLink).
-func (p *Provider) send(ctx context.Context, method, rawURL string, body []byte, prefer ...string) (*exchange, error) {
+// send performs one request for role. rawURL is used verbatim (it may be an @odata.nextLink).
+// It is refused before anything is sent unless it is on the allow-list for role (FR-REC-02).
+func (p *Provider) send(ctx context.Context, role provider.Role, method, rawURL string, body []byte, prefer ...string) (*exchange, error) {
 	if p.Tokens == nil {
 		return nil, errors.New("m365: no TokenSource configured")
 	}
 	if err := p.sameOrigin(rawURL); err != nil {
+		return nil, err
+	}
+	base, _ := url.Parse(p.BaseURL) // parsed by sameOrigin
+	if err := Endpoints().CheckURL(role, provider.OriginAPI, method, rawURL, base.EscapedPath()); err != nil {
 		return nil, err
 	}
 	var rdr io.Reader
