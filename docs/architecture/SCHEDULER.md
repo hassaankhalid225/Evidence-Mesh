@@ -189,7 +189,7 @@ Output: one line per scheduling decision (`enqueue`, `skip`, `start`, `done`, `r
 `lease`), the runner's usual `seeded` / `run` / `drift` lines, and a final table of each stream's
 next run, run count, confirmation count, last verdict and pending confirmation.
 
-Three optional side tasks run when the scheduler saves its state after a job. All are best effort:
+Four optional side tasks run when the scheduler saves its state after a job. All are best effort:
 a failure is printed and retried later, and never stops test collection.
 - `--alerts` / `--alert-webhook URL` sends new drift and gap alerts (`ALERTS.md`).
 - `--watch-sources FILE` polls the provider change watcher, at most every `--watch-interval`
@@ -204,6 +204,21 @@ a failure is printed and retried later, and never stops test collection.
 - `--weekly-email-to ADDRS` (with `--weekly-out`) then emails that report once, PDF and JSON
   attached, over the `--alert-email-from` / `--alert-smtp-*` settings; the send is recorded in
   `weekly-<week>.sent.json` (`WEEKLY_REPORT.md` §6).
+- `--changelog-out DIR` keeps the public provider changelog (`changelog.html`, `changelog.json`;
+  `docs/user-guide/PUBLIC_CHANGELOG.md`) current in `DIR`, after the watcher poll. It computes the
+  changelog as of the scheduler clock with `--changelog-delay` (default 168h, as `emctl changelog`)
+  from the store's ledger and the change and link logs in `--watch-dir` (default `<store>/watch`),
+  and writes it only when its content changed: the files on disk, given the new as-of time and
+  cutoff, would not be the same bytes. So a pass rewrites them after a new ledger, change or link
+  entry, or when time alone changes them (the delay lets an entry through, a matrix cell goes
+  stale); an idle pass leaves them alone, and `asOf` in the file is the last time anything in it
+  changed. Each file is written to a temporary file in `DIR` and renamed, HTML first, so a reader
+  never sees a half-written file. The output line is
+  `changelog as of …: N entries; withheld … internal change(s), … not attributed by a person, … within the publication delay -> DIR/changelog.{html,json} (not published: …)`.
+  It only writes files; publishing stays the founder's decision (legal question #12). Without a
+  link log (`links.jsonl`, created by the first `emctl watch link`) the scheduler refuses to start
+  with an error that says so; a link log that goes missing later is a `changelog not written (will
+  retry)` line. `--changelog-delay` without `--changelog-out` is refused.
 
 ## 7. What is not built yet
 

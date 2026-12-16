@@ -58,8 +58,9 @@ than the entries do. Status rules, first match wins:
 | `inconclusive` | Every run in those 48 hours was inconclusive |
 | `no-confirmed-drift` | Otherwise. Suspected drift (seen once) is not shown |
 
-The matrix is produced each time `emctl changelog` runs; run it daily (for example after the
-scheduler) for a daily matrix. The 48-hour window allows for a daily schedule with some delay.
+The matrix is produced each time `emctl changelog` runs; run it daily, or let the scheduler
+keep it current (§5), for a daily matrix. The 48-hour window allows for a daily schedule with
+some delay.
 
 ## 4. Determinism
 
@@ -67,8 +68,31 @@ The same ledger, change log, link log, delay and `--as-of` give the same bytes. 
 `--as-of`, the as-of time is the current time, truncated to the second and recorded in the
 file (`asOf`, `cutoff`, `delay`). The file also names the ledger head it was computed from.
 
-## 5. Not built yet
+## 5. Keeping it current
 
-- Running `emctl changelog` from the scheduler (today: run it yourself, or from cron).
+`emctl schedule --changelog-out DIR` regenerates the changelog after the scheduler's passes, so
+nobody has to run `emctl changelog` by hand:
+
+```
+emctl schedule --spec FILE --store DIR [--watch-sources FILE] [--watch-dir DIR]
+               --changelog-out DIR [--changelog-delay 168h]
+```
+
+- Same rules, inputs and bytes as `emctl changelog`, with the scheduler clock as the as-of time
+  (simulated with `--now`). The ledger is the store's; the change and link logs are in
+  `--watch-dir` (default `<store>/watch`).
+- The files are rewritten only when their content changed: a new ledger, change or link entry, or
+  time alone (the delay lets an entry through, a matrix cell goes stale). An idle pass leaves them
+  alone, so `asOf` is the last time anything in the changelog changed. Writes are atomic
+  (temporary file in the same directory, then rename).
+- Each write prints one line with the entry count and the withheld counts.
+- It still only writes files. Publishing them is the founder's decision (legal question #12).
+- The link log must exist (`emctl watch link` creates it with the first link); otherwise the
+  scheduler refuses to start and says so.
+
+Details: `docs/architecture/SCHEDULER.md` §6.
+
+## 6. Not built yet
+
 - Serving the changelog from `emserver`, and feeds of it. The drift feeds (Atom, JSON Feed,
   RSS) are separate and need sign-in.
