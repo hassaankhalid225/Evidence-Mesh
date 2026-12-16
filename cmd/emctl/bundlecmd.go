@@ -20,7 +20,7 @@ func cmdBundle(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	out := fs.String("out", "", "output directory for the period pack (must not exist)")
 	from := fs.String("from", "", "period start, RFC 3339 (default: 30 days before --to)")
 	to := fs.String("to", "", "period end, RFC 3339 (default: now)")
-	streams := fs.String("streams", "", "comma-separated stream names (default: all streams with runs in the period)")
+	streams := fs.String("streams", "", "comma-separated stream names (default: every stream the ledger records up to --to, including streams with no run in the period)")
 	keyPath := fs.String("key", "", "Ed25519 signing key (PEM). Default: <store>/keys/signing-key.pem, created if missing")
 	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: the store's development TSA (<store>/keys/dev-tsa-root.pem)")
 	if err := fs.Parse(args); err != nil {
