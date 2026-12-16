@@ -34,6 +34,8 @@ export type PublishedHead = Schemas["PublishedHead"];
 export type Health = Schemas["Health"];
 /** GET /api/v1/me: a signed-in person, an API token, or {method: "none"} (no authentication). */
 export type Me = Schemas["Me"];
+/** One active External Auditor grant of the caller (ADR-0013 §4). */
+export type MeGrant = Schemas["MeGrant"];
 export type WeeklyReport = Schemas["WeeklyReport"];
 export type WeeklyStream = Schemas["WeeklyStream"];
 export type WeeklyStatus = Schemas["WeeklyStatus"];

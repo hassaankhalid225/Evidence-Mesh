@@ -12,8 +12,10 @@
 #    and a change watcher directory polled from a local feed (two provider changes, one a drift
 #    candidate, linked to the chat drift issue).
 #    It also writes the public methodology and limitations pages (`emctl public`), opened from disk.
-# 3. Starts emserver on a free loopback port (no authentication: read permission only) and runs
-#    the Playwright tests in web/e2e against it. The server is always stopped (trap).
+# 3. Starts emserver on a free loopback port (no authentication: read permission only), and a
+#    second emserver over the same store with an External Auditor grants file only (ADR-0013 §4):
+#    `emctl grants new --token` grants one run, and the auditor test sends that token. Runs the
+#    Playwright tests in web/e2e against them. The servers are always stopped (trap).
 #
 # Run timestamps are the wall clock of the machine (only the scheduler clock is fixed), so the
 # tests read dates and run IDs from the API instead of hard-coding them.
@@ -147,10 +149,20 @@ BASE_URL=$(wait_for_line "$WORK/emserver.log" 'addr=http://127\.0\.0\.1:[0-9]+' 
 grep -q 'webApp=true' "$WORK/emserver.log" || { echo "emserver does not serve the web app" >&2; exit 1; }
 echo "emserver at $BASE_URL"
 
+echo "== auditor emserver: a grant token for one run (External Auditor grants, F-ADM-08)"
+mapfile -t E2E_RUNS < <(grep -o '"runId":"run_[0-9a-f]*"' "$S/ledger.jsonl" | cut -d'"' -f4 | awk '!seen[$0]++' | head -n 2)
+[[ ${#E2E_RUNS[@]} -eq 2 ]] || { echo "the e2e store has fewer than two runs" >&2; exit 1; }
+AUDITOR_TOKEN=$("$EMCTL" grants new --name e2e-auditor --file "$WORK/grants.jsonl" --token --run "${E2E_RUNS[0]}" --store "$S" 2>/dev/null)
+"$WORK/bin/emserver" --store "$S" --auditor-grants "$WORK/grants.jsonl" --addr 127.0.0.1:0 >"$WORK/emserver-auditor.log" 2>&1 &
+PIDS+=($!)
+AUDITOR_URL=$(wait_for_line "$WORK/emserver-auditor.log" 'addr=http://127\.0\.0\.1:[0-9]+' | cut -d= -f2)
+echo "auditor emserver at $AUDITOR_URL (grant for ${E2E_RUNS[0]})"
+
 echo "== Playwright tests"
 (
   cd web
   EM_E2E_BASE_URL=$BASE_URL EM_E2E_STORE=$S EM_E2E_EMVERIFY=$WORK/bin/emverify EM_E2E_PUBLIC_DIR=$WORK/public \
-    npx playwright test --trace off "${PW_ARGS[@]}"
+    EM_E2E_AUDITOR_URL=$AUDITOR_URL EM_E2E_AUDITOR_TOKEN=$AUDITOR_TOKEN EM_E2E_AUDITOR_RUN=${E2E_RUNS[0]} \
+    EM_E2E_AUDITOR_OTHER_RUN=${E2E_RUNS[1]} npx playwright test --trace off "${PW_ARGS[@]}"
 )
 echo "E2E OK"
