@@ -159,8 +159,9 @@ versioning: [SemVer](https://semver.org/).
   contributes nothing and says why. `ETag`/`304` like the lists. Web app: `/drift/issue` page
   (header, what changed, side-by-side JSON line diff marked with -/+ text, our configuration,
   state history), linked from the Drift page's issues and events and the Weekly page's open
-  issues. Not yet: raw response bodies, page tokens, linked provider changes, recommended action
-  and change-event export.
+  issues. Linked provider changes (`changeLinks`, from the watcher's verified link log, with
+  who linked them and why) are shown with the issue. Not yet: raw response bodies, page tokens,
+  recommended action and change-event export.
 
 ### Changed
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots

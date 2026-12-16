@@ -407,5 +407,6 @@ export function issueDetail(): S["DriftIssueDetail"] {
       compared: true,
       changed: [],
     },
+    changeLinks: { state: "not-configured", links: [] },
   };
 }

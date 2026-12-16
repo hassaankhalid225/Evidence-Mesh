@@ -15,6 +15,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/model"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
+	"github.com/hassaankhalid225/evidence-mesh/internal/watch"
 )
 
 func detailURL(stream, sig string) string {
@@ -403,5 +404,58 @@ func TestAffectedItemsWithoutKey(t *testing.T) {
 	items, omitted = affectedItems("COMP-002|general|||", nil, nil, "run_1", &issuePack{state: IssuePack{State: packUnverified}}, findings)
 	if len(items) != 0 || omitted != 0 {
 		t.Fatalf("unverified: %d items", len(items))
+	}
+}
+
+func TestDriftIssueDetailChangeLinks(t *testing.T) {
+	ts := newTestStore(t)
+	issues := decode[DriftIssuesResponse](t, get(t, newServer(t, ts.root, Options{}), "/api/v1/drift/issues?status=all")).Issues
+	if len(issues) == 0 {
+		t.Fatal("no issues")
+	}
+	iss := issues[0]
+	// Without a watcher: stated, no links.
+	d := decode[DriftIssueDetail](t, get(t, newServer(t, ts.root, Options{}), detailURL(iss.Stream, iss.Signature)))
+	if d.ChangeLinks.State != ChangeLinksNotConfigured || len(d.ChangeLinks.Links) != 0 {
+		t.Fatalf("no watcher: %+v", d.ChangeLinks)
+	}
+
+	dir := newWatchDir(t)
+	cs, err := watch.LoadChanges(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []watch.Link{
+		{ChangeID: "000000000000000000000002", Stream: iss.Stream, Signature: iss.Signature, Type: watch.LinkCandidate,
+			Linker: "A. Analyst", Rationale: "enum change in the same week as the drift", At: "2026-12-02T10:00:00Z", FromSuggestion: true},
+		{ChangeID: "000000000000000000000003", Stream: iss.Stream, Signature: "OTHER|x", Type: watch.LinkDocumented,
+			Linker: "A. Analyst", Rationale: "not this issue at all, another signature", At: "2026-12-02T11:00:00Z"},
+	} {
+		if err := watch.RecordLink(dir, l, cs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := newServer(t, ts.root, Options{WatchDir: dir})
+	d = decode[DriftIssueDetail](t, get(t, s, detailURL(iss.Stream, iss.Signature)))
+	if d.ChangeLinks.State != ChangeLinksVerified || len(d.ChangeLinks.Links) != 1 {
+		t.Fatalf("links: %+v", d.ChangeLinks)
+	}
+	l := d.ChangeLinks.Links[0]
+	if l.Type != watch.LinkCandidate || l.Linker != "A. Analyst" || !l.FromSuggestion || l.Change == nil ||
+		l.Change.Seq != 1 || l.Change.Title != "example-spec: 1 change(s)" {
+		t.Errorf("link %+v change %+v", l, l.Change)
+	}
+
+	// A link log that does not verify: the issue is still served, the links are not.
+	b, err := os.ReadFile(watch.LinkLogPath(dir)) // #nosec G304 -- test temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(watch.LinkLogPath(dir), []byte(strings.Replace(string(b), "A. Analyst", "B. Analyst", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d = decode[DriftIssueDetail](t, get(t, newServer(t, ts.root, Options{WatchDir: dir}), detailURL(iss.Stream, iss.Signature)))
+	if d.ChangeLinks.State != ChangeLinksUnverified || len(d.ChangeLinks.Links) != 0 || !strings.Contains(d.ChangeLinks.Detail, "link log") {
+		t.Errorf("tampered link log: %+v", d.ChangeLinks)
 	}
 }

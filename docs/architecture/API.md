@@ -217,6 +217,7 @@ signature is `404`). It carries an `ETag` like the lists, and a ledger that does
 | `rule` | `reconcile.RuleByID`: name, "fires when" text, class, severity and error category from the rule catalogue, the same source as the generated table in `RULES.md` and `emctl rules`, with the catalogue version. `null` if this server's catalogue has no such rule. |
 | `baseline`, `firstSeenRun`, `lastSeenRun` | The stream's last PASS run before `firstSeen` (`null` when there is none), the run that first saw the signature and the run that last saw it. Each run's pack is verified on this request (the same checks as `/runs/{runId}`, the same trust inputs and the same concurrency limit). `pack.state` is `verified`, `missing`, `mismatch` (manifest differs from the ledger), `unverified` (failing checks listed) or `unreadable`. `findings` are the findings with this signature from a verified pack's signed results; empty otherwise. |
 | `items` | When the signature names a fixture item (`rule\|container\|key\|childKey\|field` with a key): that item's canonical record (`collection.json`, `internal/model.Item`) in the baseline run (`before`) and in the first run that saw the issue (`after`), matched the way the engine matches (provider ID recorded at seed time, else the marker), with the number of matches and the recorded request whose raw capture produced it (method, endpoint, status, page, start time, duration, allow-listed response headers). `ground-truth.json` and `collection.json` are hashed as they are read and must equal the hashes in the verified manifest. Without a key, the first run's findings may name collected items by provider ID (an unexpected item: `after` only, at most 25, `itemsOmitted` counts the rest). Container-level issues name no item. |
+| `changeLinks` | The links a person recorded between provider change entries and this issue (`emctl watch link`, FR-WAT-04): type (`documented`, `undocumented`, `candidate`), linker, rationale, time, whether it confirms a machine suggestion, and the change entry as in `/changes` (`null` if the change log has no such entry). `state` is `not-configured` (no `--watch-dir`), `verified`, or `unverified` (the link log or change log does not verify: no links are shown, the issue is still served). Links are statements by the named person and decide nothing. |
 | `configuration` | The configuration fingerprint components the ledger recorded for the baseline and the first run that saw the issue, their SHA-256 (the manifest's `configurationFingerprint`), and the components that differ. `compared: false` when there is no baseline or a ledger entry predates fingerprints. |
 
 What the data does **not** support yet, so the response leaves it out rather than guess:
@@ -227,9 +228,6 @@ What the data does **not** support yet, so the response leaves it out rather tha
 - **Page-token positions.** Request records keep the page number, not the provider's page token.
 - **Ground truth "expected" record.** Not returned as a record; each finding carries the expected
   and observed values the rule compared.
-- **Linked provider changes.** The change watcher records links per stream and signature
-  (`links.jsonl`), but the JSON API does not expose them (only the Atom feed uses them), so the
-  detail has none.
 - **Recommended action and Change Event export** need the template work (PRD UJ-2 steps 7–8).
 - When each run seeds its own test data (as `emctl demo` and the API's test store do), values
   assigned at seed time (for example `postedAt` in the simulator) differ between the before and

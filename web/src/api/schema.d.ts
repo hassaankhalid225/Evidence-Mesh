@@ -818,6 +818,28 @@ export interface components {
                 /** @description Components that differ between the baseline and the first run that saw the issue; empty = nothing on our side changed (or not compared). */
                 changed: string[];
             };
+            /** @description Provider change entries a person linked to this issue (emctl watch link). Links are statements by the named person; they decide nothing. */
+            changeLinks: {
+                /**
+                 * @description not-configured: the server has no change watcher; unverified: the link log or change log does not verify, so no link is shown.
+                 * @enum {string}
+                 */
+                state: "not-configured" | "verified" | "unverified";
+                detail?: string;
+                links: {
+                    /** @enum {string} */
+                    type: "documented" | "undocumented" | "candidate";
+                    linker: string;
+                    rationale: string;
+                    /** Format: date-time */
+                    at: string;
+                    /** @description The link confirms a machine suggestion. */
+                    fromSuggestion: boolean;
+                    changeId: string;
+                    /** @description The linked change entry; null when the change log has no entry with this ID. */
+                    change: components["schemas"]["Change"] | null;
+                }[];
+            };
         };
         /**
          * @example {
