@@ -26,6 +26,9 @@ _Last updated: 2026-12-16 (session 1, later: seed verification)_
   changes, gaps, weekly report, provider changes, downloads, and a **period pack preview**);
 - **customer templates** (DOCX + Markdown) for the customer's own validation records.
 
+**Public demo (simulated data only) is live:** https://evidencemesh-demo.vercel.app, deployed
+2026-12-16 with `scripts/vercel-demo.sh --deploy` (ADR-0015).
+
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
 Next: the KMS signer client (needs an AWS account), live connector runs (need the founder's
 tenants), and generating period packs on the server (ADR-0012 slice 2: token scopes and roles
