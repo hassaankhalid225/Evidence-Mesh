@@ -16,8 +16,9 @@
 // Time is always passed in by the caller; nothing here reads the wall clock.
 //
 // Memory is the in-process implementation used by the CLI, tests and a customer-run worker
-// without a database. A Postgres implementation (SELECT … FOR UPDATE SKIP LOCKED) can implement
-// the same interfaces.
+// without a database. internal/queue/pgqueue is the PostgreSQL implementation (SELECT … FOR
+// UPDATE SKIP LOCKED). Both share the storage-independent rules in rules.go and pass the same
+// conformance suite (internal/queue/queuetest).
 package queue
 
 import (
@@ -143,10 +144,4 @@ func (b Backoff) Delay(id string, attempt int) time.Duration {
 	src := detrand.NewFromStrings("queue-backoff", id, strconv.Itoa(attempt))
 	jitterMS := src.IntN(int(d/2/time.Millisecond) + 1)
 	return d + time.Duration(jitterMS)*time.Millisecond
-}
-
-// leaseToken is deterministic: one token per (worker, job, attempt). attempt increases with every
-// lease, so a re-lease after expiry always gets a new token.
-func leaseToken(worker, id string, attempt int) string {
-	return worker + "/" + id + "/" + strconv.Itoa(attempt)
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -32,51 +31,28 @@ func NewMemory(b Backoff) *Memory {
 
 // Enqueue implements Queue.
 func (m *Memory) Enqueue(_ context.Context, j Job) (Job, error) {
-	if err := validateNew(&j); err != nil {
+	j, err := PrepareNew(j)
+	if err != nil {
 		return Job{}, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if j.ID == "" {
 		m.seq++
-		j.ID = fmt.Sprintf("job-%09d", m.seq)
+		j.ID = FormatID(int64(m.seq))
 	}
 	if _, dup := m.jobs[j.ID]; dup {
 		return Job{}, fmt.Errorf("%w: %s", ErrDuplicate, j.ID)
 	}
-	j.State, j.Attempts, j.LeaseUntil, j.LeaseHolder, j.LeaseToken = Pending, 0, time.Time{}, "", ""
-	j.LastError, j.FinishedAt = "", time.Time{}
-	j.RunAt = j.RunAt.UTC()
-	j.Payload = compact(j.Payload)
 	stored := j
 	m.jobs[j.ID] = &stored
 	return j, nil
 }
 
-func validateNew(j *Job) error {
-	switch {
-	case j.Kind == "":
-		return errors.New("queue: job kind is required")
-	case j.RunAt.IsZero():
-		return errors.New("queue: job runAt is required")
-	case j.MaxAttempts < 0:
-		return errors.New("queue: maxAttempts must not be negative")
-	case len(j.Payload) > 0 && !json.Valid(j.Payload):
-		return errors.New("queue: payload is not valid JSON")
-	}
-	if j.MaxAttempts == 0 {
-		j.MaxAttempts = DefaultMaxAttempts
-	}
-	return nil
-}
-
 // Lease implements Queue.
 func (m *Memory) Lease(_ context.Context, worker string, now time.Time, ttl time.Duration) (Job, bool, error) {
-	if worker == "" {
-		return Job{}, false, errors.New("queue: worker ID is required")
-	}
-	if ttl <= 0 {
-		return Job{}, false, errors.New("queue: lease ttl must be positive")
+	if err := CheckLease(worker, now, ttl); err != nil {
+		return Job{}, false, err
 	}
 	now = now.UTC()
 	m.mu.Lock()
@@ -99,7 +75,7 @@ func (m *Memory) Lease(_ context.Context, worker string, now time.Time, ttl time
 	best.State = Leased
 	best.LeaseUntil = now.Add(ttl)
 	best.LeaseHolder = worker
-	best.LeaseToken = leaseToken(worker, best.ID, best.Attempts)
+	best.LeaseToken = LeaseToken(worker, best.ID, best.Attempts)
 	return copyJob(best), true, nil
 }
 
@@ -118,8 +94,7 @@ func (m *Memory) expireLeases(now time.Time) {
 		if j.State != Leased || now.Before(j.LeaseUntil) {
 			continue
 		}
-		j.LastError = fmt.Sprintf("lease held by %s expired at %s (attempt %d)", j.LeaseHolder,
-			j.LeaseUntil.Format(time.RFC3339), j.Attempts)
+		j.LastError = ExpiredLeaseText(j.LeaseHolder, j.LeaseUntil, j.Attempts)
 		j.LeaseToken = ""
 		if j.Attempts >= j.MaxAttempts {
 			j.State, j.FinishedAt = Failed, now
@@ -153,6 +128,9 @@ func (m *Memory) holder(id, token string, now time.Time) (*Job, error) {
 
 // Complete implements Queue.
 func (m *Memory) Complete(_ context.Context, id, token string, now time.Time) error {
+	if err := CheckTime(now); err != nil {
+		return err
+	}
 	now = now.UTC()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -166,6 +144,9 @@ func (m *Memory) Complete(_ context.Context, id, token string, now time.Time) er
 
 // Fail implements Queue.
 func (m *Memory) Fail(_ context.Context, id, token string, now time.Time, cause error) error {
+	if err := CheckTime(now); err != nil {
+		return err
+	}
 	now = now.UTC()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -173,17 +154,15 @@ func (m *Memory) Fail(_ context.Context, id, token string, now time.Time, cause 
 	if err != nil {
 		return err
 	}
-	j.LeaseToken = ""
-	j.LastError = "failed"
-	if cause != nil {
-		j.LastError = cause.Error()
-	}
-	if j.Attempts >= j.MaxAttempts || errors.Is(cause, ErrPermanent) {
-		j.State, j.FinishedAt = Failed, now
+	if GivesUp(j.Attempts, j.MaxAttempts, cause) {
+		j.State, j.FinishedAt, j.LeaseToken, j.LastError = Failed, now, "", FailureText(cause)
 		return nil
 	}
-	j.State = Pending
-	j.RunAt = now.Add(m.backoff.Delay(j.ID, j.Attempts))
+	runAt, err := RetryAt(m.backoff, j.ID, j.Attempts, now)
+	if err != nil {
+		return err
+	}
+	j.State, j.RunAt, j.LeaseToken, j.LastError = Pending, runAt, "", FailureText(cause)
 	return nil
 }
 

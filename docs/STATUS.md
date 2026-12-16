@@ -122,6 +122,16 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   Runs of one tenant never overlap, retries are deterministic, and missed slots are never
   replayed in a burst. A suspected drift enqueues one confirmation run `confirmDelay`
   later (demo: confirmed 15 minutes after first seen).
+- **PostgreSQL job queue** (ADR-0002, `internal/queue/pgqueue`, `emctl schedule --queue-dsn-env`):
+  the same queue semantics as the in-memory queue, checked by one shared conformance suite (a
+  step-by-step differential transcript plus concurrency cases). Leasing uses `FOR UPDATE SKIP
+  LOCKED`, and a partial unique index keeps one tenant's runs from overlapping. Times come only
+  from the caller, so simulated clocks still work. The DSN is read only from an environment
+  variable and never printed. Driver `lib/pq` (pgx releases for Go 1.24 have known
+  vulnerabilities; revisit on Go 1.25). Tested locally against PostgreSQL 16
+  (`scripts/test-postgres.sh`); CI job `postgres` uses a digest-pinned `postgres:16` service.
+  Not yet: several scheduler processes per store (stream state is still a file), pruning
+  finished jobs, enforcing TLS (put `sslmode=verify-full` in the DSN).
 - **Gaps are recorded** (FR-DRF-07): every scheduled slot without a run (scheduler down, previous
   run still going, or run failed for good) is a hash-chained ledger entry. Period packs list
   them and the verifier checks none was left out (P05); the period report has a "slots without
@@ -259,8 +269,8 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 2. KMS signer (M8). The pack format is ready: per ADR-0008, a signer with a message limit signs a
    digest statement, and both verifiers accept it (AWS KMS limit of 4096 bytes verified on the
    `Sign` page, 2026-12-15). The KMS client still needs an AWS account to test against.
-3. Postgres queue and checkpointed campaign steps (ADR-0002), and M365 streams in `emctl schedule`
-   once a tenant exists.
+3. Checkpointed campaign steps and several scheduler processes per store (ADR-0002; the
+   PostgreSQL queue is built), and M365 streams in `emctl schedule` once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
 5. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP, veraPDF in CI);
    a first live Slack, Teams or email delivery. API: period-pack endpoints, write endpoints, token
