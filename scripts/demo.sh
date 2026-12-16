@@ -11,8 +11,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BIN=${BIN:-bin}
-if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  schedule '; then
-  make build >/dev/null # missing, or built before the schedule command existed
+if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  templates '; then
+  make build >/dev/null # missing, or built before the templates command existed
 fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -153,7 +153,23 @@ echo "-- the weekly PDF is deterministic: the same ledger gives a byte-identical
 "$BIN/emctl" weekly --store "$SSTORE" --week "$WEEK" --out "$WORK/weekly-again" >/dev/null
 cmp -s "$WORK/weekly/weekly-$WEEK.pdf" "$WORK/weekly-again/weekly-$WEEK.pdf" || fail "weekly PDF differs between two renders"
 
-step "9. Seeded defect suite (detection rate and control false alarms)"
+step "9. Customer templates: separate, unsigned, to be completed and signed by the customer (FR-EVD-10)"
+EVENT=$(grep -o '"signature":"[^"]*","stream":"[^"]*","to":"confirmed"' "$L" | head -1) # canonical JSON: sorted keys
+SIG=$(cut -d'"' -f4 <<<"$EVENT")
+STREAM=$(cut -d'"' -f8 <<<"$EVENT")
+"$BIN/emctl" templates --out "$WORK/templates" --period "$WORK/period" --stream "$STREAM" --signature "$SIG" \
+  --key "$STORE/keys/root-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem"
+for t in end-user-requirements statement-of-completion impact-assessment reviewer-attestation; do
+  grep -q 'To be completed and signed by the customer' "$WORK/templates/$t.md" || fail "$t.md lacks the customer notice"
+  [[ "$(head -c 2 "$WORK/templates/$t.docx")" == PK ]] || fail "$t.docx is not a DOCX (zip) file"
+done
+grep -qF "### Recorded transitions" "$WORK/templates/impact-assessment.md" || fail "impact assessment not pre-filled with the drift issue"
+if "$BIN/emctl" templates --out "$WORK/templates-bad" --pack "$WORK/tampered" >/dev/null 2>&1; then
+  fail "templates pre-filled from a tampered pack"
+fi
+echo "templates refused for the tampered pack, as required"
+
+step "10. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts and a weekly drift report (HTML, JSON and a deterministic PDF).\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), and customer templates written unsigned for the customer to complete.\n'
