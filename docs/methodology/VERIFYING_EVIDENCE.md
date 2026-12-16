@@ -1,7 +1,7 @@
 # Verifying an EvidenceMesh Validation Evidence Pack
 
 _Status: normative for pack format v1 (`run-manifest/v1`, `test-plan/v1`, released rule sets
-`rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0` and `rs-1.5.0`).
+`rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0`, `rs-1.5.0` and `rs-1.6.0`).
 Reference implementation: `internal/evidence/verify.go`, CLI `emverify`._
 
 This document lets anyone check a pack **without EvidenceMesh software, without network access
@@ -134,7 +134,8 @@ Check that:
   the same provider, evidence type, containers and `includeDeleted` as `plan.recipe` with another
   method and name, the plan registers no listing cap, path B's collection carries no seed
   read-back, stability re-read or nested `pathB`, and every finding's `path` is `A` or `B`, or empty
-  for an XPATH finding (and only for it).
+  for an XPATH finding (and only for it). Under a rule set without `DeletedNotObservable` (before
+  `rs-1.6.0`) neither `results.seedCheck` nor `results.stabilityCheck` has a `notObservable` list.
 
 | Rule set | Catalogue hash (`plan.ruleCatalogueHash`) | Verdicts | Semantics |
 |---|---|---|---|
@@ -144,10 +145,11 @@ Check that:
 | `rs-1.3.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.2.0` plus evidence links on every finding: its rule's `category` and the request rows (`requests`) and raw capture (`rawRef`) behind it, checked by V18. Verdicts are computed exactly as under `rs-1.2.0`. |
 | `rs-1.4.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.3.0` plus documented listing caps (PRD FR-ENG-04): a plan limitation with `beyondListingPosition` N classes as `expected` the COMP-001 finding of an item the cap documents as not returned (V14 below), so it does not fail the run; an item missing before the cap still does. |
 | `rs-1.5.0` | `72b00a14ef93b72e5e97d33c61a9569c41dd43676019461abd9b0df0cd75f7a1` | as `rs-1.1.0` | `rs-1.4.0` plus dual official-path reconciliation (PRD F-REC-04, FR-REC-05; ADR-0017): when the plan pre-registers a second path (`plan.pathB`), both collections are reconciled against the same ground truth by the same rules (findings tagged `path` `A` or `B`), then compared with each other by the new rules XPATH-001 (presence) and XPATH-002 (values). The verdict is the worst, in the order FAIL, INCONCLUSIVE, WARN, PASS, of path A's, path B's and the cross-path verdict; SEED_INCOMPLETE still takes precedence. A single-path run is computed exactly as under `rs-1.4.0`. |
+| `rs-1.6.0` | same as `rs-1.5.0` | as `rs-1.1.0` | `rs-1.5.0` plus seed verification of providers that do not show deleted items: a seeded item that is deleted and of a kind whose catalogue entry (in `ground-truth.json` → `catalogue`) declares deleted items not visible (`observability.deletedVisible: false`) is not required by the seed check or the stability check; it is listed in `notObservable` instead of `missing`. Every other item is checked exactly as under `rs-1.5.0`. |
 
 The catalogue (the list in `docs/architecture/RULES.md`, generated from
 `internal/reconcile/rules.go`) is the same 20 rules for the first five; `rs-1.5.0` adds XPATH-001
-and XPATH-002 (22 rules), so its catalogue hash differs.
+and XPATH-002 (22 rules), so its catalogue hash differs; `rs-1.6.0` keeps the `rs-1.5.0` catalogue.
 
 **V11 Ground truth.** `ground-truth.json` must be canonical JSON. Its SHA-256 must equal
 `manifest.groundTruthSha256`. The RFC 6962 root over `items` (leaf = canonical JSON of each item,

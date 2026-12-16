@@ -193,7 +193,7 @@ Built by `evidence.BuildPlan` after seeding and committed by `Writer.CommitPlan`
 | `groundTruthItems` | integer | Number of top-level ground-truth items. |
 | `groundTruthSha256` | string (hex) | SHA-256 of JCS(ground truth) at plan time. Covers items **and** catalogue, seed log and container IDs. |
 | `recipe` | object `Recipe` | The collection method under test. See below. |
-| `ruleSet` | string | Rule-set version the results are computed under: a released rule set (§10). New packs use `rs-1.5.0` (`reconcile.RuleSetVersion`). |
+| `ruleSet` | string | Rule-set version the results are computed under: a released rule set (§10). New packs use `rs-1.6.0` (`reconcile.RuleSetVersion`). |
 | `ruleCatalogueHash` | string (hex) | `RuleCatalogueHash()` (§8.3) of that rule set's catalogue. |
 | `limitations` | array of `Limitation` | Documented provider limitations that reclassify findings to class `expected`. Always an array (empty `[]` when none). Since `rs-1.4.0` it includes the listing caps the run's collector is subject to (`limits.CapLimitations`, PRD FR-ENG-04): one entry with `beyondListingPosition` per registry cap of behaviour `listing` whose provider, collection method and kind match the run. |
 | `engineVersion` | string | Build version of the engine (`internal/version.Version`; `dev` for unversioned builds). |
@@ -465,7 +465,7 @@ included.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `ruleSet` | string | Equals `plan.ruleSet` (`rs-1.5.0` for new packs). |
+| `ruleSet` | string | Equals `plan.ruleSet` (`rs-1.6.0` for new packs). |
 | `verdict` | string | `PASS`, `WARN`, `FAIL`, `INCONCLUSIVE` or, since `rs-1.1.0`, `SEED_INCOMPLETE` (policy in `plan.acceptanceCriteria`; code `reconcile.verdict` and `reconcile.CheckSeed`). |
 | `stats` | object | `expectedItems`, `collectedItems`, `matchedItems`, `expectedChildren`, `matchedChildren`, `fieldsCompared` (integers) and `findingsByRule` (map rule ID → integer). |
 | `findings` | array of `Finding` | Sorted by severity rank (critical first), then by signature string. `[]` when none. |
@@ -480,10 +480,11 @@ included.
 |---|---|---|
 | `method` | string | Read path (`seedReadBack.method`); `""` when pre-registered but not recorded. |
 | `compared` | array of string | Identity fields compared, sorted (`container`, `deleted`, `kind`, `parent`). |
-| `items` | integer | Ground-truth items to read back. |
+| `items` | integer | Ground-truth items to read back (from `rs-1.6.0`, not counting `notObservable` items). |
 | `verified` | integer | Items read back with the recorded identity. |
 | `missing` | array of `SeedIssue` | Items not proven present, sorted by key then provider ID. `[]` when none. |
 | `mismatched` | array of `SeedIssue` | One entry per differing identity field, sorted by key, provider ID, field. `[]` when none. |
+| `notObservable` | array of `SeedIssue`, **optional** (`omitempty`, since `rs-1.6.0`) | Seeded items that are deleted and of a kind whose catalogue entry declares deleted items not visible (`observability.deletedVisible: false`; `reconcile.DeletedNotObservable`): no read can prove them, so they are not required. Sorted by key then provider ID; `explanation` says why. Absent when none, and always absent under earlier rule sets (V10). |
 
 `SeedIssue`: `key`, `providerId`?, `field`? (mismatched only), `expected`?, `observed`?, `status`?
 (HTTP status of the read), `rawRef`? (capture digest of the read's raw response), `explanation`
@@ -496,7 +497,8 @@ reclassified as `expected`, sorted, unique) and `label` (string, optional: `tena
 when not complete).
 
 `collection.json` (`provider.Collection`) carries the observations as `seedReadBack`
-(**optional**, omitted when the provider has no seed verifier): `{method, compared, items,
+(**optional**, omitted when the provider has no seed verifier; the simulator, Microsoft 365 mail,
+Gmail and Slack all have one): `{method, compared, items,
 settle?}` where each item is `{key, providerId, status, found, kind?, containerId?, parentId?,
 deleted, captureRef?, round?, readAt?, earlierCaptureRefs?}`, sorted by key. `round` (omitted for
 the first round) and `readAt` (RFC 3339 UTC with nanoseconds, the start of that round) are set
@@ -690,7 +692,7 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V07 | Plan registered before results | Plan token time is **not after** manifest token time (equal times pass). |
 | V08 | Manifest references this plan | `SHA-256(plan payload) == manifest.planPayloadSha256`. |
 | V09 | Method unchanged since plan | `plan.fixture == manifest.fixture`, `plan.groundTruthRoot == manifest.groundTruthRoot`, `plan.groundTruthSha256 == manifest.groundTruthSha256`, `plan.recipe` deep-equals `manifest.recipe`, `plan.ruleSet == manifest.versions.ruleSet`; in a dual-path run `plan.pathB` and `manifest.pathB` are both present and `plan.pathB` deep-equals `manifest.pathB.recipe`. |
-| V10 | Rule set released and known to this verifier | `plan.ruleSet` is a released rule set the verifier has (`reconcile.LookupRuleSet`; else FAIL with the reason: newer than this verifier, or not a released rule set); `plan.ruleCatalogueHash` equals that rule set's frozen catalogue hash; the shown verdict is one the rule set can give; `results.ruleSet == plan.ruleSet`; under a rule set without seed verification there is no `plan.seedVerification`, `results.seedCheck` or `collection.seedReadBack`; under a rule set without listing caps (before `rs-1.4.0`) no `plan.limitations` entry has `beyondListingPosition` or `accessDate`; and no entry has a negative `beyondListingPosition`, or a listing cap with a rule other than `COMP-001` or a field; under a rule set without dual-path reconciliation (before `rs-1.5.0`) there is no `plan.pathB`, `manifest.pathB`, `collection.json` → `pathB`, `results.paths`, `results.crossPath` or finding `path`; under `rs-1.5.0` these are all present or all absent (findings: a `path` on every non-XPATH finding exactly when the run is dual-path), path B is a comparable path (`provider.CheckPathPair`), a dual-path plan has no listing cap, path B's collection has no seed read-back, stability re-read or nested `pathB`, and every `path` is `A` or `B` (none on an XPATH finding). |
+| V10 | Rule set released and known to this verifier | `plan.ruleSet` is a released rule set the verifier has (`reconcile.LookupRuleSet`; else FAIL with the reason: newer than this verifier, or not a released rule set); `plan.ruleCatalogueHash` equals that rule set's frozen catalogue hash; the shown verdict is one the rule set can give; `results.ruleSet == plan.ruleSet`; under a rule set without seed verification there is no `plan.seedVerification`, `results.seedCheck` or `collection.seedReadBack`; under a rule set without listing caps (before `rs-1.4.0`) no `plan.limitations` entry has `beyondListingPosition` or `accessDate`; and no entry has a negative `beyondListingPosition`, or a listing cap with a rule other than `COMP-001` or a field; under a rule set without dual-path reconciliation (before `rs-1.5.0`) there is no `plan.pathB`, `manifest.pathB`, `collection.json` → `pathB`, `results.paths`, `results.crossPath` or finding `path`; under `rs-1.5.0` these are all present or all absent (findings: a `path` on every non-XPATH finding exactly when the run is dual-path), path B is a comparable path (`provider.CheckPathPair`), a dual-path plan has no listing cap, path B's collection has no seed read-back, stability re-read or nested `pathB`, and every `path` is `A` or `B` (none on an XPATH finding); under a rule set without `DeletedNotObservable` (before `rs-1.6.0`) neither `results.seedCheck` nor `results.stabilityCheck` has `notObservable`. |
 | V11 | Ground truth integrity | File parses as JSON (else FAIL); `SHA-256(ground-truth.json) == manifest.groundTruthSha256`, `ItemsRoot == manifest.groundTruthRoot`, number of items `== plan.groundTruthItems`, file is canonical. |
 | V12 | Collection integrity | File parses as JSON (else FAIL); `SHA-256(collection.json) == evidence.collectionSha256`, `ItemsRoot == evidence.collectionRoot`, number of items `== evidence.collectionItems`, file is canonical; in a dual-path run `collection.json` → `pathB` and `manifest.pathB` are both present, `ItemsRoot(pathB.items) == manifest.pathB.collectionRoot`, the number of its items `== manifest.pathB.collectionItems`, of its request rows `== manifest.pathB.requests`, and `pathB.recipe` deep-equals `manifest.pathB.recipe`. |
 | V13 | Raw captures integrity | Every capture file is named by 64 lowercase hex characters under its two-character shard and hashes to its name; every referenced digest is present; no files outside the §2 layout; `CapturesRoot == evidence.capturesRoot`; file count `== evidence.captureCount`. |
@@ -756,9 +758,11 @@ Rules:
    `dependencies` and `tsa` fingerprint components for the build digest, dependency modules and
    TSA identity; `plan.pathB`, `manifest.pathB`, `collection.pathB`, `results.paths`,
    `results.crossPath`, `results.findings[].path` and the optional `pathB` fingerprint component
-   for dual-path runs, rule set `rs-1.5.0`; `plan.assertionCriteria` and `manifest.criteriaAssessment` for per-assertion
+   for dual-path runs, rule set `rs-1.5.0`; `results.seedCheck.notObservable` and
+   `results.stabilityCheck.notObservable` for deleted items a provider does not show, rule set
+   `rs-1.6.0`; `plan.assertionCriteria` and `manifest.criteriaAssessment` for per-assertion
    acceptance criteria, checked by V20 and not tied to a rule set). A verifier that does not know these semantics is stopped by
-   V10 (it does not have rule set `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0` or `rs-1.5.0`), not by the schema identifier.
+   V10 (it does not have rule set `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0`, `rs-1.5.0` or `rs-1.6.0`), not by the schema identifier.
    `configuration.scopes` is not tied to a rule set, because it changes no result: a verifier
    that predates it does not hash the `scopes` component and so fails V16 on a pack that records
    scopes; it never accepts the pack silently. The same holds for `configuration.build` and
@@ -775,7 +779,7 @@ Rules:
    one. The released rule sets are an append-only registry, `released` in
    `internal/reconcile/rulesets.go`: per rule set its ID, frozen catalogue and catalogue hash, the
    verdicts it can give, and switches for behaviour that differs between rule sets (today
-   `SeedCheck` from `rs-1.1.0`, `SettleWindow` and `StabilityReRead` from `rs-1.2.0`, `FindingTrace` from `rs-1.3.0`, `ListingCaps` from `rs-1.4.0`, `DualPath` from `rs-1.5.0`). `emverify --rule-sets` lists them. A pack naming a rule set
+   `SeedCheck` from `rs-1.1.0`, `SettleWindow` and `StabilityReRead` from `rs-1.2.0`, `FindingTrace` from `rs-1.3.0`, `ListingCaps` from `rs-1.4.0`, `DualPath` from `rs-1.5.0`, `DeletedNotObservable` from `rs-1.6.0`). `emverify --rule-sets` lists them. A pack naming a rule set
    the verifier does not have fails V10 with the reason ("newer than this verifier": use a
    verifier release that lists it; or "not a released rule set") and V14 fails without a
    recomputation; such a pack never verifies. A pack whose contents contradict its rule set (for
@@ -790,21 +794,27 @@ Rules:
    | `rs-1.3.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.2.0` plus finding evidence links (`results.findings[].category`, `.requests`, and a `rawRef` for COMP-003, ORDER-001 and a new STRUCT-001 path), checked by V18. No verdict changes. |
    | `rs-1.4.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.3.0` plus documented listing caps (PRD FR-ENG-04): a plan limitation with `beyondListingPosition` (§5, `Limitation`) classes the COMP-001 finding of an item beyond the cap as `expected` (no FAIL; listed, never dropped), never one before it; page-boundary analysis (COMP-005) leaves covered items out; limitation annotations cite `accessDate`. |
    | `rs-1.5.0` | 22 rules (adds XPATH-001, XPATH-002), `72b00a14…5f7a1` | as `rs-1.1.0` | `rs-1.4.0` plus dual official-path reconciliation (PRD F-REC-04, FR-REC-05; ADR-0017): with `plan.pathB`, path A and path B are each reconciled against the same ground truth (findings tagged `path`), then compared with each other (XPATH-001 presence, XPATH-002 values; `results.paths`, `results.crossPath`); the verdict is the worst of the two path verdicts and the cross-path verdict. A single-path run is computed exactly as under `rs-1.4.0`. |
+   | `rs-1.6.0` | same as `rs-1.5.0` | as `rs-1.1.0` | `rs-1.5.0` plus seed verification of providers that do not show deleted items: a seeded item that is deleted and of a kind whose catalogue declares deleted items not visible (`deletedVisible: false`) is not required by the seed check or the stability check and is listed in `notObservable` instead of `missing`. Every other item is checked exactly as under `rs-1.5.0`. |
 
    The behaviour of `rs-1.0.0` is that of the engine at commit `3f2f8cf`, the last whose builds
    sealed `rs-1.0.0` packs. Earlier development builds also labelled their packs `rs-1.0.0`
    while some rules were still being corrected (for example the page-size and listing-order
    fixes); no pack was published from them, and a pack from such a build may not recompute
-   identically. Committed test packs sealed by the `rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0` and `rs-1.5.0` builds
+   identically. Committed test packs sealed by the `rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0`, `rs-1.5.0` and `rs-1.6.0` builds
    (`internal/evidence/testdata/rulesets/`) must keep verifying. Likewise `rs-1.1.0` is the
    behaviour at commit `c581c4f` and `rs-1.2.0` that at commit `3e66a31`; `rs-1.3.0` is introduced by
    commit `bff3872` and `rs-1.4.0` by commit `02db85c`, which also adds its test packs; `rs-1.5.0` is
    introduced by commit `65fc9c0`, and its test packs (sealed by a `make build` binary of commit
-   `510c03c`) are added by commit `6a98370`. A pack contradicting
+   `510c03c`) are added by commit `6a98370`; `rs-1.6.0` is introduced by commit `36d58ce`, and its
+   test pack (sealed by a `make build` binary of that commit; a simulator run, so it shows no
+   `notObservable`, which the simulator's catalogue never produces) is added by commit `906fcd1`.
+   A pack contradicting
    its rule set fails V10: for example a settle window, settle rounds or a stability re-read in
    an `rs-1.1.0` pack, a finding `category` or `requests` in an `rs-1.2.0` pack, a plan
-   limitation with `beyondListingPosition` or `accessDate` in an `rs-1.3.0` pack, or a
-   `plan.pathB`, `results.paths` or finding `path` in an `rs-1.4.0` pack.
+   limitation with `beyondListingPosition` or `accessDate` in an `rs-1.3.0` pack, a
+   `plan.pathB`, `results.paths` or finding `path` in an `rs-1.4.0` pack, or a
+   `results.seedCheck.notObservable` or `results.stabilityCheck.notObservable` in an `rs-1.5.0`
+   pack.
 
    **Adding a rule set** (for example `rs-1.2.0`). Every step is local to the files named:
    1. In `internal/reconcile/rules.go`, if the catalogue text changes: copy the current `rules`
@@ -852,7 +862,7 @@ Rules:
 | FR-EVD-01 #16 retention/hold settings at **seed and collection** time | One operator-supplied `tenantSettings` map. |
 | FR-EVD-05/07 multi-run Validation Evidence Pack | Built: period pack (§12), `internal/bundle`, `emctl bundle`, `emverify` P01–P09, cross-pack continuity P10 (`--previous`). Daily published ledger heads planned. |
 | FR-EVD-01 #17 drift-state transitions; #18 personnel/roles; #7 settle window; #8 counts per container | Not in the manifest. |
-| FR-SEED-02 seed verification after a **settle window** via an independent read path | Built for the simulated provider: read-back by provider ID before collection with the pre-registered settle window (`plan.seedSettle`, `seedReadBack.settle`, `results.seedCheck`, `SEED_INCOMPLETE`). M365, Slack and Gmail connectors implement neither `provider.SeedVerifier` nor a settle window yet; no real provider's window is configured (none cited from official documentation). |
+| FR-SEED-02 seed verification after a **settle window** via an independent read path | Built for the simulated provider and, against contract fakes, for the M365 mail, Gmail and Slack connectors: read-back by provider ID before collection with the pre-registered settle window (`plan.seedSettle`, `seedReadBack.settle`, `results.seedCheck`, `SEED_INCOMPLETE`). The real connectors' windows (30 s) are an EvidenceMesh choice, labelled as such in `plan.seedSettle.source`: none of the three providers documents a read-after-write delay (UNVERIFIED until run against live tenants). Deleted items a provider does not show are listed as `notObservable` (`rs-1.6.0`). |
 | FR-SEED-05 stability re-read before a drift is confirmed | Built for the simulated provider (`plan.stabilityReRead`, `collection.stabilityReadBack`, `results.stabilityCheck`, ledger `tenantInstability` / `stabilityVerified`). Only COMP-001 triggers a re-read; providers without seed verification have none. |
 | FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; declared and granted scopes (`configuration.scopes`, component `scopes`, FR-SEED-04, V19); build digest and dependency modules (`configuration.build`, components `build` and `dependencies`) and TSA identity (`configuration.tsaIdentity`, component `tsa`), checked by V16. **Not built: tenant licence SKUs and tenant region**, which can only be read from live tenants (none exist yet); `tenantSettings` is operator-supplied text. No run-environment container image digest either (runs do not execute in an image yet). M365 granted permissions are not observed (the token response carries none; see `docs/providers/m365-mail.md` §3). |
 | FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Built: `keys/history.jsonl` (ADR-0007), check V17 (and P02 for period packs); `emverify --key-history` for an independently obtained copy. |

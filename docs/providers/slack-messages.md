@@ -76,6 +76,8 @@ top-level `ok`; failures carry `error`, and a successful response may carry `war
 | Find the share's message ts (fallback only) | `GET files.info?file=F…` → `file.shares.public[channel][].ts` | `files:read` | Tier 4 | https://docs.slack.dev/reference/methods/files.info |
 | Seed read-back, top-level message | `GET conversations.history?channel&oldest=ts&latest=ts&inclusive=true&limit=1` | `channels:history` | Tier 3 | https://docs.slack.dev/reference/methods/conversations.history |
 | Seed read-back, reply | `GET conversations.replies?channel&ts=<parent>&oldest=<reply ts>&inclusive=true&limit=100`, cursor-paged | `channels:history` | Tier 3 | https://docs.slack.dev/reference/methods/conversations.replies |
+| Seed verification and stability re-read, top-level message (verify role, §7a) | `GET conversations.history?channel&oldest=ts&latest=ts&inclusive=true&limit=1`, collection token | `channels:history` | Tier 3 | https://docs.slack.dev/reference/methods/conversations.history (section "Retrieving a single message", accessed 2026-12-16) |
+| Seed verification and stability re-read, reply (verify role, §7a) | `GET conversations.replies?channel&ts=<reply ts>&oldest=<reply ts>&inclusive=true&limit=100`, cursor-paged, collection token | `channels:history` | Tier 3 | https://docs.slack.dev/reference/methods/conversations.replies (`ts`: "Unique identifier of either a thread's parent message or a message in the thread.", accessed 2026-12-16) |
 | List channel messages | `GET conversations.history?channel&limit=P&oldest=<first seeded ts>&inclusive=true`, then `&cursor=<next_cursor>` | `channels:history` | Tier 3 | https://docs.slack.dev/reference/methods/conversations.history , https://docs.slack.dev/apis/web-api/pagination |
 | List a thread | `GET conversations.replies?channel&ts=<parent ts>&limit=P`, then `&cursor=…` | `channels:history` | Tier 3 | https://docs.slack.dev/reference/methods/conversations.replies |
 | File bytes | `GET <url_private_download or url_private>` with `Authorization: Bearer` | `files:read` | — | https://docs.slack.dev/messaging/working-with-files , https://docs.slack.dev/reference/objects/file-object |
@@ -107,7 +109,8 @@ Why these arguments:
   `inclusive=true`, which selects exactly one message under either reading.
 
 **Allow-list (PRD FR-REC-02).** The methods above are enforced in code: `slack.Endpoints()`
-lists each Web API method with its role (collect, seed) and its reference page. Every call is
+lists each Web API method with its role (collect, seed, verify) and its reference page. The verify
+role may only call `conversations.history` and `conversations.replies` by GET. Every call is
 checked against it before a token is requested; anything else (for example `chat.postMessage` from
 the collector, or `conversations.history` by POST) fails with an allow-list error. File URLs are
 checked twice: the host against `FileHosts`, then the role (the collector may only GET from a file
@@ -144,16 +147,18 @@ wider than needed.
 ### Scope manifest and `SCOPE_EXCESS` (PRD FR-SEED-04)
 
 The table above is declared in code as `slack.ScopeManifest()` (version
-`slack-messages-scopes-1`) and recorded in every run's manifest (`configuration.scopes`) and
+`slack-messages-scopes-2`; version 2 adds the verify role) and recorded in every run's manifest (`configuration.scopes`) and
 configuration fingerprint (component `scopes`). `files:read` is declared for the seeder because
 the allow-list lets it call `files.info` for the share lookup. `TestScopeManifestMatchesAllowList`
-checks, method by method, that each role declares exactly the scopes its allow-listed methods need.
+checks, method by method, that each role declares exactly the scopes its allow-listed methods need;
+the verify role, which uses the collection token, declares exactly the collect role's scopes, and
+the scope its methods need (`channels:history`) is among them.
 
 | Role | Declared scopes | Identity | Source (all accessed 2026-12-15) |
 |---|---|---|---|
 | seed | `channels:history`, `channels:read`, `chat:write`, `files:read`, `files:write`, `reactions:write` | user token (`xoxp-`) of a dedicated test user | conversations.history, conversations.info, chat.postMessage, files.info, files.getUploadURLExternal, reactions.add pages (§2) |
 | collect | `channels:history`, `files:read` | bot token (`xoxb-`), invited to the test channel | conversations.history; working-with-files |
-| verify | none | none | No seed verifier yet (§7a) |
+| verify | `channels:history`, `files:read` | the collection bot token (`xoxb-`): the campaign verifies with the provider instance it collects with, so verification adds no token and no scope | conversations.history and conversations.replies "Scopes" (accessed 2026-12-16): `channels:history`. `files:read` is not used by verification; it is held by the shared collection token for file downloads and declared so the verify role's observed grant matches its declaration (no `SCOPE_EXCESS`). |
 
 **How the grant is observed.** "a `x-oauth-scopes` HTTP header will be returned with every
 response", listing the calling token's scopes, comma-separated in the example
@@ -307,13 +312,69 @@ drift. When a live workspace shows a caveat firing a rule, it will be added with
 
 ### 7a. Settle window and stability re-read (FR-SEED-02, FR-SEED-05)
 
-**Not configured.** This connector does not implement seed verification (`provider.SeedVerifier`)
-yet, so its plans pre-register no seed read-back, no settle window (`plan.seedSettle`) and no
-stability re-read (`plan.stabilityReRead`); its COMP-001 drift is confirmed without a re-read
-(METHODOLOGY §3b, point 4). When it does, the direct read would be `conversations.history` / `conversations.replies` with a single-message window. A settle window will be
-set only from the Slack Web API official documentation stating how soon a written message can be read back that
-way (URL and access date). None has been cited: **UNVERIFIED** whether such a statement exists.
-No value is assumed meanwhile.
+**Implemented (2026-12-16)** in `internal/provider/slack/verify.go` (`provider.SeedVerifier`,
+`provider.SeedSettler`). Plans of this connector pre-register `seedVerification:
+read-back-by-provider-id`, `stabilityReRead: re-read-missed-by-provider-id` and the settle window
+below (`plan.seedSettle`); the manifest and `collection.json` record them (METHODOLOGY §3a, §3b).
+
+**Read path.** Slack has no "get one message by ID" method. After seeding and before collection,
+each seeded message is read back by its provider ID (`<channel>/<ts>`) on the verify role with the
+collection token:
+
+- *Top-level message:* the conversations.history section "Retrieving a single message" shows
+  `GET /api/conversations.history?channel=C123ABC456&latest=1476909142.000007&inclusive=true&limit=1`
+  and says "The most recent messages in the time range are returned first"
+  (https://docs.slack.dev/reference/methods/conversations.history, accessed 2026-12-16). As for the
+  seeder's read-back (§2), both `oldest` and `latest` are set to the `ts` with `inclusive=true` and
+  `limit=1`, which selects exactly that message under either reading of the recipe.
+- *Threaded reply:* conversations.history does not return replies ("To retrieve a message from a
+  thread, check out conversations.replies", same page). The reply is read with
+  conversations.replies, passing **its own** `ts` (documented as "Unique identifier of either a
+  thread's parent message or a message in the thread",
+  https://docs.slack.dev/reference/methods/conversations.replies, accessed 2026-12-16), with
+  `oldest=ts&inclusive=true` and the cursor followed until the reply is found (at most 100
+  pages; a repeated cursor stops). Using the reply's own `ts` means a stability re-read of a
+  missed reply needs no other ground-truth item.
+
+Compared fields: `container` (the channel read), `kind` and `parent`. The parent comes from
+`thread_ts`: "If they are equal, the message is a parent message"
+(https://docs.slack.dev/messaging/retrieving-messages, accessed 2026-12-16), so only a `thread_ts`
+different from `ts` names a parent (`<channel>/<thread_ts>`). A message is found only when a
+returned message has exactly the requested `ts`. Rate-limited (`429` or `ratelimited`) and
+unavailable (`5xx`, `service_unavailable`, `internal_error`) responses are retried like collection
+requests; any other `ok:false` (for example `thread_not_found`, `channel_not_found`,
+`not_in_channel`) is recorded as not found with the HTTP status and the raw response. The read is a
+different path from the collector under test, which lists whole channel histories page by page.
+
+**Deleted messages are not read.** "The original message will no longer return in history calls"
+(https://docs.slack.dev/reference/events/message/message_deleted) and the catalogue declares
+deleted messages not visible (`deletedVisible: false`). No read could prove such a message as
+planted, so from rule set `rs-1.6.0` it is not required and is listed in
+`results.seedCheck.notObservable` (METHODOLOGY §3a). Reactions and files are children of a
+message, not seeded items of their own, so they are not read here; reconciliation tests them.
+
+**Settle window: an EvidenceMesh choice, not a Slack statement.** 30 s window, first wait 1 s,
+waits doubling to at most 8 s (`slack.SeedSettle`: `{30000, 1000, 8000, source}`). The
+conversations.history and conversations.replies reference pages and the retrieving-messages guide
+(all accessed 2026-12-16) say nothing about how soon a posted message can be read back.
+**UNVERIFIED** that 30 s is enough on a live workspace. The window cannot produce a PASS or FAIL on
+its own: a message still unreadable at the deadline is not proven and the run is
+`SEED_INCOMPLETE`. Each round's reads are Tier 3 calls; the backoff keeps a 25-message fixture well
+below that tier.
+
+**Stability re-read.** After reconciliation, the messages of every COMP-001 finding not covered by
+a limitation are read again the same way. Readable and as planted: the drift is confirmed. Not
+readable: the run is `SEED_INCOMPLETE` with the label `tenant-instability-suspected`.
+
+**Identity and scope.** The campaign verifies with the provider instance it collects with, so the
+verify role uses the collection bot token: no token and no scope are added (§3). The bot must be
+in the test channel, as for collection.
+
+**UNVERIFIED for this read path** (check against a live workspace): what conversations.replies
+returns for a reply `ts` (the page documents the argument, not the response shape for it; the
+contract fake returns the parent first, then the replies from `oldest`); and the response for a
+deleted or unknown reply `ts` (fake: `thread_not_found`, "Value for ts was missing or invalid."
+in the method's error table). Any non-matching response counts as not found, never as found.
 
 ### 7b. Count caps (silent-cap probes, PRD F-FIX-04, FR-FIX-05)
 

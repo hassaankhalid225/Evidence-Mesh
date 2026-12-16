@@ -88,6 +88,7 @@ collect → reconcile against the contract fake (`fakegmail_test.go`). They chec
 | Label totals (evidence only) | `GET …/labels/{id}` (`messagesTotal`) | ref/users.labels/get |
 | List label | `GET …/messages?labelIds={label}&maxResults=P[&includeSpamTrash=true][&pageToken=…]` | ref/users.messages/list, guides/list-messages |
 | Read message | `GET …/messages/{id}?format=full` or `?format=raw` | ref/users.messages/get |
+| Seed verification and stability re-read (verify role, §7a) | `GET …/messages/{id}?format=minimal`, collection identity | ref/users.messages/get (accessed 2026-12-16) |
 | Attachment bytes | `GET …/messages/{mid}/attachments/{attachmentId}` | ref/users.messages.attachments/get |
 | Change history (optional) | `GET …/history?startHistoryId=…&maxResults=500[&pageToken=…]` | ref/users.history/list, guides/sync |
 
@@ -132,7 +133,8 @@ Facts the code relies on (all from ref/ pages or Discovery):
   seeder caps each message at 5 MiB.
 
 **Allow-list (PRD FR-REC-02).** The table above is enforced in code: `gmail.Endpoints()` lists
-each request with its role (collect, seed, auth) and its reference page. Every request is checked
+each request with its role (collect, seed, verify, auth) and its reference page. The verify role
+may only `GET …/messages/{id}`. Every request is checked
 against it before a token is requested; anything else (for example a seeding write from the
 collector, `messages.delete`, or `messages.import`) fails with an allow-list error.
 `TestEndpointAllowListStatic` fails the build when the source builds a path that is not on the
@@ -169,7 +171,8 @@ trash". Classification: restricted.
 ### Scope manifest and `SCOPE_EXCESS` (PRD FR-SEED-04)
 
 The table above is declared in code as `gmail.ScopeManifest()` (version
-`gmail-messages-scopes-1`; equal to `SeederScopes` and `CollectorScopes`, a test enforces it) and
+`gmail-messages-scopes-2`, which adds the verify role; equal to `SeederScopes` and
+`CollectorScopes`, and the verify role equal to `CollectorScopes`, a test enforces it) and
 recorded in every run's manifest (`configuration.scopes`) and configuration fingerprint
 (component `scopes`):
 
@@ -177,11 +180,12 @@ recorded in every run's manifest (`configuration.scopes`) and configuration fing
 |---|---|---|---|
 | seed | `https://www.googleapis.com/auth/gmail.modify` | seeder service account, DWD, impersonating the test mailbox | https://developers.google.com/workspace/gmail/api/auth/scopes and the method pages in §2 (2026-12-15) |
 | collect | `https://www.googleapis.com/auth/gmail.readonly` | collector service account, DWD, impersonating the test mailbox | same (2026-12-15) |
-| verify | none | none | No seed verifier yet (§7a) |
+| verify | `https://www.googleapis.com/auth/gmail.readonly` | the collector service account: the campaign verifies with the provider instance it collects with, so verification adds no identity and no scope | https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/get "Authorization scopes" (2026-12-16): `mail.google.com`, `gmail.modify`, `gmail.readonly`, `gmail.metadata`. `gmail.metadata` would suffice for `format=minimal` but would need a third service account; reusing the collector's scope adds nothing. |
 
 **How the grant is observed.** The campaign collects with the collector's `gmail.Provider`, so its
 token source is the collection identity. `ServiceAccount` keeps the `scope` field of the last token
-response and the run records it as the `collect` role's grant. The service-account page shows
+response and the run records it as the grant of the `collect` and `verify` roles (the same
+identity does both). The service-account page shows
 `scope` in its example response but does not describe it
 (https://developers.google.com/identity/protocols/oauth2/service-account, accessed 2026-12-16);
 RFC 6749 §5.1 defines it as "The scope of the access token", optional "if identical to the scope
@@ -381,13 +385,55 @@ avoided instead:
 
 ### 7a. Settle window and stability re-read (FR-SEED-02, FR-SEED-05)
 
-**Not configured.** This connector does not implement seed verification (`provider.SeedVerifier`)
-yet, so its plans pre-register no seed read-back, no settle window (`plan.seedSettle`) and no
-stability re-read (`plan.stabilityReRead`); its COMP-001 drift is confirmed without a re-read
-(METHODOLOGY §3b, point 4). When it does, the direct read would be `GET …/messages/{id}`. A settle window will be
-set only from the Gmail API official documentation stating how soon a written message can be read back that
-way (URL and access date). None has been cited: **UNVERIFIED** whether such a statement exists.
-No value is assumed meanwhile.
+**Implemented (2026-12-16)** in `internal/provider/gmail/verify.go` (`provider.SeedVerifier`,
+`provider.SeedSettler`). Plans of this connector pre-register `seedVerification:
+read-back-by-provider-id`, `stabilityReRead: re-read-missed-by-provider-id` and the settle window
+below (`plan.seedSettle`); the manifest and `collection.json` record them (METHODOLOGY §3a, §3b).
+
+**Read path.** After seeding and before collection, every seeded message is read back by the ID
+insert returned, on the verify role with the collection identity:
+`GET https://gmail.googleapis.com/gmail/v1/users/{userId}/messages/{id}?format=minimal`
+(https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/get, accessed
+2026-12-16). `minimal` "Returns only email message ID and labels; does not return the email
+headers, body, or payload" (Format enum on the same page). It is a different read path from the
+collector under test, which lists a label page by page. Compared fields:
+
+- `container`: the fixture label the message carries. The seeder creates one user label per
+  container and inserts each message with exactly that label; system labels (`INBOX`, `SENT`,
+  `TRASH`, …) are not containers. Several fixture labels are reported sorted and comma-joined, so
+  they match no single container (a mismatch); no fixture label reads as an empty container.
+- `deleted`: the `TRASH` label is present (§1: a trashed message is expected with the TRASH label).
+  The catalogue declares trashed messages visible (`deletedVisible: true`), so trashed seeds are
+  read and their deleted state is compared.
+- `kind`.
+
+The thread parent is **not** compared: `format=minimal` returns no headers, and the parent link is
+`In-Reply-To`, not a property of the message resource. A message is found only when the response
+is HTTP 200 with the same `id`. 429, 403 `rateLimitExceeded`/`userRateLimitExceeded` and 500, 502,
+503, 504 are retried like collection requests (guides/handle-errors); any other status once
+retries are used up is recorded as not found with its status and raw response.
+
+**Settle window: an EvidenceMesh choice, not a Google statement.** 30 s window, first wait 1 s,
+waits doubling to at most 8 s (`gmail.SeedSettle`: `{30000, 1000, 8000, source}`). The
+messages.get and messages.insert reference pages (both accessed 2026-12-16) say nothing about how
+soon an inserted message can be read back. **UNVERIFIED** that 30 s is enough on a live mailbox.
+The window cannot produce a PASS or FAIL on its own: a message still unreadable at the deadline is
+not proven and the run is `SEED_INCOMPLETE`.
+
+**Stability re-read.** After reconciliation, the messages of every COMP-001 finding not covered by
+a limitation are read again the same way. Readable and as planted: the drift is confirmed. Not
+readable: the run is `SEED_INCOMPLETE` with the label `tenant-instability-suspected`.
+
+**Identity and scope.** The campaign verifies with the provider instance it collects with, so
+verification uses the collector service account and `gmail.readonly`; no identity and no scope are
+added (§3).
+
+**UNVERIFIED for this read path** (check against a live mailbox): whether trashing keeps a
+message's user labels (the trash page says only "Moves the specified message to the trash",
+https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/trash, accessed
+2026-12-16; the fake keeps them). If it does not, a trashed seed reads back without its container
+and the run is `SEED_INCOMPLETE`, never PASS. Also the status `messages.get` returns for an unknown
+or permanently deleted ID (not documented; fake: 404 `notFound`); any non-200 counts as not found.
 
 ### 7b. Count caps (silent-cap probes, PRD F-FIX-04, FR-FIX-05)
 

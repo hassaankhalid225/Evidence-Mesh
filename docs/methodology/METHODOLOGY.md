@@ -1,9 +1,10 @@
 # EvidenceMesh test methodology (v1)
 
-_Status: public, versioned with the rule set (`rs-1.5.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
+_Status: public, versioned with the rule set (`rs-1.6.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
 verdict, its settle window, the stability re-read, evidence links on every finding, documented
-listing caps classed `expected` (§3c) and dual official-path runs (§3d) with the two new rules
-XPATH-001 and XPATH-002; scope manifests and `SCOPE_EXCESS` are configuration records outside the
+listing caps classed `expected` (§3c), dual official-path runs (§3d) with the two new rules
+XPATH-001 and XPATH-002, and deleted items a provider does not show listed as not observable by
+the seed check (§3a); scope manifests and `SCOPE_EXCESS` are configuration records outside the
 rule set). Last reviewed
 2026-12-16.
 This is the document a quality manager, examiner, opposing expert or court-appointed reviewer
@@ -40,7 +41,7 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
                                                   │
          collect with the method under test ──▶ collected records + every raw response
                                                   │
-              deterministic reconciliation rules (rs-1.5.0) ──▶ findings + verdict
+              deterministic reconciliation rules (rs-1.6.0) ──▶ findings + verdict
                                                   │
          stability re-read: every item the collection missed ──▶ SEED_INCOMPLETE
          read back by ID again (absent = tenant instability)      if any is absent
@@ -185,13 +186,19 @@ damaged". So before a run is scored, the engine proves its ground truth is still
 **What is done.** After the plan is signed and before collection, the provider's seed verifier
 reads every ground-truth item back by the provider ID recorded at seed time, in key order. On
 the simulated provider this is `GET /api/items/{id}` (a direct read by ID, not the paged listing
-the collector uses). 429 and 5xx responses are retried like collection requests. Every raw
+the collector uses). On the real connectors it is the provider's documented single-item read:
+Microsoft 365 `GET /users/{u}/messages/{id}?$select=id,parentFolderId`, Gmail
+`GET …/messages/{id}?format=minimal`, and Slack, which has no get-by-ID method, the
+single-message recipe of `conversations.history` (`oldest=latest=ts`, `inclusive=true`,
+`limit=1`) or, for a threaded reply, `conversations.replies` with the reply's own `ts` (each
+cited in the provider's doc, §7a). They verify with the collection identity on their own
+allow-listed `verify` role and add no permission. 429 and 5xx responses are retried like collection requests. Every raw
 response is captured and shipped in the pack; the observations are recorded in
 `collection.json` (`seedReadBack`). A pure function (`reconcile.CheckSeed`) then compares them
 with the ground truth and records `results.seedCheck`; the offline verifier recomputes it (V14).
 
 **Settle window** (PRD FR-SEED-02). A provider may need time after a write before a direct read
-returns the item (eventual consistency). When the provider documents such a window, the plan
+returns the item (eventual consistency). When the provider declares a window, the plan
 pre-registers it (`plan.seedSettle`: window, first and maximum backoff, source), so it is fixed
 before collection and cannot be changed after the results are known. The read-back then reads
 again, in rounds, every item not yet read back as planted, waiting 100 ms, 200 ms, 400 ms, … (as
@@ -205,13 +212,32 @@ The waiting is done by the engine; whether an item counts is decided only by the
 | Provider | Settle window | Source |
 |---|---|---|
 | Simulated provider | 2 s; backoff 100, 200, 400, then 500 ms | Our own simulator (`sim.SeedSettle`, knob `Profile.VisibilityDelay`). Not a statement about any real provider. |
-| Microsoft 365 mail, Gmail, Slack | **Not configured** | No official documentation stating a read-after-write delay for the direct read has been cited; a value is set only from the provider's official documentation (URL and access date). These connectors do not implement seed verification yet. |
+| Microsoft 365 mail (`m365.SeedSettle`) | 30 s; backoff 1, 2, 4, then 8 s | **EvidenceMesh choice, not a Microsoft statement.** No Microsoft Graph page found states how soon a created message can be read back by ID (pages read 2026-12-16, cited in docs/providers/m365-mail.md §7a). UNVERIFIED that 30 s suffices. |
+| Gmail (`gmail.SeedSettle`) | 30 s; backoff 1, 2, 4, then 8 s | **EvidenceMesh choice, not a Google statement.** The messages.get and messages.insert pages (read 2026-12-16) state no read-after-insert delay. UNVERIFIED that 30 s suffices. |
+| Slack (`slack.SeedSettle`) | 30 s; backoff 1, 2, 4, then 8 s | **EvidenceMesh choice, not a Slack statement.** The conversations.history, conversations.replies and retrieving-messages pages (read 2026-12-16) state no read-after-post delay. UNVERIFIED that 30 s suffices. |
+
+A window that is our own choice is recorded as such in its `source`, which ships in the signed
+plan. It cannot make a run PASS or FAIL by itself: a longer window only gives an item more time
+to be proven, and an item still unreadable at the deadline makes the run SEED_INCOMPLETE.
 
 **What it proves**, for each seeded item, at the time of the read:
 
 - the item exists under the provider ID recorded when it was planted;
 - its identity fields declared by the read path (`compared`) match the ground truth. On the
-  simulator: kind, container, parent (for replies) and deletion state.
+  simulator: kind, container, parent (for replies) and deletion state. Microsoft 365: folder and
+  kind. Gmail: fixture label, trashed state and kind (no parent: the minimal read has no headers).
+  Slack: channel, kind and thread parent.
+
+**Deleted items a provider does not show** (rule set `rs-1.6.0`). Some providers do not return a
+deleted item through any read: Slack documents that a deleted message "will no longer return in
+history calls", and where a Microsoft Graph `DELETE` puts a message is not documented. Their
+catalogues declare deleted items not visible (`deletedVisible: false`), which reconciliation
+already uses (a deleted item is expected absent). No read could prove such an item as planted, so
+from `rs-1.6.0` the seed check does not require it: it is listed in `seedCheck.notObservable`
+(and `stabilityCheck.notObservable`) with that reason instead of counting as not proven. Only
+items that are deleted *and* of a kind the catalogue declares not visible are exempt; every other
+item must still be read back. Under earlier rule sets such a run would be SEED_INCOMPLETE, and a
+pack sealed under an earlier rule set that lists `notObservable` is rejected by the verifier.
 
 **What it does not prove:**
 
@@ -226,10 +252,14 @@ The waiting is done by the engine; whether an item counts is decided only by the
 5. **Settle windows beyond the documented one.** An item that becomes readable only after the
    pre-registered window is reported as not proven (SEED_INCOMPLETE), even if the provider would
    have returned it later. A window is only as good as its source: for the simulator it is our own
-   design, and no real provider's window is configured yet. Round times are the engine's own clock,
+   design, and for Microsoft 365, Gmail and Slack it is our own choice too, because none of them
+   documents a read-after-write delay (UNVERIFIED until checked against live tenants). Round times are the engine's own clock,
    recorded like the collection start and end times, not time-stamped by a third party.
-6. **Real providers.** Only the simulated provider implements seed verification so far. Runs on
-   providers without it carry no `seedCheck` and their plan does not pre-register one.
+6. **Real providers.** Microsoft 365 mail, Gmail and Slack implement seed verification since
+   2026-12-16, tested only against contract fakes so far, not against live tenants. Packs made
+   before that carry no `seedCheck` and their plans do not pre-register one.
+7. **Deleted items a provider does not show.** They are listed as `notObservable`, not proven
+   (see above): the run shows that they were not read, never that they are still deleted.
 
 **Conservative choices** (where the PRD leaves the detail open):
 
@@ -282,7 +312,8 @@ re-read comes from the deterministic findings, so the verifier derives the same 
    during collection and back again by the re-read reads as present, so the miss is attributed
    to the collection.
 4. **Providers without seed verification.** Their plans pre-register no re-read; their COMP-001
-   drift is confirmed without one and their events carry no `stabilityVerified`.
+   drift is confirmed without one and their events carry no `stabilityVerified`. Every provider
+   EvidenceMesh ships implements it since 2026-12-16; this applies to packs made before that.
 5. **Re-seeding.** The engine does not re-seed by itself. The scheduled simulator runs seed a
    fresh tenant every run; for a long-lived tenant the operator re-seeds after the alert.
 
@@ -481,7 +512,8 @@ The rule set, fixture language and pack format are versioned. Any change that co
 verdict gets a new rule-set version; a change to the rule catalogue text also gets a new
 rule-catalogue hash (`rs-1.1.0` and `rs-1.2.0` changed the verdict policy, `rs-1.3.0` the finding content and `rs-1.4.0` the
 classification under documented listing caps, not the catalogue, so they kept the `rs-1.0.0` hash;
-`rs-1.5.0` added the rules XPATH-001 and XPATH-002, so it has a new catalogue hash). Every released rule set stays in the verifier: a pack's results are recomputed
+`rs-1.5.0` added the rules XPATH-001 and XPATH-002, so it has a new catalogue hash; `rs-1.6.0`
+changed only which seeded items the seed check requires, so it keeps the `rs-1.5.0` hash). Every released rule set stays in the verifier: a pack's results are recomputed
 under the rule set the pack names, never a newer one, so older packs remain verifiable
 (`emverify --rule-sets` lists the rule sets a verifier has; EVIDENCE_PACK_SPEC §10). A pack naming
 a rule set the verifier does not have fails verification with that reason; it never passes.
