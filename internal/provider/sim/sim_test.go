@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/model"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 )
 
@@ -412,5 +413,140 @@ func TestCollectorStopsOnRepeatedCursor(t *testing.T) {
 	_, err := p.Collect(ctx, gt, provider.Recipe{PageSize: 10}, capture.NewMemory())
 	if err == nil || !strings.Contains(err.Error(), "repeated cursor") {
 		t.Fatalf("err = %v, want repeated-cursor error", err)
+	}
+}
+
+func TestReadBackByID(t *testing.T) {
+	tn := newTenant(t, DefaultProfile())
+	cid, all := tn.mailbox(3)
+	tn.ok(http.MethodDelete, "/api/items/"+all[2], nil, nil)
+
+	var rb readBack
+	tn.ok(http.MethodGet, "/api/items/"+all[0], nil, &rb)
+	if rb.ID != all[0] || rb.Kind != "mail.message" || rb.ContainerID != cid || rb.IsDeleted || rb.Fields["subject"] != "s0" {
+		t.Errorf("read back %+v", rb)
+	}
+	// A read by ID returns a deleted item (flagged) even when listings hide deleted items.
+	p := DefaultProfile()
+	p.DeletedVisible = false
+	tn.srv.SetProfile(p)
+	tn.ok(http.MethodGet, "/api/items/"+all[2], nil, &rb)
+	if !rb.IsDeleted || rb.DeletedAt == "" {
+		t.Errorf("deleted item read back as %+v", rb)
+	}
+	if status, _, _ := tn.do(http.MethodGet, "/api/items/i_nope", nil); status != http.StatusNotFound {
+		t.Errorf("unknown item: HTTP %d, want 404", status)
+	}
+}
+
+func TestLostItemKnobs(t *testing.T) {
+	tn := newTenant(t, DefaultProfile())
+	cid, all := tn.mailbox(3)
+	cid2, other := tn.mailbox(2)
+
+	p := DefaultProfile()
+	p.LostItemID = all[1]
+	tn.srv.SetProfile(p)
+	if status, _, _ := tn.do(http.MethodGet, "/api/items/"+all[1], nil); status != http.StatusNotFound {
+		t.Errorf("lost item read back: HTTP %d, want 404", status)
+	}
+	if status, _, _ := tn.do(http.MethodPatch, "/api/items/"+all[1], map[string]any{"fields": map[string]string{"subject": "x"}}); status != http.StatusNotFound {
+		t.Errorf("lost item edited: HTTP %d, want 404", status)
+	}
+	if lr := tn.list(cid, ""); lr.Total != 2 || strings.Contains(strings.Join(ids(lr.Items), ","), all[1]) {
+		t.Errorf("lost item still listed: %v", ids(lr.Items))
+	}
+
+	p = DefaultProfile()
+	p.LostItemsPerContainer = 1
+	tn.srv.SetProfile(p)
+	for _, id := range []string{all[0], other[0]} {
+		if status, _, _ := tn.do(http.MethodGet, "/api/items/"+id, nil); status != http.StatusNotFound {
+			t.Errorf("first item of a container read back: HTTP %d, want 404", status)
+		}
+	}
+	if got := ids(tn.list(cid, "").Items); strings.Join(got, ",") != all[1]+","+all[2] {
+		t.Errorf("listing %v", got)
+	}
+	if got := ids(tn.list(cid2, "").Items); strings.Join(got, ",") != other[1] {
+		t.Errorf("listing %v", got)
+	}
+	if _, ok := NamedProfiles()["seed-item-lost"]; !ok {
+		t.Error("no seed-item-lost profile")
+	}
+}
+
+func TestVerifySeedReadsEveryItemBack(t *testing.T) {
+	tn := newTenant(t, DefaultProfile())
+	cid, all := tn.mailbox(2)
+	prov := &Provider{BaseURL: tn.hs.URL, Client: tn.hs.Client(), Tenant: "tenant-unit"}
+	gt := &provider.GroundTruth{ContainerIDs: map[string]string{"box": cid}, Items: []model.Item{
+		{Key: "b", Kind: "mail.message", Container: "box", ProviderID: all[1]},
+		{Key: "a", Kind: "mail.message", Container: "box", ProviderID: all[0]},
+		{Key: "z", Kind: "mail.message", Container: "box"}, // no provider ID recorded
+	}}
+	store := capture.NewMemory()
+	rb, err := prov.VerifySeed(context.Background(), gt, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rb.Method != SeedReadMethod || len(rb.Items) != 3 || rb.Items[0].Key != "a" || rb.Items[1].Key != "b" || rb.Items[2].Key != "z" {
+		t.Fatalf("read-back %+v", rb)
+	}
+	a := rb.Items[0]
+	if !a.Found || a.Status != 200 || a.Kind != "mail.message" || a.ContainerID != cid || a.CaptureRef == "" {
+		t.Errorf("read of a: %+v", a)
+	}
+	if _, err := store.Get(a.CaptureRef); err != nil {
+		t.Errorf("raw read-back not captured: %v", err)
+	}
+	if z := rb.Items[2]; z.Found || z.Status != 0 {
+		t.Errorf("item without provider ID: %+v", z)
+	}
+
+	p := DefaultProfile()
+	p.LostItemID = all[1]
+	tn.srv.SetProfile(p)
+	rb, err = prov.VerifySeed(context.Background(), gt, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := rb.Items[1]; b.Found || b.Status != http.StatusNotFound || b.CaptureRef == "" {
+		t.Errorf("lost item read back as %+v", b)
+	}
+}
+
+// A 5xx on a read-back is retried like a collection request; once retries are used up the item
+// counts as not found (unproven), never as present.
+func TestVerifySeedRetriesServerErrors(t *testing.T) {
+	srv := NewServer("tenant-unit", DefaultProfile(), t0)
+	fail := 0
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/items/") && fail > 0 {
+			fail--
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		srv.ServeHTTP(w, r)
+	}))
+	t.Cleanup(hs.Close)
+	tn := &tenant{t: t, srv: srv, hs: hs}
+	cid, all := tn.mailbox(1)
+	gt := &provider.GroundTruth{ContainerIDs: map[string]string{"box": cid},
+		Items: []model.Item{{Key: "a", Kind: "mail.message", Container: "box", ProviderID: all[0]}}}
+	for _, tc := range []struct {
+		fails, retries int
+		found          bool
+		status         int
+	}{{1, 1, true, 200}, {2, 1, false, 503}, {1, 0, false, 503}} {
+		fail = tc.fails
+		prov := &Provider{BaseURL: hs.URL, Client: hs.Client(), MaxRetries: tc.retries}
+		rb, err := prov.VerifySeed(context.Background(), gt, capture.NewMemory())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := rb.Items[0]; r.Found != tc.found || r.Status != tc.status {
+			t.Errorf("%d failure(s), %d retries: found %v status %d", tc.fails, tc.retries, r.Found, r.Status)
+		}
 	}
 }

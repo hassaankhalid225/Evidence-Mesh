@@ -38,6 +38,14 @@ type Profile struct {
 	BodyTruncateAt     int    `json:"bodyTruncateAt"`     // >0: mail bodies truncated to N bytes
 	TimezoneShiftHours int    `json:"timezoneShiftHours"` // sentAt rendered with a wrong offset
 	APIVersion         string `json:"apiVersion"`
+	// Tenant-side data loss after seeding (not a collection regression): a lost item is gone
+	// from the tenant, so listings, reads by ID and every other operation on it behave as if it
+	// never existed. It exercises seed verification (PRD FR-SEED-02, SEED_INCOMPLETE).
+	//
+	// LostItemsPerContainer loses the first N items created in each container (by creation
+	// order in the container the item was created in); LostItemID loses exactly that item.
+	LostItemsPerContainer int    `json:"lostItemsPerContainer,omitempty"`
+	LostItemID            string `json:"lostItemId,omitempty"`
 }
 
 // DefaultProfile is the "correct" behaviour baseline.
@@ -65,6 +73,7 @@ type Server struct {
 type container struct {
 	ID, Name, Kind string
 	order          []string // item IDs in creation order
+	created        int      // items ever created in this container
 }
 
 type item struct {
@@ -80,7 +89,9 @@ type item struct {
 	DeletedAt time.Time
 	CreatedAt time.Time
 	VisibleAt int // request counter at which the item becomes listable
-	Children  []*child
+	// CreatedIndex is the item's zero-based creation index in the container it was created in.
+	CreatedIndex int
+	Children     []*child
 }
 
 type child struct {
@@ -128,6 +139,7 @@ func (s *Server) tick() time.Time {
 //
 //	POST   /api/containers                         {name, kind} → {id}
 //	POST   /api/containers/{cid}/items             {kind, parentId, fields, children[]} → item
+//	GET    /api/items/{id}                         item + containerId (read back by ID; 404 when absent)
 //	PATCH  /api/items/{id}                         {fields} → item (edit)
 //	DELETE /api/items/{id}                         soft delete
 //	POST   /api/items/{id}/restore
@@ -227,7 +239,9 @@ func (s *Server) createItem(w http.ResponseWriter, r *http.Request, cid string) 
 	it := &item{
 		ID: s.newID("i"), Kind: req.Kind, Container: cid, ParentID: req.ParentID,
 		Fields: copyFields(req.Fields), CreatedAt: now, VisibleAt: s.reqs + s.profile.SettleOps,
+		CreatedIndex: c.created,
 	}
+	c.created++
 	if req.Content != nil {
 		it.Fields["sha256"], it.Fields["size"] = s.putBlob(*req.Content)
 	}
@@ -248,13 +262,30 @@ func (s *Server) createItem(w http.ResponseWriter, r *http.Request, cid string) 
 	_ = json.NewEncoder(w).Encode(s.render(it, true))
 }
 
+// lost reports whether the profile says the item was lost from the tenant after seeding.
+func (s *Server) lost(it *item) bool {
+	return it.CreatedIndex < s.profile.LostItemsPerContainer || (s.profile.LostItemID != "" && it.ID == s.profile.LostItemID)
+}
+
+// readBack is the response of GET /api/items/{id}: the item as listings render it, plus the ID of
+// the container it is in now (listings are per container, so they do not carry it).
+type readBack struct {
+	wireItem
+	ContainerID string `json:"containerId"`
+}
+
 func (s *Server) itemOp(w http.ResponseWriter, r *http.Request, p []string) {
 	it, ok := s.items[p[0]]
-	if !ok {
+	if !ok || s.lost(it) {
 		httpErr(w, http.StatusNotFound, "no item")
 		return
 	}
 	switch {
+	case r.Method == http.MethodGet && len(p) == 1:
+		// A read by ID is a different path from listing: deleted items are returned (flagged)
+		// whatever DeletedVisible says, and items still settling are returned too.
+		_ = json.NewEncoder(w).Encode(readBack{wireItem: s.render(it, true), ContainerID: it.Container})
+		return
 	case r.Method == http.MethodPatch && len(p) == 1:
 		var req struct {
 			Fields  map[string]string `json:"fields"`
@@ -430,7 +461,7 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request, cid string) {
 	var visible []*item
 	for _, id := range c.order {
 		it := s.items[id]
-		if it.VisibleAt > s.reqs {
+		if it.VisibleAt > s.reqs || s.lost(it) {
 			continue
 		}
 		if it.Deleted && !includeDeleted {

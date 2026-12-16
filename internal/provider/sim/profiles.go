@@ -5,8 +5,9 @@ import (
 	"time"
 )
 
-// NamedProfiles returns the baseline plus one profile per simulated provider regression. They are
-// used by `emctl demo --drift <name>` and mirror internal/e2e/provider_change_test.go.
+// NamedProfiles returns the baseline plus one profile per simulated provider regression, and
+// "seed-item-lost" (tenant-side loss of seeded data). They are used by `emctl demo --drift <name>`
+// and mirror internal/e2e/provider_change_test.go.
 func NamedProfiles() map[string]Profile {
 	mk := func(name string, f func(*Profile)) Profile {
 		p := DefaultProfile()
@@ -25,6 +26,9 @@ func NamedProfiles() map[string]Profile {
 		mk("timezone-shift", func(p *Profile) { p.TimezoneShiftHours = 1 }),
 		mk("second-precision", func(p *Profile) { p.TimePrecision = time.Second }),
 		mk("page-size-capped", func(p *Profile) { p.MaxPageSize = 5 }),
+		// Not a provider regression: seeded data lost from the tenant after seeding. Seed
+		// verification must catch it and the run must be SEED_INCOMPLETE, never PASS or FAIL.
+		mk("seed-item-lost", func(p *Profile) { p.LostItemsPerContainer = 1 }),
 	}
 	out := make(map[string]Profile, len(ps))
 	for _, p := range ps {

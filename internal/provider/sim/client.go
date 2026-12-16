@@ -33,7 +33,10 @@ type Provider struct {
 	MaxRetries int
 }
 
-var _ provider.Provider = (*Provider)(nil)
+var (
+	_ provider.Provider     = (*Provider)(nil)
+	_ provider.SeedVerifier = (*Provider)(nil)
+)
 
 // Name implements provider.Provider.
 func (p *Provider) Name() string { return "sim" }
@@ -419,6 +422,68 @@ func (p *Provider) normalise(ctx context.Context, w wireItem, ck string, ref str
 		it.Children = append(it.Children, ci)
 	}
 	return it, nil
+}
+
+// SeedReadMethod is the read path the simulator's seed verification uses.
+const SeedReadMethod = "GET /api/items/{id}"
+
+// VerifySeed implements provider.SeedVerifier: it reads every ground-truth item back with
+// GET /api/items/{id}, in key order, retrying 429/5xx like collection does. A 404, or any other
+// status once retries are used up, is recorded as not found; only a transport or capture-store
+// error stops the verification.
+func (p *Provider) VerifySeed(ctx context.Context, gt *provider.GroundTruth, store capture.Store) (*provider.SeedReadBack, error) {
+	items := append([]model.Item(nil), gt.Items...)
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Key != items[j].Key {
+			return items[i].Key < items[j].Key
+		}
+		return items[i].ProviderID < items[j].ProviderID
+	})
+	rb := &provider.SeedReadBack{Method: SeedReadMethod, Items: []provider.SeedRead{},
+		Compared: []string{provider.SeedFieldContainer, provider.SeedFieldDeleted, provider.SeedFieldKind, provider.SeedFieldParent}}
+	for _, it := range items {
+		rd := provider.SeedRead{Key: it.Key, ProviderID: it.ProviderID}
+		if it.ProviderID == "" {
+			rb.Items = append(rb.Items, rd)
+			continue
+		}
+		path := "/api/items/" + url.PathEscape(it.ProviderID)
+		for attempt := 0; ; attempt++ {
+			status, body, _, err := p.call(ctx, http.MethodGet, path, nil)
+			if err != nil {
+				return nil, fmt.Errorf("sim seed verification: %s: %w", path, err)
+			}
+			rd.Status = status
+			rd.CaptureRef = ""
+			if store != nil && len(body) > 0 {
+				if rd.CaptureRef, err = store.Put(body); err != nil {
+					return nil, err
+				}
+			}
+			if (status == http.StatusTooManyRequests || status >= 500) && attempt < p.MaxRetries {
+				if p.Backoff != nil {
+					select {
+					case <-time.After(p.Backoff(attempt + 1)):
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+				continue
+			}
+			if status == http.StatusOK {
+				var w struct {
+					wireItem
+					ContainerID string `json:"containerId"`
+				}
+				if err := json.Unmarshal(body, &w); err == nil && w.ID == it.ProviderID {
+					rd.Found, rd.Kind, rd.ContainerID, rd.ParentID, rd.Deleted = true, w.Kind, w.ContainerID, w.ParentID, w.IsDeleted
+				}
+			}
+			break
+		}
+		rb.Items = append(rb.Items, rd)
+	}
+	return rb, nil
 }
 
 func firstNonEmpty(a, b string) string {
