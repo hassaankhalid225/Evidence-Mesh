@@ -74,6 +74,54 @@ type Data struct {
 	// empty when the pack records none.
 	BuildRows []ConfigRow
 	TSARows   []ConfigRow
+	// Paths and CrossPath show a dual official-path run (ADR-0017, PRD FR-REC-05): each path's
+	// result against the ground truth, and one sentence on the comparison of the two paths. Empty
+	// for a single-path run.
+	Paths     []PathRow
+	CrossPath string
+}
+
+// PathRow is one path of a dual-path run (reconcile.PathResult) with its findings outside
+// documented known limitations.
+type PathRow struct {
+	Path, Recipe, Method, Verdict, VerdictClass    string
+	Expected, Collected, Matched, Fields, Findings int
+}
+
+// pathRows returns the per-path rows and the cross-path sentence of a dual-path result.
+func pathRows(r *reconcile.Result) ([]PathRow, string) {
+	if len(r.Paths) == 0 || r.CrossPath == nil {
+		return nil, ""
+	}
+	open := map[string]int{}
+	for _, f := range r.Findings {
+		if f.Class != reconcile.Expected {
+			open[f.Path]++
+		}
+	}
+	rows := make([]PathRow, 0, len(r.Paths))
+	for _, p := range r.Paths {
+		rows = append(rows, PathRow{Path: p.Path, Recipe: p.Recipe, Method: p.Method, Verdict: string(p.Verdict),
+			VerdictClass: strings.ToLower(string(p.Verdict)), Expected: p.Stats.ExpectedItems, Collected: p.Stats.CollectedItems,
+			Matched: p.Stats.MatchedItems, Fields: p.Stats.FieldsCompared, Findings: open[p.Path]})
+	}
+	x := r.CrossPath
+	return rows, fmt.Sprintf("Paths compared (rules XPATH-001 and XPATH-002): %s returned by both paths, %d only by path A, %d only by path B; "+
+		"%s compared between the paths; %s outside documented limitations. Cross-path result: %s.",
+		fmt.Sprintf("%d of %s", x.InBoth, plural(x.ItemsCompared, "item in scope")), x.OnlyA, x.OnlyB,
+		plural(x.ValuesCompared, "field value"), plural(x.Disagreements, "disagreement"), x.Verdict)
+}
+
+// pathTag names the path a finding is about in a dual-path run: "path A", "path B", or "both
+// paths" for a cross-path finding (XPATH-*); empty in a single-path run.
+func pathTag(f reconcile.Finding) string {
+	switch {
+	case f.Path != "":
+		return "path " + f.Path
+	case strings.HasPrefix(f.Rule, "XPATH-"):
+		return "both paths"
+	}
+	return ""
 }
 
 // ConfigRow is one labelled line of the configuration section; Mono marks a hash or identifier.
@@ -222,6 +270,11 @@ func Build(packDir string, opts evidence.VerifyOptions, now time.Time) (*Data, e
 		d.CriteriaMet = fmt.Sprintf("%d / %d", a.Met, len(a.Criteria))
 	}
 	d.CriteriaProfile = profileText(plan.AssertionCriteria)
+	d.Paths, d.CrossPath = pathRows(&rep.Manifest.Results)
+	if b := plan.PathB; b != nil {
+		d.ApplyTo = append(d.ApplyTo, fmt.Sprintf("A second official path of the same containers, recipe %q (method %q), "+
+			"reconciled against the same ground truth and compared with the first (dual-path run).", b.Name, b.Method))
+	}
 	return d, nil
 }
 
@@ -317,6 +370,7 @@ func RenderHTML(d *Data) ([]byte, error) {
 		"lower":    strings.ToLower,
 		"short":    func(s string) string { return shorten(s, 16) },
 		"subject":  subject,
+		"pathTag":  pathTag,
 		"category": category,
 		"evidence": evidenceLinks,
 		"status":   StatusLabel,
