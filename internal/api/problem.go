@@ -34,6 +34,9 @@ const (
 	ProblemUnauthenticated  = problemBase + "unauthenticated"
 	ProblemOriginNotAllowed = problemBase + "origin-not-allowed"
 	ProblemIdPUnavailable   = problemBase + "idp-unavailable"
+	// ProblemLedgerChanged: a page cursor refers to a ledger state the served ledger no longer
+	// matches (replaced, rebuilt or truncated; for drift issues, also grown). Start again.
+	ProblemLedgerChanged = problemBase + "ledger-changed"
 )
 
 func newProblem(status int, typ, detail string) *Problem {

@@ -104,6 +104,16 @@ versioning: [SemVer](https://semver.org/).
   run detail with verification checks, HTML report, drift events and issues, gaps; RFC 9457
   errors; 503 when the ledger does not verify; security headers, Host allow-list, no CORS,
   loopback by default.
+- API pagination for `GET /api/v1/drift/events`, `/api/v1/drift/issues` and `/api/v1/gaps`
+  (`limit` 1–500, default 100; `cursor`; `nextCursor`, null on the last page), in the same
+  order as before. Cursors are anchored on the hash of a ledger entry: a cursor from a replaced,
+  rebuilt or truncated ledger (or, for issues, a ledger that grew) gives `409 ledger-changed`
+  instead of silently skipping items.
+- Strong `ETag` (SHA-256 of the body) and `If-None-Match` → `304` on the ledger-derived JSON
+  lists (streams, runs, drift events and issues, gaps, heads, changes, weekly). The ledger is
+  verified before the comparison, so `503 ledger-unverified` is never hidden by a `304`.
+- Web app: "Load more" on the Drift and Gaps pages (`useInfiniteQuery`); a `409 ledger-changed`
+  hides the pages loaded so far and offers to load the list again from the first page.
 
 ### Changed
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots

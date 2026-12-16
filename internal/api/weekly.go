@@ -52,7 +52,7 @@ func (s *Server) handleWeekly(w http.ResponseWriter, r *http.Request) *Problem {
 	if p != nil {
 		return p
 	}
-	return writeJSON(w, wk)
+	return writeJSONTagged(w, r, wk)
 }
 
 func (s *Server) handleWeeklyReport(w http.ResponseWriter, r *http.Request) *Problem {

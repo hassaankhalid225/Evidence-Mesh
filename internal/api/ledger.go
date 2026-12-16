@@ -28,8 +28,10 @@ type snapshot struct {
 	byRun   map[string]RunSummary // run ID → summary
 	streams []StreamSummary       // sorted by stream
 	events  []DriftEvent          // ledger order
-	issues  []DriftIssue          // sorted by stream, then signature
-	gaps    []GapEntry            // ledger order
+	// eventIndex[i] is the position of events[i] within its ledger entry's events (page cursors).
+	eventIndex []int
+	issues     []DriftIssue // sorted by stream, then signature
+	gaps       []GapEntry   // ledger order
 }
 
 // loadSnapshot reads the ledger and returns its verified snapshot.
@@ -231,7 +233,8 @@ func buildSnapshot(l *drift.Ledger, sum string) (*snapshot, error) {
 }
 
 func appendEvents(snap *snapshot, e drift.Entry) {
-	for _, ev := range e.Events {
+	for i, ev := range e.Events {
+		snap.eventIndex = append(snap.eventIndex, i)
 		snap.events = append(snap.events, DriftEvent{Seq: e.Seq, Stream: ev.Stream, Signature: ev.Signature, Rule: ev.Rule,
 			From: string(ev.From), To: string(ev.To), RunID: ev.RunID, At: ev.At, ConfigChanged: nonNilStrings(ev.ConfigChanged)})
 	}

@@ -209,6 +209,103 @@ describe("Drift and gaps", () => {
     expect(within(table).getByText("missed")).toBeInTheDocument();
     expect(within(table).getByText("the scheduler was not running")).toBeInTheDocument();
   });
+
+  it("loads more gaps with the cursor until the last page", async () => {
+    const second = {
+      seq: 9,
+      stream: "sim/chat/sim-chat-core/sim-list-all",
+      recordedAt: "2026-12-03T09:00:05Z",
+      from: "2026-12-03T09:00:00Z",
+      to: "2026-12-03T09:00:00Z",
+      slots: 1,
+      reason: "failed" as const,
+      detail: "attempts used up",
+    };
+    const fetchMock = mockApi((url) => {
+      if (url.pathname !== "/api/v1/gaps") return defaultRoutes(url);
+      return url.searchParams.get("cursor") === "c1"
+        ? { body: { ...fx.gaps, gaps: [second], nextCursor: null } }
+        : { body: { ...fx.gaps, nextCursor: "c1" } };
+    });
+    const { container } = renderApp("/gaps?stream=sim%2Fchat%2Fsim-chat-core%2Fsim-list-all");
+    const table = await screen.findByRole("table", { name: /scheduled slots/i });
+    expect(within(table).getAllByRole("row")).toHaveLength(2); // header + one gap
+    expect(screen.getByText(/showing the first 1 gap; more are recorded/i)).toBeInTheDocument();
+    await expectNoAxeViolations(container);
+    fireEvent.click(screen.getByRole("button", { name: /load more gaps/i }));
+    expect(await within(table).findByText("attempts used up")).toBeInTheDocument();
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+    expect(screen.getByText(/showing all 2 gaps/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /load more/i })).toBeNull();
+    // The filter goes with every page; the cursor is passed back unchanged.
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toContain(
+      "/api/v1/gaps?stream=sim%2Fchat%2Fsim-chat-core%2Fsim-list-all&cursor=c1",
+    );
+  });
+
+  it("loads more drift events and issues independently", async () => {
+    const event2 = {
+      seq: 13,
+      stream: "sim/chat/sim-chat-core/sim-list-all",
+      signature: "COMP-004|general|m-reacted|r-thumbs|",
+      rule: "COMP-004",
+      from: "suspected" as const,
+      to: "confirmed" as const,
+      runId: fx.RUN_FAIL,
+      at: "2026-12-16T09:00:00Z",
+      configChanged: [],
+    };
+    const fetchMock = mockApi((url) => {
+      const cursor = url.searchParams.get("cursor");
+      if (url.pathname === "/api/v1/drift/events") {
+        return cursor === "e1"
+          ? { body: { ...fx.events, events: [event2], nextCursor: null } }
+          : { body: { ...fx.events, nextCursor: "e1" } };
+      }
+      if (url.pathname === "/api/v1/drift/issues") return { body: { ...fx.issues, nextCursor: "i1" } };
+      return defaultRoutes(url);
+    });
+    renderApp("/drift");
+    const events = await screen.findByRole("table", { name: /drift status transitions/i });
+    await screen.findByRole("button", { name: /load more issues/i });
+    fireEvent.click(screen.getByRole("button", { name: /load more events/i }));
+    await waitFor(() => expect(within(events).getAllByRole("row")).toHaveLength(3));
+    expect(screen.queryByRole("button", { name: /load more events/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /load more issues/i })).toBeInTheDocument();
+    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(urls).toContain("/api/v1/drift/events?cursor=e1");
+    expect(urls.filter((u) => u.includes("cursor=i1"))).toEqual([]);
+  });
+
+  it("shows no earlier pages when the ledger changed between pages, and starts again on request", async () => {
+    let changed = false;
+    mockApi((url) => {
+      if (url.pathname !== "/api/v1/drift/issues") return defaultRoutes(url);
+      if (url.searchParams.get("cursor") === "i1") {
+        changed = true;
+        return {
+          status: 409,
+          body: fx.problem(
+            "ledger-changed",
+            409,
+            "the ledger has 1 new entries since the first page, so the drift issues may have changed state; start again from the first page (without cursor)",
+          ),
+        };
+      }
+      return { body: { ...fx.issues, nextCursor: changed ? null : "i1" } };
+    });
+    renderApp("/drift");
+    await screen.findByRole("table", { name: /tracked drift issues/i });
+    fireEvent.click(screen.getByRole("button", { name: /load more issues/i }));
+    expect(await screen.findByText(/ledger changed while this list was being loaded/i)).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: /tracked drift issues/i })).toBeNull();
+    // The events list is not affected.
+    expect(screen.getByRole("table", { name: /drift status transitions/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /load again from the first page/i }));
+    const issues = await screen.findByRole("table", { name: /tracked drift issues/i });
+    expect(within(issues).getAllByRole("row")).toHaveLength(2);
+    expect(screen.getByText(/showing all 1 issue\./i)).toBeInTheDocument();
+  });
 });
 
 describe("Provider changes", () => {

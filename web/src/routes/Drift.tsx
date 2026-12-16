@@ -1,9 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import type { DriftEvent, DriftIssue } from "../api/client";
 import { driftEventsQuery, driftIssuesQuery } from "../api/queries";
 import { DriftStatusBadge } from "../components/Badge";
 import { LedgerPanel } from "../components/LedgerPanel";
+import { flattenPages, LoadMore, PagedError } from "../components/Paged";
 import {
   buttonClass,
   Empty,
@@ -220,8 +221,10 @@ export function DriftPage() {
   const navigate = useNavigate();
   const status = search.status ?? "open";
   const streamQ = search.stream ? { stream: search.stream } : {};
-  const issues = useQuery(driftIssuesQuery({ status, ...streamQ }));
-  const events = useQuery(driftEventsQuery(streamQ));
+  const issuesOptions = driftIssuesQuery({ status, ...streamQ });
+  const eventsOptions = driftEventsQuery(streamQ);
+  const issues = useInfiniteQuery(issuesOptions);
+  const events = useInfiniteQuery(eventsOptions);
   const filtered = Boolean(search.stream || search.status);
 
   return (
@@ -274,13 +277,30 @@ export function DriftPage() {
       </form>
 
       <Section title={`Issues: ${statusLabel[status]}`} id="issues-heading">
-        <QueryView query={issues} label="drift issues">
-          {(data) => (
-            <div className="space-y-3">
-              <LedgerPanel ledger={data.ledger} compact />
-              <IssuesTable issues={data.issues} />
-            </div>
-          )}
+        <QueryView
+          query={issues}
+          label="drift issues"
+          renderError={(e) => <PagedError error={e} queryKey={issuesOptions.queryKey} />}
+        >
+          {(data) => {
+            const { items, last } = flattenPages(data.pages, (p) => p.issues);
+            return (
+              <div className="space-y-3">
+                {last ? <LedgerPanel ledger={last.ledger} compact /> : null}
+                <IssuesTable issues={items} />
+                {items.length > 0 ? (
+                  <LoadMore
+                    shown={items.length}
+                    noun="issues"
+                    nounOne="issue"
+                    hasNextPage={issues.hasNextPage}
+                    isFetchingNextPage={issues.isFetchingNextPage}
+                    fetchNextPage={issues.fetchNextPage}
+                  />
+                ) : null}
+              </div>
+            );
+          }}
         </QueryView>
       </Section>
 
@@ -290,13 +310,30 @@ export function DriftPage() {
           since the stream&apos;s previous conclusive run. &ldquo;none&rdquo; means only the provider side can explain
           the transition.
         </p>
-        <QueryView query={events} label="drift events">
-          {(data) => (
-            <div className="space-y-3">
-              <LedgerPanel ledger={data.ledger} compact />
-              <EventsTable events={data.events} />
-            </div>
-          )}
+        <QueryView
+          query={events}
+          label="drift events"
+          renderError={(e) => <PagedError error={e} queryKey={eventsOptions.queryKey} />}
+        >
+          {(data) => {
+            const { items, last } = flattenPages(data.pages, (p) => p.events);
+            return (
+              <div className="space-y-3">
+                {last ? <LedgerPanel ledger={last.ledger} compact /> : null}
+                <EventsTable events={items} />
+                {items.length > 0 ? (
+                  <LoadMore
+                    shown={items.length}
+                    noun="events"
+                    nounOne="event"
+                    hasNextPage={events.hasNextPage}
+                    isFetchingNextPage={events.isFetchingNextPage}
+                    fetchNextPage={events.fetchNextPage}
+                  />
+                ) : null}
+              </div>
+            );
+          }}
         </QueryView>
       </Section>
     </>

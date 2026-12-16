@@ -12,8 +12,8 @@ the server did not serve on the current page visit. Stack decision: ADR-0005.
 | `/` | `GET /api/v1/streams`, `GET /api/v1/heads` | Totals, per-stream verdict counts, last run, open drift issues, gap slots; the verified ledger state; published ledger heads and whether the served ledger contains each (`consistent: false` is shown as an alert). |
 | `/runs?stream=&verdict=&cursor=` | `GET /api/v1/runs` | Runs newest first, filters, cursor paging ("Next page", "First page"). |
 | `/runs/:runId` | `GET /api/v1/runs/{runId}` | Ledger verdict vs the verifier's recomputed verdict, all verifier checks, pack state, trust sources, signed manifest summary, link to the HTML report (`/api/v1/runs/{runId}/report`, new tab, never framed). |
-| `/drift?status=&stream=` | `GET /api/v1/drift/issues`, `GET /api/v1/drift/events` | Issues (default `open`) and status transitions. |
-| `/gaps?stream=` | `GET /api/v1/gaps` | Scheduled slots with no run, with the reason in words. |
+| `/drift?status=&stream=` | `GET /api/v1/drift/issues`, `GET /api/v1/drift/events` | Issues (default `open`) and status transitions, each a cursor-paged list with "Load more" (`useInfiniteQuery`). |
+| `/gaps?stream=` | `GET /api/v1/gaps` | Scheduled slots with no run, with the reason in words; cursor-paged with "Load more". |
 | `/weekly?week=YYYY-Www` | `GET /api/v1/weekly` | Weekly Drift Report: week picker (previous / next started week / last complete week, the server's default), summary tiles, per-stream status (text + icon), provider changes flagged as drift candidates, the note and `statusRules` verbatim, link to `/api/v1/weekly/report?week=` (new tab). |
 | `/changes?candidates=true&source=&before=` | `GET /api/v1/changes` | Provider change log, drift candidates, spec diffs, `nextBefore` paging. A 404 means "no change watcher configured". Links to `/api/v1/feed.atom`. |
 
@@ -25,6 +25,10 @@ the server did not serve on the current page visit. Stack decision: ADR-0005.
   responses are never shown while the page's own request is in flight.
 - **`503 ledger-unverified` drops every cached ledger response** (`createQueryClient`, `QueryCache.onError`)
   and is shown as a prominent `role="alert"`: "The drift ledger does not verify. No data is shown."
+- **Paged lists never end silently.** A list says how many items it shows and keeps "Load more"
+  until the server answers with `nextCursor: null`. When the next page is refused with
+  `409 ledger-changed` (the ledger was replaced or rebuilt, or, for drift issues, grew between pages),
+  the pages loaded so far are hidden and the list can be loaded again from the first page.
 - Problem documents (RFC 9457) are shown with status, type, title and the server's detail. Problems
   are not retried; only network failures are (twice).
 - Timestamps are shown in UTC with an explicit zone. Hashes and IDs are shown in full.
@@ -126,7 +130,6 @@ machine's pre-installed Playwright; adding `@playwright/test` E2E is the next st
 - No per-stream "last PASS" time (FR-WEB-01 asks for it). `StreamSummary` has `lastRun` only.
 - No provider x evidence-type matrix data beyond the stream string `provider/evidenceType/fixture/recipe`,
   and no "completeness / meaning / structure" breakdown per stream (UJ-1 step 2).
-- Drift events, issues and gaps are unpaginated (API.md "Planned" 5).
 - No drift-issue detail endpoint (before/after diff, request metadata, fingerprint diff, linked changes; UJ-2).
 - No pack download endpoint (FR-WEB-03 "signed-bundle download").
 - `Change.link` from external feeds is not validated server-side; the app only renders http(s) links.

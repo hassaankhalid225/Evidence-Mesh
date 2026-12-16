@@ -1,6 +1,13 @@
 import type { ReactNode } from "react";
-import type { UseQueryResult } from "@tanstack/react-query";
 import { ProblemAlert } from "./Problem";
+
+/** The parts of a query result (plain or infinite) that QueryView reads. */
+export interface QueryState<T> {
+  isError: boolean;
+  error: unknown;
+  data: T | undefined;
+  isFetchedAfterMount: boolean;
+}
 
 /**
  * Renders a query's data, or its error, or a loading state. An error always wins over data:
@@ -16,7 +23,7 @@ export function QueryView<T>({
   children,
   renderError,
 }: {
-  query: UseQueryResult<T>;
+  query: QueryState<T>;
   label: string;
   children: (data: T) => ReactNode;
   renderError?: (error: unknown) => ReactNode;

@@ -92,7 +92,7 @@ func (s *Server) handleStreams(w http.ResponseWriter, r *http.Request) *Problem 
 	if p != nil {
 		return p
 	}
-	return writeJSON(w, StreamsResponse{Ledger: snap.state, Streams: snap.streams})
+	return writeJSONTagged(w, r, StreamsResponse{Ledger: snap.state, Streams: snap.streams})
 }
 
 // cursor is the position after the last run of a page: runs are ordered by (time, run ID)
@@ -194,7 +194,7 @@ func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) *Problem {
 		}
 		resp.Runs = append(resp.Runs, run)
 	}
-	return writeJSON(w, resp)
+	return writeJSONTagged(w, r, resp)
 }
 
 // runFromPath validates the run ID path segment and finds the run in the verified ledger.
@@ -404,7 +404,12 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) *Problem {
 }
 
 func (s *Server) handleDriftEvents(w http.ResponseWriter, r *http.Request) *Problem {
-	q, p := query(r, "stream")
+	q, p := query(r, "stream", "limit", "cursor")
+	if p != nil {
+		return p
+	}
+	stream := q.Get("stream")
+	pr, p := parsePage(q, listEvents, stream)
 	if p != nil {
 		return p
 	}
@@ -412,20 +417,18 @@ func (s *Server) handleDriftEvents(w http.ResponseWriter, r *http.Request) *Prob
 	if p != nil {
 		return p
 	}
-	resp := DriftEventsResponse{Ledger: snap.state, Events: []DriftEvent{}}
-	stream := q.Get("stream")
-	for _, e := range snap.events {
-		if stream == "" || e.Stream == stream {
-			resp.Events = append(resp.Events, e)
-		}
+	resp := DriftEventsResponse{Ledger: snap.state}
+	resp.Events, resp.NextCursor, p = pageEvents(snap, pr, func(e DriftEvent) bool { return stream == "" || e.Stream == stream })
+	if p != nil {
+		return p
 	}
-	return writeJSON(w, resp)
+	return writeJSONTagged(w, r, resp)
 }
 
 var issueStatuses = map[string]bool{"open": true, "all": true, "suspected": true, "confirmed": true, "flaky": true, "resolved": true}
 
 func (s *Server) handleDriftIssues(w http.ResponseWriter, r *http.Request) *Problem {
-	q, p := query(r, "stream", "status")
+	q, p := query(r, "stream", "status", "limit", "cursor")
 	if p != nil {
 		return p
 	}
@@ -436,26 +439,35 @@ func (s *Server) handleDriftIssues(w http.ResponseWriter, r *http.Request) *Prob
 	if !issueStatuses[status] {
 		return badRequest("status must be one of open, all, suspected, confirmed, flaky, resolved")
 	}
+	stream := q.Get("stream")
+	pr, p := parsePage(q, listIssues, stream, status)
+	if p != nil {
+		return p
+	}
 	snap, p := s.loadSnapshot()
 	if p != nil {
 		return p
 	}
-	resp := DriftIssuesResponse{Ledger: snap.state, Issues: []DriftIssue{}}
-	stream := q.Get("stream")
-	for _, i := range snap.issues {
+	resp := DriftIssuesResponse{Ledger: snap.state}
+	resp.Issues, resp.NextCursor, p = pageIssues(snap, pr, func(i DriftIssue) bool {
 		if stream != "" && i.Stream != stream {
-			continue
+			return false
 		}
-		match := status == "all" || i.Status == status || (status == "open" && i.Status != "resolved")
-		if match {
-			resp.Issues = append(resp.Issues, i)
-		}
+		return status == "all" || i.Status == status || (status == "open" && i.Status != "resolved")
+	})
+	if p != nil {
+		return p
 	}
-	return writeJSON(w, resp)
+	return writeJSONTagged(w, r, resp)
 }
 
 func (s *Server) handleGaps(w http.ResponseWriter, r *http.Request) *Problem {
-	q, p := query(r, "stream")
+	q, p := query(r, "stream", "limit", "cursor")
+	if p != nil {
+		return p
+	}
+	stream := q.Get("stream")
+	pr, p := parsePage(q, listGaps, stream)
 	if p != nil {
 		return p
 	}
@@ -463,12 +475,10 @@ func (s *Server) handleGaps(w http.ResponseWriter, r *http.Request) *Problem {
 	if p != nil {
 		return p
 	}
-	resp := GapsResponse{Ledger: snap.state, Gaps: []GapEntry{}}
-	stream := q.Get("stream")
-	for _, g := range snap.gaps {
-		if stream == "" || g.Stream == stream {
-			resp.Gaps = append(resp.Gaps, g)
-		}
+	resp := GapsResponse{Ledger: snap.state}
+	resp.Gaps, resp.NextCursor, p = pageGaps(snap, pr, func(g GapEntry) bool { return stream == "" || g.Stream == stream })
+	if p != nil {
+		return p
 	}
-	return writeJSON(w, resp)
+	return writeJSONTagged(w, r, resp)
 }

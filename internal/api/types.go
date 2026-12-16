@@ -190,6 +190,8 @@ type DriftEvent struct {
 type DriftEventsResponse struct {
 	Ledger LedgerState  `json:"ledger"`
 	Events []DriftEvent `json:"events"`
+	// NextCursor is the cursor of the next page; null on the last page (see paging.go).
+	NextCursor *string `json:"nextCursor"`
 }
 
 // DriftIssue is the tracked state of one finding signature in one stream.
@@ -209,6 +211,8 @@ type DriftIssue struct {
 type DriftIssuesResponse struct {
 	Ledger LedgerState  `json:"ledger"`
 	Issues []DriftIssue `json:"issues"`
+	// NextCursor is the cursor of the next page; null on the last page (see paging.go).
+	NextCursor *string `json:"nextCursor"`
 }
 
 // GapEntry is a ledger record of scheduled slots of one stream for which no run happened.
@@ -227,4 +231,6 @@ type GapEntry struct {
 type GapsResponse struct {
 	Ledger LedgerState `json:"ledger"`
 	Gaps   []GapEntry  `json:"gaps"`
+	// NextCursor is the cursor of the next page; null on the last page (see paging.go).
+	NextCursor *string `json:"nextCursor"`
 }
