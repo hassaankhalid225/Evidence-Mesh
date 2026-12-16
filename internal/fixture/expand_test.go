@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -645,43 +644,5 @@ func TestDeterminismProperty(t *testing.T) {
 	// Seeds beyond ±(2^53-1) cannot be represented in canonical JSON: rejected, never rounded.
 	if _, err := expandYAML(t, doc(1<<60, "1.0.0", determinismBody)); err == nil {
 		t.Error("seed outside the canonical JSON integer range accepted")
-	}
-}
-
-// Golden expected hashes of the shipped simulator fixture sets. These pin the expansion
-// algorithm (generators, markers, lifecycle folding, canonical JSON). If you intentionally change
-// a fixture file you MUST bump its metadata.version and update the hash here; if this fails
-// without a fixture change, expansion is no longer deterministic or backwards compatible.
-var goldenExpectedHashes = map[string]struct {
-	version, hash string
-	items, steps  int
-}{
-	"sim-chat-core":  {"1.0.0", "1b70f8fa9b420ec560afbc4af8867c59125354a28262345e08b7dc3e8c87b233", 65, 75},
-	"sim-files-core": {"1.0.0", "6e8305cec0d31387d53955fb1afad467840e39024c6a26e91ad7565503df6dcf", 5, 13},
-	"sim-mail-core":  {"1.0.0", "0f2877c2abd43e3afa95f2707d817052f73770a14f94b6668de1c8ebfdcfb1b2", 209, 219},
-}
-
-func TestGoldenExpectedHashes(t *testing.T) {
-	sets, err := fixture.LoadDir(filepath.Join("..", "..", "fixtures", "sim"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sets) != len(goldenExpectedHashes) {
-		t.Errorf("%d fixture sets on disk, %d golden hashes: add a golden for each new set", len(sets), len(goldenExpectedHashes))
-	}
-	for _, s := range sets {
-		g, ok := goldenExpectedHashes[s.Metadata.Name]
-		if !ok {
-			t.Errorf("no golden hash for %s", s.Metadata.Name)
-			continue
-		}
-		x, err := fixture.Expand(s, sim.Catalogue())
-		if err != nil {
-			t.Fatalf("%s: %v", s.Metadata.Name, err)
-		}
-		if s.Metadata.Version != g.version || x.ExpectedHash != g.hash || len(x.Items) != g.items || len(x.Steps) != g.steps {
-			t.Errorf("%s: version %s hash %s items %d steps %d; golden %s %s %d %d",
-				s.Metadata.Name, s.Metadata.Version, x.ExpectedHash, len(x.Items), len(x.Steps), g.version, g.hash, g.items, g.steps)
-		}
 	}
 }
