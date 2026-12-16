@@ -44,6 +44,9 @@ type Env struct {
 	History []byte   // publisher key history (root key added before the first run)
 	// Limitations are declared in the plans of later runs (documented known limitations).
 	Limitations []reconcile.Limitation
+	// PathB, when set, makes later runs dual-path runs (ADR-0017): this recipe is collected as
+	// the second official path.
+	PathB *provider.Recipe
 }
 
 // LoadSet loads fixtures/sim/<name>.yaml.
@@ -102,7 +105,7 @@ func (e *Env) Run(t *testing.T, at time.Time, p sim.Profile) {
 	tmp := filepath.Join(e.Store.Root, bundle.DirRuns, ".pending")
 	out, err := campaign.Run(ctx, campaign.Config{
 		Provider: prov, GroundTruth: gt, Store: mem, Signer: e.Signer, TSA: e.TSA, TSARootPEM: e.TSA.RootPEM, KeyHistory: e.History,
-		PackDir: tmp, Now: e.Clock.Now, Limitations: e.Limitations,
+		PackDir: tmp, Now: e.Clock.Now, Limitations: e.Limitations, PathB: e.PathB,
 		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: e.Set.Metadata.EvidenceType, Method: "list",
 			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
 	})

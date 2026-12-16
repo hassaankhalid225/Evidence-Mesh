@@ -244,7 +244,7 @@ func TestCriteriaDeterministic(t *testing.T) {
 	plan := readPlan(t, b.dir)
 	want, _ := canon.Marshal(plan.AssertionCriteria)
 	for i := 0; i < 20; i++ {
-		ac, err := evidence.DeriveCriteria(&gt, plan.Recipe, reconcile.CurrentRuleSet(), false, nil)
+		ac, err := evidence.DeriveCriteria(&gt, plan.Recipe, reconcile.CurrentRuleSet(), evidence.CriteriaOptions{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -387,7 +387,7 @@ func TestRequirementProfileRejectsUnknownCriterionAndBadInput(t *testing.T) {
 	var gt provider.GroundTruth
 	bad := &evidence.RequirementProfile{Schema: evidence.RequirementProfileSchema, ProfileID: "rp",
 		Criteria: []evidence.ProfileRequirement{{ID: "AC-NOPE"}}}
-	if _, err := evidence.DeriveCriteria(&gt, provider.Recipe{}, reconcile.CurrentRuleSet(), false, bad); err == nil {
+	if _, err := evidence.DeriveCriteria(&gt, provider.Recipe{}, reconcile.CurrentRuleSet(), evidence.CriteriaOptions{}, bad); err == nil {
 		t.Error("unknown criterion accepted")
 	}
 	for name, doc := range map[string]string{

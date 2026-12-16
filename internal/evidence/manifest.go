@@ -69,6 +69,11 @@ type Plan struct {
 	// requirement profile (criteria.go). The manifest records whether each is met
 	// (criteriaAssessment, check V20). Absent in plans built before CriteriaVersion.
 	AssertionCriteria *AssertionCriteria `json:"assertionCriteria,omitempty"`
+	// PathB pre-registers a second official path to the same evidence (PRD F-REC-04, FR-REC-05;
+	// ADR-0017; rule set rs-1.5.0): the run collects the recipe's containers through this recipe
+	// too, reconciles both paths against the ground truth and compares them with each other.
+	// Absent in single-path plans. Set it with SetPathB, before CommitPlan.
+	PathB *provider.Recipe `json:"pathB,omitempty"`
 }
 
 // DefaultAcceptance is the verdict policy recorded in every plan (docs/architecture/RULES.md).
@@ -79,6 +84,13 @@ var DefaultAcceptance = []string{
 	"WARN if only structure/identity findings, minor completeness/meaning findings, or cosmetic findings of severity >= minor occur.",
 	"PASS otherwise. 100% agreement is required because the dataset is purpose-built with known ground truth.",
 }
+
+// DualPathAcceptance is added to the verdict policy of a plan that pre-registers a second path
+// (Plan.SetPathB; rule set rs-1.5.0, ADR-0017).
+const DualPathAcceptance = "Dual-path run: each path's verdict follows the rules above from its own findings, and the cross-path verdict " +
+	"from the findings that compare the paths (XPATH-001, XPATH-002), with degraded transport on either path counting as degraded; " +
+	"the run's verdict is the worst of the three in the order FAIL, INCONCLUSIVE, WARN, PASS, so FAIL if either path fails against " +
+	"the ground truth. SEED_INCOMPLETE applies to the run and to both paths."
 
 // Versions records software versions involved in a run.
 type Versions struct {
@@ -128,6 +140,16 @@ type EvidenceRoots struct {
 	CaptureCount     int    `json:"captureCount"`
 }
 
+// PathBRecord commits the manifest to the second path of a dual-path run (ADR-0017): its recipe
+// (as recorded in collection.pathB, equal to plan.pathB) and the Merkle root and number of its
+// collected items (collection.pathB.items, RFC 6962 as collectionRoot).
+type PathBRecord struct {
+	Recipe          provider.Recipe `json:"recipe"`
+	CollectionRoot  string          `json:"collectionRoot"`
+	CollectionItems int             `json:"collectionItems"`
+	Requests        int             `json:"requests"`
+}
+
 // Manifest is the signed record of one run.
 type Manifest struct {
 	Schema            string            `json:"schema"`
@@ -157,6 +179,9 @@ type Manifest struct {
 	// explicit rules of AssessCriteria and recomputed by check V20. It is outside results, so it
 	// changes neither resultHash nor the verdict. Absent when the plan has no criteria.
 	CriteriaAssessment *CriteriaAssessment `json:"criteriaAssessment,omitempty"`
+	// PathB records the second path of a dual-path run (rule set rs-1.5.0; checked by V09 and
+	// V12, fingerprint component "pathB"). Absent in single-path runs.
+	PathB *PathBRecord `json:"pathB,omitempty"`
 }
 
 // VerificationText is embedded in every manifest.

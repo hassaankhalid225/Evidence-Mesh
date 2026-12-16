@@ -73,6 +73,37 @@ func BuildPlan(gt *provider.GroundTruth, r provider.Recipe, lims []reconcile.Lim
 	return p, nil
 }
 
+// SetPathB pre-registers r as the plan's second official path (ADR-0017): the pair must be
+// comparable (provider.CheckPathPair), the plan's rule set must have dual-path reconciliation,
+// and the plan may carry no listing-cap limitation (a limitation names no collection method, so a
+// cap documented for one path could cover a real loss on the other). It adds DualPathAcceptance
+// to the verdict policy. Call RegisterCriteria afterwards (the criteria depend on it) and both
+// before CommitPlan.
+func (p *Plan) SetPathB(r provider.Recipe) error {
+	rs, err := reconcile.LookupRuleSet(p.RuleSet)
+	if err != nil {
+		return err
+	}
+	if !rs.DualPath {
+		return fmt.Errorf("evidence: rule set %s has no dual-path reconciliation (from rs-1.5.0)", rs.ID)
+	}
+	if p.PathB != nil {
+		return fmt.Errorf("evidence: the plan already registers a second path (%s)", p.PathB.Name)
+	}
+	if err := provider.CheckPathPair(p.Recipe, r); err != nil {
+		return fmt.Errorf("evidence: %w", err)
+	}
+	for _, l := range p.Limitations {
+		if l.ListingCap() {
+			return fmt.Errorf("evidence: a dual-path plan cannot carry the listing cap %s: a limitation names no collection method (ADR-0017)", l.ID)
+		}
+	}
+	cp := r
+	p.PathB = &cp
+	p.Acceptance = append(append([]string(nil), p.Acceptance...), DualPathAcceptance)
+	return nil
+}
+
 // RegisterCriteria derives the plan's per-assertion acceptance criteria (DeriveCriteria) from the
 // ground truth, the plan's recipe, rule set and baseline, and the optional customer requirement
 // profile. Call it again after changing the recipe, the baseline or the profile, and before
@@ -82,7 +113,7 @@ func (p *Plan) RegisterCriteria(gt *provider.GroundTruth, profile *RequirementPr
 	if err != nil {
 		return err
 	}
-	ac, err := DeriveCriteria(gt, p.Recipe, rs, len(p.BaselineSchema) > 0, profile)
+	ac, err := DeriveCriteria(gt, p.Recipe, rs, CriteriaOptions{Baseline: len(p.BaselineSchema) > 0, DualPath: p.PathB != nil}, profile)
 	if err != nil {
 		return err
 	}
@@ -214,6 +245,9 @@ func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
 	if err := w.write(FileCollection, colBytes); err != nil {
 		return nil, err
 	}
+	if (in.Plan.PathB != nil) != (in.Collection.PathB != nil) {
+		return nil, fmt.Errorf("evidence: the plan and the collection disagree on a second path")
+	}
 
 	digests := referencedCaptures(in.GroundTruth, in.Collection)
 	for _, d := range digests {
@@ -282,6 +316,13 @@ func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
 			CapturesRoot: capRoot, CaptureCount: len(digests)},
 		Results: *in.Result, ResultHash: rh, TSA: w.TSA.Name(), Verification: VerificationText, Wording: WordingText,
 	}
+	if b := in.Collection.PathB; b != nil {
+		root, err := ItemsRoot(b.Items)
+		if err != nil {
+			return nil, err
+		}
+		m.PathB = &PathBRecord{Recipe: b.Recipe, CollectionRoot: root, CollectionItems: len(b.Items), Requests: len(b.Telemetry.Requests)}
+	}
 	if m.CriteriaAssessment, err = AssessCriteria(in.Plan.AssertionCriteria, in.Result, rh, in.GroundTruth); err != nil {
 		return nil, err
 	}
@@ -302,7 +343,8 @@ func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
 }
 
 // referencedCaptures returns sorted unique capture digests referenced by seeding, seed
-// verification (every settle round), collection and the stability re-read.
+// verification (every settle round), collection (both paths of a dual-path run) and the stability
+// re-read.
 func referencedCaptures(gt *provider.GroundTruth, col *provider.Collection) []string {
 	set := map[string]bool{}
 	for _, l := range gt.Log {
@@ -310,9 +352,15 @@ func referencedCaptures(gt *provider.GroundTruth, col *provider.Collection) []st
 			set[l.CaptureRef] = true
 		}
 	}
-	for _, r := range col.Telemetry.Requests {
-		if r.CaptureRef != "" {
-			set[r.CaptureRef] = true
+	cols := []*provider.Collection{col}
+	if col.PathB != nil {
+		cols = append(cols, col.PathB)
+	}
+	for _, c := range cols {
+		for _, r := range c.Telemetry.Requests {
+			if r.CaptureRef != "" {
+				set[r.CaptureRef] = true
+			}
 		}
 	}
 	for _, rb := range []*provider.SeedReadBack{col.SeedReadBack, col.StabilityReadBack} {
@@ -337,7 +385,9 @@ func referencedCaptures(gt *provider.GroundTruth, col *provider.Collection) []st
 			walk(it.Children)
 		}
 	}
-	walk(col.Items)
+	for _, c := range cols {
+		walk(c.Items)
+	}
 	out := make([]string, 0, len(set))
 	for d := range set {
 		out = append(out, d)
