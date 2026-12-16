@@ -141,8 +141,11 @@ type ManifestSummary struct {
 	CriteriaAssessment *CriteriaSummary `json:"criteriaAssessment"`
 	ResultHash         string           `json:"resultHash"`
 	FingerprintSHA256  string           `json:"configurationFingerprint"`
-	TSA                string           `json:"tsa"`
-	Wording            string           `json:"wording"`
+	// FingerprintComponents are the fingerprint's components with their hashes and, where this
+	// server can show it, the value each one hashes (see FingerprintComponent).
+	FingerprintComponents []FingerprintComponent `json:"configurationComponents"`
+	TSA                   string                 `json:"tsa"`
+	Wording               string                 `json:"wording"`
 }
 
 // CriteriaSummary is a run's criteria assessment (evidence.CriteriaAssessment): the outcome,

@@ -947,8 +947,29 @@ export interface components {
             resultHash: string;
             /** @description SHA-256 of the configuration fingerprint components. */
             configurationFingerprint: string;
+            /** @description Every component of the configuration fingerprint (PRD FR-EVD-04) as the signed manifest records it: first in the engine's canonical order, then any other recorded component by name, so a component added later is listed too. Two runs are compared component by component from these (the web app's run comparison). */
+            configurationComponents: components["schemas"]["FingerprintComponent"][];
             tsa: string;
             wording: string;
+        };
+        /**
+         * @description One component of a run's configuration fingerprint.
+         * @example {
+         *       "name": "ruleSet",
+         *       "sha256": "eccd543c046d1ce52e4fcd6a06e1fc2fb21920509058a4e829b95587f5f7c766",
+         *       "described": true,
+         *       "detail": "rs-1.4.0"
+         *     }
+         */
+        FingerprintComponent: {
+            /** @description Component name, e.g. engine, ruleSet, recipe, api, scopes. */
+            name: string;
+            /** @description SHA-256 of the component's canonical JSON, as recorded. */
+            sha256: string;
+            /** @description True when detail is the value the component hashes, from the same signed manifest: only when its canonical JSON hashes to sha256 exactly. False for a component this server does not know how to describe: only the hash is shown. */
+            described: boolean;
+            /** @description The value the component hashes (any JSON value) when described; null otherwise. */
+            detail: unknown;
         };
         /** @description Criterion-by-criterion outcome from the signed manifest. A criterion is met when its findings outside documented known limitations do not exceed its pre-registered threshold; none is assessed in a SEED_INCOMPLETE run. The verdict is never changed by it. */
         CriteriaAssessment: {

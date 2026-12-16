@@ -83,6 +83,97 @@ export const runs: S["RunList"] = {
   nextCursor: "MjAyNi0xMi0xNVQyMjo1MTo1OVp8cnVu",
 };
 
+// Configuration fingerprint components of RUN_FAIL (A) and of RUN_PASS (B, see runDetailPass). The
+// hashes are the SHA-256 of each detail's canonical JSON; buildDigest stands for a component this
+// app does not know (only its hash is recorded).
+const recipe = (pageSize: number) => ({
+  name: "sim-list-all",
+  provider: "sim",
+  evidenceType: "chat",
+  method: "list",
+  pageSize,
+  includeDeleted: true,
+  includeHistory: true,
+  downloadContent: true,
+});
+const engine = { engine: "dev", go: "go1.24.4" };
+const environment = { arch: "amd64", os: "linux" };
+const componentsA: S["FingerprintComponent"][] = [
+  {
+    name: "engine",
+    sha256: "7949fcf82f39ad87e1717c4cf89b822c99a2f0dc2a6e37810e6731b4d64154e9",
+    described: true,
+    detail: engine,
+  },
+  {
+    name: "ruleSet",
+    sha256: "a7d5a523f2588d926361239427776501072d929731f7ac24d5f5a8b688c84747",
+    described: true,
+    detail: "rs-1.1.0",
+  },
+  {
+    name: "recipe",
+    sha256: "cb81d610dbaba20561e82b319d10730d1d2adb3279f5653766e55c5f3b04f078",
+    described: true,
+    detail: recipe(25),
+  },
+  {
+    name: "environment",
+    sha256: "6638d5dc6086bddd2e34c060303179776b28f08e5af57433e2660f24c747e04d",
+    described: true,
+    detail: environment,
+  },
+  {
+    name: "buildDigest",
+    sha256: "5e616f6135eb478ecd04b3d3df35b56e37d91c0b49cd0d12da304aaa36fc3ca3",
+    described: false,
+    detail: null,
+  },
+];
+const componentsB: S["FingerprintComponent"][] = [
+  {
+    name: "engine",
+    sha256: "7949fcf82f39ad87e1717c4cf89b822c99a2f0dc2a6e37810e6731b4d64154e9",
+    described: true,
+    detail: engine,
+  },
+  {
+    name: "ruleSet",
+    sha256: "61e96f2e08540a45a84c89e6f6415fa0c88684ae295dcba67589ea81c4ebe6e1",
+    described: true,
+    detail: "rs-1.2.0",
+  },
+  {
+    name: "recipe",
+    sha256: "c70c9c1a2786234121401e8eea503e489dc6032259e5b9319ff3e0906216636c",
+    described: true,
+    detail: recipe(50),
+  },
+  {
+    name: "environment",
+    sha256: "6638d5dc6086bddd2e34c060303179776b28f08e5af57433e2660f24c747e04d",
+    described: true,
+    detail: environment,
+  },
+  {
+    name: "scopes",
+    sha256: "279068b37230d0f79494f90c34289cfd8500ff4524dfc7d0d5f2388f247b8879",
+    described: true,
+    detail: {
+      provider: "sim",
+      manifest: "1",
+      declared: { collect: ["sim.items.read"] },
+      granted: { collect: ["sim.items.read"] },
+    },
+  },
+  {
+    name: "buildDigest",
+    sha256: "7f8f5ab45be2cd8509fbf26e4da1aee509b1d85f8b0c2f3b968df749f5ce13d2",
+    described: false,
+    detail: null,
+  },
+];
+
 export function runDetail(ok = true): S["RunDetail"] {
   return {
     ledger,
@@ -127,7 +218,8 @@ export function runDetail(ok = true): S["RunDetail"] {
         notMetIds: ["AC-COMP-004"],
       },
       resultHash: "3c2b50bef75c482c96f0881e1c591613c4f6698af79d13e63d51dd176cbc4380",
-      configurationFingerprint: "c51a210befb1172ff1978d69b58ec4130eb9c0fae0a81fa7ecc622a202462f43",
+      configurationFingerprint: "75be91cecad12ae3de930f91c1135a2525cd76f433d6f3bae1c69674808500e3",
+      configurationComponents: componentsA,
       tsa: "local-development-tsa",
       wording: "Objective test results for use in the recipient's own method validation or verification.",
     },
@@ -149,6 +241,35 @@ export function runDetail(ok = true): S["RunDetail"] {
       ],
     },
     trust: { publisherKey: "store", tsaRoot: "store", keyHistory: "pack" },
+  };
+}
+
+/** RUN_PASS: a later PASS run of the same stream with a different rule set, recipe and build. */
+export function runDetailPass(): S["RunDetail"] {
+  const d = runDetail(true);
+  if (!d.manifest) throw new Error("fixture has no manifest");
+  return {
+    ...d,
+    run: {
+      ...d.run,
+      runId: RUN_PASS,
+      seq: 14,
+      at: "2026-12-16T09:20:00Z",
+      verdict: "PASS",
+      driftSignatures: 0,
+      driftEvents: 1,
+    },
+    manifest: {
+      ...d.manifest,
+      runId: RUN_PASS,
+      ruleSet: "rs-1.2.0",
+      verdict: "PASS",
+      findings: 0,
+      findingsByRule: [],
+      configurationFingerprint: "18182edf75f907161eaed32682605da5e0fb9e7ef7156db5b6187754fb5897e3",
+      configurationComponents: componentsB,
+    },
+    verification: { ...d.verification, recomputedVerdict: "PASS" },
   };
 }
 
