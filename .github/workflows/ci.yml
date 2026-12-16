@@ -130,7 +130,12 @@ jobs:
     # through the W3C Feed Validation Service's code (Atom, RSS) and the JSON Feed Validator
     # (JSON Feed), both pinned by commit and run offline on the loopback interface
     # (scripts/feedvalidate.sh says what is pinned and which warning is allowed, and why).
-    runs-on: ubuntu-latest
+    # Pinned to ubuntu-24.04: the validator's Gemfile requires Ruby 3.2.8 exactly, and setup-ruby's
+    # README (v1.349.0, read 2026-12-16) says newer images such as ubuntu-26.04, which
+    # ubuntu-latest now points to, only have the latest patch release of each series, and advises
+    # pinning the runner version for an exact Ruby version. (The first CI run failed with
+    # "Unavailable version 3.2.8 for ruby on ubuntu-26.04".)
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
