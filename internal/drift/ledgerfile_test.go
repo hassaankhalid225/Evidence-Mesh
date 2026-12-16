@@ -79,7 +79,7 @@ func TestUnlockedWritersLoseEntries(t *testing.T) {
 // The same two writers through LedgerFile keep both entries.
 func TestLedgerFileWritersKeepEveryEntry(t *testing.T) {
 	if !filelock.Supported {
-		t.Skip("no flock(2)")
+		t.Skip("no file lock on this platform")
 	}
 	path := filepath.Join(t.TempDir(), "ledger.jsonl")
 	a, _, err := OpenLedgerFile(path, DefaultPolicy)
@@ -108,7 +108,7 @@ func TestLedgerFileWritersKeepEveryEntry(t *testing.T) {
 // -race.
 func TestLedgerFileConcurrentGoroutines(t *testing.T) {
 	if !filelock.Supported {
-		t.Skip("no flock(2)")
+		t.Skip("no file lock on this platform")
 	}
 	path := filepath.Join(t.TempDir(), "ledger.jsonl")
 	const writers, per = 6, 15
@@ -137,7 +137,7 @@ func TestLedgerFileConcurrentGoroutines(t *testing.T) {
 // One LedgerFile shared by goroutines (the scheduler's runner and gap recorder) is safe too.
 func TestLedgerFileSharedByGoroutines(t *testing.T) {
 	if !filelock.Supported {
-		t.Skip("no flock(2)")
+		t.Skip("no file lock on this platform")
 	}
 	path := filepath.Join(t.TempDir(), "ledger.jsonl")
 	f, _, err := OpenLedgerFile(path, DefaultPolicy)
@@ -189,7 +189,7 @@ func TestMain(m *testing.M) {
 // Separate operating-system processes append to one ledger at the same time.
 func TestLedgerFileConcurrentProcesses(t *testing.T) {
 	if !filelock.Supported {
-		t.Skip("no flock(2)")
+		t.Skip("no file lock on this platform")
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ledger.jsonl")
@@ -223,7 +223,7 @@ func TestLedgerFileConcurrentProcesses(t *testing.T) {
 // chain is valid (for example rebuilt from a shorter history).
 func TestLedgerFileRefusesRewrittenLedger(t *testing.T) {
 	if !filelock.Supported {
-		t.Skip("no flock(2)")
+		t.Skip("no file lock on this platform")
 	}
 	path := filepath.Join(t.TempDir(), "ledger.jsonl")
 	f, _, err := OpenLedgerFile(path, DefaultPolicy)
@@ -262,7 +262,7 @@ func TestLedgerFileRefusesRewrittenLedger(t *testing.T) {
 // Update refuses anything but appends, and an error from fn leaves the file as it was.
 func TestLedgerFileUpdateOnlyAppends(t *testing.T) {
 	if !filelock.Supported {
-		t.Skip("no flock(2)")
+		t.Skip("no file lock on this platform")
 	}
 	path := filepath.Join(t.TempDir(), "ledger.jsonl")
 	f, _, err := OpenLedgerFile(path, DefaultPolicy)

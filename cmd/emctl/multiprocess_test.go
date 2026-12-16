@@ -106,7 +106,7 @@ func checkStore(t *testing.T, dir, store string, wantRuns int) *drift.Ledger {
 // here: one key is created, every run is in the ledger, and the period pack verifies.
 func TestConcurrentDemosShareOneStore(t *testing.T) {
 	if !filelock.Supported {
-		t.Skip("no flock(2)")
+		t.Skip("no file lock on this platform")
 	}
 	dir := t.TempDir()
 	store := filepath.Join(dir, "store")
@@ -138,7 +138,7 @@ func TestConcurrentDemosShareOneStore(t *testing.T) {
 // same store and schedule is refused, naming the holder; once the first is gone it starts.
 func TestScheduleRefusesSecondScheduler(t *testing.T) {
 	if !filelock.Supported {
-		t.Skip("no flock(2)")
+		t.Skip("no file lock on this platform")
 	}
 	dir := t.TempDir()
 	spec := writeSpec(t, dir, "single", chatDrifted)
@@ -202,7 +202,7 @@ func TestScheduleWorkerNeedsSharedQueueAndNoSideTasks(t *testing.T) {
 // alerts is refused instead of sending everything twice and racing on the cursor.
 func TestAlertsRefusesBusyCursor(t *testing.T) {
 	if !filelock.Supported {
-		t.Skip("no flock(2)")
+		t.Skip("no file lock on this platform")
 	}
 	store := filepath.Join(t.TempDir(), "store")
 	if err := os.MkdirAll(store, 0o750); err != nil {

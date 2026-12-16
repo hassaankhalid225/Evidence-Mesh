@@ -573,7 +573,7 @@ func TestSuggestLinksAndFeed(t *testing.T) {
 // directory's lock, Poll fails with ErrBusy and records nothing; afterwards it polls normally.
 func TestPollRefusesBusyDirectory(t *testing.T) {
 	if !filelock.Supported {
-		t.Skip("no flock(2)")
+		t.Skip("no file lock on this platform")
 	}
 	dir := t.TempDir()
 	f := &fakeFetcher{docs: map[string]string{"https://example.test/rss": rss, "https://example.test/atom": atom, "https://example.test/spec": specV1}}
