@@ -319,6 +319,20 @@ versioning: [SemVer](https://semver.org/).
     `read` (ADR-0013 §7a);
   - web: an "Export Change Event" section with JSON and HTML downloads on the Drift issue page.
   - `report.ExecuteTemplate` renders another package's report template with the shared style.
+- Seed verification and the `SEED_INCOMPLETE` verdict (PRD FR-SEED-02, FR-DRF-03):
+  - `provider.SeedVerifier`: before collection every seeded item is read back by the provider ID
+    recorded at seed time; the simulator implements it with a new read-back endpoint
+    `GET /api/items/{id}` (404 when absent); raw read-back responses ship in the pack;
+  - `reconcile.CheckSeed` compares the read-back with the ground truth (kind, container, parent,
+    deletion state; sorted, deterministic) and records `results.seedCheck`; if any seeded item is
+    missing or mismatched the verdict is `SEED_INCOMPLETE`, never PASS, WARN or FAIL (findings are
+    kept); the plan pre-registers it (`seedVerification`) and `emverify` recomputes it (V14);
+  - SEED_INCOMPLETE runs change no drift state, raise a `seed-incomplete` ops alert naming the
+    items, and are counted as inconclusive in period packs, the API, the weekly report and the
+    provider changelog matrix; the API run detail and the web app show the seed check, the run
+    list can be filtered by `SEED_INCOMPLETE`, and the run report has a seed verification section;
+  - simulator fault knobs `lostItemsPerContainer` and `lostItemId`, and the named profile
+    `seed-item-lost` (`emctl demo --drift seed-item-lost`).
 
 ### Changed
 - A locked ledger append (`drift.LedgerFile`) verifies only the entries added since the process
@@ -327,6 +341,9 @@ versioning: [SemVer](https://semver.org/).
   before. About 6 ms instead of about 0.49 s per append on a 5,000-entry ledger
   (`BenchmarkLedgerFileAppend5000`). Appended entries are verified against the replayed ledger
   before they are saved. Readers and verifiers are unchanged (ADR-0014 addendum).
+- Rule set `rs-1.1.0`: `rs-1.0.0` plus the SEED_INCOMPLETE verdict; the 20 rules and the rule
+  catalogue hash are unchanged. Packs sealed under `rs-1.0.0` fail V10 with this verifier (one
+  verifier verifies one rule set; EVIDENCE_PACK_SPEC §10 rule 4).
 - On platforms without `flock(2)` in Go's standard library (Windows among them), emctl refuses
   the writes that now need a lock (`schedule`, `demo --store/--ledger`, `alerts`, `watch
   poll|link`, creating a key directory) instead of running them unprotected (ADR-0014).

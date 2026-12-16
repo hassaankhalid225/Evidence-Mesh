@@ -1,6 +1,7 @@
 # EvidenceMesh test methodology (v1)
 
-_Status: public, versioned with the rule set (`rs-1.0.0`). Last reviewed 2026-12-16.
+_Status: public, versioned with the rule set (`rs-1.1.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
+verdict; the 20 rules are unchanged). Last reviewed 2026-12-16.
 This is the document a quality manager, examiner, opposing expert or court-appointed reviewer
 reads to understand exactly what an EvidenceMesh test proves and what it does not._
 
@@ -30,9 +31,11 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
                                                   ▼
             pre-registered test plan ──sign + RFC 3161 time-stamp──▶ (before collection)
                                                   │
+         seed verification: read every seeded item back by ID ──▶ SEED_INCOMPLETE if any is not
+                                                  │                 proven present as planted
          collect with the method under test ──▶ collected records + every raw response
                                                   │
-              deterministic reconciliation rules (rs-1.0.0) ──▶ findings + verdict
+              deterministic reconciliation rules (rs-1.1.0) ──▶ findings + verdict
                                                   │
                signed, time-stamped manifest ──▶ Validation Evidence Pack ──▶ emverify (offline)
 ```
@@ -52,14 +55,18 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
    the known limitations and the acceptance criteria. FSR Code 24.8.1 says acceptance criteria
    "shall be established in advance". Nobody, including us, can change the expectations after
    seeing the results without the change showing.
-4. **Collection** runs the method under test. Every raw response is stored, addressed by its own
+4. **Seed verification** (PRD FR-SEED-02). Before collection, every seeded item is read back by
+   the provider ID recorded when it was planted, through a read path that is not the collector
+   under test (§3a). If any item cannot be read back as planted, the run is **SEED_INCOMPLETE**:
+   it still collects and records its findings, but gives no PASS, WARN or FAIL.
+5. **Collection** runs the method under test. Every raw response is stored, addressed by its own
    SHA-256.
-5. **Reconciliation** compares the collected records with the expected dataset using explicit
+6. **Reconciliation** compares the collected records with the expected dataset using explicit
    rules (§3). **No machine learning or language model decides any result.**
-6. **Sealing.** A manifest records hashes of everything (ground truth, collection, raw responses),
+7. **Sealing.** A manifest records hashes of everything (ground truth, collection, raw responses),
    the configuration fingerprint (API version headers, tenant settings such as retention and holds,
    software versions), the findings and the verdict. It is signed and time-stamped.
-7. **Verification.** Anyone can check the pack offline (`docs/methodology/VERIFYING_EVIDENCE.md`).
+8. **Verification.** Anyone can check the pack offline (`docs/methodology/VERIFYING_EVIDENCE.md`).
    The verifier **recomputes the result** from the recorded data, so a signed but false result
    is detected.
 
@@ -72,10 +79,16 @@ cosmetic, transport), a severity, and an error category based on the SWGDE/FSR e
 
 | Verdict | Meaning |
 |---|---|
+| **SEED_INCOMPLETE** | Seed verification could not prove that every seeded item still exists as planted. The ground truth is not proven intact, so no PASS, WARN or FAIL is given. Takes precedence over every other verdict. |
 | **FAIL** | At least one completeness or meaning finding of severity major or above, not covered by a documented known limitation. |
 | **INCONCLUSIVE** | FAIL conditions coincided with degraded transport (throttling/server errors); the run is repeated. |
 | **WARN** | Only structure/identity findings, minor findings, or cosmetic findings such as reduced timestamp precision. |
 | **PASS** | Every expected item was returned and kept its meaning under the declared comparison modes. |
+
+INCONCLUSIVE and SEED_INCOMPLETE runs neither advance nor reset drift state (PRD FR-DRF-03), and
+summaries (period packs, the API, the weekly report) count both as *inconclusive*; each run keeps
+its own verdict in the run list. A SEED_INCOMPLETE run also raises an ops alert
+(`seed-incomplete`) naming the items, because the fixture has to be re-seeded.
 
 The acceptance criterion is **100% agreement**. The dataset is purpose-built with known ground
 truth, so any disagreement is reported. Nothing is averaged away.
@@ -84,6 +97,53 @@ truth, so any disagreement is reported. Nothing is averaged away.
 *confirmed* when it repeats (default: in 2 consecutive runs, or on an immediate re-collection).
 Findings that come and go are tracked as *flaky*, never silently dropped. _(Cross-run drift
 tracking is planned for M4; single-run tests are implemented now.)_
+
+## 3a. Seed verification: what it proves and what it does not
+
+A FAIL must mean "the collection method lost or changed something", not "our test data was
+damaged". So before a run is scored, the engine proves its ground truth is still there.
+
+**What is done.** After the plan is signed and before collection, the provider's seed verifier
+reads every ground-truth item back by the provider ID recorded at seed time, in key order. On
+the simulated provider this is `GET /api/items/{id}` (a direct read by ID, not the paged listing
+the collector uses). 429 and 5xx responses are retried like collection requests. Every raw
+response is captured and shipped in the pack; the observations are recorded in
+`collection.json` (`seedReadBack`). A pure function (`reconcile.CheckSeed`) then compares them
+with the ground truth and records `results.seedCheck`; the offline verifier recomputes it (V14).
+
+**What it proves**, for each seeded item, at the time of the read:
+
+- the item exists under the provider ID recorded when it was planted;
+- its identity fields declared by the read path (`compared`) match the ground truth. On the
+  simulator: kind, container, parent (for replies) and deletion state.
+
+**What it does not prove:**
+
+1. **Content.** Field values, attachments, reactions and versions are not compared here. That is
+   what reconciliation tests; a content difference is a finding, not SEED_INCOMPLETE.
+2. **Child objects.** Attachments, versions and reactions are not read back one by one.
+3. **That the read path is independent of every provider change.** A direct read by ID and a
+   listing are different paths, but a provider change could affect both. Seed verification
+   tells "the data is gone" apart from "the listing misses it" only as far as the two paths differ.
+4. **State between the read-back and the collection.** The read-back happens just before
+   collection; a change in the seconds between the two is not covered.
+5. **Settle windows.** The read-back is not delayed by a provider-specific settle window yet
+   (FR-SEED-02 asks for one). A provider whose direct reads lag behind writes needs that window
+   before its runs can be trusted; this is recorded as planned work.
+6. **Real providers.** Only the simulated provider implements seed verification so far. Runs on
+   providers without it carry no `seedCheck` and their plan does not pre-register one.
+
+**Conservative choices** (where the PRD leaves the detail open):
+
+- Anything short of a successful read is *not proven*: a 404, a 5xx after retries, a malformed
+  response, a read of a different ID, or no provider ID recorded at seed time.
+- When the plan pre-registers seed verification (`plan.seedVerification`) and no read-back is
+  recorded, every seeded item counts as not proven. Removing the read-back from a pack therefore
+  cannot turn a SEED_INCOMPLETE run into a FAIL or PASS (test `TestStrippedReadBackIsCaught`).
+- The run still collects and reconciles. Its findings are kept in the pack (never dropped), but
+  the verdict is SEED_INCOMPLETE whatever they say.
+- A transport error that stops the read-back altogether (no HTTP response) fails the run with an
+  error instead of producing a verdict; the scheduler records it as a `failed` gap.
 
 ## 4. How we test the tester (error rates)
 
@@ -101,6 +161,12 @@ using two suites that run on every code change:
   real provider might ship: the edit flag removed, edit history removed, reactions dropped, deleted
   items hidden, an off-by-one error at page boundaries, truncated bodies, a time-zone offset bug,
   reduced timestamp precision, and a page-size cap.
+
+Seed verification has its own tests: a seeded item lost from the simulated tenant after seeding
+(`emctl demo --drift seed-item-lost`) gives SEED_INCOMPLETE naming that item, never FAIL; with
+every item present, seed verification is complete under each provider-change profile tested
+(baseline, edit flag removed, reactions dropped, deleted items hidden, body truncated, time-zone
+shift), so provider changes stay FAIL and are not mistaken for lost seed data.
 
 Current results (rule set rs-1.0.0, simulated provider, 3 fixture sets, 279 top-level items):
 
@@ -131,8 +197,9 @@ Read these limits alongside any result:
    time, which is why tests repeat. The plan and manifest time-stamps bound when the test ran.
 5. **Known limitations.** Documented provider limits are listed in each plan and classed as
    `expected`, not hidden. The versioned registry and its rules are in `LIMITATIONS.md`. A PASS with known limitations is still a PASS *only within them*.
-6. **Seeding honesty.** The publisher seeds the tenant. Raw seeding responses are in the pack, so
-   a reviewer can check that the tenant holds what the ground truth says. The methodology and rules
+6. **Seeding honesty.** The publisher seeds the tenant. Raw seeding responses are in the pack, and
+   so are the raw seed read-back responses taken just before collection (§3a), so a reviewer can
+   check that the tenant held what the ground truth says. The methodology and rules
    are public.
 7. **Not legal advice.** Whether a result supports a particular use in a particular case is for
    the recipient and, where relevant, the court.

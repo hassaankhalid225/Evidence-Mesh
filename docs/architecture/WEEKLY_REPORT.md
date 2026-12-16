@@ -49,7 +49,7 @@ the report names the ledger head it was computed from, so this is visible.
 | `not-tested` | no run in the week (gaps, if any, are listed) |
 | `drift-detected` | an issue was confirmed or flaky at the end of the week, or became confirmed or flaky during it |
 | `under-confirmation` | an issue was suspected at the end of the week (seen once, waiting for a confirmation run) |
-| `inconclusive` | every run in the week was inconclusive |
+| `inconclusive` | every run in the week was inconclusive (INCONCLUSIVE or SEED_INCOMPLETE) |
 | `pass` | otherwise: runs completed and no drift issue was open at the end of the week |
 
    The rules are printed in every report (`statusRules` in the JSON). They use only the ledger

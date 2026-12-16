@@ -193,12 +193,13 @@ Built by `evidence.BuildPlan` after seeding and committed by `Writer.CommitPlan`
 | `groundTruthItems` | integer | Number of top-level ground-truth items. |
 | `groundTruthSha256` | string (hex) | SHA-256 of JCS(ground truth) at plan time. Covers items **and** catalogue, seed log and container IDs. |
 | `recipe` | object `Recipe` | The collection method under test. See below. |
-| `ruleSet` | string | Rule-set version, currently `rs-1.0.0` (`reconcile.RuleSetVersion`). |
+| `ruleSet` | string | Rule-set version, currently `rs-1.1.0` (`reconcile.RuleSetVersion`). |
 | `ruleCatalogueHash` | string (hex) | `RuleCatalogueHash()` (§8.3). |
 | `limitations` | array of `Limitation` | Documented provider limitations that reclassify findings to class `expected`. Always an array (empty `[]` when none). |
 | `engineVersion` | string | Build version of the engine (`internal/version.Version`; `dev` for unversioned builds). |
-| `acceptanceCriteria` | array of string | The verdict policy, verbatim `evidence.DefaultAcceptance` (4 sentences: FAIL, INCONCLUSIVE, WARN, PASS). |
+| `acceptanceCriteria` | array of string | The verdict policy, verbatim `evidence.DefaultAcceptance` (5 sentences: SEED_INCOMPLETE, FAIL, INCONCLUSIVE, WARN, PASS). |
 | `baselineSchema` | array of string, **optional** (`omitempty`) | Raw-response schema fingerprint (`"$.path:type"` strings, sorted) from an earlier run. When present, STRUCT-001 compares this run against it. |
+| `seedVerification` | string, **optional** (`omitempty`) | Pre-registers seed verification (PRD FR-SEED-02): `read-back-by-provider-id` when the provider implements `provider.SeedVerifier`. When present, the run must record a read-back in `collection.json` (`seedReadBack`), or every seeded item counts as not proven and the verdict is `SEED_INCOMPLETE`. |
 
 `FixtureRef`:
 
@@ -329,10 +330,32 @@ changed components (FR-DRF-06).
 
 | Field | Type | Meaning |
 |---|---|---|
-| `ruleSet` | string | `rs-1.0.0`. |
-| `verdict` | string | `PASS`, `WARN`, `FAIL` or `INCONCLUSIVE` (policy in `plan.acceptanceCriteria`; code `reconcile.verdict`). |
+| `ruleSet` | string | `rs-1.1.0`. |
+| `verdict` | string | `PASS`, `WARN`, `FAIL`, `INCONCLUSIVE` or `SEED_INCOMPLETE` (policy in `plan.acceptanceCriteria`; code `reconcile.verdict` and `reconcile.CheckSeed`). |
 | `stats` | object | `expectedItems`, `collectedItems`, `matchedItems`, `expectedChildren`, `matchedChildren`, `fieldsCompared` (integers) and `findingsByRule` (map rule ID → integer). |
 | `findings` | array of `Finding` | Sorted by severity rank (critical first), then by signature string. `[]` when none. |
+| `seedCheck` | object `SeedCheck`, **optional** (`omitempty`) | Seed verification outcome; present when the plan pre-registered seed verification or the collection records a read-back. Not complete ⇒ `verdict` is `SEED_INCOMPLETE`. |
+
+`SeedCheck` (`reconcile.SeedCheck`, computed by `reconcile.CheckSeed(groundTruth, collection.seedReadBack)`):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `method` | string | Read path (`seedReadBack.method`); `""` when pre-registered but not recorded. |
+| `compared` | array of string | Identity fields compared, sorted (`container`, `deleted`, `kind`, `parent`). |
+| `items` | integer | Ground-truth items to read back. |
+| `verified` | integer | Items read back with the recorded identity. |
+| `missing` | array of `SeedIssue` | Items not proven present, sorted by key then provider ID. `[]` when none. |
+| `mismatched` | array of `SeedIssue` | One entry per differing identity field, sorted by key, provider ID, field. `[]` when none. |
+
+`SeedIssue`: `key`, `providerId`?, `field`? (mismatched only), `expected`?, `observed`?, `status`?
+(HTTP status of the read), `rawRef`? (capture digest of the read's raw response), `explanation`
+(fixed text per outcome).
+
+`collection.json` (`provider.Collection`) carries the observations as `seedReadBack`
+(**optional**, omitted when the provider has no seed verifier): `{method, compared, items}` where
+each item is `{key, providerId, status, found, kind?, containerId?, parentId?, deleted,
+captureRef?}`, sorted by key. The campaign fills it in before collection; the collector under
+test never does.
 
 `Finding`:
 
@@ -410,7 +433,8 @@ root     = MTH over those leaves (same tree as §8.1, leaf prefix 0x00 applied t
 ```
 
 At seal time `digests` is the set of digests **referenced** by `ground-truth.json` (`log[].captureRef`),
-and by `collection.json` (`telemetry.requests[].captureRef` and every item's or child's `rawRef`).
+and by `collection.json` (`telemetry.requests[].captureRef`, every item's or child's `rawRef`, and
+`seedReadBack.items[].captureRef`).
 At verification time V13 recomputes the root over the digests **found in `captures/`** and also
 requires every referenced digest to be present, so the two sets must be equal.
 
@@ -459,7 +483,7 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V11 | Ground truth integrity | File parses as JSON (else FAIL); `SHA-256(ground-truth.json) == manifest.groundTruthSha256`, `ItemsRoot == manifest.groundTruthRoot`, file is canonical. |
 | V12 | Collection integrity | File parses as JSON (else FAIL); `SHA-256(collection.json) == evidence.collectionSha256`, `ItemsRoot == evidence.collectionRoot`, file is canonical. |
 | V13 | Raw captures integrity | Every capture file is named by 64 lowercase hex characters under its two-character shard and hashes to its name; every referenced digest is present; no files outside the §2 layout; `CapturesRoot == evidence.capturesRoot`; file count `== evidence.captureCount`. |
-| V14 | Results recomputed independently | Running the verifier's own `reconcile.Reconcile(groundTruth, collection, {plan.limitations, plan.baselineSchema vs. fingerprint of shipped captures})` gives a result whose `ResultHash == manifest.resultHash`; also `ResultHash(manifest.results) == manifest.resultHash` and the recomputed verdict equals `manifest.results.verdict`. |
+| V14 | Results recomputed independently | Running the verifier's own `reconcile.Reconcile(groundTruth, collection, {plan.limitations, plan.baselineSchema vs. fingerprint of shipped captures, seedVerification: plan.seedVerification != ""})` (which includes the seed check from `collection.seedReadBack`) gives a result whose `ResultHash == manifest.resultHash`; also `ResultHash(manifest.results) == manifest.resultHash` and the recomputed verdict equals `manifest.results.verdict`. |
 | V15 | Readable copies match | `plan.json` and `manifest.json` are byte-identical to the signed payloads. |
 | V16 | Configuration fingerprint | Recomputing `configurationFingerprint` from the manifest fields gives exactly the recorded value. |
 | V17 | Signing key valid at signing time | With a key history (supplied via `VerifyOptions.KeyHistory`, else `keys/history.jsonl`): the history chains to a supplied root key and the plan and manifest signers are valid at their V05/V06 times (ADR-0007). No history: warning. |
@@ -488,7 +512,7 @@ Still by design: V07 allows equal timestamps; with one-second TSA resolution, pl
 | Plan schema | `https://evidencemesh.io/schemas/test-plan/v1` | Any field added, removed or re-typed in `evidence.Plan`. |
 | Manifest schema | `https://evidencemesh.io/schemas/run-manifest/v1` | Any field added, removed or re-typed in `evidence.Manifest` or the types it embeds. |
 | DSSE payload types | `…; version=1` | Bumped together with the schema identifier of the same document. |
-| Rule set | `rs-1.0.0` (+ `ruleCatalogueHash`) | Any change in rule behaviour or catalogue text. |
+| Rule set | `rs-1.1.0` (+ `ruleCatalogueHash`) | Any change in rule behaviour, verdict policy or catalogue text. `rs-1.1.0` added the `SEED_INCOMPLETE` verdict; the catalogue (and its hash) is unchanged from `rs-1.0.0`. |
 | Fixture language | `apiVersion: evidencemesh.io/v1` | Breaking change to the fixture format. |
 | Marker format | `EM1-<sourceHash[0:8]>-<key>` | Change of marker layout. |
 | Normalisers | named and versioned (`text/v1`, `html-text/v1`) | A new version gets a new name; old names never change meaning. |
@@ -499,6 +523,11 @@ Rules:
 2. Adding, removing or renaming a JSON field in a signed document is a **breaking change** for
    byte-level verification, because canonical bytes change. It requires a new schema identifier
    and payload-type version.
+   _Pre-release note:_ no pack has been published yet, so optional fields have been added within
+   v1 without a new identifier (`configurationFingerprint`; `plan.seedVerification`,
+   `results.seedCheck` and `collection.seedReadBack` for seed verification). A verifier that does
+   not know the seed-verification semantics is stopped by V10 (rule set `rs-1.1.0`), not by the
+   schema identifier. The first published pack freezes v1; from then on rule 2 applies strictly.
 3. A verifier MUST select its parsing rules by `schema` and `payloadType`, and MUST reject a type it
    does not know rather than guessing.
 4. **Rule-set compatibility (current limitation).** V10 and V14 recompute results with the rule
@@ -523,6 +552,7 @@ Rules:
 | FR-EVD-01 #16 retention/hold settings at **seed and collection** time | One operator-supplied `tenantSettings` map. |
 | FR-EVD-05/07 multi-run Validation Evidence Pack | Built: period pack (§12), `internal/bundle`, `emctl bundle`, `emverify` P01–P09, cross-pack continuity P10 (`--previous`). Daily published ledger heads planned. |
 | FR-EVD-01 #17 drift-state transitions; #18 personnel/roles; #7 settle window; #8 counts per container | Not in the manifest. |
+| FR-SEED-02 seed verification after a **settle window** via an independent read path | Read-back by provider ID before collection (simulated provider only; `results.seedCheck`, `SEED_INCOMPLETE`). No settle-window wait yet; M365, Slack and Gmail connectors do not implement `provider.SeedVerifier` yet. |
 | FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; no build digests, no scopes/SKU/region yet. |
 | FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Built: `keys/history.jsonl` (ADR-0007), check V17 (and P02 for period packs); `emverify --key-history` for an independently obtained copy. |
 | FR-EVD-13 per-item inclusion proofs (`emverify --item`) | `merkle.InclusionProof` / `VerifyInclusion` exist and are tested; not wired into packs or CLI. |

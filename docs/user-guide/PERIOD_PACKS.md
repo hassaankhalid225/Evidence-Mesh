@@ -39,7 +39,9 @@ The page shows:
 - **Blockers**, if any. Examples: no runs in the period, or a run whose evidence pack is missing
   from the store (`emctl bundle` would refuse). Another example: a run pack whose `manifest.json`
   does not match the ledger (the pack would fail `emverify` check P08). Fix these first.
-- **Counts:** runs, PASS, WARN, FAIL, INCONCLUSIVE, flaky runs, gap slots.
+- **Counts:** runs, PASS, WARN, FAIL, INCONCLUSIVE, flaky runs, gap slots. INCONCLUSIVE counts
+  SEED_INCOMPLETE runs too (seed verification could not prove the test data intact); the run list
+  shows each run's own verdict.
 - **Commands** to build and verify the pack, with copy buttons.
 - **Runs** in ledger order with their verdicts. A run is marked flaky when its stream had a flaky
   drift issue right after the run.

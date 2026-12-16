@@ -1,6 +1,6 @@
 # Verifying an EvidenceMesh Validation Evidence Pack
 
-_Status: normative for pack format v1 (`run-manifest/v1`, `test-plan/v1`, rule set `rs-1.0.0`).
+_Status: normative for pack format v1 (`run-manifest/v1`, `test-plan/v1`, rule set `rs-1.1.0`).
 Reference implementation: `internal/evidence/verify.go`, CLI `emverify`._
 
 This document lets anyone check a pack **without EvidenceMesh software, without network access
@@ -104,7 +104,8 @@ these may change after the plan.
 
 **V10 Rule catalogue.** `plan.ruleCatalogueHash` must equal SHA-256 of the canonical JSON of the
 rule catalogue of the rule set you use to recompute (V14). A re-implementer publishes the
-catalogue they implemented. For `rs-1.0.0` it is the list in `docs/architecture/RULES.md`, generated
+catalogue they implemented. For `rs-1.1.0` (the same catalogue as `rs-1.0.0`, plus the
+SEED_INCOMPLETE verdict) it is the list in `docs/architecture/RULES.md`, generated
 from `internal/reconcile/rules.go`.
 
 **V11 Ground truth.** `ground-truth.json` must be canonical JSON. Its SHA-256 must equal
@@ -117,7 +118,8 @@ in file order) must equal `manifest.groundTruthRoot`.
 **V13 Raw captures.** Every file under `captures/` must sit at `captures/<d[0:2]>/<d>`, where
 `<d>` is 64 lowercase hex characters, and its SHA-256 must equal `<d>`. The set of digests must include every `captureRef` in
 `ground-truth.json` → `log`, every `captureRef` in `collection.json` → `telemetry.requests`, and
-every `rawRef` of collected items and their children. The RFC 6962 root over the sorted digests
+every `rawRef` of collected items and their children, and every `captureRef` in `collection.json`
+→ `seedReadBack.items` (raw seed read-back responses). The RFC 6962 root over the sorted digests
 (leaf = the 32 raw digest bytes) must equal `manifest.evidence.capturesRoot`, and the count must
 equal `captureCount`. **No other files may exist in the pack** except the documented ones
 (`VERIFY.md` is an unsigned convenience file).
@@ -125,7 +127,11 @@ equal `captureCount`. **No other files may exist in the pack** except the docume
 **V14 Recompute the results.** Apply the reconciliation rules (`docs/architecture/RULES.md`) to
 the ground truth and collection, with `plan.limitations`. If `plan.baselineSchema` is present,
 first compute the current raw-response schema fingerprint from the JSON captures of successful
-requests, then pass both to the rules. Canonicalise the result. Its SHA-256 must equal
+requests, then pass both to the rules. If `plan.seedVerification` is present or `collection.json` has a
+`seedReadBack`, compute the seed check as specified in `docs/architecture/RULES.md` ("Seed
+verification"; a pre-registered check without a read-back leaves every item missing) and put it
+in the result as `seedCheck`; if it is not complete, the verdict is `SEED_INCOMPLETE` whatever the
+findings are. Canonicalise the result. Its SHA-256 must equal
 `manifest.resultHash`. The SHA-256 of the canonical `manifest.results` (the results a reader sees)
 must also equal `manifest.resultHash`, and the recomputed verdict must equal the shown verdict.
 This is the check that catches a validly signed but **false** result.

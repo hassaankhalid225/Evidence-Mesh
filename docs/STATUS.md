@@ -1,6 +1,6 @@
 # EvidenceMesh — STATUS
 
-_Last updated: 2026-12-16 (session 1, later)_
+_Last updated: 2026-12-16 (session 1, later: seed verification)_
 
 ## Current phase
 **M1–M4 and M6 done offline; M7 web app built read-only (pack preview included).** Done so far:
@@ -317,6 +317,15 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   resolved), public keys only, a "simulated data" banner on every page; the demo server refuses
   any non-`sim/` stream or private key. Staged and run locally; the first Vercel deploy needs the
   founder's Vercel token.
+- **Seed verification and `SEED_INCOMPLETE`** (PRD FR-SEED-02, FR-DRF-03): before collection,
+  every seeded item is read back by the provider ID recorded at seed time (simulator:
+  `GET /api/items/{id}`). If any is missing or reads back with a different kind, container, parent
+  or deletion state, the run is `SEED_INCOMPLETE`: no PASS/FAIL, no drift-state change, a
+  `seed-incomplete` ops alert, and it counts as inconclusive in summaries. The plan pre-registers
+  the check, so stripping the read-back from a pack cannot turn the run into a FAIL; `emverify`
+  recomputes it. Rule set `rs-1.1.0` (same 20 rules). Try it: `emctl demo --drift seed-item-lost`.
+  Not yet: a settle window before the read-back, and read-back for the M365, Slack and Gmail
+  connectors (methodology §3a lists what it proves and does not).
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).
@@ -341,7 +350,10 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 5. Pack builder slice 2 (ADR-0012): token scopes and roles are done (ADR-0013); next the
    tamper-evident audit log (FR-ADM-03; its mechanism waits on the patent-attorney check), then an async generation
    endpoint with server-side signing (KMS).
-6. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP,
+6. Seed verification for the real connectors (`provider.SeedVerifier` for M365, Slack, Gmail:
+   a documented direct read by ID for each, cited) and a provider-specific settle window before
+   the read-back (FR-SEED-02); then the FR-SEED-05 stability re-read before a drift is confirmed.
+7. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP,
    veraPDF in CI); a first live Slack, Teams or email delivery. Feeds: run the three drift
    feeds through an external validator (FR-FEED-02 acceptance; `UNVERIFIED` today). Change watcher: an OpenAPI YAML differ if ever needed.
 
@@ -418,6 +430,7 @@ make web-check      # web app (Node 22.12+): API type drift, typecheck, lint, te
 make web-dev        # web app on http://127.0.0.1:5173, with emserver running on :8080
 make build-full     # binaries with the web app embedded: bin/emserver --store DIR serves it at /
 bin/emctl demo --out .em/demo --drift edit-flag-removed   # simulate a provider change
+bin/emctl demo --out .em/demo --drift seed-item-lost      # seeded data lost: SEED_INCOMPLETE, not FAIL
 bin/emverify --key .em/demo/keys/signing-key.pub.pem --tsa-root .em/demo/dev-tsa-root.pem .em/demo/sim-chat-core
 bin/emctl defects   # seeded defect suite
 bin/emctl demo --out .em/demo --ledger .em/ledger.jsonl --drift reactions-dropped  # run twice to confirm drift

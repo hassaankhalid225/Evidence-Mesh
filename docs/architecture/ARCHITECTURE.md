@@ -11,9 +11,9 @@ diagram marks planned parts. Nothing here should be read as a claim that a plann
 | Area | Built now (in code, tested, runs offline in CI) | Planned (not built) |
 |---|---|---|
 | Fixtures | Fixture language v1 loader and expander (`internal/fixture`), deterministic generators, Unicode and DST corpora, page-edge generator | JSON Schema for editor support, `sizes` corpus |
-| Providers | Plugin interfaces (`internal/provider`); **simulated provider** over real HTTP (`internal/provider/sim`) with 10 behaviour profiles; **Microsoft 365 mail** over Graph v1.0 with an Entra client-credentials certificate token source (`internal/provider/m365`), tested against a contract fake, not yet run live | Live M365 runs (need a tenant), Slack and Google Workspace connectors; seed read-back verification and settle window (FR-SEED-02) |
+| Providers | Plugin interfaces (`internal/provider`); **simulated provider** over real HTTP (`internal/provider/sim`) with 11 behaviour profiles (including `seed-item-lost`, tenant-side loss of seeded data); **seed read-back verification** (`provider.SeedVerifier`, implemented for the simulator: `GET /api/items/{id}`); **Microsoft 365 mail** over Graph v1.0 with an Entra client-credentials certificate token source (`internal/provider/m365`), tested against a contract fake, not yet run live | Live M365 runs (need a tenant), Slack and Google Workspace connectors; seed read-back for the real connectors and a settle window (FR-SEED-02) |
 | Capture store | Content-addressed SHA-256 store, memory and filesystem (`internal/capture`) | Object storage (S3-compatible) backend, retention enforcement |
-| Engine | Normalisers (`internal/normalize`), reconciliation rules `rs-1.0.0` (`internal/reconcile`), raw-schema fingerprint, defect injection suite (`internal/faults`), **drift state machine with a hash-chained ledger** (`internal/drift`), **known-limitations registry** with version and content hash, checked against the rule and kind catalogues (`internal/limits`, `docs/methodology/LIMITATIONS.md`) | Drift ledger in Postgres |
+| Engine | Normalisers (`internal/normalize`), reconciliation rules `rs-1.1.0` (`internal/reconcile`; `rs-1.0.0` plus the SEED_INCOMPLETE verdict), raw-schema fingerprint, defect injection suite (`internal/faults`), **drift state machine with a hash-chained ledger** (`internal/drift`), **known-limitations registry** with version and content hash, checked against the rule and kind catalogues (`internal/limits`, `docs/methodology/LIMITATIONS.md`) | Drift ledger in Postgres |
 | Evidence | Pre-registered signed plan, signed manifest, DSSE + Ed25519, RFC 3161 (HTTP TSA client + local development TSA), sealed pack, offline verifier V01–V17 with a **signed publisher key history** (`internal/evidence`, ADR-0007); HTML and deterministic PDF validation reports for one run and for a period, and the Weekly Drift Report (HTML, JSON, PDF; emailed weekly), with FSR/ISO/SWGDE clause map and wording lint (`internal/report`, PDF writer `internal/report/pdf`, ADR-0011); verification procedure (`docs/methodology/VERIFYING_EVIDENCE.md`); **period Validation Evidence Pack** over every run in a period with completeness check, gap entries and **signed daily ledger heads** (P11, ADR-0009) (`internal/bundle`) | KMS-backed signer, published key-history heads, per-item inclusion proofs in packs, PDF/A (embedded fonts, XMP) for the PDF reports |
 | Orchestration | One run in-process: `campaign.Seed` + `campaign.Run`; **job queue** (ADR-0002, in memory with a state file, `internal/queue`) and **scheduler** with per-tenant exclusion, deterministic retries and confirmation re-collection (`internal/scheduler`, `docs/architecture/SCHEDULER.md`) | Postgres queue, checkpointed campaign steps, several workers per store, gap recording |
 | Interfaces | `emctl` (version, keygen, keys, fixtures validate, profiles, demo [--ledger \| --store], defects, schedule, bundle, heads, alerts, watch, drift, rules, report [--pack \| --period]), `emverify`, `scripts/demo.sh`; `emserver` read-only HTTP API v1 (OpenAPI 3.1, `docs/architecture/API.md`); alerts with a signed webhook (`internal/alert`, `docs/architecture/ALERTS.md`) | API authentication and write endpoints, web app (ADR-0005), email/chat alert sinks, OpenAPI-YAML change diff |
@@ -110,7 +110,7 @@ flowchart TB
 | `internal/provider/sim` | In-memory SaaS tenant with a REST API + seeder/collector client; behaviour profiles emulate provider changes | `NewServer`, `Provider`, `NamedProfiles` | Built |
 | `internal/capture` | Content-addressed raw response store | `Store`, `Memory`, `Dir` | Built |
 | `internal/normalize` | Named, versioned normalisers (`text/v1`, `html-text/v1`) | `Get` | Built |
-| `internal/reconcile` | Rule catalogue `rs-1.0.0`, matching, findings, verdict, raw-schema fingerprint | `Reconcile`, `Rules`, `Fingerprint` | Built |
+| `internal/reconcile` | Rule catalogue `rs-1.1.0`, matching, findings, verdict, seed check (`CheckSeed`), raw-schema fingerprint | `Reconcile`, `CheckSeed`, `Rules`, `Fingerprint` | Built |
 | `internal/faults` | Seeded defect suite (item-level and HTTP-transport-level) with controls | `ItemDefects`, `TransportDefects`, `RunItemSuite`, `Summarise` | Built |
 | `internal/evidence` | Plan, manifest, DSSE, keys, signed key history (ADR-0007), TSA, pack writer, verifier V01–V17 | `BuildPlan`, `Writer.CommitPlan`, `Writer.Seal`, `Verify` | Built |
 | `internal/campaign` | One run: plan → collect → reconcile → seal | `Seed`, `Run` | Built |
@@ -183,20 +183,28 @@ Step by step (code references in brackets):
 3. **Seed** — the seeder runs the steps in order against the tenant and records provider IDs,
    server-assigned (`captured`) values and every response body in the capture store; the result is
    the **ground truth**, sorted with `model.SortItems` [`sim.Provider.Seed`, `campaign.Seed`].
-   _Planned:_ independent read-back after a settle window before any run is scored (FR-SEED-02).
+   _Planned:_ a provider-specific settle window before the seed read-back (FR-SEED-02).
 4. **Pre-registered plan** — fixes fixture hashes, ground-truth root and hash, recipe, rule set and
    rule catalogue hash, limitations, acceptance criteria and optional baseline schema; it is signed
    (DSSE/Ed25519) and RFC 3161-timestamped **before collection starts** [`evidence.BuildPlan`,
    `Writer.CommitPlan`]. Note: the PRD (FR-EVD-02) asks for the plan before **seeding**; the code
    registers it after seeding because the plan commits to the seeded ground truth. See §10.
+   When the provider implements `provider.SeedVerifier`, the plan pre-registers seed
+   verification (`seedVerification`).
+4a. **Verify the seed** (FR-SEED-02) — every ground-truth item is read back by the provider ID
+   recorded at seed time, through a path other than the collector under test (simulator:
+   `GET /api/items/{id}`), raw responses captured; the observations go into the collection as
+   `seedReadBack` [`campaign.Run`, `sim.Provider.VerifySeed`]. A missing or changed seeded item
+   makes the run `SEED_INCOMPLETE` at step 6; collection still runs.
 5. **Collect** — the collector pages through every in-scope container with the recipe's page
    size, stores **every raw response body** in the capture store, records each request (method,
    endpoint without credentials, status, page, item count, capture digest, retry flag), counts
    429/5xx and retries, and normalises items onto the canonical model keeping `rawRef` and
    `position` [`sim.Provider.Collect`].
-6. **Reconcile** — matching by provider ID then marker; every rule in `rs-1.0.0` runs; documented
-   limitations reclassify (never drop) findings; verdict computed by fixed policy
-   [`reconcile.Reconcile`]. When the plan has a baseline schema, the raw-response fingerprint is
+6. **Reconcile** — matching by provider ID then marker; every rule in `rs-1.1.0` runs; documented
+   limitations reclassify (never drop) findings; verdict computed by fixed policy; the seed check
+   (`reconcile.CheckSeed`) is recorded as `results.seedCheck` and, when incomplete, overrides the
+   verdict with `SEED_INCOMPLETE` [`reconcile.Reconcile`]. When the plan has a baseline schema, the raw-response fingerprint is
    compared (STRUCT-001) [`reconcile.Fingerprint`].
 7. **Seal** — refuses to continue if the ground truth changed since the plan; writes ground truth,
    collection, referenced captures, public key, optional development TSA root; computes roots and
@@ -259,7 +267,7 @@ How the code achieves this:
 | Stable ordering | Ground-truth items sorted by key/provider ID/marker (recursive); containers sorted; findings sorted by severity then signature; maps emitted via sorted keys; capture digests sorted | `model.SortItems`, `reconcile.result`, `evidence.CapturesRoot` |
 | No hidden randomness in expansion | `detrand`: SHA-256 counter-mode stream, rejection sampling, seeded per generator | `internal/detrand`, `fixture/generate.go` |
 | Defect suite reproducible | Randomness seeded per (defect, trial) via `detrand` | `internal/faults` |
-| Versioned rules | `RuleSetVersion = "rs-1.0.0"` and `RuleCatalogueHash` committed in the plan; V10 checks the verifier has the same catalogue | `reconcile/rules.go`, `evidence` |
+| Versioned rules | `RuleSetVersion = "rs-1.1.0"` and `RuleCatalogueHash` committed in the plan; V10 checks the verifier has the same catalogue | `reconcile/rules.go`, `evidence` |
 | Versioned normalisers | Named `text/v1`, `html-text/v1`; names recorded in the manifest | `internal/normalize` |
 | Result commitment | `resultHash = SHA-256(JCS(result))`; V14 recomputes it from shipped ground truth + collection | `evidence.ResultHash`, `Verify` |
 | Pure engine | `Reconcile` reads no clock, no environment, no network | `internal/reconcile` |
@@ -274,18 +282,23 @@ across processes, and the Go version / OS / arch recorded in the manifest.
 ## 6. Simulated provider and defect suite (how drift is exercised offline)
 
 The simulated provider is an in-memory tenant with a small REST API (`POST /api/containers`,
-`POST /api/containers/{cid}/items`, `PATCH/DELETE /api/items/{id}`, restore, move, children,
-paged `GET /api/containers/{cid}/items`, `GET /api/blobs/{sha256}`). A `Profile` controls behaviour.
+`POST /api/containers/{cid}/items`, `GET/PATCH/DELETE /api/items/{id}`, restore, move, children,
+paged `GET /api/containers/{cid}/items`, `GET /api/blobs/{sha256}`). `GET /api/items/{id}` is the
+seed read-back path: the item as listings render it plus its `containerId`, deleted items
+included, 404 when absent. A `Profile` controls behaviour.
 The named profiles (`emctl profiles`) emulate provider changes **after** seeding:
 `edit-flag-removed`, `edit-history-removed`, `reactions-dropped`, `deleted-hidden`,
 `page-off-by-one`, `body-truncated`, `timezone-shift`, `second-precision`, `page-size-capped`,
-plus `baseline`. `SettleOps` emulates eventual consistency. The simulator does not claim to imitate
+plus `baseline`; and `seed-item-lost`, which is not a provider change but tenant-side data loss
+(the first item created in each container is gone: 404 on read-back, absent from listings), so
+runs are `SEED_INCOMPLETE`. The knobs behind it are `lostItemsPerContainer` and `lostItemId`.
+`SettleOps` emulates eventual consistency. The simulator does not claim to imitate
 any real provider exactly.
 
 The defect suite (`internal/faults`, `emctl defects`) injects known defects into copies of a clean
 collection and into the HTTP transport, and runs **controls** (meaningless changes such as CRLF vs
 LF) to count false alarms. `scripts/demo.sh` runs in CI and checks: clean run PASS and verifies;
-one changed byte is detected; a provider change after seeding gives FAIL and the FAIL pack verifies;
+one changed byte is detected; a provider change after seeding gives FAIL and the FAIL pack verifies; seeded data lost after seeding gives SEED_INCOMPLETE;
 defect-suite metrics are printed.
 
 ---
@@ -312,8 +325,9 @@ stateDiagram-v2
   Flaky --> Suspected: flips fall below threshold, present
   Flaky --> Resolved: flips fall below threshold, absent
   note right of Suspected
-    INCONCLUSIVE runs neither advance
-    nor reset anything.
+    INCONCLUSIVE and SEED_INCOMPLETE
+    runs neither advance nor reset
+    anything (FR-DRF-03).
   end note
 ```
 

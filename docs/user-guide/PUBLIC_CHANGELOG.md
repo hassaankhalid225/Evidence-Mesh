@@ -55,7 +55,7 @@ than the entries do. Status rules, first match wins:
 | `not-tested` | No run of the provider and evidence type in the 48 hours before the cutoff |
 | `drift-published` | A drift issue is confirmed or flaky at the cutoff and has an entry in the changelog (the cell links to it) |
 | `drift-under-review` | A drift issue is confirmed or flaky at the cutoff without an entry: not attributed by a person, caused by our own configuration change, or within the delay. It is not presented as a provider change |
-| `inconclusive` | Every run in those 48 hours was inconclusive |
+| `inconclusive` | Every run in those 48 hours was inconclusive (INCONCLUSIVE or SEED_INCOMPLETE) |
 | `no-confirmed-drift` | Otherwise. Suspected drift (seen once) is not shown |
 
 The matrix is produced each time `emctl changelog` runs; run it daily, or let the scheduler

@@ -18,8 +18,11 @@ Every alert is derived from one drift-ledger entry (`internal/drift`):
 | Drift transition to `resolved` | `drift` | info |
 | Gap `missed` or `failed` | `gap` | medium |
 | Gap `skipped` | `gap` | low |
+| Run with verdict `SEED_INCOMPLETE` (seeded ground truth not proven intact; PRD FR-SEED-02) | `seed-incomplete` | medium |
 
-A run without transitions yields no alert. A third kind, `test`, comes from no ledger entry (see
+A `seed-incomplete` alert is an ops alert: the run gave no PASS/FAIL and changed no drift state,
+and the fixture has to be re-seeded. It names the run and the seeded items not proven present
+(`seed`). Other runs without transitions yield no alert. One more kind, `test`, comes from no ledger entry (see
 "Delivery test" below). The mapping is fixed; alerts decide nothing
 (ground rule 5). A `drift` alert says whether **our own configuration** changed between the runs
 (`drift.configChanged`); if it did, check that before blaming the provider.
@@ -91,7 +94,7 @@ routes:
     match:
       providers: [m365]                # first part of the stream ID
       evidenceTypes: [mail]            # second part
-      kinds: [drift]                   # drift, gap
+      kinds: [drift]                   # drift, gap, seed-incomplete
       states: [confirmed, flaky]       # drift alerts only; gap alerts have no state
       minSeverity: medium              # info, low, medium, high
     email: {to: [dfir@lab.example]}    # SMTP server and sender from --smtp-addr, --email-from
@@ -190,12 +193,13 @@ def verify(secret: bytes, ts: str, sig: str, body: bytes, tolerance=300) -> bool
 
 | Field | Meaning |
 |---|---|
-| `schema`, `id`, `kind` (`drift` / `gap` / `test`), `severity` | as above |
+| `schema`, `id`, `kind` (`drift` / `gap` / `seed-incomplete` / `test`), `severity` | as above |
 | `stream` | `provider/evidenceType/fixture/recipe` |
 | `summary` | one plain-English line |
 | `ledgerSeq`, `entryHash`, `at` | the source ledger entry and its time |
 | `drift` | the `drift.Event` (rule, signature, from, to, run, configChanged) for `drift` alerts |
 | `gap` | the `drift.Gap` (from, to, slots, reason, detail) for `gap` alerts |
+| `seed` | `{runId, items}` for `seed-incomplete` alerts: the run and the sorted keys of the seeded items not proven present |
 | `note` | fixed scope statement |
 
 Alerts contain stream names, rule IDs and fixture item signatures from the synthetic test data,
