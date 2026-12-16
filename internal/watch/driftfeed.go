@@ -3,7 +3,9 @@ package watch
 import (
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -11,10 +13,10 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 )
 
-// ---- Drift feed (M6 "publish a feed", F-FEED-02): Atom 1.0 and JSON Feed 1.1 ----
+// ---- Drift feed (M6 "publish a feed", F-FEED-02): Atom 1.0, JSON Feed 1.1 and RSS 2.0 ----
 //
-// Both formats carry the same items, built once by driftFeedItems, so a reader of either feed
-// sees the same entries with the same IDs, titles, times and text.
+// All formats carry the same items, built once by driftFeedItems, so a reader of any of the
+// feeds sees the same entries with the same IDs, titles, times and text.
 
 // FeedNote is the scope statement at the top of the drift feed's every entry.
 const FeedNote = "Test results from EvidenceMesh known-answer testing of evidence collection."
@@ -22,6 +24,38 @@ const FeedNote = "Test results from EvidenceMesh known-answer testing of evidenc
 // JSONFeedVersion is the JSON Feed version URL (https://www.jsonfeed.org/version/1.1/, accessed
 // 2026-12-16).
 const JSONFeedVersion = "https://jsonfeed.org/version/1.1"
+
+// FeedSite holds the absolute URLs a feed may name: the web site it belongs to and the feed's
+// own address. Both are optional for Atom and JSON Feed; RSS 2.0 requires the site (channel
+// <link>). They come from configuration (emserver --public-url, emctl watch feed --link), never
+// from a request.
+type FeedSite struct {
+	Home string // the web site, e.g. https://em.example.org/
+	Self string // this feed's URL
+}
+
+// CheckFeedURL accepts an absolute http(s) URL with a host and no query or fragment.
+func CheckFeedURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("watch: feed URL: %w", err)
+	}
+	if (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		return fmt.Errorf("watch: feed URL %q must be an absolute http(s) URL without credentials, query or fragment", raw)
+	}
+	return nil
+}
+
+func (fs FeedSite) check() error {
+	for _, u := range []string{fs.Home, fs.Self} {
+		if u != "" {
+			if err := CheckFeedURL(u); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 // feedItem is one drift feed entry, independent of the output format.
 type feedItem struct {
@@ -176,6 +210,8 @@ func RenderDriftFeed(name string, events []drift.Event, changes []Change, links 
 type JSONFeed struct {
 	Version     string         `json:"version"`
 	Title       string         `json:"title"`
+	HomePageURL string         `json:"home_page_url,omitempty"`
+	FeedURL     string         `json:"feed_url,omitempty"`
 	Description string         `json:"description"`
 	Authors     []JSONAuthor   `json:"authors"`
 	Language    string         `json:"language"`
@@ -206,21 +242,25 @@ type JSONFeedItem struct {
 	Ext           feedItemExt `json:"_evidencemesh"`
 }
 
-// RenderDriftJSONFeed renders the same items as RenderDriftFeed in JSON Feed 1.1 form. It is
-// deterministic: struct field order is fixed and items are sorted.
-func RenderDriftJSONFeed(name string, events []drift.Event, changes []Change, links []Link) ([]byte, error) {
+// RenderDriftJSONFeed renders the same items as RenderDriftFeed in JSON Feed 1.1 form, with
+// home_page_url and feed_url when site gives them. It is deterministic: struct field order is
+// fixed and items are sorted.
+func RenderDriftJSONFeed(name string, site FeedSite, events []drift.Event, changes []Change, links []Link) ([]byte, error) {
+	if err := site.check(); err != nil {
+		return nil, err
+	}
 	items, err := driftFeedItems(events, changes, links)
 	if err != nil {
 		return nil, err
 	}
-	f := JSONFeed{Version: JSONFeedVersion, Title: "EvidenceMesh drift feed: " + name,
+	f := JSONFeed{Version: JSONFeedVersion, Title: "EvidenceMesh drift feed: " + name, HomePageURL: site.Home, FeedURL: site.Self,
 		Description: FeedNote + " Drift that reached confirmed, flaky or resolved, and provider changes flagged as drift candidates.",
 		Authors:     []JSONAuthor{{"EvidenceMesh"}}, Language: "en", Items: []JSONFeedItem{},
 		Ext: JSONFeedExt{FeedID: "urn:evidencemesh:feed:" + name, Updated: feedUpdated(items)}}
 	for _, it := range items {
 		ji := JSONFeedItem{ID: it.ID, Title: it.Title, ContentText: it.Summary, DatePublished: it.Updated, Tags: it.Tags, Ext: it.Ext}
 		// Only web links become the item URL; anything else stays out of a field readers open.
-		if strings.HasPrefix(it.Link, "https://") || strings.HasPrefix(it.Link, "http://") {
+		if webLink(it.Link) {
 			ji.URL = it.Link
 		}
 		f.Items = append(f.Items, ji)
@@ -231,3 +271,113 @@ func RenderDriftJSONFeed(name string, events []drift.Event, changes []Change, li
 	}
 	return append(b, '\n'), nil
 }
+
+func webLink(s string) bool {
+	return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")
+}
+
+// RSS 2.0 (https://www.rssboard.org/rss-specification, version 2.0.11, accessed 2026-12-16) with
+// the self link the RSS Best Practices Profile recommends (https://www.rssboard.org/rss-profile).
+
+type rssOut struct {
+	XMLName xml.Name   `xml:"rss"`
+	Version string     `xml:"version,attr"`
+	AtomNS  string     `xml:"xmlns:atom,attr,omitempty"` // declared only when atom:link is written
+	Channel rssChannel `xml:"channel"`
+}
+
+type rssChannel struct {
+	Title         string     `xml:"title"`
+	Link          string     `xml:"link"`
+	Description   string     `xml:"description"`
+	Language      string     `xml:"language"`
+	LastBuildDate string     `xml:"lastBuildDate"`
+	Self          *rssSelf   `xml:"atom:link,omitempty"` // the prefix is declared on <rss>
+	Items         []rssEntry `xml:"item"`
+}
+
+// rssSelf is <atom:link rel="self">, written with the atom prefix as the W3C feed validator's
+// documentation shows (https://validator.w3.org/feed/docs/warning/MissingAtomSelfLink.html).
+type rssSelf struct {
+	Href string `xml:"href,attr"`
+	Rel  string `xml:"rel,attr"`
+	Type string `xml:"type,attr"`
+}
+
+type rssEntry struct {
+	Title       string   `xml:"title"`
+	Link        string   `xml:"link,omitempty"`
+	Description string   `xml:"description"`
+	GUID        rssGUID  `xml:"guid"`
+	PubDate     string   `xml:"pubDate"`
+	Categories  []string `xml:"category"`
+}
+
+type rssGUID struct {
+	IsPermaLink string `xml:"isPermaLink,attr"`
+	ID          string `xml:",chardata"`
+}
+
+// rssDate is RFC 822 with a four-digit year and a numeric zone ("Sat, 07 Sep 2002 00:00:01
+// +0000"), as the spec allows and the profile recommends.
+func rssDate(rfc3339 string) (string, error) {
+	t, err := time.Parse(time.RFC3339, rfc3339)
+	if err != nil {
+		return "", err
+	}
+	return t.UTC().Format(time.RFC1123Z), nil
+}
+
+// RenderDriftRSS renders the same items as RenderDriftFeed in RSS 2.0 form. RSS requires the
+// channel <link>, so site.Home is required; site.Self, when given, becomes the atom:link
+// rel="self". An item's guid is its stable ID (isPermaLink="false": a URN, not a URL). It is
+// deterministic.
+func RenderDriftRSS(name string, site FeedSite, events []drift.Event, changes []Change, links []Link) ([]byte, error) {
+	if site.Home == "" {
+		return nil, errors.New("watch: an RSS feed needs the web site's URL (channel link)")
+	}
+	if err := site.check(); err != nil {
+		return nil, err
+	}
+	items, err := driftFeedItems(events, changes, links)
+	if err != nil {
+		return nil, err
+	}
+	built, err := rssDate(feedUpdated(items))
+	if err != nil {
+		return nil, err
+	}
+	ch := rssChannel{Title: "EvidenceMesh drift feed: " + name, Link: site.Home,
+		Description: FeedNote + " Drift that reached confirmed, flaky or resolved, and provider changes flagged as drift candidates.",
+		Language:    "en", LastBuildDate: built}
+	if site.Self != "" {
+		ch.Self = &rssSelf{Href: site.Self, Rel: "self", Type: mediaRSS}
+	}
+	for _, it := range items {
+		d, err := rssDate(it.Updated)
+		if err != nil {
+			return nil, err
+		}
+		e := rssEntry{Title: it.Title, Description: it.Summary, GUID: rssGUID{IsPermaLink: "false", ID: it.ID}, PubDate: d, Categories: it.Tags}
+		if webLink(it.Link) {
+			e.Link = it.Link
+		}
+		ch.Items = append(ch.Items, e)
+	}
+	out := rssOut{Version: "2.0", Channel: ch}
+	if ch.Self != nil {
+		out.AtomNS = "http://www.w3.org/2005/Atom"
+	}
+	b, err := xml.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte(xml.Header), append(b, '\n')...), nil
+}
+
+// mediaRSS is the media type named in the RSS profile's atom:link example. The RSS 2.0
+// specification itself names no media type for feeds.
+const mediaRSS = "application/rss+xml"
+
+// MediaRSS is the Content-Type for RSS feeds served over HTTP (see mediaRSS).
+const MediaRSS = mediaRSS

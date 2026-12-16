@@ -405,6 +405,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/feed.rss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * RSS drift feed
+         * @description The same items as the Atom drift feed in RSS 2.0 form
+         *     (https://www.rssboard.org/rss-specification, version 2.0.11), with an atom:link
+         *     rel="self". Each item's guid is its stable ID (isPermaLink="false"); dates are RFC 822
+         *     with a four-digit year. RSS requires an absolute channel link, so this feed exists only
+         *     when the server is started with --public-url (404 otherwise). The RSS specification
+         *     names no media type; the server uses application/rss+xml, the type in the RSS Best
+         *     Practices Profile's atom:link example. Deterministic. Items are test results, not
+         *     statements about any provider.
+         */
+        get: operations["getDriftRSSFeed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/weekly": {
         parameters: {
             query?: never;
@@ -497,6 +524,10 @@ export interface components {
             /** @enum {string} */
             version: "https://jsonfeed.org/version/1.1";
             title: string;
+            /** @description Only when the server has --public-url. */
+            home_page_url?: string;
+            /** @description Only when the server has --public-url. */
+            feed_url?: string;
             description: string;
             authors: {
                 name: string;
@@ -1997,6 +2028,39 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            /** @description The ledger or the change watcher's logs do not verify. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getDriftRSSFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The feed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/rss+xml": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
             /** @description The ledger or the change watcher's logs do not verify. */
             503: {
                 headers: {

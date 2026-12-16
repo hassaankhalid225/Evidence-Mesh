@@ -1,7 +1,7 @@
 // Command emserver serves the read-only EvidenceMesh HTTP API over one run store.
 //
 //	emserver --store DIR [--addr 127.0.0.1:8080] [--key root.pub.pem]... [--tsa-root root.pem]...
-//	         [--key-history history.jsonl] [--allowed-host host:port]... [--watch-dir DIR]
+//	         [--key-history history.jsonl] [--allowed-host host:port]... [--watch-dir DIR] [--public-url URL]
 //	         [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL
 //	          [--oidc-client-secret-env NAME] (--oidc-allow-email E | --oidc-allow-domain D | --oidc-allow-subject S)...]
 //	         [--api-tokens FILE] [--no-auth-behind-proxy] [--no-web-app]
@@ -114,6 +114,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	fs.Var(&roots, "tsa-root", "trusted RFC 3161 TSA root certificate (PEM); repeatable. Default: <store>/keys/dev-tsa-root.pem if present")
 	keyHistory := fs.String("key-history", "", "independently obtained key history (history.jsonl). Default: <store>/keys/history.jsonl if present")
 	fs.Var(&hosts, "allowed-host", "Host header value to accept (host:port); repeatable. Default for a loopback --addr: localhost, 127.0.0.1 and [::1] with its port")
+	publicURL := fs.String("public-url", "", "the server's absolute public base URL (https://host[/prefix]); enables /api/v1/feed.rss and names the site in the JSON feed")
 	watchDir := fs.String("watch-dir", "", "change watcher directory (emctl watch --dir); serves /api/v1/changes and adds provider changes to the drift feed")
 	issuer := fs.String("oidc-issuer", "", "OpenID Connect issuer URL (exact, as in its discovery document); enables sign-in")
 	clientID := fs.String("oidc-client-id", "", "OIDC client ID")
@@ -128,7 +129,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	behindProxy := fs.Bool("no-auth-behind-proxy", false, "allow a non-loopback --addr with no authentication, because an authenticating reverse proxy is in front")
 	showVersion := fs.Bool("version", false, "print version and exit")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: emserver --store DIR [--addr 127.0.0.1:8080] [--key PUB.pem]... [--tsa-root ROOT.pem]... [--key-history FILE] [--allowed-host HOST:PORT]... [--watch-dir DIR]")
+		fmt.Fprintln(stderr, "usage: emserver --store DIR [--addr 127.0.0.1:8080] [--key PUB.pem]... [--tsa-root ROOT.pem]... [--key-history FILE] [--allowed-host HOST:PORT]... [--watch-dir DIR] [--public-url URL]")
 		fmt.Fprintln(stderr, "                [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL [--oidc-client-secret-env NAME] --oidc-allow-email|--oidc-allow-domain|--oidc-allow-subject ...]")
 		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--no-auth-behind-proxy] [--no-web-app]")
 		fs.PrintDefaults()
@@ -145,7 +146,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		return 2
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
-	opts := api.Options{Logger: logger, AllowedHosts: hosts, WatchDir: *watchDir, APITokensFile: *tokensFile}
+	opts := api.Options{Logger: logger, AllowedHosts: hosts, WatchDir: *watchDir, APITokensFile: *tokensFile, PublicURL: *publicURL}
 	if !*noWebApp {
 		opts.SPA = webui.FS // nil unless built with -tags webui (make build-full)
 	}

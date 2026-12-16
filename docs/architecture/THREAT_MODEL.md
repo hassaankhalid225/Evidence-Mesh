@@ -174,6 +174,7 @@ service, **E**levation of privilege. Impact: H/M/L.
 | T | Change log edited to hide or invent a provider change | M | Change and link logs are hash-chained and verified on every load (`watch.LoadChain`) |
 | R | A link "explains away" a drift event with no owner | M | Links are recorded only by a named person with a written reason; machine suggestions are marked as such; rules suggest, nobody but a person links (FR-WAT-04) |
 | I | Feed reveals customer data | L | The feed holds stream names, rule IDs and signatures only — no item content; suspected events are not published |
+| S | Feed links point at an attacker's host (Host-header injection) | L | Feed site URLs come only from `emserver --public-url`, checked at start (absolute http(s), no credentials, query or fragment); never from the request. Without it the RSS feed is 404 and the JSON feed names no site. Item links are published only when they are http(s) |
 
 ### 3.8b Authentication — `emserver` ↔ browser, automation and the identity provider — TB6/TB8 (built)
 

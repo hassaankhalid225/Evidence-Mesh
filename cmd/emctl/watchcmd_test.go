@@ -76,6 +76,17 @@ func TestWatchCommands(t *testing.T) {
 		!strings.Contains(string(jb), "Drift confirmed") || !strings.Contains(string(jb), `"linkedChanges"`) {
 		t.Fatalf("json feed: %d %q\n%s", code, out, jb)
 	}
+	rssFeed := filepath.Join(dir, "feed.rss")
+	code, out, _ = runCLI("watch", "feed", "--dir", wdir, "--ledger", ledger, "--out", rssFeed, "--format", "rss",
+		"--link", "https://em.example.test/", "--self", "https://em.example.test/feed.rss")
+	rb, _ := os.ReadFile(rssFeed) // #nosec G304 -- test temp dir
+	if code != 0 || !strings.Contains(string(rb), `<rss version="2.0"`) || !strings.Contains(string(rb), "Drift confirmed") ||
+		!strings.Contains(string(rb), `<atom:link href="https://em.example.test/feed.rss"`) {
+		t.Fatalf("rss feed: %d %q\n%s", code, out, rb)
+	}
+	if code, _, _ := runCLI("watch", "feed", "--dir", wdir, "--ledger", ledger, "--out", rssFeed, "--format", "rss", "--link", "ftp://x/"); code != 1 {
+		t.Errorf("rss with a non-web link: code %d, want 1", code)
+	}
 
 	// A failing source: reported, exit 1, other sources unaffected.
 	body += "    - {id: down, providers: [sim], kind: feed, url: \"" + srv.URL + "/down\"}\n"
@@ -86,6 +97,7 @@ func TestWatchCommands(t *testing.T) {
 		t.Errorf("failing source: %d %q %q", code, out, e)
 	}
 	for _, args := range [][]string{{"watch"}, {"watch", "bogus"}, {"watch", "list", "extra"}, {"watch", "feed", "--ledger", ledger},
+		{"watch", "feed", "--ledger", ledger, "--out", jsonFeed, "--format", "rdf"},
 		{"watch", "feed", "--ledger", ledger, "--out", jsonFeed, "--format", "rss"}} {
 		if code, _, _ := runCLI(args...); code != 2 {
 			t.Errorf("%v: code %d, want 2", args, code)

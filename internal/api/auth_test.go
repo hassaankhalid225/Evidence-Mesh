@@ -678,7 +678,7 @@ func TestPublicAndProtectedRoutes(t *testing.T) {
 		}
 	}
 	// The drift feed is not public, and neither are unknown routes (no route enumeration).
-	for _, p := range []string{"/api/v1/feed.atom", "/api/v1/feed.json", "/api/v1/me", "/api/v1/nope", "/", "/index.html"} {
+	for _, p := range []string{"/api/v1/feed.atom", "/api/v1/feed.json", "/api/v1/feed.rss", "/api/v1/me", "/api/v1/nope", "/", "/index.html"} {
 		problem(t, get(t, s, p), http.StatusUnauthorized, ProblemUnauthenticated)
 	}
 	problem(t, do(t, s, http.MethodPost, "/api/v1/runs"), http.StatusUnauthorized, ProblemUnauthenticated)

@@ -160,9 +160,36 @@ func (s *Server) handleFeed(w http.ResponseWriter, r *http.Request) *Problem {
 	return s.serveFeed(w, r, watch.RenderDriftFeed, mediaAtom)
 }
 
+// feedSite is the configured public site and the given feed's own URL (empty when no public URL
+// is configured: nothing is taken from the request's Host header).
+func (s *Server) feedSite(path string) watch.FeedSite {
+	if s.opts.PublicURL == "" {
+		return watch.FeedSite{}
+	}
+	return watch.FeedSite{Home: s.opts.PublicURL + "/", Self: s.opts.PublicURL + path}
+}
+
 // handleJSONFeed serves the same drift feed as JSON Feed 1.1 (F-FEED-02).
 func (s *Server) handleJSONFeed(w http.ResponseWriter, r *http.Request) *Problem {
-	return s.serveFeed(w, r, watch.RenderDriftJSONFeed, mediaJSONFeed)
+	site := s.feedSite("/api/v1/feed.json")
+	return s.serveFeed(w, r, func(name string, ev []drift.Event, ch []watch.Change, l []watch.Link) ([]byte, error) {
+		return watch.RenderDriftJSONFeed(name, site, ev, ch, l)
+	}, mediaJSONFeed)
+}
+
+// handleRSSFeed serves the same drift feed as RSS 2.0 (F-FEED-02). RSS requires an absolute
+// channel link, so without a configured public URL the feed does not exist here (404).
+func (s *Server) handleRSSFeed(w http.ResponseWriter, r *http.Request) *Problem {
+	if s.opts.PublicURL == "" {
+		if _, p := query(r); p != nil {
+			return p
+		}
+		return notFound("the RSS feed needs the server's public URL (emserver --public-url)")
+	}
+	site := s.feedSite("/api/v1/feed.rss")
+	return s.serveFeed(w, r, func(name string, ev []drift.Event, ch []watch.Change, l []watch.Link) ([]byte, error) {
+		return watch.RenderDriftRSS(name, site, ev, ch, l)
+	}, watch.MediaRSS)
 }
 
 type feedRenderer func(name string, events []drift.Event, changes []watch.Change, links []watch.Link) ([]byte, error)

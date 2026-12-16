@@ -623,6 +623,36 @@ paths:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/feed.rss:
+    get:
+      operationId: getDriftRSSFeed
+      tags: [watch]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: RSS drift feed
+      description: |
+        The same items as the Atom drift feed in RSS 2.0 form
+        (https://www.rssboard.org/rss-specification, version 2.0.11), with an atom:link
+        rel="self". Each item's guid is its stable ID (isPermaLink="false"); dates are RFC 822
+        with a four-digit year. RSS requires an absolute channel link, so this feed exists only
+        when the server is started with --public-url (404 otherwise). The RSS specification
+        names no media type; the server uses application/rss+xml, the type in the RSS Best
+        Practices Profile's atom:link example. Deterministic. Items are test results, not
+        statements about any provider.
+      responses:
+        "200":
+          description: The feed.
+          content:
+            application/rss+xml:
+              schema: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503":
+          description: The ledger or the change watcher's logs do not verify.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
   /api/v1/weekly:
     get:
       operationId: getWeeklyReport
@@ -897,6 +927,8 @@ components:
       properties:
         version: {type: string, enum: ["https://jsonfeed.org/version/1.1"]}
         title: {type: string}
+        home_page_url: {type: string, pattern: "^https?://", description: "Only when the server has --public-url."}
+        feed_url: {type: string, pattern: "^https?://", description: "Only when the server has --public-url."}
         description: {type: string}
         authors:
           type: array

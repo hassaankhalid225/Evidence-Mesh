@@ -21,6 +21,8 @@ curl -s http://127.0.0.1:8080/api/v1/streams
 
 Flags: `--addr` (default `127.0.0.1:8080`), `--key PUB.pem` (repeatable), `--tsa-root ROOT.pem`
 (repeatable), `--key-history FILE`, `--allowed-host HOST:PORT` (repeatable), `--watch-dir DIR`,
+`--public-url URL` (the server's absolute public base URL; it enables the RSS feed and must be an
+`http(s)` URL without credentials, query or fragment),
 the authentication flags below, `--no-web-app`, `--version`. SIGINT/SIGTERM shut the server down gracefully
 (in-flight requests get up to 30 s).
 
@@ -92,7 +94,8 @@ API only. A plain `go build` has no web app and needs no Node toolchain.
 | `GET /api/v1/weekly?week=` | The Weekly Drift Report (`docs/architecture/WEEKLY_REPORT.md`) for an ISO week such as `2026-W50` (default: the last complete week, UTC), computed on this request from the verified ledger and, with `--watch-dir`, the verified change log. Same content as `emctl weekly`. |
 | `GET /api/v1/weekly/report?week=` | The same report as print-ready HTML (no scripts; the report CSP). |
 | `GET /api/v1/weekly/report.pdf?week=` | The same report as PDF (`report.RenderWeeklyPDF`, the file `emctl weekly` writes). Attachment. |
-| `GET /api/v1/feed.json` | The same drift feed items as JSON Feed 1.1 (`application/feed+json`, https://www.jsonfeed.org/version/1.1/), with an `_evidencemesh` extension object per item (kind, stream, signature, rule, state, linked changes). Deterministic. |
+| `GET /api/v1/feed.rss` | The same drift feed items as RSS 2.0 (`application/rss+xml`), with `atom:link rel="self"`. Only with `--public-url` (RSS needs an absolute channel link); 404 otherwise. Deterministic. |
+| `GET /api/v1/feed.json` | The same drift feed items as JSON Feed 1.1 (`application/feed+json`, https://www.jsonfeed.org/version/1.1/), with an `_evidencemesh` extension object per item (kind, stream, signature, rule, state, linked changes); `home_page_url` and `feed_url` when `--public-url` is set. Deterministic. |
 | `GET /api/v1/feed.atom` | The Atom drift feed (`application/atom+xml`): confirmed, flaky and resolved drift events from the verified ledger, with recorded links, plus provider drift candidates when `--watch-dir` is set. Deterministic: the same bytes for the same inputs. |
 
 Sign-in routes (browser flow, not part of the JSON contract in `openapi.yaml`; only with

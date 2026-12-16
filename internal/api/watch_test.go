@@ -142,3 +142,66 @@ func TestJSONFeedEndpoint(t *testing.T) {
 		t.Error("json feed not deterministic")
 	}
 }
+
+func TestRSSFeedEndpoint(t *testing.T) {
+	ts := newTestStore(t)
+	wd := newWatchDir(t)
+	// Without a public URL there is no RSS feed (RSS needs an absolute channel link), and the
+	// JSON feed names no site.
+	plain := newServer(t, ts.root, Options{WatchDir: wd})
+	problem(t, get(t, plain, "/api/v1/feed.rss"), http.StatusNotFound, ProblemNotFound)
+	if b := get(t, plain, "/api/v1/feed.json").Body.String(); strings.Contains(b, "home_page_url") {
+		t.Error("JSON feed names a site without --public-url")
+	}
+
+	s := newServer(t, ts.root, Options{WatchDir: wd, PublicURL: "https://em.example.test/base/"})
+	rec := get(t, s, "/api/v1/feed.rss")
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != watch.MediaRSS {
+		t.Fatalf("%d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"<link>https://em.example.test/base/</link>",
+		`<atom:link href="https://em.example.test/base/api/v1/feed.rss" rel="self" type="application/rss+xml">`, "Drift confirmed",
+		"Provider change (drift candidate): Paging endpoint deprecated"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("rss lacks %q", want)
+		}
+	}
+	// The same items as Atom, in the same order.
+	var rss struct {
+		Items []struct {
+			GUID string `xml:"guid"`
+		} `xml:"channel>item"`
+	}
+	var atom struct {
+		Entries []struct {
+			ID string `xml:"id"`
+		} `xml:"entry"`
+	}
+	if err := xml.Unmarshal(rec.Body.Bytes(), &rss); err != nil {
+		t.Fatal(err)
+	}
+	if err := xml.Unmarshal(get(t, s, "/api/v1/feed.atom").Body.Bytes(), &atom); err != nil {
+		t.Fatal(err)
+	}
+	if len(rss.Items) == 0 || len(rss.Items) != len(atom.Entries) {
+		t.Fatalf("rss %d items, atom %d", len(rss.Items), len(atom.Entries))
+	}
+	for i := range rss.Items {
+		if rss.Items[i].GUID != atom.Entries[i].ID {
+			t.Errorf("item %d: %q vs %q", i, rss.Items[i].GUID, atom.Entries[i].ID)
+		}
+	}
+	if !strings.Contains(get(t, s, "/api/v1/feed.json").Body.String(), `"feed_url": "https://em.example.test/base/api/v1/feed.json"`) {
+		t.Error("JSON feed lacks its feed_url")
+	}
+	if again := get(t, s, "/api/v1/feed.rss"); again.Body.String() != body {
+		t.Error("rss not deterministic")
+	}
+	// A bad public URL is refused at start-up, never at request time.
+	for _, bad := range []string{"em.example.test", "ftp://em.example.test", "https://em.example.test/?a=1", "https://u:p@em.example.test"} {
+		if _, err := New(ts.root, Options{PublicURL: bad}); err == nil {
+			t.Errorf("public URL %q accepted", bad)
+		}
+	}
+}

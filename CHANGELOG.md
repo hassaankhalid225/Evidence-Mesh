@@ -178,10 +178,13 @@ versioning: [SemVer](https://semver.org/).
   `Repr-Digest` and `Content-Disposition: attachment`. Web app: "Download evidence pack (ZIP)"
   and "Download report (PDF)" on the run page (with the `emverify` command for the unzipped
   pack), "Download PDF" on the Weekly page. Not built: period packs over the API.
-- JSON drift feed (F-FEED-02): `GET /api/v1/feed.json` and `emctl watch feed --format json`
-  write the drift feed as JSON Feed 1.1 (`application/feed+json`). It holds the same items as the
-  Atom feed, built by one function, plus an `_evidencemesh` extension with each item's
-  structured fields. Deterministic; OpenAPI schema and contract test. The web app links to both.
+- JSON and RSS drift feeds (F-FEED-02): `GET /api/v1/feed.json` (JSON Feed 1.1,
+  `application/feed+json`) and `GET /api/v1/feed.rss` (RSS 2.0, `application/rss+xml`), and
+  `emctl watch feed --format json|rss`. Every format holds the same items as the Atom feed, built
+  by one function. The JSON feed adds an `_evidencemesh` extension with each item's structured
+  fields. RSS needs an absolute site link, so `emserver --public-url` (new) enables it; the URL
+  comes from configuration, never from the request. Deterministic; OpenAPI schemas and contract
+  test. The web app links to the Atom and JSON feeds.
 
 ### Changed
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots

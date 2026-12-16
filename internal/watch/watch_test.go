@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -422,7 +423,7 @@ func TestSuggestLinksAndFeed(t *testing.T) {
 	}
 
 	// JSON Feed 1.1 (F-FEED-02): the same items as the Atom feed, in the same order.
-	jf, err := RenderDriftJSONFeed("test", events[:3], changes, links)
+	jf, err := RenderDriftJSONFeed("test", FeedSite{}, events[:3], changes, links)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,19 +469,101 @@ func TestSuggestLinksAndFeed(t *testing.T) {
 	if !strings.Contains(string(jf), `"linkedChanges": [`) || strings.Contains(string(jf), "suspected for") {
 		t.Errorf("json feed links or suspected:\n%s", jf)
 	}
-	if again, _ := RenderDriftJSONFeed("test", events[:3], changes, links); string(again) != string(jf) {
+	if again, _ := RenderDriftJSONFeed("test", FeedSite{}, events[:3], changes, links); string(again) != string(jf) {
 		t.Error("json feed not deterministic")
 	}
-	empty, err := RenderDriftJSONFeed("x", nil, nil, nil)
+	empty, err := RenderDriftJSONFeed("x", FeedSite{}, nil, nil, nil)
 	if err != nil || !strings.Contains(string(empty), `"items": []`) || !strings.Contains(string(empty), "1970-01-01T00:00:00Z") {
 		t.Errorf("empty json feed: %v\n%s", err, empty)
 	}
-	if _, err := RenderDriftJSONFeed("x", []drift.Event{{To: drift.Confirmed, At: "bad"}}, nil, nil); err == nil {
+	if _, err := RenderDriftJSONFeed("x", FeedSite{}, []drift.Event{{To: drift.Confirmed, At: "bad"}}, nil, nil); err == nil {
 		t.Error("json feed: bad event time accepted")
 	}
+	// Site URLs appear in the JSON feed only when configured, and must be web URLs.
+	site := FeedSite{Home: "https://em.example.test/", Self: "https://em.example.test/api/v1/feed.json"}
+	if b, err := RenderDriftJSONFeed("test", site, nil, nil, nil); err != nil ||
+		!strings.Contains(string(b), `"home_page_url": "https://em.example.test/"`) || !strings.Contains(string(b), `"feed_url": "https://em.example.test/api/v1/feed.json"`) {
+		t.Errorf("json feed site: %v\n%s", err, b)
+	}
+	if strings.Contains(string(jf), "home_page_url") {
+		t.Error("home_page_url without a configured site")
+	}
+	for _, bad := range []string{"ftp://x/", "/relative", "https://u:p@x/", "https://x/?q=1", "https://x/#f", "https://"} {
+		if _, err := RenderDriftJSONFeed("x", FeedSite{Home: bad}, nil, nil, nil); err == nil {
+			t.Errorf("site %q accepted", bad)
+		}
+	}
+
+	// RSS 2.0: the same items again, guid = the stable ID (not a permalink), RFC 822 dates.
+	site.Self = "https://em.example.test/api/v1/feed.rss"
+	rss, err := RenderDriftRSS("test", site, events[:3], changes, links)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ro struct {
+		Version string `xml:"version,attr"`
+		Channel struct {
+			Title         string `xml:"title"`
+			Description   string `xml:"description"`
+			LastBuildDate string `xml:"lastBuildDate"`
+			Items         []struct {
+				Title       string `xml:"title"`
+				Link        string `xml:"link"`
+				Description string `xml:"description"`
+				PubDate     string `xml:"pubDate"`
+				GUID        struct {
+					IsPermaLink string `xml:"isPermaLink,attr"`
+					ID          string `xml:",chardata"`
+				} `xml:"guid"`
+				Category []string `xml:"category"`
+			} `xml:"item"`
+		} `xml:"channel"`
+	}
+	if err := xml.Unmarshal(rss, &ro); err != nil {
+		t.Fatalf("%v\n%s", err, rss)
+	}
+	c := ro.Channel
+	// The channel <link> and the <atom:link rel="self"> are checked as text: encoding/xml cannot
+	// decode two same-named elements of different namespaces into one struct reliably.
+	if !strings.Contains(string(rss), "\n    <link>https://em.example.test/</link>\n") ||
+		!strings.Contains(string(rss), `<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">`) ||
+		!strings.Contains(string(rss), `<atom:link href="https://em.example.test/api/v1/feed.rss" rel="self" type="application/rss+xml"></atom:link>`) {
+		t.Errorf("rss channel link or self link:\n%s", rss)
+	}
+	if ro.Version != "2.0" || c.Title != "EvidenceMesh drift feed: test" || c.Description == "" ||
+		c.LastBuildDate != "Tue, 15 Dec 2026 09:10:00 +0000" || len(c.Items) != len(want) {
+		t.Fatalf("rss channel: %+v\n%s", c, rss)
+	}
+	for i, it := range c.Items {
+		d, err := time.Parse(time.RFC1123Z, it.PubDate)
+		if err != nil || d.UTC().Format(time.RFC3339) != want[i].Updated || it.GUID.ID != want[i].ID || it.GUID.IsPermaLink != "false" ||
+			it.Title != want[i].Title || it.Description != want[i].Summary || strings.Join(it.Category, ",") != strings.Join(want[i].Tags, ",") {
+			t.Errorf("rss item %d: %+v want %+v (%v)", i, it, want[i], err)
+		}
+	}
+	if !strings.Contains(string(rss), "<link>https://example.test/c/3</link>") {
+		t.Errorf("rss change link missing:\n%s", rss)
+	}
+	if again, _ := RenderDriftRSS("test", site, events[:3], changes, links); string(again) != string(rss) {
+		t.Error("rss not deterministic")
+	}
+	if _, err := RenderDriftRSS("x", FeedSite{}, nil, nil, nil); err == nil {
+		t.Error("rss without a site link accepted")
+	}
+	if b, err := RenderDriftRSS("x", FeedSite{Home: "http://127.0.0.1:8080/"}, nil, nil, nil); err != nil ||
+		!strings.Contains(string(b), "Thu, 01 Jan 1970 00:00:00 +0000") || strings.Contains(string(b), "atom") {
+		t.Errorf("empty rss: %v\n%s", err, b)
+	}
+	if _, err := RenderDriftRSS("x", site, []drift.Event{{To: drift.Confirmed, At: "bad"}}, nil, nil); err == nil {
+		t.Error("rss: bad event time accepted")
+	}
+	if b, _ := RenderDriftRSS("x", site, nil, []Change{{ID: "c9", Title: "t", Published: "2026-12-01T00:00:00Z", Candidate: []string{"k"}, Link: "javascript:alert(1)"}}, nil); strings.Contains(string(b), "javascript:") {
+		t.Errorf("rss: non-web link published:\n%s", b)
+	}
+
 	// A change link that is not a web URL is not offered as the item URL.
 	odd := []Change{{ID: "c9", Title: "t", Published: "2026-12-01T00:00:00Z", Candidate: []string{"k"}, Link: "javascript:alert(1)"}}
-	if b, _ := RenderDriftJSONFeed("x", nil, odd, nil); strings.Contains(string(b), "javascript:") {
+	if b, _ := RenderDriftJSONFeed("x", FeedSite{}, nil, odd, nil); strings.Contains(string(b), "javascript:") {
 		t.Errorf("non-web link published as url:\n%s", b)
 	}
 }
