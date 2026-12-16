@@ -85,16 +85,173 @@ type ChangelogEntry struct {
 
 // Changelog is the public changelog as of one time.
 type Changelog struct {
-	Schema    string           `json:"schema"`
-	Note      string           `json:"note"`
-	Rules     []string         `json:"rules"`
-	AsOf      string           `json:"asOf"`
-	Delay     string           `json:"delay"`
-	Cutoff    string           `json:"cutoff"` // confirmations at or before this time are eligible
-	RuleSet   string           `json:"ruleSet"`
-	Entries   []ChangelogEntry `json:"entries"`
-	LedgerLen int              `json:"ledgerEntries"`
-	LedgerTip string           `json:"ledgerHead,omitempty"`
+	Schema  string           `json:"schema"`
+	Note    string           `json:"note"`
+	Rules   []string         `json:"rules"`
+	AsOf    string           `json:"asOf"`
+	Delay   string           `json:"delay"`
+	Cutoff  string           `json:"cutoff"` // confirmations at or before this time are eligible
+	RuleSet string           `json:"ruleSet"`
+	Entries []ChangelogEntry `json:"entries"`
+	// Matrix is the provider × evidence-type status as of Cutoff (F-FEED-01), by MatrixRules.
+	Matrix      []MatrixCell `json:"matrix"`
+	MatrixRules []string     `json:"matrixRules"`
+	LedgerLen   int          `json:"ledgerEntries"`
+	LedgerTip   string       `json:"ledgerHead,omitempty"`
+}
+
+// Matrix statuses (MatrixRules, first match wins).
+const (
+	MatrixNotTested        = "not-tested"
+	MatrixDriftPublished   = "drift-published"
+	MatrixDriftUnderReview = "drift-under-review"
+	MatrixInconclusive     = "inconclusive"
+	MatrixNoConfirmedDrift = "no-confirmed-drift"
+)
+
+// MatrixFreshness is how recent a run must be, before the cutoff, for a cell to count as tested.
+const MatrixFreshness = 48 * time.Hour
+
+// MatrixRules are the matrix status rules, first match wins. They are printed with the matrix.
+var MatrixRules = []string{
+	MatrixNotTested + ": no run of the provider and evidence type in the 48 hours before the cutoff.",
+	MatrixDriftPublished + ": a drift issue is confirmed or flaky at the cutoff and has an entry in this changelog.",
+	MatrixDriftUnderReview + ": a drift issue is confirmed or flaky at the cutoff without an entry here (not attributed to the provider by a person, caused by our own configuration change, or within the publication delay). It is not presented as a provider change.",
+	MatrixInconclusive + ": every run in the 48 hours before the cutoff was inconclusive.",
+	MatrixNoConfirmedDrift + ": otherwise. Suspected drift (seen once, not yet confirmed) is not shown.",
+}
+
+// MatrixCell is the status of one provider and evidence type, over all its streams, at the cutoff.
+type MatrixCell struct {
+	Provider     string   `json:"provider"`
+	EvidenceType string   `json:"evidenceType"`
+	Status       string   `json:"status"`
+	Streams      int      `json:"streams"`
+	LastRun      string   `json:"lastRun,omitempty"` // the latest run at or before the cutoff
+	Entries      []string `json:"entries"`           // changelog entry IDs for drift-published
+}
+
+// buildMatrix replays the ledger up to cutoff and computes the matrix. entries are the changelog
+// entries (all confirmed at or before the cutoff).
+func buildMatrix(l *drift.Ledger, cutoff time.Time, entries []ChangelogEntry) ([]MatrixCell, error) {
+	policy := drift.DefaultPolicy
+	if len(l.Entries) > 0 {
+		policy = l.Entries[0].Policy
+	}
+	tr, err := drift.NewTracker(policy)
+	if err != nil {
+		return nil, err
+	}
+	type cellState struct {
+		cell                   MatrixCell
+		last                   time.Time
+		fresh, freshConclusive int
+		streams                map[string]bool
+	}
+	cells := map[string]*cellState{}
+	cellOf := map[string]*cellState{}    // stream -> cell
+	lastConfirmed := map[string]string{} // stream\x00signature -> time of the latest confirmation
+	for _, e := range l.Entries {
+		o := e.Observation
+		if o.Gap != nil {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, o.At)
+		if err != nil {
+			return nil, fmt.Errorf("report: ledger entry %d time: %w", e.Seq, err)
+		}
+		if at.After(cutoff) {
+			continue
+		}
+		prov, et := streamParts(o.Stream)
+		k := prov + "\x00" + et
+		c := cells[k]
+		if c == nil {
+			c = &cellState{cell: MatrixCell{Provider: prov, EvidenceType: et, Entries: []string{}}, streams: map[string]bool{}}
+			cells[k] = c
+		}
+		cellOf[o.Stream] = c
+		c.streams[o.Stream] = true
+		if at.After(c.last) {
+			c.last = at
+			c.cell.LastRun = at.UTC().Format(time.RFC3339)
+		}
+		if cutoff.Sub(at) <= MatrixFreshness {
+			c.fresh++
+			if o.Verdict != reconcile.Inconclusive {
+				c.freshConclusive++
+			}
+		}
+		for _, ev := range tr.Observe(o) {
+			if ev.To == drift.Confirmed {
+				lastConfirmed[ev.Stream+"\x00"+ev.Signature] = ev.At
+			}
+		}
+	}
+	published := map[string]string{} // stream\x00signature\x00confirmedAt -> entry ID
+	for _, en := range entries {
+		published[en.Stream+"\x00"+en.Signature+"\x00"+en.ConfirmedAt] = en.ID
+	}
+	open := map[*cellState][2]bool{} // [published, underReview]
+	for _, i := range tr.Open() {
+		if i.Status != drift.Confirmed && i.Status != drift.Flaky {
+			continue
+		}
+		c := cellOf[i.Stream]
+		if c == nil {
+			continue
+		}
+		f := open[c]
+		at := lastConfirmed[i.Stream+"\x00"+i.Signature]
+		if t, err := time.Parse(time.RFC3339Nano, at); err == nil {
+			at = t.UTC().Format(time.RFC3339)
+		}
+		if id, ok := published[i.Stream+"\x00"+i.Signature+"\x00"+at]; ok {
+			f[0] = true
+			c.cell.Entries = append(c.cell.Entries, id)
+		} else {
+			f[1] = true
+		}
+		open[c] = f
+	}
+	keys := make([]string, 0, len(cells))
+	for k := range cells {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := []MatrixCell{}
+	for _, k := range keys {
+		c := cells[k]
+		c.cell.Streams = len(c.streams)
+		sort.Strings(c.cell.Entries)
+		f := open[c]
+		switch {
+		case c.fresh == 0:
+			c.cell.Status = MatrixNotTested
+		case f[0]:
+			c.cell.Status = MatrixDriftPublished
+		case f[1]:
+			c.cell.Status = MatrixDriftUnderReview
+		case c.freshConclusive == 0:
+			c.cell.Status = MatrixInconclusive
+		default:
+			c.cell.Status = MatrixNoConfirmedDrift
+		}
+		out = append(out, c.cell)
+	}
+	return out, nil
+}
+
+// changelogAnchor is the HTML id of an entry: "e-" and the hash part of its URN ID.
+func changelogAnchor(id string) string {
+	return "e-" + strings.TrimPrefix(id, "urn:evidencemesh:changelog:")
+}
+
+// matrixLabel is the display label of a matrix status.
+func matrixLabel(s string) string {
+	return map[string]string{MatrixNotTested: "Not tested", MatrixDriftPublished: "Drift detected (attributed)",
+		MatrixDriftUnderReview: "Drift detected, not attributed to the provider", MatrixInconclusive: "Inconclusive",
+		MatrixNoConfirmedDrift: "No confirmed drift"}[s]
 }
 
 // ChangelogWithheld counts confirmed events left out, by reason. It is for the operator (CLI
@@ -251,6 +408,11 @@ func BuildChangelog(l *drift.Ledger, changes []WeeklyChangeInput, links []Change
 		}
 		return c.Entries[x].ID < c.Entries[y].ID
 	})
+	m, err := buildMatrix(l, cutoff, c.Entries)
+	if err != nil {
+		return nil, held, err
+	}
+	c.Matrix, c.MatrixRules = m, MatrixRules
 	return c, held, nil
 }
 
@@ -266,7 +428,7 @@ func ChangelogJSON(c *Changelog) ([]byte, error) {
 // RenderChangelogHTML renders the changelog as a self-contained page (no scripts) and refuses
 // output that breaks the wording rules.
 func RenderChangelogHTML(c *Changelog) ([]byte, error) {
-	t, err := template.New("changelog.html.tmpl").Funcs(template.FuncMap{"day": utcDay}).
+	t, err := template.New("changelog.html.tmpl").Funcs(template.FuncMap{"day": utcDay, "matrixLabel": matrixLabel, "anchor": changelogAnchor}).
 		ParseFS(templates, "templates/changelog.html.tmpl", "templates/style.tmpl")
 	if err != nil {
 		return nil, err

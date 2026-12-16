@@ -13,11 +13,26 @@
 
 <div class="notice"><strong>What this changelog is.</strong> {{.Note}}</div>
 
+<h2>Provider × evidence type, at {{day .Cutoff}}</h2>
+{{if .Matrix}}<table>
+<thead><tr><th>Provider</th><th>Evidence type</th><th>Status</th><th>Streams</th><th>Last run</th></tr></thead>
+<tbody>
+{{range .Matrix}}<tr>
+ <td>{{.Provider}}</td><td>{{.EvidenceType}}</td>
+ <td>{{matrixLabel .Status}}{{range .Entries}} <a href="#{{anchor .}}">entry</a>{{end}}</td>
+ <td>{{.Streams}}</td><td>{{with .LastRun}}{{day .}}{{else}}—{{end}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+<p class="sub">Status rules, first match wins:</p>
+<ol>{{range .MatrixRules}}<li>{{.}}</li>{{end}}</ol>
+{{else}}<p>The ledger records no run up to the cutoff.</p>{{end}}
+
 <h2>Entries</h2>
 {{if .Entries}}<table>
 <thead><tr><th>Date</th><th>Provider</th><th>Evidence type</th><th>What our tests found</th><th>Severity</th><th>Error category</th><th>Provider notice</th></tr></thead>
 <tbody>
-{{range .Entries}}<tr id="{{.ID}}">
+{{range .Entries}}<tr id="{{anchor .ID}}">
  <td>{{.Date}}{{with .ResolvedAt}}<br><span class="sub">resolved {{day .}}</span>{{end}}</td>
  <td>{{.Provider}}</td>
  <td>{{.EvidenceType}}</td>

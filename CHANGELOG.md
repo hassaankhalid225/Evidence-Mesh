@@ -191,7 +191,9 @@ versioning: [SemVer](https://semver.org/).
   (`--delay`, default 7 days). Each entry has the date, provider, evidence type, a one-line
   description, the rule's severity, class and error category, and the provider notices.
   Deterministic for a given `--as-of`. Writes files only: publishing waits on legal question #12.
-  Guide: `docs/user-guide/PUBLIC_CHANGELOG.md`.
+  Guide: `docs/user-guide/PUBLIC_CHANGELOG.md`. It also holds the provider × evidence-type
+  matrix as of the cutoff (not tested / drift published / drift under review, never shown as the
+  provider's / inconclusive / no confirmed drift), by fixed rules printed with it.
 - PostgreSQL job queue (ADR-0002, `internal/queue/pgqueue`): `queue.Queue` and `queue.Inspector`
   with the in-memory queue's semantics (lease order, expiry, deterministic backoff, max attempts,
   permanent failures, per-lock-key exclusion). Leasing with `SELECT … FOR UPDATE SKIP LOCKED`;

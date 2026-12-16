@@ -3,7 +3,7 @@
 _Last updated: 2026-12-16 (session 1, later)_
 
 ## Current phase
-**M1–M4 and M6 done offline; M7 web app first slice built.** Done so far:
+**M1–M4 and M6 done offline; M7 web app built read-only (pack preview included).** Done so far:
 - the offline engine: fixture language, simulated provider, reconciliation, defect suite;
 - signed evidence packs, the offline verifier and the HTML reports (one run, or a whole period);
 - drift tracking across runs in a tamper-evident ledger, with configuration fingerprints that
@@ -12,20 +12,24 @@ _Last updated: 2026-12-16 (session 1, later)_
   in one signed package, with proof that no run was left out;
 - a **signed publisher key history**: keys can be rotated or revoked, and old evidence still verifies;
 - the **scheduler**: test streams run on a cadence, and a suspected drift is re-tested minutes
-  later instead of a day later;
+  later instead of a day later; its job queue can live in **PostgreSQL**;
 - the first real connector, **Microsoft 365 mail (Graph)**, with its app-only sign-in, tested
   against a contract fake, plus **Slack channel messages** and **Gmail**, both also tested
   against contract fakes;
-- **alerts** (signed webhook, Slack, Teams or email) and the **change watcher** with a public drift feed;
+- **alerts** (signed webhook, Slack, Teams or email, with routing rules and a delivery test) and
+  the **change watcher** with a drift feed in Atom, JSON Feed and RSS;
+- the **public provider changelog** with its provider × evidence-type matrix (generated as
+  files; publishing waits on a legal question for the founder);
 - the **Weekly Drift Report** (JSON + print-ready HTML), written by hand or by the scheduler;
 - the **web app** (`web/`): a read-only dashboard over the API (overview, runs, run detail with
-  the verifier's checks, drift, drift issue detail with a before/after diff, gaps, weekly report,
-  provider changes);
+  the verifier's checks, drift, drift issue detail with a before/after diff and linked provider
+  changes, gaps, weekly report, provider changes, downloads, and a **period pack preview**);
 - **customer templates** (DOCX + Markdown) for the customer's own validation records.
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
 Next: the KMS signer client (needs an AWS account), live connector runs (need the founder's
-tenants), and period packs on the server (pack builder, UJ-4).
+tenants), and generating period packs on the server (ADR-0012 slice 2: token scopes, roles and
+an audit log come first).
 
 The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
@@ -231,8 +235,9 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 - **Public provider changelog** (F-FEED-01, `emctl changelog`, `docs/user-guide/PUBLIC_CHANGELOG.md`):
   HTML and JSON listing only confirmed drift with no configuration change in the episode and a
   person-recorded documented or undocumented link, after a publication delay (default 7 days).
-  Writes files only; publishing waits on legal question #12 (founder). The public daily
-  provider × evidence-type matrix is not built yet.
+  Writes files only; publishing waits on legal question #12 (founder). It includes the
+  provider × evidence-type matrix as of the cutoff; drift we cannot attribute to a provider is
+  shown as "under review", never as the provider's.
 - **Change watcher and drift feed** (M6, `internal/watch`, `docs/architecture/CHANGE_WATCHER.md`):
   `emctl watch poll` reads 8 published sources (Graph changelog and `$metadata` CSDL,
   Gmail/Drive/Vault Discovery documents, Gmail release notes, Workspace updates, Slack changelog) into a hash-chained change
@@ -286,10 +291,13 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 3. Checkpointed campaign steps and several scheduler processes per store (ADR-0002; the
    PostgreSQL queue is built), and M365 streams in `emctl schedule` once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
-5. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP, veraPDF in CI);
-   a first live Slack, Teams or email delivery. API: period-pack endpoints, write endpoints, token
-   scopes; more web app pages on the OpenAPI contract. Change watcher: an OpenAPI YAML
-   differ if ever needed.
+5. Pack builder slice 2 (ADR-0012): token scopes and roles (FR-ADM-02), the tamper-evident audit
+   log (FR-ADM-03; its mechanism waits on the patent-attorney check), then an async generation
+   endpoint with server-side signing (KMS).
+6. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP,
+   veraPDF in CI); a first live Slack, Teams or email delivery. Feeds: run the three drift
+   feeds through an external validator (FR-FEED-02 acceptance; `UNVERIFIED` today); run
+   `emctl changelog` from the scheduler. Change watcher: an OpenAPI YAML differ if ever needed.
 
 ## Founder actions (things only you can do)
 1. **Buy test tenants** (about US$82.50/month in total; see `docs/research/00-SYNTHESIS.md`). Start

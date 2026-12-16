@@ -172,3 +172,84 @@ func TestChangelogWording(t *testing.T) {
 		}
 	}
 }
+
+func TestChangelogMatrix(t *testing.T) {
+	l := changelogLedger(t)
+	cell := func(c *Changelog, prov, et string) MatrixCell {
+		t.Helper()
+		for _, m := range c.Matrix {
+			if m.Provider == prov && m.EvidenceType == et {
+				return m
+			}
+		}
+		t.Fatalf("no cell %s/%s in %+v", prov, et, c.Matrix)
+		return MatrixCell{}
+	}
+	// Cutoff 2026-12-09T00:00Z: every stream ran on 12-08, so all are fresh.
+	c, _, err := BuildChangelog(l, changelogChanges(), changelogLinks(), time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC), 7*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Matrix) != 4 || len(c.MatrixRules) != 5 {
+		t.Fatalf("matrix %+v", c.Matrix)
+	}
+	// m365/mail: confirmed, attributed and published (its resolution comes after the cutoff).
+	if m := cell(c, "m365", "mail"); m.Status != MatrixDriftPublished || len(m.Entries) != 1 || m.Entries[0] != c.Entries[1].ID ||
+		m.LastRun != "2026-12-08T09:15:00Z" || m.Streams != 1 {
+		t.Errorf("m365/mail %+v", m)
+	}
+	if m := cell(c, "slack", "chat"); m.Status != MatrixDriftPublished {
+		t.Errorf("slack/chat %+v", m)
+	}
+	// Our own change, and drift nobody attributed: detected, never shown as the provider's.
+	if m := cell(c, "gmail", "mail"); m.Status != MatrixDriftUnderReview || len(m.Entries) != 0 {
+		t.Errorf("gmail/mail %+v", m)
+	}
+	if m := cell(c, "m365", "files"); m.Status != MatrixDriftUnderReview {
+		t.Errorf("m365/files %+v", m)
+	}
+	// Later cutoff (2026-12-12): the m365 mail drift has resolved; the others last ran over 48h ago.
+	late, _, _ := BuildChangelog(l, changelogChanges(), changelogLinks(), time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC), 0)
+	if m := cell(late, "m365", "mail"); m.Status != MatrixNoConfirmedDrift || m.LastRun != "2026-12-11T09:00:00Z" {
+		t.Errorf("m365/mail later %+v", m)
+	}
+	for _, pe := range [][2]string{{"slack", "chat"}, {"gmail", "mail"}, {"m365", "files"}} {
+		if m := cell(late, pe[0], pe[1]); m.Status != MatrixNotTested {
+			t.Errorf("%v later %+v", pe, m)
+		}
+	}
+	// Before any drift (cutoff 2026-12-02): every cell ran on 12-01 with no drift.
+	early, _, _ := BuildChangelog(l, nil, nil, time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC), 0)
+	for _, m := range early.Matrix {
+		if m.Status != MatrixNoConfirmedDrift {
+			t.Errorf("early %+v", m)
+		}
+	}
+	// Suspected drift is not shown: cutoff between the two failing runs of m365/mail.
+	mid, _, _ := BuildChangelog(l, nil, nil, time.Date(2026, 12, 8, 9, 5, 0, 0, time.UTC), 0)
+	if m := cell(mid, "m365", "mail"); m.Status != MatrixNoConfirmedDrift {
+		t.Errorf("suspected shown: %+v", m)
+	}
+	// Before the first run: no cells.
+	none, _, _ := BuildChangelog(l, nil, nil, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), 0)
+	if len(none.Matrix) != 0 {
+		t.Errorf("cells before any run: %+v", none.Matrix)
+	}
+	if j, _ := ChangelogJSON(none); !strings.Contains(string(j), `"matrix": []`) {
+		t.Error("empty matrix must be [] not null")
+	}
+	h, err := RenderChangelogHTML(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Provider × evidence type", "Drift detected, not attributed to the provider", `href="#` + changelogAnchor(c.Entries[1].ID) + `"`, `<tr id="` + changelogAnchor(c.Entries[1].ID) + `">`} {
+		if !strings.Contains(string(h), want) {
+			t.Errorf("html lacks %q", want)
+		}
+	}
+	for _, r := range MatrixRules {
+		if v := LintHTML(r); len(v) > 0 {
+			t.Errorf("%q: %v", r, v)
+		}
+	}
+}

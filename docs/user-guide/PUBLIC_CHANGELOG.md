@@ -44,16 +44,31 @@ The rules are printed in the changelog itself.
 The `id` is `urn:evidencemesh:changelog:` followed by a hash of the stream, the signature and the
 confirmation time, so it is stable.
 
-## 3. Determinism
+## 3. Provider × evidence-type matrix
+
+The changelog also holds the F-FEED-01 matrix: one cell per provider and evidence type (over all
+their streams), **as of the cutoff** (the as-of time minus the delay), so it never shows more
+than the entries do. Status rules, first match wins:
+
+| Status | When |
+|---|---|
+| `not-tested` | No run of the provider and evidence type in the 48 hours before the cutoff |
+| `drift-published` | A drift issue is confirmed or flaky at the cutoff and has an entry in the changelog (the cell links to it) |
+| `drift-under-review` | A drift issue is confirmed or flaky at the cutoff without an entry: not attributed by a person, caused by our own configuration change, or within the delay. It is not presented as a provider change |
+| `inconclusive` | Every run in those 48 hours was inconclusive |
+| `no-confirmed-drift` | Otherwise. Suspected drift (seen once) is not shown |
+
+The matrix is produced each time `emctl changelog` runs; run it daily (for example after the
+scheduler) for a daily matrix. The 48-hour window allows for a daily schedule with some delay.
+
+## 4. Determinism
 
 The same ledger, change log, link log, delay and `--as-of` give the same bytes. Without
 `--as-of`, the as-of time is the current time, truncated to the second and recorded in the
 file (`asOf`, `cutoff`, `delay`). The file also names the ledger head it was computed from.
 
-## 4. Not built yet
+## 5. Not built yet
 
-- The daily provider × evidence-type matrix of F-FEED-01. The web app's overview lists every
-  stream with its provider, evidence type and status to signed-in users, one row per stream.
-  A public matrix is not generated.
+- Running `emctl changelog` from the scheduler (today: run it yourself, or from cron).
 - Serving the changelog from `emserver`, and feeds of it. The drift feeds (Atom, JSON Feed,
   RSS) are separate and need sign-in.
