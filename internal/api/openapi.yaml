@@ -757,7 +757,7 @@ components:
     StreamSummary:
       type: object
       additionalProperties: false
-      required: [stream, runs, pass, warn, fail, inconclusive, firstRunAt, lastRun, openIssues, gapSlots]
+      required: [stream, runs, pass, warn, fail, inconclusive, firstRunAt, lastRun, lastPass, openIssues, gapSlots]
       properties:
         stream: {type: string, description: "provider/evidenceType/fixture/recipe"}
         runs: {type: integer, minimum: 0}
@@ -767,6 +767,11 @@ components:
         inconclusive: {type: integer, minimum: 0}
         firstRunAt: {type: [string, "null"], format: date-time, description: "Null when the ledger records the stream but no run of it."}
         lastRun:
+          oneOf:
+            - {$ref: "#/components/schemas/LastRun"}
+            - {type: "null"}
+        lastPass:
+          description: The stream's latest PASS run, which may be older than lastRun. Null when the stream has never passed.
           oneOf:
             - {$ref: "#/components/schemas/LastRun"}
             - {type: "null"}
@@ -781,6 +786,7 @@ components:
         inconclusive: 0
         firstRunAt: "2026-12-01T09:00:02Z"
         lastRun: {runId: run_0123456789abcdef0123456789abcdef, at: "2026-12-01T12:00:02Z", verdict: PASS}
+        lastPass: {runId: run_0123456789abcdef0123456789abcdef, at: "2026-12-01T12:00:02Z", verdict: PASS}
         openIssues: 0
         gapSlots: 0
     StreamList:

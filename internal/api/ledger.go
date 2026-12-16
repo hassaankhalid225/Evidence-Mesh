@@ -182,6 +182,9 @@ func buildSnapshot(l *drift.Ledger, sum string) (*snapshot, error) {
 		}
 		// Within a stream the ledger refuses backfilled runs, so ledger order is time order.
 		ss.LastRun = &LastRun{RunID: o.RunID, At: o.At, Verdict: string(o.Verdict)}
+		if o.Verdict == reconcile.Pass {
+			ss.LastPass = ss.LastRun
+		}
 		appendEvents(snap, e)
 	}
 	sort.SliceStable(runs, func(i, j int) bool {
