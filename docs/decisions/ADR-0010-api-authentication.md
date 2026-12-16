@@ -163,10 +163,13 @@ change what an authenticated caller sees.
   `client_secret_basic` (fetched 2026-12-15).
 - **MFA (F-ADM-03)** is the identity provider's job: there are no local accounts. The server does
   not check `amr`/`acr`. **No roles (FR-ADM-02)**: every allowed person and token sees the same
-  read-only data.
+  read-only data. _Superseded by ADR-0013 (2026-12-16): roles come from `emserver --roles`;
+  without a roles file every allowed person still reads everything._
 - **API tokens have no scopes** (FR-API-04 asks for scopes as well as expiry). Every token can
   read everything; there is nothing else to do yet. Scopes come with the write endpoints.
-  Expiry is built (default 90 days, item 11); revocation is immediate.
+  Expiry is built (default 90 days, item 11); revocation is immediate. _Superseded by ADR-0013
+  (2026-12-16): tokens carry scopes (`read`, `pack:generate`, `alerts:admin`); a token line
+  without `scopes` has exactly `read`._
 - **One sign-in at a time per browser:** the login-binding cookie is per browser, so starting a
   second sign-in in another tab before the first finishes makes the first one fail ("Sign-in
   failed", start again).

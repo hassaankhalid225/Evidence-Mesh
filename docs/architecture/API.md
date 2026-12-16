@@ -1,6 +1,6 @@
 # EvidenceMesh HTTP API (first slice)
 
-_Status: built, read-only, optional authentication (ADR-0010). 2026-12-16._
+_Status: built, read-only, optional authentication (ADR-0010) and authorisation (ADR-0013). 2026-12-16._
 
 The API is the foundation the web app (ADR-0005) will use. This first slice serves **one run
 store** read-only: test results, drift history, gaps, and the offline verifier's checks for each
@@ -37,12 +37,14 @@ the authentication flags below, `--no-web-app`, `--version`. SIGINT/SIGTERM shut
 | `--oidc-allow-email E` | Allow this email (exact, ASCII case-insensitive, needs `email_verified: true`). Repeatable. |
 | `--oidc-allow-domain D` | Allow emails whose domain (after the last `@`) is exactly `D` (needs `email_verified: true`; subdomains do not match). Repeatable. |
 | `--oidc-allow-subject S` | Allow this `sub` claim, exactly. Repeatable. Use this for Microsoft Entra ID, whose tokens normally carry no `email_verified`. |
-| `--api-tokens FILE` | Enable `Authorization: Bearer emt_…`. The file is JSON Lines `{"name","sha256","created","expires"}` written by `emctl tokens` (`expires` optional); it is re-read when it changes. |
+| `--api-tokens FILE` | Enable `Authorization: Bearer emt_…`. The file is JSON Lines `{"name","sha256","created","expires","scopes"}` written by `emctl tokens` (`expires` and `scopes` optional; a line without `scopes` has `read`, ADR-0013); it is re-read when it changes. |
+| `--roles FILE` | Give signed-in people their roles (ADR-0013): strict JSON `{"version":1,"people":[{"subject"|"email","role"}]}`, re-read when it changes. Needs `--oidc-issuer`. Without it every allowed person has `read`. See "Authorisation" below. |
 | `--no-auth-behind-proxy` | Allow a non-loopback `--addr` with no authentication because an authenticating reverse proxy is in front. |
 
 Rules checked at start (exit 2 on failure): OIDC needs a client ID, a redirect URL, a non-empty
 secret variable and **at least one allow rule** (there is no "any signed-in user" default); a
-malformed token file, a duplicate name or a duplicate hash is refused; a **non-loopback `--addr`
+malformed token file, a duplicate name or a duplicate hash is refused; a malformed or missing roles
+file, or `--roles` without `--oidc-issuer`, is refused; a **non-loopback `--addr`
 with no authentication is refused** unless `--no-auth-behind-proxy` is given (which cannot be
 combined with an auth method). OIDC discovery is tried at start; a failure is logged and retried
 at the first sign-in.
@@ -72,13 +74,50 @@ app's files hold no data, so they are served without authentication; every API c
 authenticated as usual, and a 401 sends the browser to `/auth/login`. `--no-web-app` serves the
 API only. A plain `go build` has no web app and needs no Node toolchain.
 
+## Authorisation (ADR-0013)
+
+Every route declares the permission it needs, and one check (`internal/api/authorize.go`) runs
+after authentication and before the handler. `api.New` refuses a route without a permission.
+
+| Route | Permission |
+|---|---|
+| `GET /api/v1/health`, `GET /api/v1/openapi.yaml`, `/auth/*`, web app files | public |
+| `GET /api/v1/me` | any authenticated caller |
+| every other route in the table below | `read` |
+
+The permissions are fixed, one per row of the PRD's RBAC matrix (§9.11):
+- `read` is the only one in use;
+- `pack:generate`, `alerts:admin`, `scenarios:request`, `auditors:grant`, `users:admin`,
+  `audit:read` and `billing:admin` are reserved for the write endpoints to come.
+
+Who has what:
+- **API token:** its scopes, a subset of `read`, `pack:generate` and `alerts:admin`, set with
+  `emctl tokens new --scope` (repeatable). A token without `--scope`, and every token line written
+  before scopes existed, has exactly `read`.
+- **Signed-in person with `--roles`:** the permissions of their role (Owner, Admin, Quality
+  Reviewer, Analyst, Viewer, External Auditor; the table is in ADR-0013 §2).
+  - A person the roles file does not name has none.
+  - So does every person while the file is unreadable or invalid (fail closed).
+  - `External Auditor` has none until pack-scoped, expiring grants exist (FR-ADM-05).
+- **Signed-in person without `--roles`:** `read`, as before.
+- **No authentication configured:** `read` only. Write permissions are never granted to an
+  unauthenticated caller.
+
+Roles file entries match the ID token's `sub` exactly, or its email (ASCII case-insensitive) only
+when `email_verified` is true. A subject entry wins over an email entry. The file is re-read when
+it changes, so role changes apply on the next request. A caller without the permission gets
+`403` with problem type `forbidden`. For a token the 403 also carries
+`WWW-Authenticate: Bearer error="insufficient_scope", scope="<permission>"` (RFC 6750 §3.1).
+Every refusal is logged as `permission denied` with the reason. Configuration how-to:
+`docs/user-guide/ACCESS.md`.
+
 ## Endpoints
 
 | Method and path | What it returns |
 |---|---|
 | `GET /api/v1/health` | `{status, version, api}`. Does not read the store. |
 | `GET /api/v1/openapi.yaml` | The OpenAPI document (`application/yaml`). |
-| `GET /api/v1/me` | The caller: `{method: "session", subject, email?, name?, expiresAt}` for a signed-in person, `{method: "token", subject: "token:<name>", tokenName}` for an API token, `{method: "none"}` when the server has no authentication configured. |
+| `GET /api/v1/me` | The caller: `{method: "session", subject, email?, name?, expiresAt, role?, permissions}` for a signed-in person (`role` from the roles file), `{method: "token", subject: "token:<name>", tokenName, scopes, permissions}` for an API token, `{method: "none", permissions: ["read"]}` when the server has no authentication configured. Needs no permission, so a caller refused elsewhere can see why. |
 | `GET /api/v1/streams` | Per stream: run count, PASS/WARN/FAIL/INCONCLUSIVE counts, first run time, last run (ID, time, verdict), last PASS run (`lastPass`, null when the stream never passed), open drift issues, gap slots. Sorted by stream. |
 | `GET /api/v1/runs?stream=&verdict=&from=&to=&limit=&cursor=` | Runs from the ledger, newest first (manifest time, then run ID, descending). `limit` 1–200, default 50. Opaque cursor (base64url of the last run's time and ID); a page starts strictly after it, so runs recorded later never shift a page. |
 | `GET /api/v1/runs/{runId}` | The ledger record, the pack on disk compared with the ledger's manifest hash, a summary of the signed manifest, and the verifier's full check list (same checks as `emverify`), computed on this request. |
@@ -195,6 +234,7 @@ under `https://evidencemesh.io/problems/` (the same convention as the schema IDs
 | 400 | `bad-request` | Unknown, repeated, over-long or malformed query parameter (including a `limit` out of range and a malformed cursor, or one issued by another list or for other filters); malformed run ID. Pack preview: a missing, fractional or empty period, an empty or repeated stream name, a stream the ledger does not record, or any parameter that tries to exclude a run (the detail says that no run can be excluded). |
 | 401 | `unauthenticated` | Authentication is configured and the request has no valid session or API token (or the session expired). Sent with `WWW-Authenticate: Bearer`. Unknown paths answer 401 too, so routes cannot be enumerated. |
 | 403 | `host-not-allowed` | Host header not in the allow-list. |
+| 403 | `forbidden` | The caller is authenticated but lacks the route's permission (ADR-0013): a token without the scope (then also `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`), a person whose role does not grant it, a person the roles file does not name, any person while the roles file cannot be read. The detail names the missing permission. |
 | 403 | `origin-not-allowed` | `POST /auth/logout` without an `Origin` naming this server. |
 | 404 | `not-found` | Unknown route, non-canonical path (`..`, `.`, `//`), a run the ledger does not record, or a stream or drift issue signature the ledger does not track. |
 | 405 | `method-not-allowed` | Anything but GET/HEAD. |
@@ -409,8 +449,11 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
   - **API tokens for automation**: `Authorization: Bearer emt_…`; the server holds SHA-256 hashes
     only; `emctl tokens new|list|revoke`; tokens expire after 90 days by default
     (`--expires 30d|12h|never`); revocation and expiry take effect on the next request.
-  - **Authorization is an explicit allow-list** (email, domain or subject). There is no "any
+  - **Sign-in is an explicit allow-list** (email, domain or subject). There is no "any
     signed-in user" rule.
+  - **Authorisation (ADR-0013):** every route declares a permission, checked in one place;
+    tokens have scopes, people have roles from `--roles`, deny by default (see "Authorisation"
+    above).
   - **Public without authentication:** `/api/v1/health`, `/api/v1/openapi.yaml`, `/auth/*`.
     Everything else, including the drift feed (it names the customer's streams), needs a session
     or a token.
@@ -423,7 +466,8 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
 - **DNS-rebinding protection.** For a loopback address, only `localhost`, `127.0.0.1` and
   `[::1]` with the bound port are accepted as Host. Other Hosts get 403. Checked before
   authentication.
-- **Read-only.** There are no write endpoints, and other methods get 405 (401 first when
+- **Read-only.** There are no write endpoints (the reserved permissions are not used by any
+  route), and other methods get 405 (401 first when
   authentication is configured and the request has none). No CORS headers are sent. The only
   state-changing route is `POST /auth/logout`, which checks `Origin`.
 - **Headers on every response:** `Content-Security-Policy` (JSON: `default-src 'none';
@@ -472,6 +516,24 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
   is the SHA-256 of the body), sends `304` samples with a matching `If-None-Match` (no body, same
   tag), a `503` that a matching `If-None-Match: *` does not hide, and pagination samples (`limit`,
   `cursor`, `nextCursor`, `400` for a bad or foreign cursor, `409 ledger-changed`).
+- **Authorisation** (`authorize_test.go`, `internal/authz`, `internal/apitoken`, `cmd/emctl`,
+  `cmd/emserver`):
+  - the code's role table equals the PRD §9.11 matrix, read from the PRD file;
+  - every role, and a person the roles file does not name, against representative routes and
+    `/me`;
+  - email entries only with `email_verified`; a subject entry wins over an email entry;
+  - reserved permissions follow the matrix, and none is granted without authentication;
+  - token scopes: an old token line without `scopes` still reads, a token without `read` gets
+    403 with `insufficient_scope`;
+  - roles file reload (role change, removal, broken file fails closed, recovery);
+  - strict parsing (unknown fields, unknown or misspelled roles, duplicates);
+  - start-up refusal of an invalid roles file and of `--roles` without OIDC;
+  - `emctl tokens new --scope` validation;
+  - every route declares a valid permission, and the route → permission table is pinned.
+
+  The contract test checks that `403` is declared on exactly the operations that need a
+  permission, and sends each of them a token without the scope, an External Auditor and an
+  unlisted person.
 - **Pagination and ETag** (`paging_test.go`): on a synthetic ledger (three streams, several events
   per entry, issues that appear, resolve and flip, gaps), every page walk with limits 1, 2, 3, 7 and
   500 and every filter returns exactly the unpaginated list in order, with full pages and no empty
@@ -506,13 +568,19 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
 
 ## Planned (not built)
 
-1. **Authorisation beyond the allow-list** (authentication is built, ADR-0010): roles
-   (FR-ADM-02), scoped and expiring API tokens (FR-API-04), sessions in Postgres so a restart
-   does not sign everyone out and several instances can run, a tamper-evident audit log
-   (FR-ADM-03), per-tenant authorisation once the store is multi-tenant (ADR-0002).
+1. **Beyond roles and scopes** (authentication, ADR-0010, and authorisation, ADR-0013, are
+   built):
+   - pack-scoped, expiring External Auditor grants (FR-ADM-05);
+   - identity-provider group claims (ADR-0013 §5, `UNVERIFIED`);
+   - managing roles and tokens from the web app (UJ-6);
+   - sessions in Postgres, so a restart does not sign everyone out and several instances can
+     run;
+   - a tamper-evident audit log (FR-ADM-03);
+   - per-tenant authorisation once the store is multi-tenant (ADR-0002).
 2. **Write endpoints**: trigger a run, acknowledge an issue, build a period pack (ADR-0012
-   slice 2 lists the open questions). Each will need auth, scopes, roles, CSRF protection for
-   browser sessions, and an audit log first.
+   slice 2 lists the open questions). Each declares its permission (`pack:generate`,
+   `alerts:admin`, …; ADR-0013) and still needs CSRF protection for browser sessions and an
+   audit log first.
 3. Period packs and their report over the API (the read-only preview is built:
    `GET /api/v1/packs/preview`) (`bundle.Verify`, `report.BuildPeriod`), including
    a period-pack ZIP download like the run pack's, and the key history. (Published ledger heads: built, `GET /api/v1/heads`.)

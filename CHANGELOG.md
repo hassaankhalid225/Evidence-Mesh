@@ -225,6 +225,24 @@ versioning: [SemVer](https://semver.org/).
 - `emctl bundle` and `bundle.Build` refuse period bounds with fractional seconds, and the default
   `--to` (now) is truncated to the second. The pack index records its period to the second, so a
   fraction made the index and the run selection disagree and the pack failed P05.
+- Authorisation (FR-ADM-02, FR-API-04, ADR-0013), enforced server-side in one place:
+  - every API route declares a permission, and `api.New` refuses one that does not;
+  - permissions follow the PRD §9.11 matrix (`internal/authz`; a test reads the matrix from the
+    PRD); all current routes need `read`, and `pack:generate`, `alerts:admin` and the rest are
+    reserved for write endpoints.
+  - **API token scopes:** `emctl tokens new --scope read|pack:generate|alerts:admin`
+    (repeatable, default `read`); `emctl tokens list` shows them; token lines without `scopes`
+    keep working with exactly `read`.
+  - **Roles for people:** `emserver --roles FILE`, a strict JSON file (subject or verified email
+    → Owner, Admin, Quality Reviewer, Analyst, Viewer, External Auditor), re-read when it
+    changes; an invalid file stops the start, and a file broken while running refuses everyone.
+    A person the file does not name, and an External Auditor (until pack-scoped grants exist),
+    get no permission. Without `--roles` every allowed person can read, as before.
+  - **Errors:** a missing permission is `403` with the new problem type `forbidden` (tokens also
+    get `WWW-Authenticate: Bearer error="insufficient_scope"`).
+  - **`GET /api/v1/me`** now reports `role`, `scopes` and `permissions`; the web app shows the
+    role next to the signed-in person and explains a 403.
+  - User guide `docs/user-guide/ACCESS.md`.
 
 ### Changed
 - Both job queues refuse times outside the int64-nanosecond range (years 1678–2262) and IDs, kinds,

@@ -1,0 +1,315 @@
+# ADR-0013 — Authorisation: permissions, token scopes, roles from a server-side file
+
+- **Status:** Accepted (delegated, see ADR-0000; not a GATE, so there is no GATE-LOG entry).
+  Implemented: `internal/authz`, `internal/apitoken` (scopes), `internal/api/authorize.go`,
+  `emserver --roles`, `emctl tokens new --scope`.
+- **Date:** 2026-12-16
+- **Requirements:** PRD FR-ADM-02 ("RBAC per matrix below, enforced server-side"), F-ADM-04
+  (RBAC), FR-ADM-05 / F-ADM-08 (External Auditor: pack-scoped, time-boxed), FR-API-04 ("API keys
+  MUST be scoped (read, pack, alerts-admin)"), UJ-6 steps 2–3; THREAT_MODEL §3.8 and §3.8c.
+- **Related:** ADR-0010 (authentication; "scopes come with the write endpoints"), ADR-0012
+  (pack builder; slice 2 open questions 2, 3 and 8 are answered here).
+
+## Context
+- ADR-0010 built authentication: OIDC sign-in with an allow-list, and API tokens stored as
+  hashes. Every allowed person and every token could read everything, and there were no write
+  endpoints, so nothing else was needed.
+- ADR-0012 slice 2 (generating period packs on the server) will add the first write endpoint. It
+  lists four prerequisites: write endpoints with CSRF protection, token scopes, roles, and a
+  tamper-evident audit log. This ADR builds the second and third, and the single check the write
+  endpoints will plug into. **It adds no write endpoint.**
+- The PRD §9.11 matrix (as of this ADR):
+
+  | Capability | Owner | Admin | Quality Reviewer | Analyst | Viewer | External Auditor | Service account |
+  |---|---|---|---|---|---|---|---|
+  | View overview, runs, drift | ✓ | ✓ | ✓ | ✓ | ✓ | pack-scoped | scoped |
+  | Generate packs / export Change Events | ✓ | ✓ | ✓ | — | — | — | scoped |
+  | Manage subscriptions | ✓ | ✓ | ✓ | ✓ | — | — | scoped |
+  | Request custom scenarios | ✓ | ✓ | ✓ | ✓ | — | — | — |
+  | Grant External Auditor access | ✓ | ✓ | ✓ | — | — | — | — |
+  | Manage users, SSO, API keys | ✓ | ✓ | — | — | — | — | — |
+  | View/export audit log | ✓ | ✓ | ✓ | — | — | — | — |
+  | Billing | ✓ | — | — | — | — | — | — |
+
+## Options
+
+**Where a person's role comes from**
+
+| Option | For | Against |
+|---|---|---|
+| A. Identity-provider group or role claim in the ID token | Roles managed where the customer manages people | Not the same across providers (see "Identity-provider groups" below): Google documents no group claim in its ID token; Entra's `groups` claim is optional, holds object IDs, and is replaced by an overage pointer above 200 groups, which needs a Microsoft Graph call. A per-provider mapping, more trust in IdP administrators, and new code paths that no test tenant can check yet |
+| **B. A server-side roles file next to the token file** | Same for every provider; explicit; reviewable; re-read on change like the token file; testable offline | One more file for the operator; people are listed twice (allow-list and roles file) |
+| C. Both, the file overriding the claim | Flexible | Everything against A, plus precedence rules to get wrong |
+| D. A role on each allow-list flag (`--oidc-allow-email a@x=Owner`) | No new file | A restart for every change; flags appear in process listings; no room for later fields |
+
+**Scope names**
+
+| Option | For | Against |
+|---|---|---|
+| FR-API-04's labels as written: `read`, `pack`, `alerts-admin` (ADR-0012's proposal) | Literal | `pack` does not say whether it means reading or generating; inconsistent separators |
+| **`read`, `pack:generate`, `alerts:admin`** | Each name says the action; one `resource:action` pattern for every later permission | Differs in spelling from the PRD; the mapping is 1:1 and stated here |
+
+## Decision
+
+### 1. Permissions: one per matrix row, a fixed set
+`internal/authz.Permissions`, in the order of the rows above:
+
+| Permission | Matrix row | Used by a route today |
+|---|---|---|
+| `read` | View overview, runs, drift | every API route except `health`, `openapi.yaml`, `me` |
+| `pack:generate` | Generate packs / export Change Events | no (reserved, ADR-0012 slice 2) |
+| `alerts:admin` | Manage subscriptions | no (reserved) |
+| `scenarios:request` | Request custom scenarios | no (reserved) |
+| `auditors:grant` | Grant External Auditor access | no (reserved) |
+| `users:admin` | Manage users, SSO, API keys | no (reserved) |
+| `audit:read` | View/export audit log | no (reserved) |
+| `billing:admin` | Billing | no (reserved) |
+
+Permissions are not hierarchical: `pack:generate` does not include `read`.
+
+### 2. Roles: exactly the PRD's six, with exactly the matrix's ✓ cells
+Role names are the PRD's, spelled as in the matrix header (`Owner`, `Admin`,
+`Quality Reviewer`, `Analyst`, `Viewer`, `External Auditor`). A role has a permission exactly when
+its cell is ✓. `TestMatrixMatchesPRD` (`internal/authz`) reads the table from
+`docs/product/02-PRD.md` and fails if the code differs, so a change to the matrix cannot be
+missed.
+
+| Role | Permissions |
+|---|---|
+| Owner | all eight |
+| Admin | all except `billing:admin` |
+| Quality Reviewer | `read`, `pack:generate`, `alerts:admin`, `scenarios:request`, `auditors:grant`, `audit:read` |
+| Analyst | `read`, `alerts:admin`, `scenarios:request` |
+| Viewer | `read` |
+| External Auditor | none today (§4) |
+
+The "Service account" column is not a role: a service account is an API token, and its
+"scoped" cells are the token scopes (§3).
+
+**Where the matrix is ambiguous, and how this ADR reads it:**
+- "pack-scoped" (External Auditor, view row): read access limited to particular packs. There
+  is no way to express that today, so it grants nothing (§4).
+- "scoped" (Service account): the permission is available as an API token scope; a token has it
+  only when created with it.
+- "Generate packs / export Change Events" is one row and becomes one permission,
+  `pack:generate`, covering both actions. If the two must be separated later, that needs a PRD
+  change first.
+- "Manage subscriptions" is read as alert and feed subscriptions (UJ-5, FR-WEB-05), which is what
+  FR-API-04's `alerts-admin` scope and UJ-6's "webhook management" key refer to. This reading is
+  an interpretation, not stated in the PRD.
+- "View overview, runs, drift" is read as every read-only route the API has: overview, runs,
+  reports, run packs, drift events and issues, gaps, published heads, provider changes, the
+  drift feeds, the weekly report and the pack preview (the preview builds and signs nothing,
+  ADR-0012).
+
+### 3. API token scopes
+- **The scope set is fixed:** `read`, `pack:generate`, `alerts:admin`
+  (`authz.TokenScopes`). These are FR-API-04's `read`, `pack` and `alerts-admin` and the
+  matrix's "scoped" cells.
+- **Token file:** each line may carry `"scopes": [...]`: non-empty, known, not repeated, in
+  the canonical order above. Anything else makes the whole file malformed. A malformed file is
+  refused at start, and while running it fails closed, as before (ADR-0010 item 11).
+- **Existing tokens:** a line without `scopes` (every token file written before this ADR)
+  has **exactly `read`**. No existing token gains a right, and none loses one it uses today.
+- **`emctl tokens new --scope S`** is repeatable and checked against the fixed set (exit 2
+  otherwise). Without `--scope` the token gets `read`, written out explicitly. `emctl tokens
+  list` shows each token's scopes, `read` for old lines.
+
+### 4. External Auditor: no access to any route yet
+FR-ADM-05 says External Auditor access "MUST be pack-scoped and expire automatically (default 30
+days)", with "audit entries for every view". None of the three can be built honestly today:
+- there are no stored server-side packs to scope to (ADR-0012 slice 2);
+- there is no grant object with an expiry;
+- there is no tamper-evident audit log (FR-ADM-03).
+
+Giving the role `read` would expose the whole run store, every stream and every drift issue, to
+a person meant to see one pack. That is the opposite of pack-scoped. So the role is recognised in
+the roles file but grants no permission. Its holder can sign in and call `GET /api/v1/me`, which
+shows the role and an empty permission list; every other route answers 403. Pack-scoped,
+expiring grants come with server-side packs and the audit log.
+
+### 5. Where a person's role comes from: a server-side roles file
+- **Flag:** `emserver --roles FILE`. It needs `--oidc-issuer`: roles are for signed-in people,
+  and tokens have scopes. `--roles` without OIDC is a usage error (exit 2).
+- **Format:** strict JSON (unknown fields refused, one object, nothing after it, at most 1 MiB):
+
+  ```json
+  {"version": 1, "people": [
+    {"subject": "248289761001", "role": "Owner"},
+    {"email": "qa@example.com", "role": "Quality Reviewer"}
+  ]}
+  ```
+
+  - `version` must be 1. `people` is required and may be empty.
+  - Each entry has exactly one of `subject` and `email`, and a role from §2, spelled exactly
+    (`viewer` and `Service account` are refused).
+  - Repeated subjects, and emails that are equal ignoring ASCII case, are refused.
+  - JSON was chosen over YAML because it is the token file's format and has no anchors, tags or
+    implicit types to restrict.
+- **Matching** happens on every request, against the session's subject and email:
+  - a `subject` entry matches the ID token's `sub` exactly;
+  - an `email` entry matches only when the ID token said `email_verified: true` (the session
+    records it), ASCII case-insensitive with no Unicode folding, the same rule as the allow-list;
+  - when both kinds of entry match, **the subject entry wins**: the subject is immutable, while
+    an address can be reassigned. Microsoft's ID token reference says not to use `email` "for
+    authorization" (see References), so Entra deployments should list subjects.
+- **The file is admission plus role, not admission alone.** The allow-list (ADR-0010) still
+  decides who may sign in. The roles file decides what a signed-in person may do.
+- **Reload:** the file is re-read when its size, modification time or identity changes, like
+  the token file. A role change or removal applies on the next request, without signing in
+  again.
+- **Fail closed:**
+  - an invalid file at start stops `emserver` (exit 2);
+  - a file that becomes unreadable or invalid while running gives nobody a role, so every
+    person gets 403 on every route except `/me`; the server logs the error on each refused
+    request;
+  - fixing the file restores access on the next request.
+- **Identity-provider groups (not used; future work).** What was checked, accessed 2026-12-16:
+  - **Microsoft Entra ID**, ID token claims reference:
+    - `roles` is an array of strings, "the set of roles that were assigned to the user";
+    - `groups` is an optional claim;
+    - above 200 groups in a JWT, the token carries no `groups` claim but an overage pointer
+      (`_claim_names` / `_claim_sources`) or `hasgroups`, and the application must call
+      Microsoft Graph for the list;
+    - the values are group object IDs.
+  - **Google**, OpenID Connect documentation: the ID token claims listed are `aud`, `exp`,
+    `iat`, `iss`, `sub`, `amr`, `auth_time`, `at_hash`, `azp`, `email`, `email_verified`,
+    `family_name`, `given_name`, `hd`, `locale`, `name`, `nonce`, `picture` and `profile`. None
+    is a group membership claim. `hd` is the Workspace or Cloud organisation's domain, not a
+    group.
+
+  So the two providers do not expose groups in the same way, and reading Entra groups reliably
+  needs a Graph call. **`UNVERIFIED` future work:**
+  - (a) how to configure Entra app roles or the `groups` claim for this app, and what Entra
+    puts in the token for guests;
+  - (b) whether and how Google Workspace group membership can be read (an Admin SDK or Cloud
+    Identity call is the likely route; not checked);
+  - (c) a mapping from claim values to the six roles, with the roles file taking precedence.
+
+### 6. Deny by default: who gets what
+
+| Caller | Configuration | Permissions |
+|---|---|---|
+| API token | always | its scopes; a line without `scopes`: `read` |
+| Signed-in person | `--roles` given, person listed | the role's permissions (§2) |
+| Signed-in person | `--roles` given, person not listed | **none** (403 everywhere but `/me`) |
+| Signed-in person | `--roles` given, file unreadable or invalid | **none** |
+| Signed-in person | no `--roles` | `read`: today's behaviour, so existing deployments keep working; no role is reported |
+| Anyone | no authentication configured (loopback, or `--no-auth-behind-proxy`) | `read` only. A future write permission is never granted to an unauthenticated caller, even behind a proxy |
+| Anyone | authentication configured, no valid session or token | 401 (ADR-0010) before any permission check |
+
+**What happens to a person missing from the roles file.** The allow-list may admit a person whom
+the roles file does not name. They can still sign in; the decision is made per request, so
+adding them to the file later works without a new sign-in. Until then they have no permission:
+`/me` shows them signed in with no role and `permissions: []`, the web app shows "(no role)",
+and every data route answers 403 with "your account has no role on this server; ask the
+server's operator to give you one".
+
+### 7. Route → permission table
+
+| Route | Permission |
+|---|---|
+| `GET /api/v1/health` | public |
+| `GET /api/v1/openapi.yaml` | public |
+| `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout` | public |
+| `GET /api/v1/me` | any authenticated caller (no permission) |
+| `GET /api/v1/streams` | `read` |
+| `GET /api/v1/runs` | `read` |
+| `GET /api/v1/runs/{runId}` | `read` |
+| `GET /api/v1/runs/{runId}/report` | `read` |
+| `GET /api/v1/runs/{runId}/report.pdf` | `read` |
+| `GET /api/v1/runs/{runId}/pack` | `read` |
+| `GET /api/v1/drift/events` | `read` |
+| `GET /api/v1/drift/issues` | `read` |
+| `GET /api/v1/drift/issues/detail` | `read` |
+| `GET /api/v1/gaps` | `read` |
+| `GET /api/v1/packs/preview` | `read` |
+| `GET /api/v1/heads` | `read` |
+| `GET /api/v1/changes` | `read` |
+| `GET /api/v1/feed.atom`, `feed.json`, `feed.rss` | `read` |
+| `GET /api/v1/weekly`, `weekly/report`, `weekly/report.pdf` | `read` |
+| Web app files (outside `/api/` and `/auth/`) | public (they hold no data; ADR-0010) |
+
+`/api/v1/me` needs no permission on purpose: it is how a caller who gets 403 elsewhere learns who
+the server thinks they are and what they may do.
+
+### 8. One central check
+- Each route in `internal/api/server.go` declares its permission (`route.Perm`): `read`, a
+  reserved permission, "public" or "authenticated".
+- `api.New` refuses to build a server with a route whose permission is empty, unknown, or
+  disagrees with the public paths of authentication. A route cannot be registered without one.
+- Every route's handler is wrapped in one place by `authorize`, which runs after authentication
+  and before the handler.
+- Tests:
+  - `TestRoutesDeclarePermissions` pins the table above and checks the refusals;
+  - the contract test checks that `openapi.yaml` declares `403` on exactly the operations that
+    need a permission, and sends a 403 sample to each of them (a token without the scope, an
+    External Auditor, an unlisted person).
+- Unknown paths still answer 401 without credentials (ADR-0010) and 404 with them; routing
+  comes before authorisation. An authenticated caller without the permission can therefore tell
+  a known route (403) from an unknown one (404). This reveals nothing new: the routes are listed
+  in the public `openapi.yaml`.
+
+### 9. Errors, `/me`, logging
+- **403 problem** `https://evidencemesh.io/problems/forbidden` (RFC 9457, in `openapi.yaml` as
+  `components/responses/Forbidden`). The detail names the missing permission and the role or
+  token, never other people or the roles file's path.
+- **Tokens:** a token without the scope also gets
+  `WWW-Authenticate: Bearer error="insufficient_scope", scope="<permission>"`. RFC 6750 §3.1
+  defines `insufficient_scope`: the resource server "SHOULD respond with the HTTP 403
+  (Forbidden) status code and MAY include the "scope" attribute". RFC 6750 §3 requires the
+  header when the request "does not contain an access token that enables access to the protected
+  resource".
+- **Sessions:** a session 403 carries no `WWW-Authenticate`, because RFC 6750 describes tokens
+  sent in the `Authorization` header, not cookies.
+- **`GET /api/v1/me`** reports:
+  - `permissions` for every caller, in canonical order;
+  - for a person, `role` when the roles file gives one;
+  - for a token, `scopes`;
+  - with no authentication configured, `{"method":"none","permissions":["read"]}`.
+
+  The web app shows the role next to the signed-in identity.
+- **Log** (slog, warn): `permission denied` with reason (`token scope missing`,
+  `no role in the roles file`, `role does not grant the permission`, `roles file unavailable`),
+  subject, role, token name, permission, method and path. Token values are never logged (tested).
+  `emserver` logs the roles file path at start.
+
+## Consequences
+- **Existing deployments keep working:**
+  - old token files read as before;
+  - without `--roles`, every allowed person reads as before;
+  - `/me` gains fields, and the web app handles both.
+- **ADR-0012 slice 2 can plug in:**
+  - its routes declare `pack:generate` (or `alerts:admin`);
+  - Owner, Admin and Quality Reviewer and tokens with that scope pass;
+  - everyone else, and every unauthenticated caller, gets 403.
+- **Still needed before any write endpoint (ADR-0012 slice 2):**
+  - CSRF protection for session callers;
+  - the tamper-evident audit log (FR-ADM-03): who did what is still only slog lines;
+  - idempotency keys.
+- **Not built:**
+  - managing roles and tokens from the web app (UJ-6; F-WEB-06): both files are edited on the
+    server host, so whoever can write them holds every right, and they belong with the
+    operator's configuration (THREAT_MODEL §3.8c);
+  - pack-scoped External Auditor grants (FR-ADM-05);
+  - identity-provider group claims (§5, `UNVERIFIED`);
+  - organisations (FR-ADM-04): one store, one organisation.
+- FR-ADM-02's acceptance criterion "UI hides disallowed actions" has nothing to hide yet: there
+  are no actions. `/me`'s `permissions` gives the web app what it needs when there are.
+- People are listed in two places (allow-list flags and the roles file). Accepted: the allow-list
+  can admit a whole domain while the roles file names the few who need more than nothing.
+
+## References
+- PRD `docs/product/02-PRD.md`: §9.11 (FR-ADM-02, FR-ADM-05, the RBAC matrix), §9.8 (FR-API-04),
+  §8 (F-ADM-04, F-ADM-08), UJ-6.
+- RFC 6750, The OAuth 2.0 Authorization Framework: Bearer Token Usage, §3 and §3.1
+  (`insufficient_scope`): https://www.rfc-editor.org/rfc/rfc6750 (accessed 2026-12-16).
+- Microsoft identity platform, "ID token claims reference" (`roles`, `groups` as an optional
+  claim, `hasgroups`, the groups overage claim at 200 for JWTs, `email` not to be used for
+  authorisation, `sub`/`oid` for identifying users):
+  https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference (page
+  updated 2026-12-05; accessed 2026-12-16).
+- Google, "OpenID Connect" (ID token payload claims; `hd`; no group claim listed):
+  https://developers.google.com/identity/openid-connect/openid-connect (accessed 2026-12-16).
+- ADR-0010 (authentication), ADR-0012 (pack builder), `docs/architecture/API.md`
+  ("Authorisation"), `docs/user-guide/ACCESS.md`.
