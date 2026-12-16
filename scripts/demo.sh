@@ -3,7 +3,8 @@
 #   seed -> pre-registered signed plan -> collect -> reconcile -> signed, timestamped pack -> verify
 # then proves three things a reviewer cares about:
 #   1. a clean run PASSes and verifies with independently supplied trust,
-#   2. a single changed byte in a pack is detected,
+#   2. a single changed byte in a pack is detected, and one collected message is proven part of the
+#      sealed run by an item inclusion proof, without the rest of the pack,
 #   3. a provider behaviour change after seeding is detected (FAIL) and the FAIL pack verifies,
 #      while seeded data lost from the tenant is SEED_INCOMPLETE (seed verification), never FAIL,
 #   4. the scheduler re-tests a suspected drift soon after, instead of a whole interval later.
@@ -12,8 +13,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BIN=${BIN:-bin}
-if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  changeevent '; then
-  make build >/dev/null # missing, or built before the changeevent command existed
+if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  proof '; then
+  make build >/dev/null # missing, or built before the proof command existed
 fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -45,6 +46,24 @@ if "$BIN/emverify" --key "$KEY" --tsa-root "$ROOT" "$WORK/tampered" >"$WORK/tamp
 fi
 grep '^\[FAIL\]' "$WORK/tampered.txt" || true
 echo "tampering detected (exit status 1), as required"
+
+step "4b. Inclusion proof for one message: checked without the rest of the pack (FR-EVD-13)"
+MAILPACK="$WORK/clean/sim-mail-core"
+"$BIN/emctl" proof --pack "$MAILPACK" --index 3 --out "$WORK/item.proof.json" --key "$KEY" --tsa-root "$ROOT" | tee "$WORK/proof.out"
+ITEM=$(sed -n 's/.*(item "\([^"]*\)".*/\1/p' "$WORK/proof.out")
+[[ -n "$ITEM" ]] || fail "no item key in the proof export output"
+grep -q 'captures/' "$WORK/item.proof.json" && fail "the proof carries raw captures"
+"$BIN/emverify" --proof "$WORK/item.proof.json" --item "$ITEM" --key "$KEY" --tsa-root "$ROOT" | grep -E '^\[.*I1[12]|RESULT' \
+  || fail "item proof did not verify"
+sed '0,/"kind": "/s//"kind": "x/' "$WORK/item.proof.json" >"$WORK/item-tampered.proof.json"
+if "$BIN/emverify" --proof "$WORK/item-tampered.proof.json" --key "$KEY" --tsa-root "$ROOT" >/dev/null; then
+  fail "a proof with a changed item verified"
+fi
+OTHER_RUN=$(grep -o '"runId":"run_[0-9a-f]*"' "$WORK/clean/sim-chat-core/manifest.json" | cut -d'"' -f4)
+if "$BIN/emverify" --proof "$WORK/item.proof.json" --run "$OTHER_RUN" --key "$KEY" --tsa-root "$ROOT" >/dev/null; then
+  fail "a proof was accepted for another run"
+fi
+echo "changed item and wrong run rejected, as required"
 
 step "5. Provider drift after seeding: edit flag silently removed from the API"
 "$BIN/emctl" demo --out "$WORK/drift" --drift edit-flag-removed
@@ -196,4 +215,4 @@ echo "change event deterministic, and refused for a tampered ledger, as required
 step "10. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, lost seed data reported as SEED_INCOMPLETE (not FAIL), drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), customer templates written unsigned for the customer to complete, and a deterministic Change Event exported with every customer-decision field empty.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, one message proven part of its sealed run by an item inclusion proof, drift detected (FAIL) and its pack verified, lost seed data reported as SEED_INCOMPLETE (not FAIL), drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), customer templates written unsigned for the customer to complete, and a deterministic Change Event exported with every customer-decision field empty.\n'
