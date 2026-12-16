@@ -4,13 +4,16 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/wording"
 )
 
 // WeeklyMailText renders the plain-text email that accompanies a Weekly Drift Report: a subject
 // line with the status counts and a body that lists the streams needing attention. The report
 // itself travels as attachments (PDF for people, JSON for tools); this text is a summary of the
-// same report and states nothing the report does not.
-func WeeklyMailText(w *Weekly) (subject, text string) {
+// same report and states nothing the report does not. Like the report, it refuses a subject or text
+// that breaks the wording rules (FR-EVD-12).
+func WeeklyMailText(w *Weekly) (subject, text string, err error) {
 	s := w.Summary
 	subject = fmt.Sprintf("[EvidenceMesh] Weekly Drift Report %s: %d drift detected, %d under confirmation, %d not tested",
 		w.Week, s.DriftDetected, s.UnderConfirmation, s.NotTested)
@@ -51,7 +54,10 @@ func WeeklyMailText(w *Weekly) (subject, text string) {
 	}
 	fmt.Fprintf(&b, "\nComputed from the drift ledger: %d entries, head hash %s.\n", w.Ledger.Entries, head)
 	b.WriteString("\n" + w.Note + "\n")
-	return subject, b.String()
+	if err := wording.Check("report: weekly report email", wording.LintText(subject+"\n\n"+b.String())); err != nil {
+		return "", "", err
+	}
+	return subject, b.String(), nil
 }
 
 // dateOnly returns the date of an RFC 3339 time, moved by days (the report's To is the exclusive

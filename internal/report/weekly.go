@@ -14,6 +14,7 @@ import (
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
+	"github.com/hassaankhalid225/evidence-mesh/internal/wording"
 )
 
 // Weekly Drift Report (PRD FR-ALR-04): for one ISO week, the state of every test stream known to
@@ -322,10 +323,15 @@ func providerOf(stream string) string {
 	return p
 }
 
-// WeeklyJSON is the canonical JSON of the report (indented, trailing newline).
+// WeeklyJSON is the canonical JSON of the report (indented, trailing newline). Like the HTML and
+// the PDF, it refuses output that breaks the wording rules (FR-EVD-12): every string value is
+// linted except bare URLs.
 func WeeklyJSON(w *Weekly) ([]byte, error) {
 	b, err := json.MarshalIndent(w, "", "  ")
 	if err != nil {
+		return nil, err
+	}
+	if err := wording.Check("report: weekly report JSON", wording.LintJSON(b)); err != nil {
 		return nil, err
 	}
 	return append(b, '\n'), nil
