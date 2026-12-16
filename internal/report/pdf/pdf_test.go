@@ -2,6 +2,10 @@ package pdf
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/ascii85"
+	"encoding/hex"
+	"encoding/xml"
 	"fmt"
 	"os"
 	"os/exec"
@@ -72,7 +76,7 @@ func TestDeterministic(t *testing.T) {
 // TestStructure checks the cross-reference table independently of Validate.
 func TestStructure(t *testing.T) {
 	b := render(t, sample(80))
-	if !bytes.HasPrefix(b, []byte("%PDF-1.4\n")) || !bytes.HasSuffix(b, []byte("%%EOF\n")) {
+	if !bytes.HasPrefix(b, []byte("%PDF-1.7\n")) || !bytes.HasSuffix(b, []byte("%%EOF\n")) {
 		t.Fatal("header or EOF marker missing")
 	}
 	sx := regexp.MustCompile(`startxref\n(\d+)\n%%EOF\n$`).FindSubmatch(b)
@@ -107,7 +111,7 @@ func TestStructure(t *testing.T) {
 	}
 	for _, m := range regexp.MustCompile(`(?s)/Length (\d+) >>\nstream\n`).FindAllSubmatchIndex(b, -1) {
 		l, _ := strconv.Atoi(string(b[m[2]:m[3]]))
-		if !bytes.HasPrefix(b[m[1]+l:], []byte("endstream\n")) {
+		if !bytes.HasPrefix(b[m[1]+l:], []byte("\nendstream\n")) {
 			t.Fatalf("stream at %d: /Length %d wrong", m[0], l)
 		}
 	}
@@ -173,7 +177,7 @@ func TestEscapingAndFallbacks(t *testing.T) {
 	got := strings.Join(pages, "\n")
 	for _, want := range []string{
 		`a (paren) and \backslash\ and ) unbalanced ( ok`,
-		"arrow -> ge >= emoji [U+1F600] cjk [U+6F22] euro EUR accent é dash – quote “x” nbsp x zw[U+200B]x",
+		"arrow -> ge >= emoji [U+1F600] cjk [U+6F22] euro € accent é dash – quote “x” nbsp x zw[U+200B]x",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("extracted text lacks %q:\n%s", want, got)
@@ -191,16 +195,31 @@ func TestEscapingAndFallbacks(t *testing.T) {
 	}
 }
 
+// TestMetrics checks the widths read from the embedded fonts against values read independently
+// with fontTools 4 (hmtx advance of the glyph that the (3,1) cmap gives, times 1000/2048, rounded).
 func TestMetrics(t *testing.T) {
-	if helveticaWidths[' '] != 278 || helveticaWidths['A'] != 667 || helveticaBoldWidths['A'] != 722 || helveticaWidths['i'] != 222 {
-		t.Error("Helvetica widths differ from the AFM values")
-	}
-	for c, r := range winAnsiRune {
-		if r != 0 && (helveticaWidths[c] == 0 || helveticaBoldWidths[c] == 0) {
-			t.Errorf("code 0x%02X (%c) has no width", c, r)
+	for _, c := range []struct {
+		f    Font
+		r    rune
+		want int
+	}{
+		{Regular, ' ', 278}, {Regular, 'A', 667}, {Regular, 'i', 247}, {Regular, '€', 556},
+		{Bold, ' ', 278}, {Bold, 'A', 722}, {Bold, 'i', 289}, {Bold, '€', 556},
+		{Mono, 'A', 600}, {Mono, 'i', 600},
+	} {
+		b, _ := Encode(string(c.r))
+		if got := glyphWidth(c.f, b[0]); len(b) != 1 || got != float64(c.want) {
+			t.Errorf("font %d %q: width %v, want %d", c.f, c.r, got, c.want)
 		}
-		if r == 0 && helveticaWidths[c] != 0 {
-			t.Errorf("unused code 0x%02X has a width", c)
+	}
+	for f := range fonts {
+		for c, r := range winAnsiRune {
+			if r != 0 && (fonts[f].width[c] == 0 || fonts[f].gid[c] == 0) {
+				t.Errorf("font %d: code 0x%02X (%c) has no glyph or width", f, c, r)
+			}
+			if r == 0 && fonts[f].width[c] != 0 {
+				t.Errorf("font %d: unused code 0x%02X has a width", f, c)
+			}
 		}
 	}
 	if w := width([]byte("AAAA"), Regular, 10); w != 26.68 {
@@ -311,8 +330,8 @@ func TestTextLog(t *testing.T) {
 	}
 }
 
-// TestExternalTools checks the files with qpdf and pdftotext when they are installed (they are
-// development tools, not runtime dependencies).
+// TestExternalTools checks the files with qpdf, pdftotext and veraPDF when they are installed
+// (they are development tools, not runtime dependencies).
 func TestExternalTools(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sample.pdf")
@@ -335,7 +354,183 @@ func TestExternalTools(t *testing.T) {
 			t.Errorf("pdftotext: %v\n%s", err, out)
 		}
 	}
+	// veraPDF (https://verapdf.org) checks PDF/A-2b conformance when it is on PATH; the pdfa CI job
+	// installs it (scripts/verapdf.sh).
+	if v, err := exec.LookPath("verapdf"); err == nil {
+		ran = true
+		out, err := exec.Command(v, "--flavour", "2b", "--format", "text", path).CombinedOutput() // #nosec G204 -- test tool
+		if err != nil || !regexp.MustCompile(`(?m)^PASS .*sample\.pdf 2b$`).Match(out) {
+			t.Errorf("veraPDF: %v\n%s", err, out)
+		}
+	}
 	if !ran {
-		t.Skip("neither qpdf nor pdftotext is installed")
+		t.Skip("none of qpdf, pdftotext and verapdf is installed")
+	}
+}
+
+// TestPDFAParts checks the parts PDF/A-2b needs that this package writes (ADR-0019): the catalog
+// points to the XMP metadata and the output intent, the XMP identifies PDF/A-2b and repeats every
+// Info entry with the same value, the output intent embeds the sRGB profile, and the three fonts are
+// embedded TrueType subsets whose /Widths match the font programs. Conformance itself is checked
+// by veraPDF (TestExternalTools when it is installed, and the pdfa CI job).
+func TestPDFAParts(t *testing.T) {
+	d := New(Meta{Title: "Café & <Report>", Subject: "Line one\tline two – ü",
+		Created: time.Date(2026, 12, 15, 9, 30, 0, 0, time.UTC)})
+	d.Para(Line(T("Regular "), B("bold "), M("mono-0123 "), T("euro € bullet •")))
+	b := render(t, d)
+	f, err := parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(f.objs[1], []byte("/Metadata 7 0 R /OutputIntents [8 0 R]")) {
+		t.Errorf("catalog: %s", f.objs[1])
+	}
+	// XMP: unfiltered, ASCII, PDF/A-2b, and the same values as the Info dictionary.
+	meta := f.objs[7]
+	if !bytes.HasPrefix(meta, []byte("<< /Type /Metadata /Subtype /XML /Length ")) || bytes.Contains(meta, []byte("/Filter")) {
+		t.Fatalf("metadata stream dictionary: %.80s", meta)
+	}
+	var x struct {
+		Desc struct {
+			Part        string `xml:"http://www.aiim.org/pdfa/ns/id/ part"`
+			Conformance string `xml:"http://www.aiim.org/pdfa/ns/id/ conformance"`
+			Title       alt    `xml:"http://purl.org/dc/elements/1.1/ title"`
+			Description alt    `xml:"http://purl.org/dc/elements/1.1/ description"`
+			CreatorTool string `xml:"http://ns.adobe.com/xap/1.0/ CreatorTool"`
+			CreateDate  string `xml:"http://ns.adobe.com/xap/1.0/ CreateDate"`
+			Producer    string `xml:"http://ns.adobe.com/pdf/1.3/ Producer"`
+		} `xml:"RDF>Description"`
+	}
+	packet := meta[bytes.Index(meta, []byte("stream\n"))+len("stream\n") : len(meta)-len("\nendstream")]
+	if err := xml.Unmarshal(packet[bytes.Index(packet, []byte("<x:xmpmeta")):bytes.Index(packet, []byte("<?xpacket end"))], &x); err != nil {
+		t.Fatal(err)
+	}
+	got := x.Desc
+	if got.Part != "2" || got.Conformance != "B" || got.Title.Li != "Café & <Report>" || got.Description.Li != "Line one\tline two – ü" ||
+		got.CreatorTool != Creator || got.Producer != Producer || got.CreateDate != "2026-12-15T09:30:00+00:00" {
+		t.Errorf("XMP: %+v", got)
+	}
+	for _, want := range []string{"/Title " + infoString("Café & <Report>"), "/Subject " + infoString("Line one\tline two – ü"),
+		"/Creator (" + Creator + ")", "/Producer (" + Producer + ")", "/CreationDate (D:20261215093000+00'00)"} {
+		if !bytes.Contains(f.objs[6], []byte(want)) {
+			t.Errorf("Info lacks %s: %s", want, f.objs[6])
+		}
+	}
+	if !bytes.Contains(f.objs[8], []byte("/S /GTS_PDFA1")) || !bytes.Contains(f.objs[9], []byte("/N 3 /Filter /ASCII85Decode")) {
+		t.Errorf("output intent: %s %.60s", f.objs[8], f.objs[9])
+	}
+	if icc := ascii85Body(t, f.objs[9]); !bytes.Equal(icc, srgbICC) {
+		t.Error("the embedded ICC profile differs from sRGB2014.icc")
+	}
+	// Fonts: subset TrueType with WinAnsiEncoding; the descriptor points to the program.
+	for i, ps := range []string{"GoRegular", "Go-Bold", "GoMono"} {
+		fd := f.objs[3+i]
+		if !regexp.MustCompile(`^<< /Type /Font /Subtype /TrueType /BaseFont /[A-Z]{6}\+`+ps+` /FirstChar 32 /LastChar 255 /Widths \[`).Match(fd) ||
+			!bytes.Contains(fd, []byte("/Encoding /WinAnsiEncoding /FontDescriptor "+strconv.Itoa(10+i)+" 0 R")) {
+			t.Errorf("font %d: %s", i, fd)
+		}
+		if !bytes.Contains(f.objs[10+i], []byte("/FontFile2 "+strconv.Itoa(13+i)+" 0 R")) {
+			t.Errorf("font descriptor %d: %s", i, f.objs[10+i])
+		}
+		prog := ascii85Body(t, f.objs[13+i])
+		if !bytes.Contains(f.objs[13+i], []byte(fmt.Sprintf("/Length1 %d ", len(prog)))) {
+			t.Errorf("font program %d: /Length1 is not the decoded length %d", i, len(prog))
+		}
+		sub, err := parseTrueType(prog)
+		if err != nil {
+			t.Fatalf("embedded font %d does not parse: %v", i, err)
+		}
+		if sub.width != fonts[i].width || sub.psName != ps {
+			t.Errorf("embedded font %d: widths or name differ from the original", i)
+		}
+		if checksum(prog) != 0xB1B0AFBA {
+			t.Errorf("embedded font %d: checkSumAdjustment wrong", i)
+		}
+		// Glyphs shown keep their outline; glyphs not shown are emptied.
+		outline := func(r rune) bool {
+			c, _ := Encode(string(r))
+			g := sub.gid[c[0]]
+			return sub.loca[g+1] > sub.loca[g]
+		}
+		if !outline([]rune{'P', 'b', 'm'}[i]) || outline('Q') {
+			t.Errorf("embedded font %d: subset keeps the wrong glyphs", i)
+		}
+	}
+	if !outlineIn(t, f.objs[13], '€') || !outlineIn(t, f.objs[13], '•') {
+		t.Error("Euro sign or bullet not in the regular subset")
+	}
+}
+
+// alt is an XMP language alternative (rdf:Alt) with one x-default entry.
+type alt struct {
+	Li string `xml:"http://www.w3.org/1999/02/22-rdf-syntax-ns# Alt>li"`
+}
+
+// ascii85Body decodes the ASCII85 data of a stream object.
+func ascii85Body(t *testing.T, obj []byte) []byte {
+	t.Helper()
+	data := obj[bytes.Index(obj, []byte("stream\n"))+len("stream\n") : len(obj)-len("\nendstream")]
+	data = bytes.TrimSuffix(data, []byte("~>"))
+	out := make([]byte, 4*len(data))
+	n, _, err := ascii85.Decode(out, data, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out[:n]
+}
+
+func outlineIn(t *testing.T, obj []byte, r rune) bool {
+	sub, err := parseTrueType(ascii85Body(t, obj))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := Encode(string(r))
+	g := sub.gid[c[0]]
+	return sub.loca[g+1] > sub.loca[g]
+}
+
+// TestFontTables checks the embedded fonts as the ADR records them: PostScript names, embedding
+// permitted without restriction (OS/2 fsType 0), a glyph for every WinAnsi character, 1/1000-em
+// metrics for the font descriptor.
+func TestFontTables(t *testing.T) {
+	for f, want := range []struct {
+		ps    string
+		fixed bool
+		stemV int
+	}{{"GoRegular", false, 77}, {"Go-Bold", false, 107}, {"GoMono", true, 72}} {
+		ft := fonts[f]
+		if ft.psName != want.ps || ft.fixedPitch != want.fixed || ft.fsType != 0 || ft.unitsPerEm != 2048 || ft.stemV != want.stemV {
+			t.Errorf("font %d: %s fixed=%v fsType=%d upem=%d stemV=%d", f, ft.psName, ft.fixedPitch, ft.fsType, ft.unitsPerEm, ft.stemV)
+		}
+	}
+	if _, err := parseTrueType([]byte("not a font")); err == nil {
+		t.Error("garbage parsed as a font")
+	}
+	if _, err := parseTrueType(fonts[Regular].data[:2000]); err == nil {
+		t.Error("truncated font parsed")
+	}
+}
+
+// TestICCProfile pins the embedded sRGB profile: the ICC's sRGB2014.icc, unchanged (its licence
+// does not allow an altered copy under the original identification).
+func TestICCProfile(t *testing.T) {
+	sum := sha256.Sum256(srgbICC)
+	if hex.EncodeToString(sum[:]) != "384b832de3412066743b52a75ee906b6fb9fb8d9e09e936fc2c43223815c6e0a" {
+		t.Fatal("sRGB2014.icc changed")
+	}
+	if len(srgbICC) != 3024 || string(srgbICC[12:20]) != "mntrRGB " || srgbICC[8] != 2 ||
+		!bytes.Contains(srgbICC, []byte("Copyright International Color Consortium, 2015")) {
+		t.Error("not the ICC v2 display-class sRGB profile")
+	}
+}
+
+// TestGoldenSHA256 pins the bytes of one document, so that any change to the output (layout,
+// fonts, subsetting, metadata) is a deliberate one. Update the hash only together with the change
+// that explains it.
+func TestGoldenSHA256(t *testing.T) {
+	sum := sha256.Sum256(render(t, sample(40)))
+	const want = "d4ec111fb0e29acce0822df98c228dd65efe4eabcdfbb59387f9dbbe7c9f5866"
+	if got := hex.EncodeToString(sum[:]); got != want {
+		t.Errorf("sample PDF SHA-256 %s, want %s", got, want)
 	}
 }

@@ -77,10 +77,11 @@ or sent (PRD FR-EVD-12).
 The PDF is deterministic: it is rendered from the report data alone (no clock; the weekly report
 has no generation date, so the PDF has no `/CreationDate`; the file identifier is a hash of the
 content), so the same ledger gives a byte-identical PDF, and its SHA-256 can be recorded. Rendering
-the PDF from the JSON file gives the same bytes. The PDF uses the standard PDF fonts with their
-Latin character set: `→` is written `->`, and characters outside the set (for example CJK or emoji
-in a provider change title) appear as `[U+XXXX]`, with a note at the end of the report; the JSON
-and HTML keep the original text. The PDF is **not** PDF/A (ADR-0011 lists what is missing).
+the PDF from the JSON file gives the same bytes. The PDF embeds subsets of the Go fonts and
+shows their WinAnsi Latin character set: `→` is written `->`, and characters outside the set (for
+example CJK or emoji in a provider change title) appear as `[U+XXXX]`, with a note at the end of
+the report; the JSON and HTML keep the original text. The PDF conforms to **PDF/A-2b**, checked
+with veraPDF in CI (ADR-0019).
 
 JSON outline:
 
@@ -159,8 +160,6 @@ record.
 
 ## 7. Not built yet
 
-- **PDF/A.** The PDF (built, ADR-0011) does not embed its fonts and has no XMP metadata or
-  output intent, so it is not PDF/A; that is a documented follow-up.
 - **Chat delivery.** The report is emailed (§6), not posted to Slack or Teams.
 - **Per-subscription reports.** v1 has one run store per customer; per-subscription filtering
   (FR-ALR-04 "per subscription") comes with multi-tenant storage.

@@ -11,6 +11,9 @@
 #      collection is tenant-instability-suspected (stability re-read),
 #   4. the scheduler re-tests a suspected drift soon after, instead of a whole interval later.
 # No network access and no credentials are needed.
+#
+# DEMO_ARTIFACTS=DIR keeps the report PDFs (DIR/pdf) and the drift and changelog feeds (DIR/feeds)
+# for the external validators run in CI (scripts/verapdf.sh, scripts/feedvalidate.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,11 +22,20 @@ if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 |
   make build >/dev/null # missing, or built before the public command existed
 fi
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
+LOOPSERVE_PID=
+trap '[[ -z "$LOOPSERVE_PID" ]] || kill "$LOOPSERVE_PID" 2>/dev/null; rm -rf "$WORK"' EXIT
 
 step() { printf '\n== %s\n' "$*"; }
 fail() { printf 'DEMO FAILED: %s\n' "$*" >&2; exit 1; }
 verdict_of() { grep -o '"overallVerdict": *"[A-Z_]*"' "$1/summary.json" | grep -o '[A-Z_]*"$' | tr -d '"'; }
+# keep KIND FILE...: copy files to $DEMO_ARTIFACTS/KIND when DEMO_ARTIFACTS is set.
+keep() {
+  [[ -n "${DEMO_ARTIFACTS:-}" ]] || return 0
+  local kind=$1
+  shift
+  mkdir -p "$DEMO_ARTIFACTS/$kind"
+  cp "$@" "$DEMO_ARTIFACTS/$kind/"
+}
 
 step "1. Validate fixtures"
 "$BIN/emctl" fixtures validate fixtures/sim fixtures/m365 fixtures/slack fixtures/gmail \
@@ -80,6 +92,7 @@ if "$BIN/emctl" report --pack "$WORK/tampered" --out "$WORK/x.html" >/dev/null 2
 fi
 echo "report refused for the tampered pack, as required"
 if [[ -n "${DEMO_KEEP:-}" ]]; then cp "$WORK/drift-report.html" "$DEMO_KEEP"; fi
+keep pdf "$WORK/drift-report.pdf"
 
 step "5b. Seed verification: a seeded item lost from the tenant after seeding is SEED_INCOMPLETE, not FAIL"
 "$BIN/emctl" demo --out "$WORK/seedlost" --drift seed-item-lost | grep -E '^run'
@@ -165,6 +178,7 @@ echo "-- next period: one more run with the new key, a second pack, and continui
 grep -q "Period Validation Evidence Report" "$WORK/period2.report.html" || fail "period report not written"
 grep -q "Published ledger heads checked (P11)" "$WORK/period2.report.html" || fail "period report lacks the P11 result"
 [[ "$(head -c 5 "$WORK/period2.report.pdf")" == "%PDF-" ]] || fail "period report PDF not written"
+keep pdf "$WORK/period2.report.pdf"
 
 step "8. Scheduler: a suspected drift is re-collected 10 minutes later, not a day later (simulated clock)"
 SSTORE="$WORK/sched-store"
@@ -202,6 +216,8 @@ grep -q '"status": "drift-detected"' "$WORK/weekly/weekly-$WEEK.json" || fail "w
 echo "-- the weekly PDF is deterministic: the same ledger gives a byte-identical file"
 "$BIN/emctl" weekly --store "$SSTORE" --week "$WEEK" --out "$WORK/weekly-again" >/dev/null
 cmp -s "$WORK/weekly/weekly-$WEEK.pdf" "$WORK/weekly-again/weekly-$WEEK.pdf" || fail "weekly PDF differs between two renders"
+grep -aq '<pdfaid:part>2</pdfaid:part>' "$WORK/weekly/weekly-$WEEK.pdf" || fail "weekly PDF does not declare PDF/A-2"
+keep pdf "$WORK/weekly/weekly-$WEEK.pdf"
 
 step "9. Customer templates: separate, unsigned, to be completed and signed by the customer (FR-EVD-10)"
 EVENT=$(grep -o '"signature":"[^"]*","stream":"[^"]*","to":"confirmed"' "$L" | sed -n 1p) # canonical JSON: sorted keys
@@ -246,7 +262,62 @@ done
 grep -q '(accessed 20[0-9][0-9]-[0-9][0-9]-[0-9][0-9])' "$WORK/public/limitations.html" || fail "the limitations page shows no access date"
 echo "public pages written twice with the same bytes (not published: that is the founder's decision)"
 
+step "9d. Drift feeds and the public changelog feeds (F-FEED-01/02): Atom, JSON Feed, RSS"
+# A simulated provider changelog, served on the loopback interface (no network): the change
+# watcher polls it, and a named analyst links its entry to the confirmed drift of step 6, so the
+# feeds carry a linked change and the changelog an attributed entry.
+mkdir -p "$WORK/notices" "$WORK/feeds"
+cat >"$WORK/notices/changes.rss" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Simulated provider changes (demo fixture)</title>
+<link>https://example.com/sim/changes</link><description>Simulated provider notices for the offline demo.</description>
+<item><guid>sim-change-1</guid><title>Simulated chat: the edited flag is no longer returned</title>
+<link>https://example.com/sim/changes/1</link><pubDate>Tue, 15 Dec 2026 08:00:00 GMT</pubDate>
+<description>Simulated provider change for the offline demo. Not a real provider announcement.</description></item>
+</channel></rss>
+XML
+go run ./tools/loopserve "$WORK/notices" >"$WORK/loopserve.log" 2>&1 &
+LOOPSERVE_PID=$!
+for _ in $(seq 1 300); do grep -q 'listening on port' "$WORK/loopserve.log" && break; sleep 0.1; done
+PORT=$(sed -n 's/^loopserve listening on port \([0-9]*\)$/\1/p' "$WORK/loopserve.log")
+[[ -n "$PORT" ]] || fail "the loopback notice server did not start: $(cat "$WORK/loopserve.log")"
+cat >"$WORK/sources.yaml" <<YAML
+apiVersion: evidencemesh.io/v1
+kind: WatchSources
+spec:
+  sources:
+    - id: sim-changes
+      providers: [sim]
+      kind: feed
+      url: "http://127.0.0.1:$PORT/changes.rss"
+      citation: "demo fixture (scripts/demo.sh), simulated provider"
+YAML
+WATCH="$STORE/watch"
+# --backfill 87600h (ten years): the fixed publication date is recorded whatever the machine's date.
+"$BIN/emctl" watch poll --sources "$WORK/sources.yaml" --dir "$WATCH" --backfill 87600h
+kill "$LOOPSERVE_PID" 2>/dev/null || true
+wait "$LOOPSERVE_PID" 2>/dev/null || true
+LOOPSERVE_PID=
+CHANGE=$(grep -o '"id":"[^"]*"' "$WATCH/changes.jsonl" | head -n 1 | cut -d'"' -f4)
+[[ -n "$CHANGE" ]] || fail "the change watcher recorded no change"
+"$BIN/emctl" watch link --dir "$WATCH" --change "$CHANGE" --stream "$STREAM" --signature "$SIG" --type documented \
+  --linker "Demo analyst" --rationale "The simulated notice describes the removed edited flag."
+SITE=https://feeds.evidencemesh.example/demo/
+"$BIN/emctl" watch feed --dir "$WATCH" --ledger "$L" --name demo --link "$SITE" --self "${SITE}drift.atom" --out "$WORK/feeds/drift.atom"
+"$BIN/emctl" watch feed --dir "$WATCH" --ledger "$L" --name demo --format json --link "$SITE" --self "${SITE}drift.json" --out "$WORK/feeds/drift.json"
+"$BIN/emctl" watch feed --dir "$WATCH" --ledger "$L" --name demo --format rss --link "$SITE" --self "${SITE}drift.rss" --out "$WORK/feeds/drift.rss"
+# --delay 0s: publish the confirmed, attributed drift at once (the default waits 7 days).
+"$BIN/emctl" changelog --store "$STORE" --out "$WORK/feeds/changelog" --delay 0s --site-url "${SITE}changelog/" | sed -n 1,2p
+grep -q 'Drift confirmed' "$WORK/feeds/drift.atom" || fail "the Atom drift feed lacks the confirmed drift"
+grep -q '"attribution": "documented"' "$WORK/feeds/changelog/changelog.json" || fail "the changelog lacks the attributed drift"
+for f in drift.atom drift.json drift.rss changelog/changelog.feed.json changelog/changelog.rss; do
+  [[ -s "$WORK/feeds/$f" ]] || fail "$f not written"
+done
+keep feeds "$WORK/feeds/drift.atom" "$WORK/feeds/drift.json" "$WORK/feeds/drift.rss" \
+  "$WORK/feeds/changelog/changelog.feed.json" "$WORK/feeds/changelog/changelog.rss"
+echo "drift feeds (Atom 1.0, JSON Feed 1.1, RSS 2.0) and changelog feeds (JSON Feed 1.1, RSS 2.0) written"
+
 step "10. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, one message proven part of its sealed run by an item inclusion proof, drift detected (FAIL) and its pack verified, lost seed data reported as SEED_INCOMPLETE (not FAIL), eventual consistency waited out inside the pre-registered settle window, data lost during collection labelled tenant-instability-suspected by the stability re-read, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), customer templates written unsigned for the customer to complete, a deterministic Change Event exported with every customer-decision field empty, and the public methodology and limitations pages generated deterministically.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, one message proven part of its sealed run by an item inclusion proof, drift detected (FAIL) and its pack verified, lost seed data reported as SEED_INCOMPLETE (not FAIL), eventual consistency waited out inside the pre-registered settle window, data lost during collection labelled tenant-instability-suspected by the stability re-read, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), customer templates written unsigned for the customer to complete, a deterministic Change Event exported with every customer-decision field empty, and the public methodology and limitations pages generated deterministically, and the drift and public changelog feeds written.\n'

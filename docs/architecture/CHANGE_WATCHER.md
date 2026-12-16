@@ -173,7 +173,15 @@ RSS requires the channel `<link>` to be the absolute URL of the web site the fee
 The server never takes it from the request's `Host` header. It comes from configuration: `emserver
 --public-url https://host[/prefix]` (or `emctl watch feed --link URL`). Without it,
 `/api/v1/feed.rss` answers 404 and says why. The same setting gives the JSON feed its
-`home_page_url` and `feed_url`, and the RSS feed its `<atom:link rel="self">`.
+`home_page_url` and `feed_url`, the RSS feed its `<atom:link rel="self">`, and the Atom feed its
+`<link rel="self">` and `<link rel="alternate">` (`emctl watch feed --self URL --link URL`).
+
+In the Atom feed (RFC 4287, https://www.rfc-editor.org/rfc/rfc4287, accessed 2026-12-16) every
+entry carries its text as `<content type="text">`. RFC 4287 §4.1.1.1 says an entry without
+`atom:content` "MUST contain at least one atom:link element with a rel attribute value of
+'alternate'", and drift entries have no web page to link to; until 2026-12-16 the text was an
+`atom:summary`, which the W3C Feed Validation Service reported as "Missing content or alternate
+link". The external validation of all the feeds is described in §6.1.
 
 **Included:**
 - drift events that reached `confirmed`, `flaky` or `resolved`. Suspected events are left out,
@@ -202,7 +210,7 @@ In the JSON feed (spec: https://www.jsonfeed.org/version/1.1/, accessed 2026-12-
 | `version` | `https://jsonfeed.org/version/1.1` |
 | `title`, `description`, `authors`, `language` | Feed name, the scope note, "EvidenceMesh", `en` |
 | item `id` | The Atom entry ID (`urn:evidencemesh:drift:…` or `urn:evidencemesh:change:…`), stable |
-| item `title`, `content_text` | The Atom title and summary |
+| item `title`, `content_text` | The Atom title and content text |
 | item `date_published` | The Atom `updated` time (RFC 3339) |
 | item `tags` | The Atom categories |
 | item `url` | Change entries only, and only for an `http(s)` link from the change log |
@@ -220,7 +228,7 @@ In the RSS feed (spec: https://www.rssboard.org/rss-specification, version 2.0.1
 | channel `title`, `link`, `description`, `language` | Feed name, the public site URL, the scope note, `en` |
 | channel `lastBuildDate` | The newest item's time (the epoch when empty), never the clock |
 | channel `atom:link rel="self"` | The feed's own URL, with `xmlns:atom` declared on `<rss>`, as the W3C feed validator's documentation shows (https://validator.w3.org/feed/docs/warning/MissingAtomSelfLink.html) |
-| item `title`, `description` | The Atom title and summary |
+| item `title`, `description` | The Atom title and content text |
 | item `guid isPermaLink="false"` | The Atom entry ID: a URN, so it is not a permalink (the spec's default is `true`) |
 | item `pubDate` | RFC 822 with a four-digit year and `+0000`, e.g. `Tue, 15 Dec 2026 09:10:00 +0000` |
 | item `category` | The Atom categories |
@@ -239,10 +247,8 @@ each rule quoted from the specification text in the package comment (both pages 
 `<rss version="2.0">` with a single `<channel>`, channel `title`, `link` and `description`, a
 `title` or `description` per item, RFC 822 dates (two- or four-digit year), `isPermaLink` and
 permalink `guid`s, `enclosure` and `source` attributes, and every element the specification does
-not list in a declared namespace. Each rule has a negative test. This is not a full validator: the
-feeds have still not been run through an external validator such as the W3C feed validator
-(`UNVERIFIED` against the letter of FR-FEED-02's acceptance test, "validate with standard
-validators"), which needs network access to a third-party service.
+not list in a declared namespace. Each rule has a negative test. This is not a full validator; the
+external validators of §6.1 run on the demo's feeds in CI.
 
 **Public and authenticated feeds.** These drift feeds also carry drift that nobody attributed to
 a provider, including drift after a change of our own configuration, and need sign-in
@@ -250,6 +256,38 @@ a provider, including drift after a change of our own configuration, and need si
 public feeds are the provider changelog's (`emctl changelog`: `changelog.feed.json` and, with
 `--site-url`, `changelog.rss`; `docs/user-guide/PUBLIC_CHANGELOG.md`), which list only what the
 public changelog lists (FR-FEED-01) and are checked by the same package.
+
+### 6.1 External validation (FR-FEED-02)
+
+FR-FEED-02's acceptance test is "validate with standard validators". The CI job `feeds` runs
+`scripts/feedvalidate.sh` on the five feeds the offline demo writes (`scripts/demo.sh` step 9d,
+kept with `DEMO_ARTIFACTS=DIR`): the drift feeds `drift.atom`, `drift.rss`, `drift.json` and the
+public changelog feeds `changelog.rss`, `changelog.feed.json`. Everything runs offline: the feeds
+are served on 127.0.0.1 by `tools/loopserve` and no third-party service is called. What exists
+and was checked (all accessed 2026-12-16):
+
+| Format | Validator | Pinned as |
+|---|---|---|
+| Atom 1.0, RSS 2.0 | The W3C Feed Validation Service's own code, https://github.com/w3c/feedvalidator (the code behind https://validator.w3.org/feed/; MIT-style licence in its `LICENSE`), run by `tools/feedvalidate/w3c_feedvalidator.py` | Commit `e2700985840aedba33744317f0045dfecb7fd709` (the project has no release tags); Python packages by version and SHA-256 (`tools/feedvalidate/requirements.txt`, `pip --require-hashes`) |
+| JSON Feed 1.1 | The JSON Feed Validator linked from https://www.jsonfeed.org/code/ (https://validator.jsonfeed.org), source https://github.com/manton/jsonfeed-validator (MIT): a Sinatra app that checks a feed against its JSON schema for version 1.1 and warns on a missing `home_page_url` or `feed_url` | Commit `162ec51d2f9ddd66be07601d188510b731afe458` (no release tags); Ruby 3.2.8 as its Gemfile requires; every gem in its `Gemfile.lock` checked against the SHA-256 published on rubygems.org (`tools/feedvalidate/jsonfeed-validator-gems.sha256`) and installed from those files only |
+
+The W3C validator does not check JSON Feed, and the JSON Feed validator checks only JSON Feed, so
+each format has one external validator. A file fails on any error, and on any warning except one:
+`DuplicateUpdated` in the Atom drift feed. Every drift transition recorded by one run has that
+run's observation time, so entries of one run share it; the validator's documentation says "If the
+two atom:entry elements in question were updated at the same time, then no action is necessary"
+(https://validator.w3.org/feed/docs/warning/DuplicateUpdated.html).
+
+**Run here on 2026-12-16:** all five feeds passed (`drift.atom` with five allowed
+`DuplicateUpdated` warnings; the other four with no warning). Broken copies failed as expected:
+an Atom entry without content, an RSS channel without `description`, and a JSON item without
+`title` or with a number as `date_published`. The first run of the W3C validator found a real
+defect: Atom drift entries carried their text only in `atom:summary` and had no alternate link
+(RFC 4287 §4.1.1.1, see §6), and the feed had no self link; both were fixed.
+
+What this does not cover: the validators check the format, not whether an item's content is
+right (that is the job of the tests and of `internal/feedspec`), and the feeds served by
+`emserver` are the same renderers' output but are not themselves run through the validators.
 
 
 ## 7. CLI

@@ -33,7 +33,9 @@ jobs:
     # PRD FR-FIX-01: expanding a fixture set is a pure function of the file, so its expectedHash is
     # byte-identical on every OS and architecture. The golden pins (internal/fixture/golden_test.go)
     # and the determinism tests run on Linux amd64, Linux 386 (32-bit int), macOS arm64 and
-    # Windows amd64. The ubuntu job above runs them too, with -race.
+    # Windows amd64. The ubuntu job above runs them too, with -race. The PDF writer's golden SHA-256
+    # (internal/report/pdf TestGoldenSHA256, ADR-0019) runs on the same four platforms: the same
+    # report gives the same PDF bytes everywhere.
     strategy:
       fail-fast: false
       matrix:
@@ -62,6 +64,7 @@ jobs:
         run: |
           go env GOOS GOARCH
           go test -count=1 -run 'Golden|Determinism|Schema' -v ./internal/fixture/
+          go test -count=1 -run 'Golden|Deterministic' -v ./internal/report/pdf/
   go-windows:
     # ADR-0014: file locks on Windows (LockFileEx, internal/filelock/flock_windows.go). Runs the
     # tests of every package that takes a file lock (filelock itself, the ledger, the fixture
@@ -94,6 +97,60 @@ jobs:
         run: go test -count=1 ./internal/filelock/... ./internal/drift/... ./internal/fixture/registry/... ./internal/watch/... ./internal/scheduler/...
       - name: emctl multi-process tests
         run: go test -count=1 -v -run '^(TestConcurrentDemosShareOneStore|TestScheduleRefusesSecondScheduler|TestScheduleWorkerNeedsSharedQueueAndNoSideTasks|TestAlertsRefusesBusyCursor)$' ./cmd/emctl/
+  pdfa:
+    # ADR-0019: the report PDFs conform to PDF/A-2b. veraPDF (the veraPDF consortium's validator;
+    # pinned release, SHA-256 and OpenPGP signature checked by scripts/verapdf.sh) validates the
+    # PDFs the demo writes (run, period and weekly report) and the report test renders
+    # (EM_PDF_OUT: run, period, period with gaps, and four weekly variants), and fails on any
+    # non-conformance.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: report PDFs (offline demo and report tests)
+        run: |
+          DEMO_ARTIFACTS="$RUNNER_TEMP/artifacts" ./scripts/demo.sh
+          mkdir -p "$RUNNER_TEMP/artifacts/pdf-tests"
+          EM_PDF_OUT="$RUNNER_TEMP/artifacts/pdf-tests" go test -count=1 -run PDF ./internal/report/
+          ls -l "$RUNNER_TEMP"/artifacts/pdf "$RUNNER_TEMP"/artifacts/pdf-tests
+      - name: veraPDF 1.30.4, PDF/A-2b profile
+        env:
+          VERAPDF_HOME: ${{ runner.temp }}/verapdf
+          VERAPDF_REQUIRE_SIGNATURE: "1"
+        run: ./scripts/verapdf.sh "$RUNNER_TEMP"/artifacts/pdf/*.pdf "$RUNNER_TEMP"/artifacts/pdf-tests/*.pdf
+  feeds:
+    # PRD FR-FEED-02 acceptance ("Feeds validate with standard validators"): the demo's drift feeds
+    # (Atom 1.0, RSS 2.0, JSON Feed 1.1) and public changelog feeds (RSS 2.0, JSON Feed 1.1) are run
+    # through the W3C Feed Validation Service's code (Atom, RSS) and the JSON Feed Validator
+    # (JSON Feed), both pinned by commit and run offline on the loopback interface
+    # (scripts/feedvalidate.sh says what is pinned and which warning is allowed, and why).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # The JSON Feed validator's Gemfile requires Ruby 3.2.8 and its lockfile was written by
+      # Bundler 2.7.1.
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: "3.2.8"
+          bundler: "2.7.1"
+      - name: feeds (offline demo)
+        run: DEMO_ARTIFACTS="$RUNNER_TEMP/artifacts" ./scripts/demo.sh
+      - name: W3C feed validator (Atom, RSS) and JSON Feed validator
+        env:
+          FEEDVALIDATE_HOME: ${{ runner.temp }}/feedvalidate
+        run: ./scripts/feedvalidate.sh "$RUNNER_TEMP/artifacts/feeds"
   postgres:
     # ADR-0002: the PostgreSQL job queue (internal/queue/pgqueue) and fixture registry
     # (internal/fixture/registry/pgregistry) run the same conformance suites as their in-memory

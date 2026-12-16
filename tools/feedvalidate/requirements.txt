@@ -1,0 +1,23 @@
+# Python packages for the W3C Feed Validation Service code (w3c/feedvalidator), pinned by version
+# and SHA-256 (pip install --require-hashes). Versions and hashes from https://pypi.org/pypi/<name>/<version>/json,
+# read on 2026-12-16; every file PyPI lists for the version is allowed, so any platform can install.
+#
+# The project's requirements.txt lists lxml, html5lib and rdflib. Validation needs html5lib (imported by
+# feedvalidator/validators.py) with its dependencies six and webencodings; rdflib (with pyparsing) is
+# imported only to check RSS 1.0 (RDF) feeds. lxml is left out: in the pinned commit it is imported only
+# by feedfinder.py (finding feeds in web pages), which validation does not use.
+html5lib==1.1 \
+    --hash=sha256:0d78f8fde1c230e99fe37986a60526d7049ed4bf8a9fadbad5f00e22e58e041d \
+    --hash=sha256:b2e5b40261e20f354d198eae92afc10d750afb487ed5e50f9c4eaf07c184146f
+pyparsing==3.3.4 \
+    --hash=sha256:908d480b884e4c8418067f47abf4c4a90ac920b2b4e9436d6ca18080337b2dac \
+    --hash=sha256:dc235457bb2f8ec8dd7c902195634c4287a65c7a8cd616570a530538299fc260
+rdflib==7.6.0 \
+    --hash=sha256:30c0a3ebf4c0e09215f066be7246794b6492e054e782d7ac2a34c9f70a15e0dd \
+    --hash=sha256:6c831288d5e4a5a7ece85d0ccde9877d512a3d0f02d7c06455d00d6d0ea379df
+six==1.17.0 \
+    --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274 \
+    --hash=sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81
+webencodings==0.6.1 \
+    --hash=sha256:565f9ad031c702dae404e27a099e3e09186a3ab1b9520f06d215502b651fd910 \
+    --hash=sha256:7fab6269c8bf237c657876b52058ccb182e861518d1c695c1a9aaa8c1c105d5b

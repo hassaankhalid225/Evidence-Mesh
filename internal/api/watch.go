@@ -157,7 +157,10 @@ func toChangeEntry(seq int, c watch.Change) ChangeEntry {
 // handleFeed serves the Atom drift feed (FR-DRF-07): drift events from the verified ledger and,
 // when a watcher is configured, provider drift candidates and recorded links.
 func (s *orgServer) handleFeed(w http.ResponseWriter, r *http.Request) *Problem {
-	return s.serveFeed(w, r, watch.RenderDriftFeed, mediaAtom)
+	site := s.feedSite("/api/v1/feed.atom")
+	return s.serveFeed(w, r, func(name string, ev []drift.Event, ch []watch.Change, l []watch.Link) ([]byte, error) {
+		return watch.RenderDriftFeed(name, site, ev, ch, l)
+	}, mediaAtom)
 }
 
 // feedSite is the configured public site and the given feed's own URL (empty when no public URL
