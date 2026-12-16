@@ -615,6 +615,19 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	} {
 		withHeaders[op] = append(withHeaders[op], list...)
 	}
+	// Several organisations (ADR-0017): /me names the caller's organisation, and a person's.
+	multi, orgA, orgB := twoOrgs(t, nil)
+	for op, list := range map[string][]hsample{
+		"GET /api/v1/me": {{sample{multi, "/api/v1/me", 200}, []string{"Authorization", "Bearer " + orgA.token}},
+			{sample{multi, "/api/v1/me", 200}, []string{"Authorization", "Bearer " + orgB.grantTok}},
+			{sample{multi, "/api/v1/me", 200}, []string{"Cookie", SessionCookie + "=" + addOrgSession(t, multi, "b", "both")}},
+			{sample{multi, "/api/v1/me", 200}, []string{"Cookie", SessionCookie + "=" + addOrgSession(t, multi, "a", orgA.auditor)}},
+			{sample{multi, "/api/v1/me", 401}, nil}},
+		"GET /api/v1/streams": {{sample{multi, "/api/v1/streams", 200}, []string{"Authorization", "Bearer " + orgB.token}},
+			{sample{multi, "/api/v1/streams?org=a", 400}, []string{"Authorization", "Bearer " + orgB.token}}},
+	} {
+		withHeaders[op] = append(withHeaders[op], list...)
+	}
 	samples := map[string][]sample{
 		"GET /api/v1/packs/preview": {{good, preview, 200}, {gapped, preview, 200}, {tampered, preview, 200},
 			{good, preview + "&streams=" + chatStream, 200},
