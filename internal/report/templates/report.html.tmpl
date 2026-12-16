@@ -108,7 +108,7 @@ Supply the publisher's key and a trusted TSA root to <code>emverify</code> to re
 {{if .Criteria}}<table><tr><th>ID</th><th>Assertion</th><th>Threshold</th><th class="num">Findings outside limitations</th><th class="num">Covered by limitations</th><th>Outcome</th></tr>
 {{range .Criteria}}<tr><td class="mono">{{.ID}}</td><td>{{.Assertion}}{{if .Subjects}}<br><small class="mono">{{join .Subjects "; "}}</small>{{end}}</td><td>{{.Threshold}}</td><td class="num">{{.Findings}}</td><td class="num">{{.Covered}}</td><td>{{if eq .Status "met"}}<span class="ok">{{status .Status}}</span>{{else if eq .Status "not-met"}}<span class="bad">{{status .Status}}</span>{{else}}<span class="w">{{status .Status}}</span>{{end}}</td></tr>{{end}}
 </table>
-<p><small>Computed from the results by the explicit rules of criteria version {{.Plan.AssertionCriteria.Version}} and recomputed offline by check V19. A criterion is met when its findings outside documented known limitations do not exceed its threshold; when the seeded ground truth is not proven intact (SEED_INCOMPLETE), no criterion is assessed.</small></p>{{end}}
+<p><small>Computed from the results by the explicit rules of criteria version {{.Plan.AssertionCriteria.Version}} and recomputed offline by check V20. A criterion is met when its findings outside documented known limitations do not exceed its threshold; when the seeded ground truth is not proven intact (SEED_INCOMPLETE), no criterion is assessed.</small></p>{{end}}
 {{if .Seed}}<h3>Seed verification</h3>
 <p>{{.Seed}}</p>{{if .SeedIssues}}<ul>{{range .SeedIssues}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
 <h3>Findings</h3>

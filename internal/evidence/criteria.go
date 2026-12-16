@@ -21,7 +21,7 @@ import (
 // records, criterion by criterion, whether it is met or not met (manifest.criteriaAssessment).
 // The assessment is computed only by the explicit rules below from the reconciliation results;
 // it never changes the results, the result hash or the verdict, which follow the rule set's
-// verdict policy. The verifier recomputes it (check V19).
+// verdict policy. The verifier recomputes it (check V20).
 
 // CriteriaVersion identifies the derivation and assessment rules in this file. A change to how
 // criteria are derived or assessed needs a new version, and the verifier keeps every released one
@@ -652,7 +652,7 @@ func criteriaProblems(ac *AssertionCriteria, rs reconcile.RuleSet) []string {
 	return out
 }
 
-// checkCriteria is check V19: the assessment in the manifest is exactly the one the explicit rules
+// checkCriteria is check V20: the assessment in the manifest is exactly the one the explicit rules
 // give for the pre-registered criteria and the recomputed results.
 func checkCriteria(plan *Plan, man *Manifest, rs reconcile.RuleSet, res *reconcile.Result, gt *provider.GroundTruth) (bool, string) {
 	switch {

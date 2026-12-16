@@ -67,7 +67,7 @@ type Plan struct {
 	// AssertionCriteria pre-registers one explicit acceptance criterion per assertion (PRD
 	// FR-EVD-03), derived from the ground truth, recipe, rule catalogue and an optional customer
 	// requirement profile (criteria.go). The manifest records whether each is met
-	// (criteriaAssessment, check V19). Absent in plans built before CriteriaVersion.
+	// (criteriaAssessment, check V20). Absent in plans built before CriteriaVersion.
 	AssertionCriteria *AssertionCriteria `json:"assertionCriteria,omitempty"`
 }
 
@@ -146,7 +146,7 @@ type Manifest struct {
 	Wording           string            `json:"wording"`
 	// CriteriaAssessment is the criterion-by-criterion assessment of compliance with the plan's
 	// assertionCriteria (PRD FR-EVD-03; FSR Code 24.12.2 i), computed from the results by the
-	// explicit rules of AssessCriteria and recomputed by check V19. It is outside results, so it
+	// explicit rules of AssessCriteria and recomputed by check V20. It is outside results, so it
 	// changes neither resultHash nor the verdict. Absent when the plan has no criteria.
 	CriteriaAssessment *CriteriaAssessment `json:"criteriaAssessment,omitempty"`
 }

@@ -179,7 +179,7 @@ func TestPeriodReportShowsCriteriaAssessment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Assessment of compliance with acceptance criteria", "AC-MEAN-002", "1 of ", "not met: AC-MEAN-002", "check V19"} {
+	for _, want := range []string{"Assessment of compliance with acceptance criteria", "AC-MEAN-002", "1 of ", "not met: AC-MEAN-002", "check V20"} {
 		if !strings.Contains(string(html), want) {
 			t.Errorf("HTML lacks %q", want)
 		}

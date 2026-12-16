@@ -11,7 +11,7 @@ import (
 )
 
 // Per-assertion acceptance criteria (PRD FR-EVD-03) as the reports show them: the criteria
-// pre-registered in the plan, each with the manifest's met / not-met assessment (check V19
+// pre-registered in the plan, each with the manifest's met / not-met assessment (check V20
 // recomputed it before any report is built).
 
 // CriterionRow is one pre-registered acceptance criterion with its assessment.

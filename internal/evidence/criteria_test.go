@@ -46,7 +46,7 @@ func criterionStatus(a *evidence.CriteriaAssessment, id string) evidence.Criteri
 }
 
 // A clean run: every criterion is pre-registered in the signed plan and met; the populations are
-// the numbers the reconciliation then compares; V19 recomputes the assessment.
+// the numbers the reconciliation then compares; V20 recomputes the assessment.
 func TestCriteriaAllMetOnCleanRun(t *testing.T) {
 	b := buildPack(t, sim.DefaultProfile(), nil)
 	plan := readPlan(t, b.dir)
@@ -92,8 +92,8 @@ func TestCriteriaAllMetOnCleanRun(t *testing.T) {
 		t.Errorf("note %q", ac.Note)
 	}
 	rep := evidence.Verify(b.dir, b.strict())
-	if c := checkOf(rep, "V19"); !rep.OK || !c.OK || !strings.Contains(c.Detail, "all-met") {
-		t.Fatalf("V19 %+v; failed %v", c, failed(rep))
+	if c := checkOf(rep, "V20"); !rep.OK || !c.OK || !strings.Contains(c.Detail, "all-met") {
+		t.Fatalf("V20 %+v; failed %v", c, failed(rep))
 	}
 }
 
@@ -135,7 +135,7 @@ func TestCriteriaNotMetOnDrift(t *testing.T) {
 	if h, _ := evidence.ResultHash(&m.Results); h != m.ResultHash || a.ResultHash != m.ResultHash {
 		t.Errorf("result hash %s, assessed %s, recorded %s", h, a.ResultHash, m.ResultHash)
 	}
-	if rep := evidence.Verify(b.dir, b.strict()); !rep.OK || !checkOf(rep, "V19").OK {
+	if rep := evidence.Verify(b.dir, b.strict()); !rep.OK || !checkOf(rep, "V20").OK {
 		t.Fatal(failed(rep))
 	}
 }
@@ -157,21 +157,21 @@ func TestCriteriaNotAssessedWhenSeedIncomplete(t *testing.T) {
 	}
 }
 
-// The committed packs sealed before per-assertion criteria keep verifying; V19 says explicitly
+// The committed packs sealed before per-assertion criteria keep verifying; V20 says explicitly
 // that it does not apply to them.
 func TestCriteriaNotApplicableToOlderPacks(t *testing.T) {
 	for _, rs := range reconcile.ReleasedRuleSets() {
 		dir, opts := committedPack(t, rs.ID)
 		rep := evidence.Verify(dir, opts)
-		c := checkOf(rep, "V19")
+		c := checkOf(rep, "V20")
 		if !rep.OK || !c.OK || !strings.HasPrefix(c.Detail, "not applicable") {
-			t.Errorf("%s: V19 %+v; failed %v", rs.ID, c, failed(rep))
+			t.Errorf("%s: V20 %+v; failed %v", rs.ID, c, failed(rep))
 		}
 	}
 }
 
 // Someone holding the signing key changes the assessment (or removes it) and re-signs a
-// consistent manifest. The results and their hash are untouched, so only V19 can catch it.
+// consistent manifest. The results and their hash are untouched, so only V20 can catch it.
 func TestResignedAlteredAssessmentIsCaught(t *testing.T) {
 	p := sim.DefaultProfile()
 	p.ExposeEditFlag = false
@@ -207,15 +207,15 @@ func TestResignedAlteredAssessmentIsCaught(t *testing.T) {
 			if rep.OK {
 				t.Fatal("altered assessment accepted")
 			}
-			if f := failed(rep); len(f) != 1 || !strings.HasPrefix(f[0], "V19") {
-				t.Errorf("want exactly V19 to fail, got %v", f)
+			if f := failed(rep); len(f) != 1 || !strings.HasPrefix(f[0], "V20") {
+				t.Errorf("want exactly V20 to fail, got %v", f)
 			}
 		})
 	}
 }
 
 // An assessment without pre-registered criteria (a plan re-signed without them is caught by V07
-// and V08; here the plan is untouched and the manifest gains an assessment) fails V19.
+// and V08; here the plan is untouched and the manifest gains an assessment) fails V20.
 func TestAssessmentWithoutCriteriaIsCaught(t *testing.T) {
 	b := buildPack(t, sim.DefaultProfile(), nil)
 	dir := copyDir(t, b.dir)
@@ -226,8 +226,8 @@ func TestAssessmentWithoutCriteriaIsCaught(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep := evidence.Verify(dir, b.strict())
-	if c := checkOf(rep, "V19"); rep.OK || c.OK {
-		t.Fatalf("V19 %+v", c)
+	if c := checkOf(rep, "V20"); rep.OK || c.OK {
+		t.Fatalf("V20 %+v", c)
 	}
 }
 

@@ -232,7 +232,7 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 	// 9. Per-assertion acceptance criteria (PRD FR-EVD-03): the recorded assessment is the one the
 	// explicit rules give for the pre-registered criteria and the recomputed results.
 	ok, detail := checkCriteria(&plan, &man, rs, res, &gt)
-	rep.add("V19", "Acceptance criteria assessed", ok, detail)
+	rep.add("V20", "Acceptance criteria assessed", ok, detail)
 	rep.finish()
 	return rep
 }

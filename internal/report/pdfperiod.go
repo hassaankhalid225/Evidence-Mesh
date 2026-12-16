@@ -239,7 +239,7 @@ func RenderPeriodPDF(d *PeriodData) ([]byte, error) {
 	}
 	doc.Heading(pdf.Plain("Assessment of compliance with acceptance criteria"))
 	doc.Para(pdf.Plain("Each run's plan pre-registers one explicit acceptance criterion per assertion; its manifest records, criterion by " +
-		"criterion, whether it was met (recomputed offline by check V19). The counts below are runs of the period. A criterion is not assessed " +
+		"criterion, whether it was met (recomputed offline by check V20). The counts below are runs of the period. A criterion is not assessed " +
 		"in a SEED_INCOMPLETE run. The full criteria and the findings behind each outcome are in each run's report."))
 	for _, cs := range d.Criteria {
 		if cs.Runs == 0 {

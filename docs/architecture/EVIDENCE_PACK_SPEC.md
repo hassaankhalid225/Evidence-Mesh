@@ -202,7 +202,7 @@ Built by `evidence.BuildPlan` after seeding and committed by `Writer.CommitPlan`
 | `seedVerification` | string, **optional** (`omitempty`) | Pre-registers seed verification (PRD FR-SEED-02): `read-back-by-provider-id` when the provider implements `provider.SeedVerifier`. When present, the run must record a read-back in `collection.json` (`seedReadBack`), or every seeded item counts as not proven and the verdict is `SEED_INCOMPLETE`. |
 | `seedSettle` | object `SeedSettle`, **optional** (`omitempty`, since `rs-1.2.0`) | Pre-registers the provider's settle window for seed verification (PRD FR-SEED-02): `{windowMillis, firstBackoffMillis, maxBackoffMillis, source}` (integers in milliseconds; `source` names the documentation the window comes from). Present when the provider declares one (`provider.SeedSettler`; simulator: `{2000, 100, 500, …}`). The read-back must record following exactly this window (`seedReadBack.settle`), or no seeded item counts as proven. |
 | `stabilityReRead` | string, **optional** (`omitempty`, since `rs-1.2.0`) | Pre-registers the stability re-read (PRD FR-SEED-05): `re-read-missed-by-provider-id` when the provider implements `provider.SeedVerifier`. When present, every item of a COMP-001 finding not covered by a limitation must be re-read after collection (`collection.stabilityReadBack`), or it counts as not proven and the verdict is `SEED_INCOMPLETE`. |
-| `assertionCriteria` | object `AssertionCriteria`, **optional** (`omitempty`, criteria version `ac-1.0.0`; independent of the rule set) | Per-assertion acceptance criteria (PRD FR-EVD-03), pre-registered with the plan: one explicit criterion per assertion with its threshold, derived as in §5.1. Absent in plans built before criteria existed. The manifest records whether each is met (`criteriaAssessment`, §6.2; check V19). |
+| `assertionCriteria` | object `AssertionCriteria`, **optional** (`omitempty`, criteria version `ac-1.0.0`; independent of the rule set) | Per-assertion acceptance criteria (PRD FR-EVD-03), pre-registered with the plan: one explicit criterion per assertion with its threshold, derived as in §5.1. Absent in plans built before criteria existed. The manifest records whether each is met (`criteriaAssessment`, §6.2; check V20). |
 
 ### 5.1 Per-assertion acceptance criteria (`assertionCriteria`)
 
@@ -477,7 +477,7 @@ rule's category, and V18 does not apply to them.
 ### 6.2 Criteria assessment (`criteriaAssessment`)
 
 Computed at seal time by `evidence.AssessCriteria(plan.assertionCriteria, results, resultHash,
-groundTruth)` and recomputed by V19 from the recomputed results. Rules (`ac-1.0.0`):
+groundTruth)` and recomputed by V20 from the recomputed results. Rules (`ac-1.0.0`):
 
 1. Each finding is assigned to one criterion: none for `XPORT-001`; for a field rule,
    `AC-FIELD-<kind>.<field>` (kind of the ground-truth item with the finding's `key`, or of its
@@ -628,7 +628,7 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V18 | Finding evidence links resolve | Rule set `rs-1.3.0` and later (earlier packs: passes as "not applicable"; V10 rejects links in them). For every finding in `manifest.results.findings`: `category` equals the verifier's catalogue category of `rule`; every `requests` entry is the `seq` of a row in `collection.json` → `telemetry.requests`, and that row's `captureRef` (if any) is a capture in the pack; `rawRef` (if any) is a capture in the pack (PRD FR-ENG-06, NFR-AUD-01). V14 already binds the links to the recomputation; V18 states, finding by finding, that each link resolves inside the pack. |
 | V19 | Scope manifest and SCOPE_EXCESS warnings | No `configuration.scopes`: passes as "not recorded". Otherwise the manifest is well formed (`ScopeManifest.Validate`), `granted` is in canonical order (known roles, each once, scopes sorted and unique) and `warnings` equals `provider.CheckScopes(manifest, granted)`. A consistent record with a `SCOPE_EXCESS` passes **with a warning** naming the role and the extra scopes (PRD FR-SEED-04: "the pack shows it"); it does not affect the verdict. The record itself is bound by the manifest signature (V03, V15) and the `scopes` fingerprint component (V16). |
 
-| V19 | Acceptance criteria assessed | Neither `plan.assertionCriteria` nor `manifest.criteriaAssessment` present: passes as "not applicable" (packs sealed before criteria existed). Exactly one present: FAIL. Both: the criteria are well formed for the pack's rule set (known `version`, the purpose-built note, unique non-empty IDs, rules in the catalogue, `maxFindings` ≥ 0, `purposeBuilt` ⇔ `maxFindings` = 0, `population` with `unit`), and the canonical JSON of `AssessCriteria` over the criteria and the V14-recomputed results equals that of `manifest.criteriaAssessment` (§6.2; PRD FR-EVD-03). Not run when V14 could not recompute. |
+| V20 | Acceptance criteria assessed | Neither `plan.assertionCriteria` nor `manifest.criteriaAssessment` present: passes as "not applicable" (packs sealed before criteria existed). Exactly one present: FAIL. Both: the criteria are well formed for the pack's rule set (known `version`, the purpose-built note, unique non-empty IDs, rules in the catalogue, `maxFindings` ≥ 0, `purposeBuilt` ⇔ `maxFindings` = 0, `population` with `unit`), and the canonical JSON of `AssessCriteria` over the criteria and the V14-recomputed results equals that of `manifest.criteriaAssessment` (§6.2; PRD FR-EVD-03). Not run when V14 could not recompute. |
 
 Re-implementers SHOULD follow the order above. The step-by-step guide is
 `docs/methodology/VERIFYING_EVIDENCE.md`.
@@ -680,7 +680,7 @@ Rules:
    window and the stability re-read; `results.findings[].category` and `.requests` for finding
    traceability; `configuration.scopes` and the optional `scopes` fingerprint component for the
    scope manifest; `plan.assertionCriteria` and `manifest.criteriaAssessment` for per-assertion
-   acceptance criteria, checked by V19 and not tied to a rule set). A verifier that does not know these semantics is stopped by
+   acceptance criteria, checked by V20 and not tied to a rule set). A verifier that does not know these semantics is stopped by
    V10 (it does not have rule set `rs-1.1.0`, `rs-1.2.0` or `rs-1.3.0`), not by the schema identifier.
    `configuration.scopes` is not tied to a rule set, because it changes no result: a verifier
    that predates it does not hash the `scopes` component and so fails V16 on a pack that records
@@ -765,9 +765,9 @@ Rules:
 | FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; declared and granted scopes (`configuration.scopes`, component `scopes`, FR-SEED-04, V19); no build digests, SKU or region yet. M365 granted permissions are not observed (the token response carries none; see `docs/providers/m365-mail.md` §3). |
 | FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Built: `keys/history.jsonl` (ADR-0007), check V17 (and P02 for period packs); `emverify --key-history` for an independently obtained copy. |
 | FR-EVD-13 per-item inclusion proofs (`emverify --item`) | Built (§14): proofs are exported **on request** with `emctl proof` for any item of any v1 pack and checked with `emverify --proof FILE [--item KEY]`. Packs do not ship pre-computed proofs: a proof is computed from the pack on request (about 19 KB for one message of the 209-item demo mail run, most of it the signed plan and manifest), so the "evidence types selected by the user" become a per-request choice of item and tree. |
-| FR-EVD-03 explicit acceptance criteria per assertion | Built (§5.1, §6.2, V19): criteria derived from the fixture and the rule catalogue (thresholds 0 = 100%, with the purpose-built note) and optionally a customer requirement profile, pre-registered in the signed plan, assessed met / not met in the manifest. Criteria are fixed after seeding like the rest of the plan (see FR-EVD-02 above); timestamp precision (the PRD example "at ≥ s precision") is part of each timestamp field's criterion ("without loss of timestamp precision", rule TIME-002), not a separate minimum precision. |
+| FR-EVD-03 explicit acceptance criteria per assertion | Built (§5.1, §6.2, V20): criteria derived from the fixture and the rule catalogue (thresholds 0 = 100%, with the purpose-built note) and optionally a customer requirement profile, pre-registered in the signed plan, assessed met / not met in the manifest. Criteria are fixed after seeding like the rest of the plan (see FR-EVD-02 above); timestamp precision (the PRD example "at ≥ s precision") is part of each timestamp field's criterion ("without loss of timestamp precision", rule TIME-002), not a separate minimum precision. |
 | ADR-0004 `result_hash` | Implemented as `resultHash` (camelCase). |
-| `docs/methodology/VERIFYING_EVIDENCE.md` (referenced by `manifest.verification`, `VERIFY.md`, code comments) | Written (V01–V19, period packs P01–P09). |
+| `docs/methodology/VERIFYING_EVIDENCE.md` (referenced by `manifest.verification`, `VERIFY.md`, code comments) | Written (V01–V20, period packs P01–P09). |
 | Demo recipe `evidenceType` | Set to the fixture set name (`sim-mail-core`) while `plan.evidenceType` is `mail`. |
 
 ---
@@ -982,7 +982,7 @@ A collected item carries no `key`; its fixture key is the end of its marker
 `EM1-<plan.fixture.sourceHash[0:8]>-<key>` (`evidence.ItemKey`). `emctl proof --item KEY` selects
 by that key (key or marker), `--provider-id` by provider ID, `--index` by leaf index; criteria that
 match several leaves (a duplicated item) must be narrowed with `--index`. `emctl proof` verifies
-the pack first (V01–V19) and checks the proof before writing it; the export is deterministic.
+the pack first (V01–V20) and checks the proof before writing it; the export is deterministic.
 
 ### 14.3 Disclosure
 

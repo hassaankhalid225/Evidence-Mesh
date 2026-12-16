@@ -53,12 +53,12 @@ versioning: [SemVer](https://semver.org/).
   optional customer requirement profile (`requirement-profile/v1`, `emctl demo
   --requirement-profile FILE`) adds requirement references and thresholds; the plan records its
   ID and SHA-256. The manifest records the met / not met / not assessed assessment
-  (`criteriaAssessment`, outside `results`). New verifier check **V19** "Acceptance criteria
+  (`criteriaAssessment`, outside `results`). New verifier check **V20** "Acceptance criteria
   assessed" checks the criteria and recomputes the assessment from the recomputed results; packs
   without criteria (all committed rule-set test packs) pass it as "not applicable". Shown in the
   run report (HTML and PDF sections C and E), the period report (HTML, PDF and period-report/v1
   section H: `runs[].criteria`, `acceptanceCriteria`), the API run detail
-  (`manifest.criteriaAssessment`) and the web app's run page. EVIDENCE_PACK_SPEC §5.1, §6.2, V19.
+  (`manifest.criteriaAssessment`) and the web app's run page. EVIDENCE_PACK_SPEC §5.1, §6.2, V20.
 - Finding traceability (PRD FR-ENG-06, NFR-AUD-01), rule set **`rs-1.3.0`** (switch
   `FindingTrace`; same 20 rules and catalogue hash, no verdict changes): every finding carries
   its rule's error-taxonomy `category` and `requests`, the sequence numbers of the request rows in

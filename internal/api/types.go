@@ -136,7 +136,7 @@ type ManifestSummary struct {
 	FindingsByRule    []RuleCount    `json:"findingsByRule"`
 	SeedCheck         *SeedSummary   `json:"seedCheck"`
 	// CriteriaAssessment is the manifest's assessment of compliance with the plan's
-	// per-assertion acceptance criteria (PRD FR-EVD-03, check V19); nil when none were
+	// per-assertion acceptance criteria (PRD FR-EVD-03, check V20); nil when none were
 	// pre-registered.
 	CriteriaAssessment *CriteriaSummary `json:"criteriaAssessment"`
 	ResultHash         string           `json:"resultHash"`

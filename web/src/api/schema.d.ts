@@ -845,7 +845,7 @@ export interface components {
             /** @description Null on the last page. */
             nextCursor: string | null;
         };
-        /** @description One check of the offline verifier (V01-V19, see docs/methodology/VERIFYING_EVIDENCE.md). */
+        /** @description One check of the offline verifier (V01-V20, see docs/methodology/VERIFYING_EVIDENCE.md). */
         Check: {
             id: string;
             title: string;
@@ -912,7 +912,7 @@ export interface components {
             }[];
             /** @description Seed verification (PRD FR-SEED-02) before collection; null when none was performed. */
             seedCheck: components["schemas"]["SeedCheck"] | null;
-            /** @description Assessment of compliance with the per-assertion acceptance criteria pre-registered in the plan (PRD FR-EVD-03), recomputed offline by check V19; null when the plan pre-registers none (packs sealed before criteria version ac-1.0.0). */
+            /** @description Assessment of compliance with the per-assertion acceptance criteria pre-registered in the plan (PRD FR-EVD-03), recomputed offline by check V20; null when the plan pre-registers none (packs sealed before criteria version ac-1.0.0). */
             criteriaAssessment: components["schemas"]["CriteriaAssessment"] | null;
             resultHash: string;
             /** @description SHA-256 of the configuration fingerprint components. */

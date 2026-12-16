@@ -144,7 +144,7 @@ func warnings(cs []evidence.Check) []string {
 	return out
 }
 
-// RunFromPack verifies a run evidence pack (evidence.Verify, checks V01–V19) and returns its
+// RunFromPack verifies a run evidence pack (evidence.Verify, checks V01–V20) and returns its
 // facts. A pack that does not verify is refused.
 func RunFromPack(dir string, opts evidence.VerifyOptions) (RunFacts, error) {
 	rep := evidence.Verify(dir, opts)

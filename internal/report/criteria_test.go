@@ -42,8 +42,8 @@ func TestRunReportShowsCriteriaAssessment(t *testing.T) {
 	}
 	s := string(html)
 	for _, want := range []string{"Assessment of compliance with acceptance criteria", "Per-assertion acceptance criteria",
-		"AC-COMP-004", "NOT MET", ">MET<", "FSR-G-218 §7.3.3", "100% criterion: purpose-built dataset", "check V19",
-		"V19 Acceptance criteria assessed", d.CriteriaSummary} {
+		"AC-COMP-004", "NOT MET", ">MET<", "FSR-G-218 §7.3.3", "100% criterion: purpose-built dataset", "check V20",
+		"V20 Acceptance criteria assessed", d.CriteriaSummary} {
 		if !strings.Contains(s, want) {
 			t.Errorf("HTML lacks %q", want)
 		}

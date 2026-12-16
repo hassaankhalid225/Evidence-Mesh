@@ -31,7 +31,7 @@ A pack that verifies proves:
    ground truth and collection. The verifier recomputes it and does not trust the publisher's own claim.
 4. When the plan pre-registers per-assertion acceptance criteria, the recorded met / not-met
    assessment of each criterion is exactly what the published assessment rules give for those
-   criteria and the recomputed results (V19).
+   criteria and the recomputed results (V20).
 
 It does **not** prove that a method is valid or fit for a particular case. That judgement belongs
 to the recipient's own validation or verification process. FSR-G-218 §8.2.1 says: "A statement
@@ -58,7 +58,7 @@ mitigations are a public methodology, independent time-stamping and the raw seed
 ## Procedure
 
 Run every check. Do not stop at the first failure, and report each check's outcome. The check IDs
-match `emverify` output (V01–V19).
+match `emverify` output (V01–V20).
 
 **V01 Publisher key.** Each file `keys/<id>.pub.pem` must be a PEM `PUBLIC KEY` (PKIX) holding
 an Ed25519 key, and `<id>` must equal the lowercase hex SHA-256 of the raw 32-byte public key. If
@@ -223,17 +223,17 @@ record is consistent and holds a `SCOPE_EXCESS`, V19 passes **with a warning** t
 and the extra scopes: the identities held more than least privilege needs. It is a configuration
 warning; it does not change findings or the verdict.
 
-**V19 Acceptance criteria assessed** (PRD FR-EVD-03). If neither `plan.assertionCriteria` nor
-`manifest.criteriaAssessment` is present, V19 passes as "not applicable" (packs sealed before
+**V20 Acceptance criteria assessed** (PRD FR-EVD-03). If neither `plan.assertionCriteria` nor
+`manifest.criteriaAssessment` is present, V20 passes as "not applicable" (packs sealed before
 criteria version `ac-1.0.0`, including every committed rule-set test pack). If exactly one of them
-is present, V19 fails. Otherwise:
+is present, V20 fails. Otherwise:
 1. The criteria must be well formed: `version` is a criteria version you implement (today only
    `ac-1.0.0`); `note` is the fixed purpose-built dataset note; criterion IDs are non-empty and
    unique; each names at least one rule, and every rule is in the catalogue of the pack's rule set
    (V10); `maxFindings` is not negative; `purposeBuilt` is true exactly when `maxFindings` is 0;
    `population` and `unit` are both present or both absent.
 2. Recompute the assessment from the criteria and the results you recomputed in V14 (`ac-1.0.0`;
-   when V14 could not recompute because the rule set is unknown, V19 is not run and the pack has
+   when V14 could not recompute because the rule set is unknown, V20 is not run and the pack has
    already failed):
    - Assign each finding to a criterion. A finding of `XPORT-001` (transport) is assigned to none
      and not counted. A finding of a field rule (`MEAN-001`, `MEAN-004`, `TIME-001`, `TIME-002`,
@@ -255,7 +255,7 @@ is present, V19 fails. Otherwise:
    `manifest.criteriaAssessment`, byte for byte.
 
 The assessment lies outside `results`, so it changes neither `resultHash` nor the verdict; a
-re-signed manifest whose assessment was changed fails only V19. How the criteria are derived (one
+re-signed manifest whose assessment was changed fails only V20. How the criteria are derived (one
 per rule, one per compared field, populations from the ground truth and recipe, the optional
 customer requirement profile) is described in `docs/architecture/EVIDENCE_PACK_SPEC.md` §5.1; you
 need not repeat the derivation, because the criteria themselves are pre-registered in the signed
@@ -315,7 +315,7 @@ either side of a gap still count as consecutive.
 **P07 Order.** The index time-stamp is not earlier than the last run in the period.
 
 **P08 Run packs.** Every run listed in the index is present in `runs/<runId>/` and passes
-V01–V19 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
+V01–V20 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
 manifest time equals the ledger time, and its run ID and verdict equal the ledger's.
 
 **P09 Nothing unlisted.** No file or run directory exists in the pack beyond those the format

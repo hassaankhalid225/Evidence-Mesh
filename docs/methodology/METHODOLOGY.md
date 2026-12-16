@@ -148,7 +148,7 @@ After the run, the manifest records for each criterion whether it was **met** or
 a criterion is met when the findings of its rules that are not covered by a documented known
 limitation do not exceed its threshold. When the verdict is SEED_INCOMPLETE every criterion is
 **not assessed**, because the ground truth is not proven intact. The assessment is computed by
-that explicit rule only, never by a model, and the verifier recomputes it (check V19). It does
+that explicit rule only, never by a model, and the verifier recomputes it (check V20). It does
 not change the verdict, which still follows the table above; with the derived thresholds a PASS
 is exactly the case where every criterion is met. Packs sealed before criteria existed show
 "not applicable" and the verdict policy above is their acceptance criterion.
@@ -382,7 +382,7 @@ Read these limits alongside any result:
 | Requirement | Where it is met |
 |---|---|
 | Acceptance criteria fixed in advance (FSR Code 24.8.1) | Signed, time-stamped plan (V05, V07), with one explicit criterion per assertion (`plan.assertionCriteria`) |
-| Assessment of compliance with acceptance criteria (FSR Code 24.3.8 h; PRD clause map FSR Code 24.12.2 i) | Manifest `criteriaAssessment`, met / not met per criterion, recomputed by V19; run report sections C and E |
+| Assessment of compliance with acceptance criteria (FSR Code 24.3.8 h; PRD clause map FSR Code 24.12.2 i) | Manifest `criteriaAssessment`, met / not met per criterion, recomputed by V20; run report sections C and E |
 | Raw data available for inspection (FSR Code 24.12.1–24.12.2) | `captures/`, `ground-truth.json`, `collection.json` |
 | Specific configuration (FSR Code 97.4.10) | Manifest `configuration`, `versions`, `recipe` |
 | Testing at time of use for cloud tools (SWGDE 18-Q-001 v2.1 §5.1.2.4) | Scheduled runs; pack time-stamps |

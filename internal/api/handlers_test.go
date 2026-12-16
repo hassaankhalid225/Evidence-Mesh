@@ -380,7 +380,7 @@ func TestRunDetailVerifies(t *testing.T) {
 			t.Error("checks not sorted by ID")
 		}
 	}
-	for _, id := range []string{"V01", "V02", "V03", "V14", "V17", "V19"} {
+	for _, id := range []string{"V01", "V02", "V03", "V14", "V17", "V19", "V20"} {
 		if !ids[id] {
 			t.Errorf("check %s missing", id)
 		}

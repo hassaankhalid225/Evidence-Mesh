@@ -190,7 +190,7 @@ func RenderPDF(d *Data) ([]byte, error) {
 		}
 		doc.Table(at)
 		doc.Small(pdf.Plain("Computed from the results by the explicit rules of criteria version " + d.Plan.AssertionCriteria.Version +
-			" and recomputed offline by check V19. A criterion is met when its findings outside documented known limitations do not exceed " +
+			" and recomputed offline by check V20. A criterion is met when its findings outside documented known limitations do not exceed " +
 			"its threshold; when the seeded ground truth is not proven intact (SEED_INCOMPLETE), no criterion is assessed."))
 	}
 	if d.Seed != "" {

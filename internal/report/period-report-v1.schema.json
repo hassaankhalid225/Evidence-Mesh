@@ -1365,7 +1365,7 @@
           "type": "string"
         },
         "criteria": {
-          "description": "The run's assessment of compliance with its pre-registered per-assertion acceptance criteria (manifest criteriaAssessment, check V19); null when its plan pre-registers none.",
+          "description": "The run's assessment of compliance with its pre-registered per-assertion acceptance criteria (manifest criteriaAssessment, check V20); null when its plan pre-registers none.",
           "oneOf": [
             {
               "type": "null"
