@@ -291,6 +291,16 @@ func ruleSetProblems(rs reconcile.RuleSet, plan *Plan, man *Manifest, col *provi
 			}
 		}
 	}
+	for i, l := range plan.Limitations {
+		switch {
+		case !rs.ListingCaps && (l.BeyondListingPosition != 0 || l.AccessDate != ""):
+			out = append(out, fmt.Sprintf("plan.limitations[%d] (%s) has beyondListingPosition or accessDate, but listing caps are not part of %s", i, l.ID, rs.ID))
+		case l.BeyondListingPosition < 0:
+			out = append(out, fmt.Sprintf("plan.limitations[%d] (%s) has a negative beyondListingPosition %d", i, l.ID, l.BeyondListingPosition))
+		case l.ListingCap() && (l.Rule != "COMP-001" || l.Field != ""):
+			out = append(out, fmt.Sprintf("plan.limitations[%d] (%s) is a listing cap but names rule %s field %q: a listing cap covers only COMP-001", i, l.ID, l.Rule, l.Field))
+		}
+	}
 	if man.Results.RuleSet != plan.RuleSet {
 		out = append(out, fmt.Sprintf("results.ruleSet %q differs from plan.ruleSet %q", man.Results.RuleSet, plan.RuleSet))
 	}

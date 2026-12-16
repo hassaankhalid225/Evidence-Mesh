@@ -19,10 +19,17 @@ type ProbeContainer struct {
 	Seeded    int    `json:"seeded"`
 	Expected  int    `json:"expected"`
 	Collected int    `json:"collected"`
-	// Findings counts the reconciliation findings about the container, by rule.
+	// Findings counts the reconciliation findings about the container, by rule, whatever their
+	// class (a COMP-001 classed expected is counted too).
 	Findings map[string]int `json:"findings"`
+	// Covered counts the COMP-001 findings about the container classed expected under the cap's
+	// own limitation (CapLimitation; rule sets with listing caps, from rs-1.4.0).
+	Covered int `json:"covered"`
 	// AsDocumented: the collection returned exactly Expected items, and the items it did not
-	// return are exactly the COMP-001 findings, with no other finding about the container.
+	// return are exactly the COMP-001 findings, with no other finding about the container. Under
+	// a rule set with listing caps, each of those COMP-001 findings must also be classed
+	// expected under the cap (Covered), which proves that the items not returned are the ones
+	// beyond the cap, not others.
 	AsDocumented bool   `json:"asDocumented"`
 	Outcome      string `json:"outcome"`
 }
@@ -57,10 +64,19 @@ func ProbeContainers(s *fixture.Set, capID string) []string {
 // it compares the number of top-level items the collection returned with c.ExpectedCount of the
 // number seeded (ground truth items expected present), and checks that every item not returned
 // is a COMP-001 finding of the reconciliation res. It is a pure function of its inputs; it
-// changes no finding and no verdict (a crossed listing cap stays a COMP-001 FAIL under the
-// rule set; see docs/methodology/METHODOLOGY.md).
+// changes no finding and no verdict.
+//
+// Expected findings: when res was computed under a rule set with listing caps (rs-1.4.0 and
+// later) and c is a listing cap, res must have been reconciled with the cap's own limitation
+// (CapLimitation), and every item not returned must be a COMP-001 finding classed expected under
+// it: the crossed cap then gives a PASS run whose finding is listed, not dropped
+// (docs/methodology/METHODOLOGY.md §3c). An item missing before the cap is not covered, so the
+// container is not as documented and the run is FAIL. Under an earlier rule set a crossed
+// listing cap stays a COMP-001 FAIL and the count alone decides.
 func EvaluateProbe(c model.CountCap, s *fixture.Set, gt *provider.GroundTruth, col *provider.Collection, res *reconcile.Result) ProbeResult {
 	out := ProbeResult{Cap: c.ID, Items: c.Items, Behaviour: c.Behaviour, Verdict: res.Verdict, AsDocumented: true}
+	rs, err := reconcile.LookupRuleSet(res.RuleSet)
+	capAware := err == nil && rs.ListingCaps && c.Behaviour == model.CapListing
 	for _, ck := range ProbeContainers(s, c.ID) {
 		pc := ProbeContainer{Container: ck, Findings: map[string]int{}}
 		for _, it := range gt.Items {
@@ -76,6 +92,9 @@ func EvaluateProbe(c model.CountCap, s *fixture.Set, gt *provider.GroundTruth, c
 		for _, f := range res.Findings {
 			if f.Container == ck {
 				pc.Findings[f.Rule]++
+				if f.Rule == "COMP-001" && f.Class == reconcile.Expected && f.Limitation == c.ID {
+					pc.Covered++
+				}
 			}
 		}
 		pc.Expected = c.ExpectedCount(pc.Seeded)
@@ -85,7 +104,8 @@ func EvaluateProbe(c model.CountCap, s *fixture.Set, gt *provider.GroundTruth, c
 				others += n
 			}
 		}
-		pc.AsDocumented = pc.Collected == pc.Expected && pc.Findings["COMP-001"] == pc.Seeded-pc.Expected && others == 0
+		pc.AsDocumented = pc.Collected == pc.Expected && pc.Findings["COMP-001"] == pc.Seeded-pc.Expected && others == 0 &&
+			(!capAware || pc.Covered == pc.Seeded-pc.Expected)
 		pc.Outcome = probeOutcome(c, pc)
 		out.AsDocumented = out.AsDocumented && pc.AsDocumented
 		out.Containers = append(out.Containers, pc)
@@ -101,12 +121,17 @@ func probeOutcome(c model.CountCap, pc ProbeContainer) string {
 	switch {
 	case pc.AsDocumented && missing == 0:
 		return fmt.Sprintf("as documented: all %d returned", pc.Seeded)
+	case pc.AsDocumented && pc.Covered > 0:
+		return fmt.Sprintf("as documented: %d of %d returned, %d not returned (COMP-001 classed expected), the %s cap of %d", pc.Collected, pc.Seeded, missing, c.Behaviour, c.Items)
 	case pc.AsDocumented:
 		return fmt.Sprintf("as documented: %d of %d returned, %d not returned (COMP-001), the %s cap of %d", pc.Collected, pc.Seeded, missing, c.Behaviour, c.Items)
 	case pc.Collected > pc.Expected:
 		return fmt.Sprintf("differs: %d returned, the registry documents at most %d (cap not observed)", pc.Collected, pc.Expected)
 	case pc.Collected < pc.Expected:
 		return fmt.Sprintf("differs: %d returned, %d expected: %d missing below the documented cap", pc.Collected, pc.Expected, pc.Expected-pc.Collected)
+	case len(pc.Findings) == 1 && pc.Findings["COMP-001"] == missing: // only the cap coverage is wrong
+		return fmt.Sprintf("differs: count as expected, but %d of the %d items not returned are not beyond the documented cap",
+			pc.Seeded-pc.Expected-pc.Covered, pc.Seeded-pc.Expected)
 	default:
 		return fmt.Sprintf("differs: count as expected, but findings %s", formatRules(pc.Findings))
 	}

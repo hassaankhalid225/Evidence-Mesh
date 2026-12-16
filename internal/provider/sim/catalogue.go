@@ -90,6 +90,13 @@ const (
 	SilentCapID      = "sim-chat-listing-cap"
 )
 
+// CapProfiles maps each simulator cap (Caps) to the behaviour profile under which the simulator
+// has it. A plan registers a simulator cap's limitation only for a run under that profile: the
+// baseline simulator has no cap.
+func CapProfiles() map[string]string {
+	return map[string]string{SilentCapID: SilentCapProfile}
+}
+
 // Caps returns the simulator's registry entries of type cap (PRD FR-FIX-05). The simulator is
 // EvidenceMesh's own test double, so its "documentation" is this repository: the source is the
 // file that specifies the behaviour.

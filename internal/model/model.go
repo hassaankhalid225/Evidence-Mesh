@@ -124,7 +124,8 @@ const (
 // only a count against ground truth shows it. Each cap has a probe fixture that seeds Items-1,
 // Items and Items+1 items into separate containers (the fixture "caps" generator) and a
 // deterministic count check (ExpectedCount). Caps are listed in the known-limitations registry
-// (internal/limits); they are not reconciliation limitations and reclassify no finding.
+// (internal/limits). A cap is not itself a reconciliation limitation; a listing cap generates one
+// (limits.CapLimitation) that covers only the items beyond it, under rule set rs-1.4.0 and later.
 type CountCap struct {
 	// ID is unique in the registry and starts with the provider name, e.g. "m365-mail-delta-filter".
 	ID       string `json:"id"`
