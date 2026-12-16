@@ -11,6 +11,7 @@ import { ProblemAlert } from "../components/Problem";
 import { QueryView } from "../components/QueryView";
 import { Time } from "../components/Time";
 import { splitStream } from "../lib/format";
+import { buildMatrix, cellKey, matrixRules, type CellStatus, type MatrixCell } from "../lib/matrix";
 
 function StreamName({ stream }: { stream: string }) {
   const p = splitStream(stream);
@@ -174,6 +175,147 @@ function StreamsTable({ streams }: { streams: StreamSummary[] }) {
   );
 }
 
+function CellStatusBadge({ status }: { status: CellStatus }) {
+  if (status === "NOT_TESTED") return <Badge tone="neutral">Not tested</Badge>;
+  return <VerdictBadge verdict={status} />;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function MatrixCellBody({ cell }: { cell: MatrixCell }) {
+  const where = `${cell.provider} / ${cell.evidenceType}`;
+  const n = cell.streams.length;
+  return (
+    <div className="min-w-44 space-y-1">
+      <CellStatusBadge status={cell.status} />
+      {n > 1 || cell.untested > 0 ? (
+        <div className="text-xs text-muted">
+          {plural(n, "test stream", "test streams")}
+          {cell.untested > 0 && cell.status !== "NOT_TESTED" ? <>, {cell.untested} not tested</> : null}
+        </div>
+      ) : null}
+      <div className="text-xs">
+        <span className="font-medium">Last run: </span>
+        {cell.lastRun ? (
+          <>
+            <Time iso={cell.lastRun.at} />{" "}
+            <Link to="/runs/$runId" params={{ runId: cell.lastRun.runId }}>
+              Run details<span className="sr-only"> for {where}</span>
+            </Link>
+          </>
+        ) : (
+          <span className="text-muted">no run recorded</span>
+        )}
+      </div>
+      <div className="text-xs">
+        <span className="font-medium">Last PASS: </span>
+        {cell.lastPass ? (
+          <>
+            <Time iso={cell.lastPass.at} />{" "}
+            <Link to="/runs/$runId" params={{ runId: cell.lastPass.runId }}>
+              PASS run<span className="sr-only"> for {where}</span>
+            </Link>
+          </>
+        ) : cell.neverPassed > 0 ? (
+          <span>
+            {n > 1 ? plural(cell.neverPassed, "stream never passed", "streams never passed") : "never passed"}
+          </span>
+        ) : (
+          <span className="text-muted">none</span>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {cell.openIssues > 0 ? (
+          <Link to="/drift" search={cell.issueStream ? { stream: cell.issueStream } : {}} className="no-underline">
+            <Badge tone="warn">{plural(cell.openIssues, "open drift issue", "open drift issues")}</Badge>
+            <span className="sr-only"> for {where}</span>
+          </Link>
+        ) : (
+          <span className="text-xs text-muted">no open drift issues</span>
+        )}
+        {cell.gapSlots > 0 ? (
+          <Link to="/gaps" search={cell.gapStream ? { stream: cell.gapStream } : {}} className="no-underline">
+            <Badge tone="warn" icon={<GapIcon />}>
+              {plural(cell.gapSlots, "gap slot", "gap slots")}
+            </Badge>
+            <span className="sr-only"> for {where}</span>
+          </Link>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function MatrixTable({ streams }: { streams: StreamSummary[] }) {
+  const m = buildMatrix(streams);
+  if (m.providers.length === 0) {
+    return <Empty>The ledger records no test streams named provider/evidence type/fixture/recipe yet.</Empty>;
+  }
+  return (
+    <>
+      <TableRegion label="Provider by evidence type">
+        <table className="w-full border-collapse">
+          <caption className="sr-only">
+            Latest test result per provider (rows) and evidence type (columns): status, last run, last PASS, open drift
+            issues and gap slots
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col" className={th}>
+                Provider
+              </th>
+              {m.evidenceTypes.map((t) => (
+                <th key={t} scope="col" className={th}>
+                  {t}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {m.providers.map((p) => (
+              <tr key={p}>
+                <th scope="row" className={`${td} text-left font-semibold`}>
+                  {p}
+                </th>
+                {m.evidenceTypes.map((t) => {
+                  const cell = m.cells.get(cellKey(p, t));
+                  return (
+                    <td key={t} className={td}>
+                      {cell ? (
+                        <MatrixCellBody cell={cell} />
+                      ) : (
+                        <span className="text-xs text-muted">
+                          not tested
+                          <span className="sr-only">
+                            {" "}
+                            (no test stream for {p} / {t})
+                          </span>
+                        </span>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableRegion>
+      <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs text-muted">
+        {matrixRules.map((r) => (
+          <li key={r}>{r}</li>
+        ))}
+        {m.other.length > 0 ? (
+          <li>
+            {plural(m.other.length, "test stream is", "test streams are")} not named
+            provider/evidenceType/fixture/recipe and {m.other.length === 1 ? "appears" : "appear"} only in the table
+            below.
+          </li>
+        ) : null}
+      </ul>
+    </>
+  );
+}
+
 function HeadsBody({ data }: { data: HeadList }) {
   if (!data.published) {
     return (
@@ -282,6 +424,9 @@ export function OverviewPage() {
         {(data) => (
           <>
             <Totals streams={data.streams} />
+            <Section title="Provider × evidence type" id="matrix-heading">
+              <MatrixTable streams={data.streams} />
+            </Section>
             <Section title="Test streams" id="streams-heading">
               <StreamsTable streams={data.streams} />
             </Section>

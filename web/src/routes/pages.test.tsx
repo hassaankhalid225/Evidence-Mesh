@@ -60,6 +60,79 @@ describe("Overview", () => {
     await expectNoAxeViolations(container);
   });
 
+  it("shows the provider × evidence-type matrix with status text and icon, links, and not tested cells", async () => {
+    const withM365 = {
+      ...fx.streams,
+      streams: [
+        ...fx.streams.streams,
+        {
+          stream: "m365/mail/m365-mail-core/graph-delta",
+          runs: 0,
+          pass: 0,
+          warn: 0,
+          fail: 0,
+          inconclusive: 0,
+          firstRunAt: null,
+          lastRun: null,
+          lastPass: null,
+          openIssues: 0,
+          gapSlots: 0,
+        },
+      ],
+    };
+    mockApi((url) => (url.pathname === "/api/v1/streams" ? { body: withM365 } : defaultRoutes(url)));
+    const { container } = renderApp("/");
+    const table = await screen.findByRole("table", {
+      name: /latest test result per provider \(rows\) and evidence type/i,
+    });
+    // Rows are providers, columns evidence types, both as headers.
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Provider", "chat", "mail"]);
+    expect(
+      within(table)
+        .getAllByRole("rowheader")
+        .map((h) => h.textContent),
+    ).toEqual(["m365", "sim"]);
+    // The cell of a provider (row) and evidence type (column).
+    const cell = (provider: string, column: number) => {
+      const c = within(table).getByRole("rowheader", { name: provider }).parentElement?.querySelectorAll("td")[column];
+      if (!c) throw new Error(`no cell ${provider} ${column}`);
+      return c;
+    };
+    const [m365Chat, m365Mail, simChat, simMail] = [cell("m365", 0), cell("m365", 1), cell("sim", 0), cell("sim", 1)];
+    // A combination without a test stream says "not tested"; so does a stream without a run.
+    expect(m365Chat).toHaveTextContent(/^not tested \(no test stream for m365 \/ chat\)$/);
+    expect(within(m365Mail).getByText("Not tested", { selector: "span" }).querySelector("svg")).not.toBeNull();
+    expect(m365Mail).toHaveTextContent("no run recorded");
+    // Status is text plus an icon, never colour alone.
+    const fail = within(simChat).getByText("FAIL", { selector: "span" });
+    expect(fail.querySelector("svg")).not.toBeNull();
+    expect(within(simMail).getByText("PASS", { selector: "span" }).querySelector("svg")).not.toBeNull();
+    // Last run, last PASS, open drift issues and gaps link to their pages.
+    expect(within(simChat).getByRole("link", { name: /^Run details\s*for sim \/ chat$/ })).toHaveAttribute(
+      "href",
+      `/runs/${fx.RUN_FAIL}`,
+    );
+    expect(within(simChat).getByRole("link", { name: /^PASS run\s*for sim \/ chat$/ })).toHaveAttribute(
+      "href",
+      `/runs/${fx.RUN_PASS}`,
+    );
+    expect(within(simChat).getByRole("link", { name: /^1 open drift issue\s*for sim \/ chat$/ })).toHaveAttribute(
+      "href",
+      "/drift?stream=sim%2Fchat%2Fsim-chat-core%2Fsim-list-all",
+    );
+    expect(within(simChat).getByRole("link", { name: /^2 gap slots\s*for sim \/ chat$/ })).toHaveAttribute(
+      "href",
+      "/gaps?stream=sim%2Fchat%2Fsim-chat-core%2Fsim-list-all",
+    );
+    expect(simMail).toHaveTextContent("no open drift issues");
+    expect(screen.getByText(/most severe latest verdict/)).toBeInTheDocument();
+    await expectNoAxeViolations(container);
+  });
+
   it("shows when each stream last passed, linking an older PASS run", async () => {
     const neverPassed = {
       ...fx.streams,
