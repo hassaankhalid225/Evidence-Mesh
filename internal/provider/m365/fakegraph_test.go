@@ -80,6 +80,13 @@ type fakeGraph struct {
 	stripAttachments bool // attachment listings return no attachments
 	ignoreTextPrefer bool // Prefer outlook.body-content-type="text" not honoured (HTML returned)
 
+	// Seed verification (VerifySeed). How soon Graph returns a created message by ID is not
+	// documented (UNVERIFIED, docs/providers/m365-mail.md §7a); these knobs let tests model a
+	// message that becomes readable late, a failing read, and a message lost from the mailbox.
+	hiddenReads map[string]int // message ID → GET-by-ID reads still answered 404 before it shows
+	failGet     []fakeFail     // queued failures for GET /messages/{id}
+	beforeList  func(g *fakeGraph)
+
 	requests []fakeRequest
 }
 
@@ -382,6 +389,10 @@ func parseSelect(q url.Values) (map[string]bool, error) {
 //   - no nextLink on the last page (paging doc).
 //   - default order is UNDOCUMENTED; the fake returns creation order (UNVERIFIED).
 func (g *fakeGraph) listMessages(w http.ResponseWriter, r *http.Request, folderID string) {
+	if g.beforeList != nil {
+		g.beforeList(g)
+		g.beforeList = nil
+	}
 	if len(g.failList) > 0 {
 		f := g.failList[0]
 		g.failList = g.failList[1:]
@@ -461,6 +472,22 @@ func (g *fakeGraph) listMessages(w http.ResponseWriter, r *http.Request, folderI
 
 // messageOp handles /users/{id}/messages/{id}[/...].
 func (g *fakeGraph) messageOp(w http.ResponseWriter, r *http.Request, seg []string, immutable bool) {
+	if r.Method == http.MethodGet && len(seg) == 1 {
+		if len(g.failGet) > 0 {
+			f := g.failGet[0]
+			g.failGet = g.failGet[1:]
+			if f.retryAfter != "" {
+				w.Header().Set("Retry-After", f.retryAfter)
+			}
+			graphErr(w, f.status, "ServiceNotAvailable", "injected failure") // UNVERIFIED code
+			return
+		}
+		if g.hiddenReads[seg[0]] > 0 {
+			g.hiddenReads[seg[0]]--
+			graphErr(w, http.StatusNotFound, "ErrorItemNotFound", "The specified object was not found in the store.") // UNVERIFIED code
+			return
+		}
+	}
 	m, ok := g.messages[seg[0]]
 	if !ok {
 		graphErr(w, http.StatusNotFound, "ErrorItemNotFound", "The specified object was not found in the store.") // UNVERIFIED code

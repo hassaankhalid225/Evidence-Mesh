@@ -34,6 +34,8 @@ func Endpoints() provider.AllowList {
 			entry(provider.RoleSeed, "POST", user+"/messages/{messageId}/move", DocMoveMessage),
 			entry(provider.RoleSeed, "POST", user+"/messages/{messageId}/attachments", DocAddAttachment),
 			entry(provider.RoleSeed, "GET", user+"/messages/{messageId}", DocGetMessage),
+			// Seed verification and the stability re-read (VerifySeed): one message by ID.
+			entry(provider.RoleVerify, "GET", user+"/messages/{messageId}", DocGetMessage),
 			// Token request (client credentials with a certificate assertion).
 			{Role: provider.RoleAuth, Origin: provider.OriginAuth, Method: "POST", Path: "/{tenant}/oauth2/v2.0/token", Doc: DocClientCredentials},
 		},
