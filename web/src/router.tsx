@@ -14,7 +14,7 @@ import { ISO_WEEK_RE } from "./lib/isoweek";
 import { isUtcDate } from "./lib/period";
 import { nonNegInt, oneOf, parseSearch, str, stringifySearch } from "./lib/search";
 
-export const VERDICTS = ["PASS", "WARN", "FAIL", "INCONCLUSIVE"] as const;
+export const VERDICTS = ["PASS", "WARN", "FAIL", "INCONCLUSIVE", "SEED_INCOMPLETE"] as const;
 export const ISSUE_STATUSES = ["open", "all", "suspected", "confirmed", "flaky", "resolved"] as const;
 
 export interface RunsSearch {

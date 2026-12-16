@@ -270,6 +270,16 @@ function RunBody({ d }: { d: RunDetail }) {
                 <VerdictBadge verdict={m.verdict} />
               </Field>
               <Field label="Findings">{m.findings}</Field>
+              <Field label="Seed verification">
+                {m.seedCheck === null ? (
+                  <span className="text-muted">not performed</span>
+                ) : (
+                  <>
+                    {m.seedCheck.complete ? <Badge tone="pass">complete</Badge> : <Badge tone="fail">incomplete</Badge>}{" "}
+                    {m.seedCheck.verified} of {m.seedCheck.items} seeded items read back as planted
+                  </>
+                )}
+              </Field>
               <Field label="Result hash">
                 <Hash value={m.resultHash} />
               </Field>
@@ -281,6 +291,25 @@ function RunBody({ d }: { d: RunDetail }) {
                 <code className="font-mono">{m.schema}</code>
               </Field>
             </Fields>
+            {m.seedCheck !== null && !m.seedCheck.complete ? (
+              <div role="note" className="rounded border border-border-strong p-3 text-sm">
+                <p className="mb-1 font-semibold">
+                  Seeded ground truth not proven intact (SEED_INCOMPLETE): this run gives no PASS or FAIL and does not
+                  change drift state.
+                </p>
+                {m.seedCheck.missing.length > 0 ? (
+                  <p>
+                    Not read back: <code className="font-mono">{m.seedCheck.missing.join(", ")}</code>
+                  </p>
+                ) : null}
+                {m.seedCheck.mismatched.length > 0 ? (
+                  <p>
+                    Read back with a different identity:{" "}
+                    <code className="font-mono">{m.seedCheck.mismatched.join(", ")}</code>
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
             <TableRegion label="Item counts">
               <table className="w-full border-collapse">
                 <caption className="sr-only">Item and request counts from the signed manifest</caption>

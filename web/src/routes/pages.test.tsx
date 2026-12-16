@@ -224,6 +224,36 @@ describe("Run detail", () => {
     expect(screen.queryByText(/emverify --key/)).toBeNull();
   });
 
+  it("names the seeded items a SEED_INCOMPLETE run could not read back", async () => {
+    const d = fx.runDetail(true);
+    if (d.manifest === null) throw new Error("fixture has no manifest");
+    const seedIncomplete = {
+      ...d,
+      run: { ...d.run, verdict: "SEED_INCOMPLETE" as const },
+      manifest: {
+        ...d.manifest,
+        verdict: "SEED_INCOMPLETE" as const,
+        seedCheck: {
+          method: "GET /api/items/{id}",
+          items: 65,
+          verified: 63,
+          complete: false,
+          missing: ["m-original", "m-thread-root"],
+          mismatched: [],
+        },
+      },
+      verification: { ...d.verification, recomputedVerdict: "SEED_INCOMPLETE" as const },
+    };
+    mockApi((url) => (url.pathname.startsWith("/api/v1/runs/run_") ? { body: seedIncomplete } : defaultRoutes(url)));
+    const { container } = renderApp(`/runs/${fx.RUN_FAIL}`);
+    const note = await screen.findByRole("note");
+    expect(within(note).getByText(/SEED_INCOMPLETE/)).toBeInTheDocument();
+    expect(within(note).getByText("m-original, m-thread-root")).toBeInTheDocument();
+    expect(screen.getByText(/63 of 65 seeded items read back as planted/)).toBeInTheDocument();
+    expect(screen.getAllByText("SEED_INCOMPLETE", { selector: "span" }).length).toBeGreaterThan(0);
+    await expectNoAxeViolations(container);
+  });
+
   it("shows a 404 problem for a run the ledger does not record", async () => {
     mockApi((url) =>
       url.pathname.startsWith("/api/v1/runs/run_")
