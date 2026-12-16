@@ -60,6 +60,20 @@ func simRecipe(s *fixture.Set) provider.Recipe {
 		PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true}
 }
 
+// simPathB returns the recipe of a second official path to the same containers as simRecipe
+// (dual-path runs, ADR-0017): the simulator's export path. Only "export" is a second path.
+func simPathB(s *fixture.Set, method string) (*provider.Recipe, error) {
+	if method != sim.MethodExport {
+		return nil, fmt.Errorf("unknown --path-b %q: the simulator's second official path is %q", method, sim.MethodExport)
+	}
+	if s == nil {
+		return nil, nil // method check only
+	}
+	r := simRecipe(s)
+	r.Name, r.Method, r.PageSize = "sim-export-all", sim.MethodExport, 0
+	return &r, nil
+}
+
 func loadSets(dir string) ([]*fixture.Set, error) {
 	sets, err := fixture.LoadDir(dir)
 	if err != nil {
@@ -101,10 +115,17 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: a development TSA kept in the key directory (not trusted by third parties)")
 	ledgerPath := fs.String("ledger", "", "append each run to this drift ledger (JSONL, hash-chained) and print drift transitions")
 	storeDir := fs.String("store", "", "run store: keep every run's pack in <store>/runs/<runId> and the ledger in <store>/ledger.jsonl (for `emctl bundle`)")
+	pathB := fs.String("path-b", "", "also collect every fixture set through this second official path and reconcile both paths "+
+		"against the ground truth and against each other (dual-path run, rule set rs-1.5.0, ADR-0017); the simulator's is \""+sim.MethodExport+"\"")
 	profilePath := fs.String("requirement-profile", "", "customer requirement profile (JSON, requirement-profile/v1) applied to every plan's acceptance criteria; "+
 		"every criterion it names must exist in each fixture set's plan")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *pathB != "" {
+		if _, err := simPathB(nil, *pathB); err != nil {
+			return err
+		}
 	}
 	var reqProfile *evidence.RequirementProfile
 	if *profilePath != "" {
@@ -194,7 +215,8 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	for _, s := range sets {
 		name := s.Metadata.Name
 		res, err := runSet(ctx, setRun{Prov: env.prov, Set: s, GroundTruth: gts[name], Captures: store,
-			Pub: pub, PackDir: filepath.Join(*out, name), Store: *storeDir, Ledger: ledger, Profile: reqProfile, SimProfile: profile.Name}, stdout)
+			Pub: pub, PackDir: filepath.Join(*out, name), Store: *storeDir, Ledger: ledger, Profile: reqProfile, SimProfile: profile.Name,
+			PathB: *pathB}, stdout)
 		if err != nil {
 			return err
 		}
@@ -266,6 +288,9 @@ type setRun struct {
 	// SimProfile names the simulated behaviour the tenant runs under. The plan registers the
 	// listing caps documented for it (limits.CapLimitations; PRD FR-ENG-04).
 	SimProfile string
+	// PathB, when set, is the method of a second official path (simPathB; dual-path run,
+	// ADR-0017).
+	PathB string
 }
 
 // ledgerAppender records a run in a drift ledger: a *drift.LedgerFile (appended and saved under
@@ -307,8 +332,16 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 	for _, l := range lims {
 		fmt.Fprintf(stdout, "limits   %-18s plan registers the documented listing cap %s (%s)\n", name, l.ID, l.Scope())
 	}
+	var pathB *provider.Recipe
+	if r.PathB != "" {
+		var err error
+		if pathB, err = simPathB(r.Set, r.PathB); err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(stdout, "paths    %-18s path A %s (%s), path B %s (%s)\n", name, recipe.Name, recipe.Method, pathB.Name, pathB.Method)
+	}
 	o, err := campaign.Run(ctx, campaign.Config{
-		Provider: r.Prov, GroundTruth: r.GroundTruth, Recipe: recipe, Store: r.Captures, Limitations: lims,
+		Provider: r.Prov, GroundTruth: r.GroundTruth, Recipe: recipe, PathB: pathB, Store: r.Captures, Limitations: lims,
 		Signer: r.Pub.Signer, TSA: r.Pub.TSA, TSARootPEM: r.Pub.TSARoot, KeyHistory: r.Pub.History, PackDir: dir,
 		TenantSettings:     map[string]string{"retention": "none (simulated tenant)", "holds": "none"},
 		RequirementProfile: r.Profile,
@@ -330,6 +363,9 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 		return nil, errors.New("freshly written pack failed verification:\n" + rep.Text())
 	}
 	printSeedChecks(stdout, name, o)
+	if line := reconcile.PathsSummary(o.Result); line != "" {
+		fmt.Fprintf(stdout, "paths    %-18s %s\n", name, line)
+	}
 	if sc := o.Manifest.Configuration.Scopes; sc != nil && len(sc.Warnings) > 0 {
 		fmt.Fprintf(stdout, "scopes   %-18s %s (configuration warning; the verdict does not depend on it)\n",
 			name, evidence.ScopeWarningsText(sc.Warnings))

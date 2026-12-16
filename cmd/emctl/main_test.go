@@ -400,3 +400,33 @@ func TestDemoRequirementProfile(t *testing.T) {
 		t.Errorf("unknown criterion accepted: code %d, %s", code, e)
 	}
 }
+
+// emctl demo --path-b export runs every fixture set through both official paths (ADR-0017): with
+// export-drops-item, path A passes, path B and the comparison fail, and the packs verify.
+func TestDemoDualPath(t *testing.T) {
+	if code, _, e := runCLI("demo", "--path-b", "delta", "--out", t.TempDir()); code != 1 || !strings.Contains(e, "second official path") {
+		t.Fatalf("unknown --path-b: code %d err %q", code, e)
+	}
+	dir := t.TempDir()
+	fx := filepath.Join(dir, "fx")
+	if err := os.MkdirAll(fx, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "sim", "sim-files-core.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fx, "sim-files-core.yaml"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, e := runCLI("demo", "--fixtures", fx, "--out", filepath.Join(dir, "out"), "--path-b", "export", "--drift", "export-drops-item")
+	if code != 0 {
+		t.Fatalf("demo: code %d err %s", code, e)
+	}
+	for _, want := range []string{"path A sim-list-all (list), path B sim-export-all (export)", "verdict FAIL",
+		"path A sim-list-all (list): PASS; path B sim-export-all (export): FAIL", "only by A", "self-check: verified"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
