@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
+	"github.com/hassaankhalid225/evidence-mesh/internal/wording"
 )
 
 // ---- Drift feed (M6 "publish a feed", F-FEED-02): Atom 1.0, JSON Feed 1.1 and RSS 2.0 ----
@@ -140,6 +141,42 @@ func driftFeedItems(events []drift.Event, changes []Change, links []Link) ([]fee
 	return items, nil
 }
 
+// feedVerbatim replaces verbatim third-party text before the wording lint.
+const feedVerbatim = "(verbatim)"
+
+// lintFeed is the render-time wording guard of the drift feed (PRD FR-EVD-12: the forbidden-terms
+// lint covers feed items). It builds the items again with the text that is not EvidenceMesh's own
+// replaced by a placeholder, and lints every title and summary and the feed's own title and
+// description. Not EvidenceMesh's own, and allowed as verbatim quotation by the wording rules: a
+// change entry's title and summary (the provider's words, as published) and a link's rationale
+// and linker (a named person's words). Every other text is EvidenceMesh-authored or an identifier.
+func lintFeed(name string, events []drift.Event, changes []Change, links []Link) error {
+	cs := make([]Change, len(changes))
+	for i, c := range changes {
+		c.Title, c.Summary = feedVerbatim, feedVerbatim
+		cs[i] = c
+	}
+	ls := make([]Link, len(links))
+	for i, l := range links {
+		l.Rationale, l.Linker = feedVerbatim, feedVerbatim
+		ls[i] = l
+	}
+	items, err := driftFeedItems(events, cs, ls)
+	if err != nil {
+		return err
+	}
+	texts := []string{feedTitle(name), feedDescription}
+	for _, it := range items {
+		texts = append(texts, it.Title, it.Summary)
+	}
+	return wording.Check("watch: drift feed", wording.LintText(strings.Join(texts, "\n\n")))
+}
+
+// feedTitle is the feed's title; feedDescription its description (JSON Feed, RSS).
+func feedTitle(name string) string { return "EvidenceMesh drift feed: " + name }
+
+const feedDescription = FeedNote + " Drift that reached confirmed, flaky or resolved, and provider changes flagged as drift candidates."
+
 // feedUpdated is the newest item's time, or the Unix epoch for an empty feed (never "now", so
 // the output depends only on the inputs).
 func feedUpdated(items []feedItem) string {
@@ -180,13 +217,17 @@ type atomCategory struct {
 }
 
 // RenderDriftFeed renders the drift feed as Atom 1.0 (driftFeedItems says what is in it). It is
-// deterministic: the same inputs give the same bytes.
+// deterministic: the same inputs give the same bytes. It refuses a feed whose own wording breaks
+// the wording rules (lintFeed).
 func RenderDriftFeed(name string, events []drift.Event, changes []Change, links []Link) ([]byte, error) {
 	items, err := driftFeedItems(events, changes, links)
 	if err != nil {
 		return nil, err
 	}
-	f := atomOut{ID: "urn:evidencemesh:feed:" + name, Title: "EvidenceMesh drift feed: " + name, Author: atomPerson{"EvidenceMesh"},
+	if err := lintFeed(name, events, changes, links); err != nil {
+		return nil, err
+	}
+	f := atomOut{ID: "urn:evidencemesh:feed:" + name, Title: feedTitle(name), Author: atomPerson{"EvidenceMesh"},
 		Updated: feedUpdated(items)}
 	for _, it := range items {
 		e := atomEntry{ID: it.ID, Title: it.Title, Updated: it.Updated, Summary: it.Summary}
@@ -244,7 +285,8 @@ type JSONFeedItem struct {
 
 // RenderDriftJSONFeed renders the same items as RenderDriftFeed in JSON Feed 1.1 form, with
 // home_page_url and feed_url when site gives them. It is deterministic: struct field order is
-// fixed and items are sorted.
+// fixed and items are sorted. It refuses a feed whose own wording breaks the wording rules
+// (lintFeed).
 func RenderDriftJSONFeed(name string, site FeedSite, events []drift.Event, changes []Change, links []Link) ([]byte, error) {
 	if err := site.check(); err != nil {
 		return nil, err
@@ -253,8 +295,11 @@ func RenderDriftJSONFeed(name string, site FeedSite, events []drift.Event, chang
 	if err != nil {
 		return nil, err
 	}
-	f := JSONFeed{Version: JSONFeedVersion, Title: "EvidenceMesh drift feed: " + name, HomePageURL: site.Home, FeedURL: site.Self,
-		Description: FeedNote + " Drift that reached confirmed, flaky or resolved, and provider changes flagged as drift candidates.",
+	if err := lintFeed(name, events, changes, links); err != nil {
+		return nil, err
+	}
+	f := JSONFeed{Version: JSONFeedVersion, Title: feedTitle(name), HomePageURL: site.Home, FeedURL: site.Self,
+		Description: feedDescription,
 		Authors:     []JSONAuthor{{"EvidenceMesh"}}, Language: "en", Items: []JSONFeedItem{},
 		Ext: JSONFeedExt{FeedID: "urn:evidencemesh:feed:" + name, Updated: feedUpdated(items)}}
 	for _, it := range items {
@@ -331,7 +376,7 @@ func rssDate(rfc3339 string) (string, error) {
 // RenderDriftRSS renders the same items as RenderDriftFeed in RSS 2.0 form. RSS requires the
 // channel <link>, so site.Home is required; site.Self, when given, becomes the atom:link
 // rel="self". An item's guid is its stable ID (isPermaLink="false": a URN, not a URL). It is
-// deterministic.
+// deterministic, and refuses a feed whose own wording breaks the wording rules (lintFeed).
 func RenderDriftRSS(name string, site FeedSite, events []drift.Event, changes []Change, links []Link) ([]byte, error) {
 	if site.Home == "" {
 		return nil, errors.New("watch: an RSS feed needs the web site's URL (channel link)")
@@ -343,12 +388,15 @@ func RenderDriftRSS(name string, site FeedSite, events []drift.Event, changes []
 	if err != nil {
 		return nil, err
 	}
+	if err := lintFeed(name, events, changes, links); err != nil {
+		return nil, err
+	}
 	built, err := rssDate(feedUpdated(items))
 	if err != nil {
 		return nil, err
 	}
-	ch := rssChannel{Title: "EvidenceMesh drift feed: " + name, Link: site.Home,
-		Description: FeedNote + " Drift that reached confirmed, flaky or resolved, and provider changes flagged as drift candidates.",
+	ch := rssChannel{Title: feedTitle(name), Link: site.Home,
+		Description: feedDescription,
 		Language:    "en", LastBuildDate: built}
 	if site.Self != "" {
 		ch.Self = &rssSelf{Href: site.Self, Rel: "self", Type: mediaRSS}
