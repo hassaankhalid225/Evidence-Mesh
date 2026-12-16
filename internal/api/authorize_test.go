@@ -143,7 +143,7 @@ func TestRoleMatrixOnRoutes(t *testing.T) {
 			t.Errorf("%q: me %+v", role, me)
 		}
 	}
-	// External Auditor: nothing but /me until pack-scoped grants exist (ADR-0013 §4).
+	// External Auditor without a grants file: nothing but /me (grants: grants_test.go, ADR-0013 §4).
 	auditor := addSession(t, s, "sub-External-Auditor", "", "")
 	if me := decode[MeResponse](t, withCookie(t, s, "/api/v1/me", auditor)); len(me.Permissions) != 0 || me.Role != "External Auditor" {
 		t.Fatalf("auditor %+v", me)
@@ -219,7 +219,7 @@ func checkPerm(t *testing.T, s *Server, req *http.Request, cookie string, perm a
 		}
 		req = req.WithContext(context.WithValue(req.Context(), identityKey{}, id))
 	}
-	return s.authorize(rec, req, perm)
+	return s.authorize(rec, req, perm, false)
 }
 
 // Reserved permissions follow the matrix: an Owner may generate packs, a Viewer may not; with no

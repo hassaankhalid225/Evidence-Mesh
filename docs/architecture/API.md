@@ -39,12 +39,14 @@ the authentication flags below, `--no-web-app`, `--version`. SIGINT/SIGTERM shut
 | `--oidc-allow-subject S` | Allow this `sub` claim, exactly. Repeatable. Use this for Microsoft Entra ID, whose tokens normally carry no `email_verified`. |
 | `--api-tokens FILE` | Enable `Authorization: Bearer emt_…`. The file is JSON Lines `{"name","sha256","created","expires","scopes"}` written by `emctl tokens` (`expires` and `scopes` optional; a line without `scopes` has `read`, ADR-0013); it is re-read when it changes. |
 | `--roles FILE` | Give signed-in people their roles (ADR-0013): strict JSON `{"version":1,"people":[{"subject"|"email","role"}]}`, re-read when it changes. Needs `--oidc-issuer`. Without it every allowed person has `read`. See "Authorisation" below. |
+| `--auditor-grants FILE` | Enable External Auditor grants (ADR-0013 §4): JSON Lines `{"name","subject"|"email"|"sha256","runs","created","expires","revoked"}` written by `emctl grants`, re-read when it changes. Enables `Authorization: Bearer ema_…` grant tokens without OIDC; a grant held by a person needs `--roles` to give them `External Auditor`. See "External Auditor grants" below. |
 | `--no-auth-behind-proxy` | Allow a non-loopback `--addr` with no authentication because an authenticating reverse proxy is in front. |
 
 Rules checked at start (exit 2 on failure): OIDC needs a client ID, a redirect URL, a non-empty
 secret variable and **at least one allow rule** (there is no "any signed-in user" default); a
 malformed token file, a duplicate name or a duplicate hash is refused; a malformed or missing roles
-file, or `--roles` without `--oidc-issuer`, is refused; a **non-loopback `--addr`
+file, or `--roles` without `--oidc-issuer`, is refused; a malformed or missing grants file is
+refused; a **non-loopback `--addr`
 with no authentication is refused** unless `--no-auth-behind-proxy` is given (which cannot be
 combined with an auth method). OIDC discovery is tried at start; a failure is logged and retried
 at the first sign-in.
@@ -109,8 +111,9 @@ Who has what:
   Reviewer, Analyst, Viewer, External Auditor; the table is in ADR-0013 §2).
   - A person the roles file does not name has none.
   - So does every person while the file is unreadable or invalid (fail closed).
-  - `External Auditor` has none until pack-scoped, expiring grants exist (FR-ADM-05).
+  - `External Auditor` has none; an active grant opens the runs it names (below).
 - **Signed-in person without `--roles`:** `read`, as before.
+- **Grant token (`ema_…`):** none; the runs its grant names (below).
 - **No authentication configured:** `read` only. Write permissions are never granted to an
   unauthenticated caller.
 
@@ -122,13 +125,42 @@ it changes, so role changes apply on the next request. A caller without the perm
 Every refusal is logged as `permission denied` with the reason. Configuration how-to:
 `docs/user-guide/ACCESS.md`.
 
+### External Auditor grants (ADR-0013 §4, F-ADM-08)
+
+A grant lets one auditor read only the runs it names, until it expires. It gives no permission.
+
+| Route | Open to a grant holder |
+|---|---|
+| `GET /api/v1/runs/{runId}`, `/report`, `/report.pdf`, `/pack` | yes, for a `runId` an active grant names |
+| `GET /api/v1/me` | yes (lists the caller's active grants) |
+| every other route | no: `403` |
+
+- **Holder:** a signed-in person whose role is `External Auditor` (matched by subject, or by a
+  verified email address), or a grant token sent as `Authorization: Bearer ema_…`.
+- **Written on the server host** with `emctl grants new|list|revoke` (no HTTP route; write
+  endpoints wait for CSRF protection, idempotency keys and the audit log).
+- **Expiry:**
+  - every grant expires: 30 days by default, at most 365;
+  - expiry and revocation are checked on every request;
+  - an expired or revoked grant token gets `401`; a signed-in auditor without an active grant
+    gets `403`.
+- **Token storage:** the file holds token hashes only, compared in constant time; token values
+  are never logged.
+- **Logging:** each request a grant opens is logged as `auditor grant used` (grant, subject,
+  run, path). This is not the tamper-evident audit entry per view that FR-ADM-05 asks for: that
+  needs the audit log (FR-ADM-03) and is not built.
+- **Not grantable:** period packs, since the server stores none (ADR-0012 slice 2), and the pack
+  preview lists every stream of the ledger.
+- **What else a holder sees:** the run detail's `ledger` block (entry count and head hash of
+  the whole ledger).
+
 ## Endpoints
 
 | Method and path | What it returns |
 |---|---|
 | `GET /api/v1/health` | `{status, version, api}`. Does not read the store. |
 | `GET /api/v1/openapi.yaml` | The OpenAPI document (`application/yaml`). |
-| `GET /api/v1/me` | The caller: `{method: "session", subject, email?, name?, expiresAt, role?, permissions}` for a signed-in person (`role` from the roles file), `{method: "token", subject: "token:<name>", tokenName, scopes, permissions}` for an API token, `{method: "none", permissions: ["read"]}` when the server has no authentication configured. Needs no permission, so a caller refused elsewhere can see why. |
+| `GET /api/v1/me` | The caller: `{method: "session", subject, email?, name?, expiresAt, role?, permissions, grants?}` for a signed-in person (`role` from the roles file; `grants` for an External Auditor on a server with a grants file), `{method: "token", subject: "token:<name>", tokenName, scopes, permissions}` for an API token, `{method: "grant", subject: "grant:<name>", grantName, expiresAt, grants, permissions: []}` for an External Auditor grant token, `{method: "none", permissions: ["read"]}` when the server has no authentication configured. Each `grants` entry is `{name, runs, expiresAt}`. Needs no permission, so a caller refused elsewhere can see why. |
 | `GET /api/v1/streams` | Per stream: run count, PASS/WARN/FAIL/INCONCLUSIVE counts (SEED_INCOMPLETE runs are counted as inconclusive), first run time, last run (ID, time, verdict), last PASS run (`lastPass`, null when the stream never passed), open drift issues, gap slots. Sorted by stream. |
 | `GET /api/v1/runs?stream=&verdict=&from=&to=&limit=&cursor=` | Runs from the ledger, newest first; `verdict` is one of PASS, WARN, FAIL, INCONCLUSIVE, SEED_INCOMPLETE (manifest time, then run ID, descending). `limit` 1–200, default 50. Opaque cursor (base64url of the last run's time and ID); a page starts strictly after it, so runs recorded later never shift a page. |
 | `GET /api/v1/runs/{runId}` | The ledger record, the pack on disk compared with the ledger's manifest hash, a summary of the signed manifest (including `seedCheck`: seeded items read back, verified, and the keys of those missing or mismatched; null when no seed verification was performed; `criteriaAssessment`: the outcome, counts and IDs of the per-assertion acceptance criteria not met, null when the plan pre-registers none; `build`: the sealing binary's module, Go version, build settings, executable SHA-256 and dependency modules; `tsaIdentity`: the TSA signing certificate and policy seen in `plan.tsr`, both null for packs sealed before they were recorded; and `configurationComponents`: every configuration fingerprint component (PRD FR-EVD-04) with its SHA-256 and, when `described` is true, the readable value it hashes (`detail`, shown only when its canonical JSON hashes to the recorded component hash; a component this server does not know is listed by name and hash with `described: false`), in the engine's order and then by name), and the verifier's full check list (same checks as `emverify`), computed on this request. The web app compares two runs from these (`/runs/compare`). |
@@ -503,7 +535,7 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
     signed-in user" rule.
   - **Authorisation (ADR-0013):** every route declares a permission, checked in one place;
     tokens have scopes, people have roles from `--roles`, deny by default (see "Authorisation"
-    above).
+    above). External Auditor grants open four routes of the named runs only, until they expire.
   - **Public without authentication:** `/api/v1/health`, `/api/v1/openapi.yaml`, `/auth/*`.
     Everything else, including the drift feed (it names the customer's streams), needs a session
     or a token.
@@ -584,6 +616,24 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
   The contract test checks that `403` is declared on exactly the operations that need a
   permission, and sends each of them a token without the scope, an External Auditor and an
   unlisted person.
+- **External Auditor grants** (`grants_test.go`, `internal/grant`, `cmd/emctl/grantscmd_test.go`,
+  `cmd/emserver/main_test.go`, `web/e2e/auditor.spec.ts`):
+  - a grant token reads its runs' detail, report, PDF and pack (GET and HEAD); a granted run the
+    ledger does not record is 404;
+  - another run, an unrecorded run and a malformed run ID are 403 with
+    `insufficient_scope`; every other route of the route table is 403;
+  - a tampered, unknown or truncated token is 401, as are an expired grant (checked against an
+    injected clock, one second before and at expiry) and a revoked one;
+  - a broken grants file refuses every grant and recovers when fixed;
+  - a signed-in External Auditor reads only their active grants' runs, by subject or verified
+    email, and gets 403 after expiry with the session still valid;
+  - a grant adds nothing to a Viewer and gives nothing to a person the roles file does not name;
+  - `/me` lists exactly the caller's grants; token values never reach the log;
+  - the four grant routes are pinned;
+  - strict file parsing; `emctl grants` validation (holder, runs, lifetime, `--store`).
+
+  The contract test adds `200` and `403` samples for a grant token, a signed-in auditor with and
+  without a grant, and the grant variant of `/me`.
 - **Pagination and ETag** (`paging_test.go`): on a synthetic ledger (three streams, several events
   per entry, issues that appear, resolve and flip, gaps), every page walk with limits 1, 2, 3, 7 and
   500 and every filter returns exactly the unpaginated list in order, with full pages and no empty
@@ -631,7 +681,8 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
 
 1. **Beyond roles and scopes** (authentication, ADR-0010, and authorisation, ADR-0013, are
    built):
-   - pack-scoped, expiring External Auditor grants (FR-ADM-05);
+   - the audit entry for every External Auditor view (FR-ADM-05; grants themselves are built,
+     ADR-0013 §4), granting from the app, and grants of server-side period packs;
    - identity-provider group claims (ADR-0013 §5, `UNVERIFIED`);
    - managing roles and tokens from the web app (UJ-6);
    - sessions in Postgres, so a restart does not sign everyone out and several instances can

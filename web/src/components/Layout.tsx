@@ -3,7 +3,7 @@ import { Link, Outlet, useRouter } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { healthQuery, meQuery } from "../api/queries";
 import { signOut } from "../lib/auth";
-import { FEED_URL, JSON_FEED_URL, OPENAPI_URL } from "../api/client";
+import { FEED_URL, JSON_FEED_URL, OPENAPI_URL, type Me, type MeGrant } from "../api/client";
 import {
   applyTheme,
   readThemePreference,
@@ -12,6 +12,7 @@ import {
   type ThemePreference,
 } from "../lib/theme";
 import { FeedIcon } from "./icons";
+import { Time } from "./Time";
 
 const nav: {
   to: "/" | "/runs" | "/drift" | "/gaps" | "/weekly" | "/packs" | "/changes" | "/alerts";
@@ -73,11 +74,70 @@ function useFocusHeadingOnNavigate() {
   );
 }
 
+/**
+ * The caller's External Auditor grants (ADR-0013 §4), or undefined when the caller is not an
+ * auditor on a server with grants: a grant token, or a signed-in External Auditor.
+ */
+function auditorGrants(me: Me | undefined): MeGrant[] | undefined {
+  if (!me || (me.method !== "session" && me.method !== "grant")) return undefined;
+  return me.grants;
+}
+
+/**
+ * What an External Auditor may open: the runs each active grant names, and until when. Every
+ * other page answers 403 for an auditor, so the main navigation is hidden for them.
+ */
+function AuditorAccess() {
+  const me = useQuery(meQuery());
+  const grants = auditorGrants(me.data);
+  if (!grants) return null;
+  return (
+    <section aria-label="Your auditor access" className="mb-6 rounded border border-border bg-surface p-4">
+      <p className="font-semibold">Your auditor access</p>
+      {grants.length === 0 ? (
+        <p className="mt-2 text-sm">
+          You have no active auditor grant on this server: none was given, or it expired or was revoked. Ask the
+          server&apos;s operator.
+        </p>
+      ) : (
+        <ul className="mt-2 space-y-3">
+          {grants.map((g) => (
+            <li key={g.name}>
+              <p className="text-sm">
+                Grant <strong>{g.name}</strong>: read-only access to {g.runs.length === 1 ? "this run" : "these runs"}{" "}
+                (detail, report and evidence pack) until <Time iso={g.expiresAt} />.
+              </p>
+              <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                {g.runs.map((r) => (
+                  <li key={r}>
+                    <Link to="/runs/$runId" params={{ runId: r }} className="font-mono text-sm break-all">
+                      {r}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-2 text-sm text-muted">Other pages of this server are not open to auditor access.</p>
+    </section>
+  );
+}
+
 /** The signed-in user and a sign-out button; nothing when the server has no authentication. */
 function CurrentUser() {
   const me = useQuery(meQuery());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  if (me.data?.method === "grant") {
+    // An auditor grant token: no session to sign out of.
+    return (
+      <span className="text-sm">
+        Auditor grant <strong className="break-all">{me.data.grantName}</strong>
+      </span>
+    );
+  }
   // Nothing to show: no authentication on this server ({method: "none"}), an older server without
   // /me (404), or no valid session (401). API tokens are for automation, not browsers.
   if (me.isError || !me.data || me.data.method !== "session") return null;
@@ -128,6 +188,10 @@ function ServerVersion() {
 
 export function Layout({ children }: { children?: ReactNode }) {
   useFocusHeadingOnNavigate();
+  const me = useQuery(meQuery());
+  // An auditor without "read" can open only the runs their grants name: the other pages would
+  // all answer 403, so they are not offered.
+  const auditorOnly = auditorGrants(me.data) !== undefined && !me.data?.permissions.includes("read");
   return (
     <div className="flex min-h-screen flex-col">
       <a
@@ -145,27 +209,32 @@ export function Layout({ children }: { children?: ReactNode }) {
           <Link to="/" className="text-lg font-bold text-fg no-underline">
             EvidenceMesh
           </Link>
-          <nav aria-label="Main" className="flex-1">
-            <ul className="flex flex-wrap gap-1">
-              {nav.map((n) => (
-                <li key={n.to}>
-                  <Link
-                    to={n.to}
-                    activeOptions={{ exact: n.to === "/", includeSearch: false }}
-                    className="block rounded px-3 py-1.5 text-sm font-medium text-fg no-underline hover:bg-surface-2"
-                    activeProps={{ className: "bg-surface-2 underline decoration-2 underline-offset-4" }}
-                  >
-                    {n.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </nav>
+          {auditorOnly ? (
+            <div className="flex-1" />
+          ) : (
+            <nav aria-label="Main" className="flex-1">
+              <ul className="flex flex-wrap gap-1">
+                {nav.map((n) => (
+                  <li key={n.to}>
+                    <Link
+                      to={n.to}
+                      activeOptions={{ exact: n.to === "/", includeSearch: false }}
+                      className="block rounded px-3 py-1.5 text-sm font-medium text-fg no-underline hover:bg-surface-2"
+                      activeProps={{ className: "bg-surface-2 underline decoration-2 underline-offset-4" }}
+                    >
+                      {n.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          )}
           <CurrentUser />
           <ThemeSelect />
         </div>
       </header>
       <main id="main" tabIndex={-1} className="mx-auto w-full max-w-screen-2xl flex-1 px-4 py-6 focus:outline-none">
+        <AuditorAccess />
         {children ?? <Outlet />}
       </main>
       <footer className="border-t border-border bg-surface">

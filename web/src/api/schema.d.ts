@@ -51,9 +51,13 @@ export interface paths {
          * @description The authenticated caller: a signed-in person (`method: session`, with the session's
          *     expiry, which moves forward with each request up to the absolute limit, and the role from
          *     the roles file when there is one) or an API token (`method: token`, with the token's name
-         *     and scopes; `subject` is `token:<name>`). `method: none` means the server has no
-         *     authentication configured. `permissions` lists what the caller may do (ADR-0013); it may
-         *     be empty (a person with no role, an External Auditor). This operation needs no
+         *     and scopes; `subject` is `token:<name>`), or an External Auditor grant token
+         *     (`method: grant`, with the grant's name, expiry and runs; `subject` is `grant:<name>`).
+         *     `method: none` means the server has no authentication configured. `permissions` lists
+         *     what the caller may do (ADR-0013); it may be empty (a person with no role, an External
+         *     Auditor, a grant token). `grants` lists the caller's active External Auditor grants: the
+         *     runs it may read and until when (present for a grant token, and for a signed-in External
+         *     Auditor when the server has a grants file, possibly empty). This operation needs no
          *     permission, so a caller who gets `403` elsewhere can still see who the server thinks it
          *     is. A web client can call this first and, on `401`, send the browser to
          *     `/auth/login?next=<current path>`.
@@ -121,7 +125,9 @@ export interface paths {
         };
         /**
          * One run, with the offline verifier's checks
-         * @description The ledger's record of the run, a summary of its signed manifest, and the result of
+         * @description An External Auditor grant that names this run also opens this operation (ADR-0013 §4);
+         *     a grant opens no other run.
+         *     The ledger's record of the run, a summary of its signed manifest, and the result of
          *     verifying its pack now (the same checks as `emverify`). The verifier's trust inputs come
          *     from the operator (flags given to `emserver`), else the store's `keys/` directory, else
          *     the copies shipped in the pack; `trust` says which. A pack that does not verify gives
@@ -145,7 +151,9 @@ export interface paths {
         };
         /**
          * HTML Validation Evidence Report of one run
-         * @description The same report as `emctl report --pack`. It is produced only for a pack that verifies
+         * @description An External Auditor grant that names this run also opens this operation (ADR-0013 §4);
+         *     a grant opens no other run.
+         *     The same report as `emctl report --pack`. It is produced only for a pack that verifies
          *     and whose `manifest.json` matches the hash recorded in the ledger; otherwise `409`. The
          *     page has no scripts: `Content-Security-Policy` allows inline styles only and sandboxes
          *     the document.
@@ -168,7 +176,9 @@ export interface paths {
         };
         /**
          * Validation Evidence Report of one run as PDF
-         * @description The same report as `GET /api/v1/runs/{runId}/report`, from the same data and behind the
+         * @description An External Auditor grant that names this run also opens this operation (ADR-0013 §4);
+         *     a grant opens no other run.
+         *     The same report as `GET /api/v1/runs/{runId}/report`, from the same data and behind the
          *     same gate (the pack is present, its `manifest.json` matches the ledger and it verifies on
          *     this request; otherwise `409`), rendered as PDF by the deterministic writer of ADR-0011
          *     (`emctl report --pack --pdf`). The PDF carries the report's generation time ("Date of
@@ -193,7 +203,9 @@ export interface paths {
         };
         /**
          * The run's sealed evidence pack as a ZIP
-         * @description The files of the run's evidence pack (docs/architecture/EVIDENCE_PACK_SPEC.md §2) in one
+         * @description An External Auditor grant that names this run also opens this operation (ADR-0013 §4);
+         *     a grant opens no other run.
+         *     The files of the run's evidence pack (docs/architecture/EVIDENCE_PACK_SPEC.md §2) in one
          *     ZIP archive, under the directory `<runId>/`. Served only when the pack is present, its
          *     `manifest.json` matches the hash the ledger recorded, and the offline verifier passes on
          *     this request with the same trust inputs as `GET /api/v1/runs/{runId}`; otherwise `409`
@@ -746,6 +758,8 @@ export interface components {
              */
             role?: "Owner" | "Admin" | "Quality Reviewer" | "Analyst" | "Viewer" | "External Auditor";
             permissions: components["schemas"]["Permissions"];
+            /** @description Only for an External Auditor on a server with a grants file. The person's active grants; empty when none is active. */
+            grants?: components["schemas"]["MeGrant"][];
         } | {
             /** @enum {string} */
             method: "token";
@@ -757,8 +771,34 @@ export interface components {
             permissions: components["schemas"]["Permissions"];
         } | {
             /** @enum {string} */
+            method: "grant";
+            /** @description grant:<grantName> */
+            subject: string;
+            grantName: string;
+            /**
+             * Format: date-time
+             * @description When the grant expires.
+             */
+            expiresAt: string;
+            /** @description Exactly the token's own grant. */
+            grants: components["schemas"]["MeGrant"][];
+            /** @description Always empty. */
+            permissions: string[];
+        } | {
+            /** @enum {string} */
             method: "none";
             permissions: components["schemas"]["Permissions"];
+        };
+        /** @description One active External Auditor grant of the caller (ADR-0013 §4). */
+        MeGrant: {
+            name: string;
+            /** @description The runs the grant opens (detail, report, PDF and pack), sorted. */
+            runs: components["schemas"]["RunId"][];
+            /**
+             * Format: date-time
+             * @description From this time the grant is refused.
+             */
+            expiresAt: string;
         };
         /**
          * @description Run verdict (docs/architecture/RULES.md). SEED_INCOMPLETE: seed verification could not prove
@@ -2055,11 +2095,13 @@ export interface components {
          * @description The caller is authenticated but does not have the permission the operation needs
          *     (ADR-0013): an API token without the scope, a signed-in person whose role does not grant
          *     it, a person the roles file does not name, or any person while the roles file cannot be
-         *     read. Problem type `forbidden`. The detail names the missing permission.
+         *     read; or an External Auditor whose active grants do not name this run, or who calls an
+         *     operation no grant opens. Problem type `forbidden`. The detail names the missing
+         *     permission, or says that the auditor grant does not cover the request.
          */
         Forbidden: {
             headers: {
-                /** @description Sent only when the caller is an API token (RFC 6750 §3.1). */
+                /** @description Sent only when the caller is an API token (with the missing scope) or an auditor grant token (RFC 6750 §3.1). */
                 "WWW-Authenticate"?: string;
                 [name: string]: unknown;
             };

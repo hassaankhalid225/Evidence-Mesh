@@ -25,6 +25,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/grant"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
 )
 
@@ -117,7 +118,7 @@ func (s *spec) resolve(t *testing.T, v map[string]any) map[string]any {
 var schemaKeywords = map[string]bool{
 	"$ref": true, "type": true, "enum": true, "required": true, "properties": true, "additionalProperties": true,
 	"items": true, "oneOf": true, "pattern": true, "minimum": true, "maximum": true, "maxLength": true,
-	"format": true, "description": true, "example": true, "default": true,
+	"format": true, "description": true, "example": true, "default": true, "minItems": true, "maxItems": true,
 }
 
 // validate checks v against schema and returns every violation.
@@ -199,6 +200,16 @@ func (s *spec) validate(t *testing.T, schema map[string]any, v any, at string) [
 			}
 		}
 	case []any:
+		if n, ok := schema["minItems"].(json.Number); ok {
+			if m, _ := n.Int64(); int64(len(x)) < m {
+				fail("fewer than %d items", m)
+			}
+		}
+		if n, ok := schema["maxItems"].(json.Number); ok {
+			if m, _ := n.Int64(); int64(len(x)) > m {
+				fail("more than %d items", m)
+			}
+		}
 		if items, ok := schema["items"].(map[string]any); ok {
 			for i, e := range x {
 				errs = append(errs, s.validate(t, items, e, fmt.Sprintf("%s[%d]", at, i))...)
@@ -450,7 +461,7 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	cookie := addSession(t, withOIDC, "user-1", "alice@example.com", "Alice")
 	bearer := []string{"Authorization", "Bearer " + token}
 	// Authorisation (ADR-0013): a token without the read scope, and a server with a roles file
-	// with a Quality Reviewer and an External Auditor (no permission until pack-scoped grants).
+	// with a Quality Reviewer and an External Auditor with no grants file (no permission).
 	genOnly, err := apitoken.AddScoped(authed.auth.tokens.Path(), "gen-only", fixedNow, time.Time{}, []string{"pack:generate"})
 	if err != nil {
 		t.Fatal(err)
@@ -569,6 +580,36 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{sample{tampered, "/api/v1/runs/" + ts.chat[0] + "/pack", 409}, []string{"If-None-Match", "*"}},
 			{sample{withOIDC, pack, 200}, []string{"Cookie", SessionCookie + "=" + cookie}},
 			{sample{authed, pack, 200}, bearer}},
+	}
+	// External Auditor grants (ADR-0013 §4): a grant token and a signed-in auditor, each with a
+	// grant for one run, and an auditor without a grant, on a server with grants and roles files.
+	grantsFile := filepath.Join(t.TempDir(), "grants.jsonl")
+	grantTok := addGrant(t, grantsFile, grant.Request{Name: "firm-x", Token: true, Runs: []string{ts.chat[1]}})
+	addGrant(t, grantsFile, grant.Request{Name: "aud", Subject: "auditor", Runs: []string{ts.chat[1]}})
+	withGrants, _, _ := oidcServer(t, ts.root, func(o *Options) {
+		o.RolesFile = writeRoles(t, `{"version":1,"people":[{"subject":"auditor","role":"External Auditor"},{"subject":"auditor2","role":"External Auditor"}]}`)
+		o.AuditorGrantsFile = grantsFile
+	})
+	grantBearer := []string{"Authorization", "Bearer " + grantTok}
+	grantAuditor := []string{"Cookie", SessionCookie + "=" + addSession(t, withGrants, "auditor", "", "")}
+	noGrantAuditor := []string{"Cookie", SessionCookie + "=" + addSession(t, withGrants, "auditor2", "", "")}
+	otherRun := "/api/v1/runs/" + ts.chat[0]
+	for op, list := range map[string][]hsample{
+		"GET /api/v1/me": {{sample{withGrants, "/api/v1/me", 200}, grantBearer}, {sample{withGrants, "/api/v1/me", 200}, grantAuditor},
+			{sample{withGrants, "/api/v1/me", 200}, noGrantAuditor}},
+		"GET /api/v1/runs/{runId}": {{sample{withGrants, run, 200}, grantBearer}, {sample{withGrants, run, 200}, grantAuditor},
+			{sample{withGrants, otherRun, 403}, grantBearer}, {sample{withGrants, otherRun, 403}, grantAuditor},
+			{sample{withGrants, run, 403}, noGrantAuditor}},
+		"GET /api/v1/runs/{runId}/report": {{sample{withGrants, report, 200}, grantBearer},
+			{sample{withGrants, otherRun + "/report", 403}, grantBearer}},
+		"GET /api/v1/runs/{runId}/report.pdf": {{sample{withGrants, reportPDF, 200}, grantAuditor},
+			{sample{withGrants, otherRun + "/report.pdf", 403}, grantAuditor}},
+		"GET /api/v1/runs/{runId}/pack": {{sample{withGrants, pack, 200}, grantBearer},
+			{sample{withGrants, otherRun + "/pack", 403}, grantBearer}},
+		"GET /api/v1/streams": {{sample{withGrants, "/api/v1/streams", 403}, grantBearer},
+			{sample{withGrants, "/api/v1/streams", 403}, grantAuditor}},
+	} {
+		withHeaders[op] = append(withHeaders[op], list...)
 	}
 	samples := map[string][]sample{
 		"GET /api/v1/packs/preview": {{good, preview, 200}, {gapped, preview, 200}, {tampered, preview, 200},
@@ -762,8 +803,11 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			if smp.status == http.StatusForbidden {
 				p := problem(t, rec, http.StatusForbidden, ProblemForbidden)
 				wantAuth := ""
-				if smp.server == authed {
+				switch {
+				case smp.server == authed:
 					wantAuth = fmt.Sprintf(`Bearer error="insufficient_scope", scope="%s"`, routePerm(good, op))
+				case smp.server == withGrants && len(smp.hdr) == 2 && smp.hdr[0] == "Authorization":
+					wantAuth = `Bearer error="insufficient_scope"` // a grant token: no scope opens the resource
 				}
 				if got := rec.Header().Get("WWW-Authenticate"); got != wantAuth {
 					t.Errorf("%s (%s): 403 WWW-Authenticate %q, want %q (%s)", op, smp.path, got, wantAuth, p.Detail)

@@ -28,6 +28,26 @@ versioning: [SemVer](https://semver.org/).
   older packs). Free-text build flags (`-ldflags`, `CGO_*FLAGS`) are not recorded. Rule set,
   results and verdicts are unchanged. **Not built:** tenant licence SKUs and region (need live
   tenants).
+- **External Auditor grants** (PRD F-ADM-08, FR-ADM-05; ADR-0013 §4, amended): an expiring grant
+  lets one auditor read only the runs it names: each run's detail, HTML and PDF report and
+  evidence pack. Every other route and run answers 403.
+  - `emserver --auditor-grants FILE` reads a strict JSON Lines grants file, re-read when it
+    changes and fail-closed when invalid.
+  - `emctl grants new|list|revoke` writes it:
+    - the holder is a signed-in person whose role is `External Auditor` (`--subject`, or a
+      verified `--email`), or a grant token (`--token`, `Bearer ema_…`, printed once, stored as
+      SHA-256, compared in constant time, never logged);
+    - every grant expires (default 30 days, at most 365, no `never`);
+    - `--store` checks the runs against the verified ledger;
+    - revocation is recorded and applies on the next request.
+  - Expiry is checked on every request against the server's clock. An expired or revoked token
+    gets 401; a signed-in auditor without an active grant gets 403.
+  - `GET /api/v1/me` gains `method: grant` and a `grants` list (OpenAPI `MeGrant`).
+  - The web app shows "Your auditor access" with the granted runs and their expiry, and hides
+    the main navigation for an auditor. E2E: `web/e2e/auditor.spec.ts`.
+  - **Not built:** the tamper-evident audit entry per view (needs the audit log, FR-ADM-03);
+    each view is logged with slog (`auditor grant used`) only. Also not built: granting from the
+    app, and grants of period packs (the server stores none).
 - Rule set **`rs-1.4.0`** (PRD FR-ENG-04): documented **listing caps** are known limitations. A
   registry cap of behaviour `listing` generates a COMP-001 limitation (`limits.CapLimitation`) with
   the cap's ID, kind, source, access date and `beyondListingPosition` = its number; a `page` cap

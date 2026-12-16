@@ -16,6 +16,7 @@ import (
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
 	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
+	"github.com/hassaankhalid225/evidence-mesh/internal/grant"
 	"github.com/hassaankhalid225/evidence-mesh/internal/oidc"
 )
 
@@ -66,7 +67,7 @@ type OIDCOptions struct {
 
 // identity is the authenticated caller of one request.
 type identity struct {
-	method        string // "session" or "token"
+	method        string // "session", "token" or "grant" (an External Auditor grant token)
 	subject       string
 	email         string
 	emailVerified bool
@@ -78,6 +79,11 @@ type identity struct {
 	role    authz.Role         // session: the role from the roles file ("" when none)
 	roleErr error              // session: the roles file cannot be used
 	perms   []authz.Permission // what the caller may do
+	// External Auditor grants (ADR-0013 §4): the active grants that let this caller read named
+	// runs only. A grant token carries exactly its own grant; an External Auditor session carries
+	// every active grant that names the person, looked up on each request.
+	grants   []grant.Grant
+	grantErr error // session: the grants file cannot be used
 }
 
 type identityKey struct{}
@@ -108,6 +114,7 @@ type authState struct {
 	origins  map[string]bool // for POST /auth/logout
 	tokens   *apitoken.Set
 	roles    *authz.RoleSet // nil: no roles file; every allowed person has "read"
+	grants   *grant.Set     // nil: no External Auditor grants
 
 	mu       sync.Mutex
 	sessions map[[32]byte]*session // keyed by SHA-256 of the session ID
@@ -199,7 +206,7 @@ func newAuth(opts *Options) (*authState, error) {
 	if opts.RolesFile != "" && opts.OIDC == nil {
 		return nil, errors.New("api: a roles file needs OIDC sign-in (roles are for people; API tokens have scopes)")
 	}
-	if opts.OIDC == nil && opts.APITokensFile == "" {
+	if opts.OIDC == nil && opts.APITokensFile == "" && opts.AuditorGrantsFile == "" {
 		return nil, nil
 	}
 	a := &authState{sessions: map[[32]byte]*session{}, pending: map[string]*pendingLogin{}, origins: map[string]bool{}}
@@ -209,6 +216,13 @@ func newAuth(opts *Options) (*authState, error) {
 			return nil, fmt.Errorf("api: API tokens: %w", err)
 		}
 		a.tokens = set
+	}
+	if opts.AuditorGrantsFile != "" {
+		set, err := grant.Open(opts.AuditorGrantsFile)
+		if err != nil {
+			return nil, fmt.Errorf("api: auditor grants: %w", err)
+		}
+		a.grants = set
 	}
 	if opts.RolesFile != "" {
 		roles, err := authz.OpenRoles(opts.RolesFile)
@@ -276,6 +290,10 @@ func unauthenticated(detail string) *Problem {
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*identity, *Problem) {
 	a := s.auth
 	if hs := r.Header.Values("Authorization"); len(hs) > 0 {
+		if scheme, tok, ok := strings.Cut(hs[0], " "); len(hs) == 1 && ok && strings.EqualFold(scheme, "Bearer") &&
+			strings.HasPrefix(strings.TrimSpace(tok), grant.TokenPrefix) {
+			return s.authenticateGrant(r, strings.TrimSpace(tok))
+		}
 		if a.tokens == nil {
 			s.log.Warn("api token rejected", "reason", "API tokens are not enabled", "path", r.URL.Path)
 			return nil, unauthenticated("bearer tokens are not enabled on this server")
@@ -316,6 +334,35 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*identity
 		}
 	}
 	return nil, unauthenticated(s.authHint())
+}
+
+// authenticateGrant checks an External Auditor grant token (Authorization: Bearer ema_…). The
+// token must name an unrevoked grant whose expiry is after the server's clock now; the grant's
+// runs are all the caller may read (authorize). The token itself is never logged.
+func (s *Server) authenticateGrant(r *http.Request, tok string) (*identity, *Problem) {
+	a := s.auth
+	if a.grants == nil {
+		s.log.Warn("auditor grant token rejected", "reason", "auditor grants are not enabled", "path", r.URL.Path)
+		return nil, unauthenticated("auditor grant tokens are not enabled on this server")
+	}
+	g, err := a.grants.LookupToken(tok, s.opts.Now())
+	if err != nil {
+		reason := "unknown grant token"
+		switch {
+		case errors.Is(err, grant.ErrMalformed):
+			reason = "malformed grant token"
+		case errors.Is(err, grant.ErrExpired):
+			reason = "grant expired"
+		case errors.Is(err, grant.ErrRevoked):
+			reason = "grant revoked"
+		case !errors.Is(err, grant.ErrUnknown):
+			reason = "grants file unavailable"
+			s.log.Error("auditor grants file cannot be used; refusing every grant", "file", a.grants.Path(), "err", err)
+		}
+		s.log.Warn("auditor grant token rejected", "reason", reason, "path", r.URL.Path)
+		return nil, unauthenticated("the bearer token is not valid")
+	}
+	return &identity{method: "grant", subject: "grant:" + g.Name, expiresAt: g.ExpiresAt(), grants: []grant.Grant{g}}, nil
 }
 
 func (s *Server) authHint() string {
@@ -595,6 +642,17 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) *Problem {
 		Role: string(id.role), Permissions: authz.Sorted(id.perms)}
 	if id.method == "token" {
 		out.Scopes = authz.Sorted(id.scopes)
+	}
+	if id.method == "grant" || (id.role == authz.ExternalAuditor && s.auth.grants != nil) {
+		// Only the caller's own active grants: what it may read, and until when.
+		gs := []MeGrant{}
+		for _, g := range id.grants {
+			gs = append(gs, MeGrant{Name: g.Name, Runs: append([]string{}, g.Runs...), ExpiresAt: g.Expires})
+		}
+		out.Grants = &gs
+		if id.method == "grant" {
+			out.GrantName = id.grants[0].Name
+		}
 	}
 	if !id.expiresAt.IsZero() {
 		out.ExpiresAt = id.expiresAt.UTC().Format(time.RFC3339)

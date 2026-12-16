@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
+	"github.com/hassaankhalid225/evidence-mesh/internal/grant"
 	"github.com/hassaankhalid225/evidence-mesh/internal/oidc/oidctest"
 )
 
@@ -183,14 +184,17 @@ func TestAuthFlagErrors(t *testing.T) {
 		"stray oidc flag":    {[]string{"--store", dir, "--oidc-allow-email", "a@example.com"}, "without --oidc-issuer"},
 		"http issuer": {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--oidc-issuer", "http://idp.example", "--oidc-client-id", "c",
 			"--oidc-redirect-url", "http://127.0.0.1:8080/auth/callback", "--oidc-client-secret-env", "EM_TEST_SECRET", "--oidc-allow-subject", "u"}, "https"},
-		"bad allow email":     {append(append([]string(nil), oidcArgs...), "--oidc-allow-email", "nobody"), "not an email address"},
-		"malformed tokens":    {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--api-tokens", badTokens}, "line 1"},
-		"proxy flag and auth": {[]string{"--store", dir, "--api-tokens", badTokens, "--no-auth-behind-proxy"}, "cannot be combined"},
-		"bad public url":      {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--public-url", "ftp://em.example.test"}, "public URL"},
-		"roles without oidc":  {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--roles", badRoles}, "--roles needs --oidc-issuer"},
-		"roles unknown field": {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", badRoles), "unknown field"},
-		"roles unknown role":  {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", unknownRole), "Superuser"},
-		"roles missing":       {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", filepath.Join(dir, "nope.json")), "roles"},
+		"bad allow email":       {append(append([]string(nil), oidcArgs...), "--oidc-allow-email", "nobody"), "not an email address"},
+		"malformed tokens":      {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--api-tokens", badTokens}, "line 1"},
+		"proxy flag and auth":   {[]string{"--store", dir, "--api-tokens", badTokens, "--no-auth-behind-proxy"}, "cannot be combined"},
+		"bad public url":        {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--public-url", "ftp://em.example.test"}, "public URL"},
+		"roles without oidc":    {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--roles", badRoles}, "--roles needs --oidc-issuer"},
+		"roles unknown field":   {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", badRoles), "unknown field"},
+		"roles unknown role":    {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", unknownRole), "Superuser"},
+		"roles missing":         {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", filepath.Join(dir, "nope.json")), "roles"},
+		"grants malformed":      {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--auditor-grants", badTokens}, "auditor grants"},
+		"grants missing":        {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--auditor-grants", filepath.Join(dir, "nope.jsonl")}, "auditor grants"},
+		"proxy flag and grants": {[]string{"--store", dir, "--auditor-grants", badTokens, "--no-auth-behind-proxy"}, "cannot be combined"},
 	} {
 		var stderr bytes.Buffer
 		code := run(context.Background(), c.args, io.Discard, &stderr, nil)
@@ -254,6 +258,45 @@ func TestServeWithAuth(t *testing.T) {
 	_, stop, logs = start(t, args...)
 	if code := stop(); code != 0 || !strings.Contains(logs.String(), "OIDC discovery failed at start") {
 		t.Fatalf("exit %d: %s", code, logs.String())
+	}
+}
+
+// A grants file alone enables authentication: a grant token reads its run only, and nothing else.
+func TestServeWithAuditorGrants(t *testing.T) {
+	dir := t.TempDir()
+	grants := filepath.Join(dir, "grants.jsonl")
+	const run = "run_0123456789abcdef0123456789abcdef"
+	now := time.Now()
+	_, tok, err := grant.Add(grants, grant.Request{Name: "firm-x", Token: true, Runs: []string{run}, Now: now, Expires: now.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, stop, logs := start(t, "--store", dir, "--addr", "127.0.0.1:0", "--auditor-grants", grants)
+	client := &http.Client{Timeout: 5 * time.Second}
+	status := func(path string) int {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+addr+path, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	// The empty store records no run: the granted run is 404, anything else 403.
+	for path, want := range map[string]int{"/api/v1/me": 200, "/api/v1/runs/" + run: 404,
+		"/api/v1/runs/run_ffffffffffffffffffffffffffffffff": 403, "/api/v1/streams": 403} {
+		if got := status(path); got != want {
+			t.Errorf("%s: %d, want %d", path, got, want)
+		}
+	}
+	if code := stop(); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	l := logs.String()
+	if !strings.Contains(l, "auth=auditor-grants") || !strings.Contains(l, "auditorGrants="+grants) ||
+		!strings.Contains(l, "--auditor-grants without --roles") || strings.Contains(l, tok) {
+		t.Fatalf("log: %s", l)
 	}
 }
 

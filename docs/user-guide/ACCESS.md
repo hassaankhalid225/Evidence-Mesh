@@ -1,7 +1,8 @@
 # Who can do what: roles and API token scopes
 
-_PRD FR-ADM-02, FR-API-04, the RBAC matrix (§9.11). ADR-0010 (sign-in), ADR-0013 (this
-page). Commands: `emserver --roles`, `emctl tokens new --scope`. API: `GET /api/v1/me`._
+_PRD FR-ADM-02, FR-ADM-05, FR-API-04, the RBAC matrix (§9.11). ADR-0010 (sign-in), ADR-0013
+(this page). Commands: `emserver --roles`, `emserver --auditor-grants`, `emctl tokens new
+--scope`, `emctl grants`. API: `GET /api/v1/me`._
 
 `emserver` answers two questions for every request:
 
@@ -25,7 +26,7 @@ A role is one of the six from the PRD, spelled exactly like this:
 | `Quality Reviewer` | yes | generate packs, manage alert subscriptions, request scenarios, grant auditor access, read the audit log |
 | `Analyst` | yes | manage alert subscriptions, request scenarios |
 | `Viewer` | yes | nothing more |
-| `External Auditor` | **no**, not yet | read one pack for a limited time, once pack-scoped grants exist (FR-ADM-05) |
+| `External Auditor` | **only the runs an active grant names**, until it expires (see "Give an external auditor access" below) | nothing more |
 
 ### Give people roles
 Write a roles file, for example `/etc/evidencemesh/roles.json`, readable only by the server's
@@ -91,6 +92,65 @@ emctl tokens list --file /etc/evidencemesh/tokens.jsonl                         
 - A token without the scope an endpoint needs gets `403` with problem type `forbidden` and
   `WWW-Authenticate: Bearer error="insufficient_scope", scope="read"`.
 
+## Give an external auditor access to some runs
+
+An External Auditor reads only what you grant: the named runs, until an expiry time. For each
+run they can open its page, its Validation Evidence Report (HTML and PDF) and its evidence pack
+(ZIP), which they can check with `emverify`. Every other page and endpoint is refused.
+
+1. Start the server with a grants file (it can be empty at first; create it with
+   `touch grants.jsonl && chmod 600 grants.jsonl`, or let `emctl grants new` create it):
+
+   ```
+   emserver --store /srv/store ... --auditor-grants /etc/evidencemesh/grants.jsonl
+   ```
+
+2. Grant the runs, either to a person who signs in or as a token:
+
+   ```
+   # A person who signs in: the roles file must give them the role External Auditor.
+   emctl grants new --name lab-audit-2026 --file /etc/evidencemesh/grants.jsonl \
+     --subject 248289761001 --run run_… --run run_… --store /srv/store
+
+   # A token for an auditor who does not sign in (printed once):
+   emctl grants new --name firm-x --file /etc/evidencemesh/grants.jsonl \
+     --token --run run_… --expires 14d --store /srv/store
+   ```
+
+   - **Expiry:** a grant lasts 30 days unless you pass `--expires` (days such as `14d`, or a
+     duration such as `72h`). The maximum is `365d`; there is no `never`.
+   - **`--store`** checks that the store's verified ledger records every run, so a typo is
+     caught now and not by the auditor.
+   - **A person grant** needs `--roles` with an entry giving that person `External Auditor`
+     (for example `{"subject": "248289761001", "role": "External Auditor"}`). A grant gives
+     nothing to a person with another role or with no role.
+   - **A token** is shown once. Send it to the auditor over a secure channel. They use it as
+     `Authorization: Bearer ema_…`. It does not need OIDC or a roles file.
+3. See and revoke grants:
+
+   ```
+   emctl grants list --file /etc/evidencemesh/grants.jsonl     # name, active/expired/revoked, holder, runs
+   emctl grants revoke --name firm-x --file /etc/evidencemesh/grants.jsonl
+   ```
+
+   Revoking takes effect on the server's next request. The grant stays in the list as
+   `revoked`, and its name cannot be used again.
+
+What to know:
+- **Expiry is checked on every request.** An expired or revoked token gets `401`. A signed-in
+  auditor whose grants have all expired still sees who they are, but every run answers `403`.
+- **Not built yet:**
+  - The server logs each view (`auditor grant used`, with the grant and the run), but that log
+    is not tamper-evident. The audit entry per view that the PRD asks for (FR-ADM-05) comes
+    with the audit log.
+  - Grants are edited on the server host. Granting from the web app comes later.
+  - Period packs cannot be granted, because the server does not store them. Grant the runs of
+    the period, or send the auditor the period pack you built with `emctl bundle`.
+- **What the auditor sees besides the runs:** the run page shows the ledger's entry count and
+  head hash (not its content).
+- In the web app, an auditor sees "Your auditor access" with the granted runs and their expiry,
+  and no main navigation.
+
 ## Check what you can do
 
 `GET /api/v1/me` shows the caller, their role or scopes, and their permissions:
@@ -98,6 +158,12 @@ emctl tokens list --file /etc/evidencemesh/tokens.jsonl                         
 ```
 curl -s -H "Authorization: Bearer $TOKEN" https://em.example.com/api/v1/me
 {"method":"token","subject":"token:packer","tokenName":"packer","scopes":["read","pack:generate"],"permissions":["read","pack:generate"]}
+```
+
+With a grant token, `/me` shows the grant:
+
+```
+{"method":"grant","subject":"grant:firm-x","grantName":"firm-x","expiresAt":"2027-01-15T09:00:00Z","grants":[{"name":"firm-x","runs":["run_…"],"expiresAt":"2027-01-15T09:00:00Z"}],"permissions":[]}
 ```
 
 In the web app, a signed-in person's role is shown next to their name in the header.

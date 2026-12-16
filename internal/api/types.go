@@ -29,6 +29,21 @@ type MeResponse struct {
 	// Permissions are what the caller may do, in canonical order; empty means nothing but /me.
 	// With no authentication configured, ["read"].
 	Permissions []string `json:"permissions"`
+	// GrantName is the name of the External Auditor grant whose token the caller presented
+	// (method "grant").
+	GrantName string `json:"grantName,omitempty"`
+	// Grants are the caller's active External Auditor grants (ADR-0013 §4): for a grant token its
+	// grant; for a signed-in External Auditor every active grant naming them (possibly none).
+	// Absent for every other caller.
+	Grants *[]MeGrant `json:"grants,omitempty"`
+}
+
+// MeGrant is one active External Auditor grant of the caller: the runs it may read (detail,
+// report, PDF and evidence pack) and when the grant expires.
+type MeGrant struct {
+	Name      string   `json:"name"`
+	Runs      []string `json:"runs"`
+	ExpiresAt string   `json:"expiresAt"`
 }
 
 // LedgerPolicy is the drift policy recorded in the ledger.

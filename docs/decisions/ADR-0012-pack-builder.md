@@ -190,8 +190,9 @@ Each question needs an answer before the server may sign anything in the publish
    templates (`emctl templates`). These are listed so slice 2 does not forget them; they need no
    new trust.
 8. **External Auditor access** (UJ-4 step 7, FR-ADM-05): pack-scoped, time-boxed read access. It
-   depends on roles and on stored packs. _ADR-0013 §4: the role exists and grants nothing until
-   pack-scoped, expiring grants are built with stored packs._
+   depends on roles and on stored packs. _ADR-0013 §4 (amended 2026-12-16): expiring grants of
+   named runs (detail, report, PDF, run pack) are built; grants of stored period packs come with
+   slice 2._
 
 ## Consequences
 - The web app covers UJ-4 steps 1–3 for reading: period, streams, preview, and the command. Steps
