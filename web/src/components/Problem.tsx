@@ -71,6 +71,18 @@ function explain(err: ApiError): Explanation {
           </p>
         ),
       };
+    case "ledger-changed":
+      return {
+        heading: "The ledger changed while this list was being loaded.",
+        tone: "warn",
+        body: (
+          <p>
+            The next page was asked for with a position in the ledger that the server no longer serves in the same form
+            (the ledger was replaced or rebuilt, or, for drift issues, new runs were recorded). To show no mix of two
+            ledger states, the pages loaded so far are not shown. Load the list again from the first page.
+          </p>
+        ),
+      };
     case "pack-not-verified":
       return {
         heading: "The run pack does not verify.",

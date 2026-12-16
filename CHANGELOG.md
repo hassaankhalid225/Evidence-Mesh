@@ -63,6 +63,12 @@ versioning: [SemVer](https://semver.org/).
   `GET /api/v1/feed.atom` (`emserver --watch-dir`).
 - `emctl schedule --watch-sources FILE [--watch-dir DIR] [--watch-interval 24h]`: the scheduler
   also polls the change watcher after jobs (best effort, never stops collection).
+- Reproducible release builds (FR-CLI-02): `make release VERSION=…` / `scripts/release.sh` builds
+  emverify, emctl and emserver for linux, darwin and windows (amd64, arm64) from the committed
+  tree, with `SHA256SUMS` and a CycloneDX 1.6 SBOM per binary (`tools/sbom`, from the binary's
+  embedded build information, deterministic). CI job `reproducible` (`make release-check`)
+  builds every binary twice from two paths and fails unless they are byte-identical.
+  `docs/RELEASING.md` explains how to check a release; signing is a founder decision.
 - API token expiry (FR-API-04, part): `emctl tokens new --expires 90d|12h|never` (default 90
   days) stores `expires` in the token file; the server refuses an expired token from that instant
   (log reason `expired token`); `emctl tokens list` shows expiry.
@@ -98,6 +104,16 @@ versioning: [SemVer](https://semver.org/).
   run detail with verification checks, HTML report, drift events and issues, gaps; RFC 9457
   errors; 503 when the ledger does not verify; security headers, Host allow-list, no CORS,
   loopback by default.
+- API pagination for `GET /api/v1/drift/events`, `/api/v1/drift/issues` and `/api/v1/gaps`
+  (`limit` 1–500, default 100; `cursor`; `nextCursor`, null on the last page), in the same
+  order as before. Cursors are anchored on the hash of a ledger entry: a cursor from a replaced,
+  rebuilt or truncated ledger (or, for issues, a ledger that grew) gives `409 ledger-changed`
+  instead of silently skipping items.
+- Strong `ETag` (SHA-256 of the body) and `If-None-Match` → `304` on the ledger-derived JSON
+  lists (streams, runs, drift events and issues, gaps, heads, changes, weekly). The ledger is
+  verified before the comparison, so `503 ledger-unverified` is never hidden by a `304`.
+- Web app: "Load more" on the Drift and Gaps pages (`useInfiniteQuery`); a `409 ledger-changed`
+  hides the pages loaded so far and offers to load the list again from the first page.
 
 ### Changed
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots

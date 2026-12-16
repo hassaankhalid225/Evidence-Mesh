@@ -143,6 +143,11 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   against a fake identity provider, including alg-confusion and "none" attacks. Not built yet:
   token scopes, roles, MFA checks beyond the identity provider's, a tamper-evident
   audit log, sessions that survive a restart.
+- **Release builds** (FR-CLI-02, `docs/RELEASING.md`): `make release VERSION=…` builds emverify,
+  emctl and emserver for six platforms from the committed tree, with `SHA256SUMS` and a
+  CycloneDX 1.6 SBOM per binary (`tools/sbom`, from the binary's own build information). CI job
+  `reproducible` builds everything twice from two paths and fails unless the bytes match.
+  Signing releases waits for a founder decision (release key; see "Founder actions").
 - **Web app, first slice** (M7, ADR-0005, `web/README.md`): Vite + React + TypeScript (strict)
   single-page app over API v1, with types generated from `openapi.yaml` (CI fails on drift).
   Pages: overview with the ledger and published heads, runs with filters and cursor paging, run
@@ -176,8 +181,11 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   Endpoints: health, the spec itself, streams, runs (cursor pagination), run detail with the
   verifier's checks, run report (HTML, strict CSP), drift events, drift issues, gaps. Ledger data
   is served only from a ledger that verifies (503 otherwise); a failing pack is shown as data.
-  No authentication yet: it listens on loopback by default and checks the Host header against
-  DNS rebinding.
+  Drift events, issues and gaps are paginated (`limit`, `cursor`). A cursor is anchored to a
+  ledger entry's hash, so a cursor from a replaced ledger gets 409 `ledger-changed` instead of
+  silently skipping items. Ledger-derived JSON carries a strong `ETag` (SHA-256 of the body), and
+  `If-None-Match` gives 304. Authentication: see the entry above. The Host header is checked
+  against DNS rebinding.
 - **Published ledger heads** (ADR-0009, NFR-REL-01): `emctl heads` signs and time-stamps the
   ledger's current head each day; `emverify --heads` (P11) fails a period pack whose ledger was
   rebuilt after a head was published, even for a customer who has no earlier pack. The demo
@@ -226,13 +234,16 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    patent-attorney input", design-around 1 in `05-ip.md`). The audit log is therefore not built;
    sign-ins and token use are logged with slog meanwhile (ADR-0010), and write endpoints wait
    for it.
-5. Review the provider ToS questions in `docs/legal/OPEN_QUESTIONS.md`. New in this session:
+5. Decide how releases are signed and where they are published (`docs/RELEASING.md` §4):
+   Sigstore keyless from a release workflow, or a dedicated offline Ed25519 release key kept
+   apart from the evidence key. Publishing needs the licence decision too.
+6. Review the provider ToS questions in `docs/legal/OPEN_QUESTIONS.md`. New in this session:
    - items 14–15: Graph terms for automated monitoring, and test-mailbox content inside packs;
    - items 16–20: Slack API terms, internal or distributed app, the test-user seat, captures
      inside packs, and Free-plan deletion;
    - items 21–26: Gmail restricted scopes, customer-run delegation, Workspace terms, developer
      policies, key-based or keyless delegation, and quotas.
-6. For the first live Microsoft 365 run: one licensed test mailbox with no real data, two app
+7. For the first live Microsoft 365 run: one licensed test mailbox with no real data, two app
    registrations (seeder Mail.ReadWrite, collector Mail.Read) with certificate credentials kept in
    a secrets manager, and Exchange RBAC for Applications scoped to that mailbox
    (`docs/providers/m365-mail.md` §8).
@@ -248,8 +259,8 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    - one test mailbox;
    - a service account with domain-wide delegation for `gmail.modify` (seeder) and
      `gmail.readonly` (collector), with its key or keyless signing kept in a secrets manager.
-7. Choose a licence before any public release (currently proprietary placeholder).
-8. Choose where to publish the daily ledger heads (`heads.jsonl`, ADR-0009), for example a public
+8. Choose a licence before any public release (currently proprietary placeholder).
+9. Choose where to publish the daily ledger heads (`heads.jsonl`, ADR-0009), for example a public
    Git repository plus Internet Archive snapshots. Until they are public, P11 only protects
    customers you send the file to directly.
 

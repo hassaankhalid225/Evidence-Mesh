@@ -1,6 +1,6 @@
 // TanStack Query definitions. Query keys start with "ledger" for every response computed from the
 // drift ledger, so all of them can be dropped at once when the ledger stops verifying.
-import { QueryCache, QueryClient, queryOptions, type Query } from "@tanstack/react-query";
+import { infiniteQueryOptions, QueryCache, QueryClient, queryOptions, type Query } from "@tanstack/react-query";
 import { redirectToLogin } from "../lib/auth";
 import {
   ApiError,
@@ -9,6 +9,7 @@ import {
   type DriftEventsQuery,
   type DriftIssuesQuery,
   type GapsQuery,
+  type PageFilters,
   type RunsQuery,
   type WeeklyQuery,
 } from "./client";
@@ -19,9 +20,9 @@ export const keys = {
   streams: ["ledger", "streams"] as const,
   runs: (q: RunsQuery) => ["ledger", "runs", q] as const,
   run: (id: string) => ["ledger", "run", id] as const,
-  driftIssues: (q: DriftIssuesQuery) => ["ledger", "drift", "issues", q] as const,
-  driftEvents: (q: DriftEventsQuery) => ["ledger", "drift", "events", q] as const,
-  gaps: (q: GapsQuery) => ["ledger", "gaps", q] as const,
+  driftIssues: (q: PageFilters<DriftIssuesQuery>) => ["ledger", "drift", "issues", q] as const,
+  driftEvents: (q: PageFilters<DriftEventsQuery>) => ["ledger", "drift", "events", q] as const,
+  gaps: (q: PageFilters<GapsQuery>) => ["ledger", "gaps", q] as const,
   heads: ["ledger", "heads"] as const,
   changes: (q: ChangesQuery) => ["changes", q] as const,
   weekly: (q: WeeklyQuery) => ["ledger", "weekly", q] as const,
@@ -36,12 +37,34 @@ export const runsQuery = (q: RunsQuery) =>
   queryOptions({ queryKey: keys.runs(q), queryFn: ({ signal }) => api.runs(q, signal) });
 export const runQuery = (id: string) =>
   queryOptions({ queryKey: keys.run(id), queryFn: ({ signal }) => api.run(id, signal) });
-export const driftIssuesQuery = (q: DriftIssuesQuery) =>
-  queryOptions({ queryKey: keys.driftIssues(q), queryFn: ({ signal }) => api.driftIssues(q, signal) });
-export const driftEventsQuery = (q: DriftEventsQuery) =>
-  queryOptions({ queryKey: keys.driftEvents(q), queryFn: ({ signal }) => api.driftEvents(q, signal) });
-export const gapsQuery = (q: GapsQuery) =>
-  queryOptions({ queryKey: keys.gaps(q), queryFn: ({ signal }) => api.gaps(q, signal) });
+
+// Paginated ledger lists (drift issues, drift events, gaps): infinite queries. Each page's
+// nextCursor is the next page's cursor; null on the last page. The first page has no cursor. A
+// refetch (on focus, for example) loads the first page again and recomputes every later cursor
+// from the fresh pages, so the pages on screen always come from one walk of the served ledger.
+const withCursor = <Q extends object>(q: Q, cursor: string | null) => (cursor ? { ...q, cursor } : q);
+const nextCursor = (page: { nextCursor: string | null }) => page.nextCursor;
+export const driftIssuesQuery = (q: PageFilters<DriftIssuesQuery>) =>
+  infiniteQueryOptions({
+    queryKey: keys.driftIssues(q),
+    queryFn: ({ signal, pageParam }) => api.driftIssues(withCursor(q, pageParam), signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: nextCursor,
+  });
+export const driftEventsQuery = (q: PageFilters<DriftEventsQuery>) =>
+  infiniteQueryOptions({
+    queryKey: keys.driftEvents(q),
+    queryFn: ({ signal, pageParam }) => api.driftEvents(withCursor(q, pageParam), signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: nextCursor,
+  });
+export const gapsQuery = (q: PageFilters<GapsQuery>) =>
+  infiniteQueryOptions({
+    queryKey: keys.gaps(q),
+    queryFn: ({ signal, pageParam }) => api.gaps(withCursor(q, pageParam), signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: nextCursor,
+  });
 export const headsQuery = () => queryOptions({ queryKey: keys.heads, queryFn: ({ signal }) => api.heads(signal) });
 export const changesQuery = (q: ChangesQuery) =>
   queryOptions({ queryKey: keys.changes(q), queryFn: ({ signal }) => api.changes(q, signal) });

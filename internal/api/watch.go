@@ -134,7 +134,7 @@ func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) *Problem 
 		}
 		resp.Changes = append(resp.Changes, toChangeEntry(rec.Seq, c))
 	}
-	return writeJSON(w, resp)
+	return writeJSONTagged(w, r, resp)
 }
 
 func toChangeEntry(seq int, c watch.Change) ChangeEntry {

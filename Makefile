@@ -35,6 +35,12 @@ check: ## Everything CI runs
 build: ## Build all binaries into ./bin (reproducible flags)
 	CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -ldflags '$(LDFLAGS)' -o $(BIN)/ ./cmd/...
 
+.PHONY: release release-check
+release: ## Release binaries for 6 platforms + SHA256SUMS + CycloneDX SBOMs into dist/VERSION (VERSION=v0.1.0)
+	./scripts/release.sh --version $(VERSION)
+release-check: ## Build every release binary twice, from two paths, and fail unless byte-identical
+	./scripts/release.sh --version v0.0.0-reproducibility-check --verify --out dist/reproducibility-check
+
 .PHONY: demo
 demo: build ## Offline end-to-end demo: seed → collect → reconcile → sign → verify
 	./scripts/demo.sh

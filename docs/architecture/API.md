@@ -81,9 +81,9 @@ API only. A plain `go build` has no web app and needs no Node toolchain.
 | `GET /api/v1/runs?stream=&verdict=&from=&to=&limit=&cursor=` | Runs from the ledger, newest first (manifest time, then run ID, descending). `limit` 1–200, default 50. Opaque cursor (base64url of the last run's time and ID); a page starts strictly after it, so runs recorded later never shift a page. |
 | `GET /api/v1/runs/{runId}` | The ledger record, the pack on disk compared with the ledger's manifest hash, a summary of the signed manifest, and the verifier's full check list (same checks as `emverify`), computed on this request. |
 | `GET /api/v1/runs/{runId}/report` | The HTML Validation Evidence Report (`report.Build` + `RenderHTML`, as `emctl report --pack`). |
-| `GET /api/v1/drift/events?stream=` | Drift status transitions in ledger order, each with its ledger entry number. |
-| `GET /api/v1/drift/issues?status=&stream=` | Tracked issues; `status` is `open` (default: suspected, confirmed or flaky), `all`, `suspected`, `confirmed`, `flaky` or `resolved`. |
-| `GET /api/v1/gaps?stream=` | Ledger gap entries (scheduled slots with no run: `missed`, `skipped`, `failed`), in ledger order. Gaps are never listed as runs. |
+| `GET /api/v1/drift/events?stream=&limit=&cursor=` | Drift status transitions in ledger order, each with its ledger entry number. Paginated (see below). |
+| `GET /api/v1/drift/issues?status=&stream=&limit=&cursor=` | Tracked issues, by stream then signature; `status` is `open` (default: suspected, confirmed or flaky), `all`, `suspected`, `confirmed`, `flaky` or `resolved`. Paginated (see below). |
+| `GET /api/v1/gaps?stream=&limit=&cursor=` | Ledger gap entries (scheduled slots with no run: `missed`, `skipped`, `failed`), in ledger order. Gaps are never listed as runs. Paginated (see below). |
 | `GET /api/v1/heads` | Published ledger heads (ADR-0009) from `<store>/heads.jsonl`, each verified (signature, RFC 3161 time, key valid at that time). Trust is the operator's keys and TSA roots, else the store's `keys/` files; without both, 503 `trust-unavailable`. For each head, `inLedger` says whether the served ledger contains it. `consistent: false` means the ledger was rebuilt or truncated after a head was published. |
 | `GET /api/v1/changes?source=&candidates=&limit=&before=` | The change watcher's log (`emserver --watch-dir`; `docs/architecture/CHANGE_WATCHER.md`), newest first. `candidates=true` lists drift candidates only. `limit` 1–200, default 50; `nextBefore` pages to older entries. The hash chain is verified on every request. Without `--watch-dir` the answer is 404. |
 | `GET /api/v1/weekly?week=` | The Weekly Drift Report (`docs/architecture/WEEKLY_REPORT.md`) for an ISO week such as `2026-W50` (default: the last complete week, UTC), computed on this request from the verified ledger and, with `--watch-dir`, the verified change log. Same content as `emctl weekly`. |
@@ -105,6 +105,72 @@ SHA-256 of the file, drift policy), so a client can tell which ledger state it i
 `/api/v1/gaps` was added beyond the original brief because the ledger now records gaps
 (commit 4ed0ab9); without it a client could not see missing slots.
 
+## Pagination of drift events, drift issues and gaps
+
+The three lists return one page at a time, in exactly the order the unpaginated lists had (events
+and gaps: ledger order, oldest first; issues: stream, then signature). Filters (`stream`, `status`)
+apply as before and combine with paging.
+
+- `limit`: 1–500, default 100. Anything else is `400 bad-request`.
+- `nextCursor` is **always present**: a string when more items match, `null` on the last page. A
+  page with a next cursor is always full, and the last page is never an empty extra page.
+- `cursor`: the previous page's `nextCursor`, unchanged, with the same filters. It is opaque to
+  clients: base64url without padding (`internal/api/paging.go`).
+
+**Cursor design.** A cursor holds a version, the list it belongs to, a 16-hex-digit hash of the
+filters, a ledger position and the hash of one ledger entry (the "anchor"):
+
+| List | Position | Anchor |
+|---|---|---|
+| events | ledger entry `seq` of the last event returned, and the event's index within that entry | that entry's hash |
+| gaps | ledger entry `seq` of the last gap returned | that entry's hash |
+| issues | index of the last issue returned in the sorted list of all issues | the ledger's last entry when the first page was served |
+
+The next page starts strictly after the position. Before serving it, the server checks that the
+ledger it now serves still has the anchor entry with the same hash. Because each entry's hash covers
+the previous entry's hash, a matching anchor proves that every entry up to it is unchanged, so the
+pages already returned are still part of the served ledger.
+
+- If the anchor is missing or has another hash (the ledger was replaced, rebuilt or truncated), the
+  answer is **`409 ledger-changed`** and the client starts again from the first page. A cursor from
+  another ledger therefore fails loudly; it never continues at a position in a different history,
+  and no item is skipped without the client being told.
+- Events and gaps: the ledger is append-only and these lists are oldest first, so a ledger that only
+  grew keeps every earlier position and new items appear on later pages.
+- Issues: the issue list is the drift state after the whole ledger, and any new entry can change an
+  issue's state. An issue cursor is therefore anchored on the last entry and gives `409` as soon as
+  the ledger has grown, instead of mixing two ledger states in one walk.
+- A cursor that is not base64url, has the wrong form or a non-canonical spelling, belongs to
+  another list, was issued for other filters, or names an event or gap the (matching) entry does not
+  have is `400 bad-request`.
+- Cursors are not signed: forging one can only select a different starting point in the same
+  verified ledger, which the client could ask for anyway. The anchor hash is what catches a cursor
+  from a different ledger.
+
+## Entity tags (`ETag` / `If-None-Match`)
+
+The JSON lists computed from the ledger or the change log carry a strong `ETag`: `GET
+/api/v1/streams`, `/runs`, `/drift/events`, `/drift/issues`, `/gaps`, `/heads`, `/changes` and
+`/weekly`. A request whose `If-None-Match` matches (weak comparison, a list of tags, or `*`) gets
+`304 Not Modified` with the same `ETag`, the security headers and no body. HEAD behaves the same.
+
+- **The tag is the SHA-256 of the exact response body** (`internal/api/etag.go`). Every body names
+  the ledger it was computed from (`ledger.headHash`, `ledger.sha256`) and also depends on the query
+  and page, the heads file, the change log and the week. Hashing the body covers all of these
+  inputs, including ones added later, so the tag changes whenever any of them changes the response
+  (a new ledger entry changes every ledger-derived tag) and never changes otherwise.
+- **The response is computed first, from a ledger that verified on this request**, and only then
+  compared with `If-None-Match`. An error is never turned into `304`: a ledger that stops verifying
+  gives `503 ledger-unverified` even to a client that sends the previous tag or `*`. Problem
+  responses carry no `ETag`.
+- The saving is bandwidth and client work, not server work: the server still verifies and builds
+  the response (the verified ledger snapshot is cached by its SHA-256 anyway).
+- Responses keep `Cache-Control: no-store`, so browsers do not store them and do not send
+  `If-None-Match` by themselves (the web app fetches with `cache: "no-store"`). Scripts and sync
+  jobs that keep the body can send the tag back.
+- Not tagged: `health`, `openapi.yaml`, `me`, the run detail (it re-verifies the pack each time),
+  the HTML reports and the Atom feed.
+
 ## Errors
 
 RFC 9457 problem details (`application/problem+json`, `{type, title, status, detail}`) for every
@@ -114,13 +180,15 @@ under `https://evidencemesh.io/problems/` (the same convention as the schema IDs
 
 | Status | Type | When |
 |---|---|---|
-| 400 | `bad-request` | Unknown, repeated, over-long or malformed query parameter; malformed run ID. |
+| 400 | `bad-request` | Unknown, repeated, over-long or malformed query parameter (including a `limit` out of range and a malformed cursor, or one issued by another list or for other filters); malformed run ID. |
 | 401 | `unauthenticated` | Authentication is configured and the request has no valid session or API token (or the session expired). Sent with `WWW-Authenticate: Bearer`. Unknown paths answer 401 too, so routes cannot be enumerated. |
 | 403 | `host-not-allowed` | Host header not in the allow-list. |
 | 403 | `origin-not-allowed` | `POST /auth/logout` without an `Origin` naming this server. |
 | 404 | `not-found` | Unknown route, non-canonical path (`..`, `.`, `//`), or a run the ledger does not record. |
 | 405 | `method-not-allowed` | Anything but GET/HEAD. |
+| 304 | (no body) | `If-None-Match` matches the response's `ETag` (ledger-derived lists only). |
 | 409 | `pack-not-verified` | Report requested for a pack that is missing, does not match the ledger's manifest hash, or does not verify. |
+| 409 | `ledger-changed` | A page cursor's anchor entry is not in the served ledger with the same hash (replaced, rebuilt or truncated ledger), or, for drift issues, the ledger has grown since the first page. Start again from the first page. |
 | 503 | `ledger-unverified` | The ledger does not verify, is over the size limit (256 MiB), or is missing while runs exist. No ledger data is served. |
 | 503 | `trust-unavailable` | A store trust file (`keys/root-key.pub.pem`, `dev-tsa-root.pem`, `history.jsonl`) is present but unreadable or invalid. There is no silent fallback. |
 | 503 | `heads-unverified` | A line of `<store>/heads.jsonl` does not verify. A head that verifies but is missing from the ledger is not an error; it is reported as data. |
@@ -225,6 +293,18 @@ with `verification.ok: false` and the failing checks. The verifier's result is d
   corrupted token file; public endpoints staying public; no secrets in the log; the
   non-loopback refusal and `--no-auth-behind-proxy`. The contract test sends a `401` sample to
   every protected operation and checks that `security` in `openapi.yaml` matches the server.
+  It also checks that a 200 carries an `ETag` exactly when the operation declares one (and that it
+  is the SHA-256 of the body), sends `304` samples with a matching `If-None-Match` (no body, same
+  tag), a `503` that a matching `If-None-Match: *` does not hide, and pagination samples (`limit`,
+  `cursor`, `nextCursor`, `400` for a bad or foreign cursor, `409 ledger-changed`).
+- **Pagination and ETag** (`paging_test.go`): on a synthetic ledger (three streams, several events
+  per entry, issues that appear, resolve and flip, gaps), every page walk with limits 1, 2, 3, 7 and
+  500 and every filter returns exactly the unpaginated list in order, with full pages and no empty
+  last page; default and maximum limits; 23 malformed, foreign and tampered cursors; a ledger that
+  grew (events and gaps continue, issues 409), was rebuilt with other hashes (409), was truncated
+  (409) or stopped verifying (503); `304` for GET and HEAD with exact, `W/`, listed and `*` tags;
+  tags that change after a new ledger entry or a new change log entry, and a `503` that an old tag
+  does not hide.
 - **Handlers** (`handlers_test.go`): happy paths on a store built by `bundletest` (real campaigns
   against the simulated provider, the same path as `emctl demo --store`); filters; pagination
   stability when a newer run is added between pages; 400s; path traversal; 404/405; a tampered
@@ -243,6 +323,6 @@ with `verification.ok: false` and the failing checks. The verifier's result is d
    auth, CSRF protection for browser sessions, and an audit log first.
 3. Period packs and their report over the API (`bundle.Verify`, `report.BuildPeriod`), and the
    key history. (Published ledger heads: built, `GET /api/v1/heads`.)
-4. Pagination for drift events, issues and gaps (they are returned whole today); rate limiting;
-   `ETag` on the ledger SHA-256; streaming of large ledgers; caching of per-pack verification
-   keyed on pack content.
+4. Rate limiting; streaming of large ledgers; caching of per-pack verification keyed on pack
+   content. (Pagination of drift events, issues and gaps, and `ETag` / `If-None-Match`: built,
+   see above.)

@@ -54,7 +54,7 @@ func (s *Server) handleHeads(w http.ResponseWriter, r *http.Request) *Problem {
 	resp := HeadsResponse{Ledger: snap.state, Consistent: true, Heads: []PublishedHead{}}
 	data, err := os.ReadFile(filepath.Join(s.store.Root, bundle.FileHeads))
 	if errors.Is(err, os.ErrNotExist) {
-		return writeJSON(w, resp)
+		return writeJSONTagged(w, r, resp)
 	}
 	if err != nil {
 		s.log.Error("reading heads file", "err", err)
@@ -94,5 +94,5 @@ func (s *Server) handleHeads(w http.ResponseWriter, r *http.Request) *Problem {
 		resp.Heads = append(resp.Heads, PublishedHead{Line: h.Line, Entries: h.Entries, HeadHash: h.HeadHash, IssuedAt: h.IssuedAt,
 			TimestampedAt: h.Time.UTC().Format(time.RFC3339), KeyID: h.KeyID, InLedger: in, Detail: why})
 	}
-	return writeJSON(w, resp)
+	return writeJSONTagged(w, r, resp)
 }

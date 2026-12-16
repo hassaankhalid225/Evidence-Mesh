@@ -162,7 +162,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Drift status transitions, in ledger order */
+        /**
+         * Drift status transitions, in ledger order
+         * @description Drift events of the verified ledger, oldest first (ledger entry, then the event's position
+         *     within the entry), one page at a time. A ledger that only grew keeps every earlier
+         *     position, so new events appear on later pages.
+         */
         get: operations["listDriftEvents"];
         put?: never;
         post?: never;
@@ -179,7 +184,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Tracked drift issues, by stream and signature */
+        /**
+         * Tracked drift issues, by stream and signature
+         * @description The drift state after the whole ledger, one page at a time. Every new ledger entry can
+         *     change an issue's state, so a cursor only works while the ledger has not grown since the
+         *     first page; otherwise `409 ledger-changed` and the client starts again.
+         */
         get: operations["listDriftIssues"];
         put?: never;
         post?: never;
@@ -341,7 +351,7 @@ export interface components {
              * Format: uri
              * @enum {string}
              */
-            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable";
+            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/ledger-changed";
             title: string;
             status: number;
             detail: string;
@@ -587,6 +597,8 @@ export interface components {
         DriftEventList: {
             ledger: components["schemas"]["LedgerState"];
             events: components["schemas"]["DriftEvent"][];
+            /** @description Cursor of the next page; null on the last page. */
+            nextCursor: string | null;
         };
         DriftIssue: {
             stream: string;
@@ -606,6 +618,8 @@ export interface components {
         DriftIssueList: {
             ledger: components["schemas"]["LedgerState"];
             issues: components["schemas"]["DriftIssue"][];
+            /** @description Cursor of the next page; null on the last page. */
+            nextCursor: string | null;
         };
         /**
          * @example {
@@ -746,6 +760,8 @@ export interface components {
         GapList: {
             ledger: components["schemas"]["LedgerState"];
             gaps: components["schemas"]["Gap"][];
+            /** @description Cursor of the next page; null on the last page. */
+            nextCursor: string | null;
         };
         /** @enum {string} */
         WeeklyStatus: "drift-detected" | "under-confirmation" | "pass" | "inconclusive" | "not-tested";
@@ -889,6 +905,35 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description The response would be identical to the one whose `ETag` the request sent in `If-None-Match`. No body. */
+        NotModified: {
+            headers: {
+                ETag: components["headers"]["ETag"];
+                [name: string]: unknown;
+            };
+            content?: never;
+        };
+        /**
+         * @description The page cursor names a ledger entry the served ledger no longer holds with the same hash
+         *     (the ledger was replaced, rebuilt or truncated), or, for drift issues, the ledger has grown
+         *     since the first page. Problem type `ledger-changed`. Start again from the first page.
+         */
+        LedgerChanged: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://evidencemesh.io/problems/ledger-changed",
+                 *       "title": "Conflict",
+                 *       "status": 409,
+                 *       "detail": "ledger entry 4 no longer has the hash the cursor was issued for (the ledger was replaced or rebuilt since then); start again from the first page (without cursor)"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description The ledger has no such run. */
         NotFound: {
             headers: {
@@ -930,9 +975,21 @@ export interface components {
         RunId: string;
         /** @description An ISO 8601 week, e.g. 2026-W50 (Monday 00:00 UTC to the next Monday). Default the last complete week. */
         Week: string;
+        /** @description Items per page. */
+        PageLimit: number;
+        /**
+         * @description The `nextCursor` of the previous page, unchanged; send the same filters with it. Opaque to
+         *     clients (base64url without padding). A cursor issued by another list or for other filters
+         *     gives `400`; one whose ledger entry is no longer in the served ledger gives `409`.
+         */
+        PageCursor: string;
+        /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+        IfNoneMatch: string;
     };
     requestBodies: never;
     headers: {
+        /** @description Strong entity tag, the SHA-256 of the exact response body in hex, in double quotes. */
+        ETag: string;
         /** @description Set on every response. JSON responses allow nothing; the report allows inline styles only. */
         ContentSecurityPolicy: string;
         /** @description Always `nosniff`. */
@@ -1030,7 +1087,10 @@ export interface operations {
     listStreams: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -1039,12 +1099,14 @@ export interface operations {
             /** @description Stream summaries from the verified ledger. */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["StreamList"];
                 };
             };
+            304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             503: components["responses"]["LedgerUnverified"];
@@ -1065,7 +1127,10 @@ export interface operations {
                 /** @description The `nextCursor` of the previous page. */
                 cursor?: string;
             };
-            header?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -1074,12 +1139,14 @@ export interface operations {
             /** @description One page of runs. */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["RunList"];
                 };
             };
+            304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             503: components["responses"]["LedgerUnverified"];
@@ -1158,24 +1225,38 @@ export interface operations {
             query?: {
                 /** @description Only events of this stream (exact match). */
                 stream?: string;
+                /** @description Items per page. */
+                limit?: components["parameters"]["PageLimit"];
+                /**
+                 * @description The `nextCursor` of the previous page, unchanged; send the same filters with it. Opaque to
+                 *     clients (base64url without padding). A cursor issued by another list or for other filters
+                 *     gives `400`; one whose ledger entry is no longer in the served ledger gives `409`.
+                 */
+                cursor?: components["parameters"]["PageCursor"];
             };
-            header?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Every drift event recorded in the verified ledger, oldest first. */
+            /** @description One page of drift events, oldest first. */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["DriftEventList"];
                 };
             };
+            304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            409: components["responses"]["LedgerChanged"];
             503: components["responses"]["LedgerUnverified"];
             default: components["responses"]["Error"];
         };
@@ -1187,24 +1268,38 @@ export interface operations {
                 status?: "open" | "all" | "suspected" | "confirmed" | "flaky" | "resolved";
                 /** @description Only issues of this stream (exact match). */
                 stream?: string;
+                /** @description Items per page. */
+                limit?: components["parameters"]["PageLimit"];
+                /**
+                 * @description The `nextCursor` of the previous page, unchanged; send the same filters with it. Opaque to
+                 *     clients (base64url without padding). A cursor issued by another list or for other filters
+                 *     gives `400`; one whose ledger entry is no longer in the served ledger gives `409`.
+                 */
+                cursor?: components["parameters"]["PageCursor"];
             };
-            header?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Issues as replayed from the verified ledger, sorted by stream then signature. */
+            /** @description One page of issues as replayed from the verified ledger, sorted by stream then signature. */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["DriftIssueList"];
                 };
             };
+            304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            409: components["responses"]["LedgerChanged"];
             503: components["responses"]["LedgerUnverified"];
             default: components["responses"]["Error"];
         };
@@ -1214,24 +1309,38 @@ export interface operations {
             query?: {
                 /** @description Only gaps of this stream (exact match). */
                 stream?: string;
+                /** @description Items per page. */
+                limit?: components["parameters"]["PageLimit"];
+                /**
+                 * @description The `nextCursor` of the previous page, unchanged; send the same filters with it. Opaque to
+                 *     clients (base64url without padding). A cursor issued by another list or for other filters
+                 *     gives `400`; one whose ledger entry is no longer in the served ledger gives `409`.
+                 */
+                cursor?: components["parameters"]["PageCursor"];
             };
-            header?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Every gap recorded in the verified ledger, oldest first. */
+            /** @description One page of gaps recorded in the verified ledger, oldest first. */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["GapList"];
                 };
             };
+            304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            409: components["responses"]["LedgerChanged"];
             503: components["responses"]["LedgerUnverified"];
             default: components["responses"]["Error"];
         };
@@ -1239,7 +1348,10 @@ export interface operations {
     listPublishedHeads: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -1248,12 +1360,14 @@ export interface operations {
             /** @description The verified heads, oldest first (file order). */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["HeadList"];
                 };
             };
+            304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             /** @description The ledger or the heads file does not verify, or no independent trust is available. */
@@ -1279,7 +1393,10 @@ export interface operations {
                 /** @description Only entries with seq below this value (paging; use nextBefore). */
                 before?: number;
             };
-            header?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -1288,12 +1405,14 @@ export interface operations {
             /** @description One page of change entries. */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ChangeList"];
                 };
             };
+            304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -1347,7 +1466,10 @@ export interface operations {
                 /** @description An ISO 8601 week, e.g. 2026-W50 (Monday 00:00 UTC to the next Monday). Default the last complete week. */
                 week?: components["parameters"]["Week"];
             };
-            header?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -1356,12 +1478,14 @@ export interface operations {
             /** @description The report. */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["WeeklyReport"];
                 };
             };
+            304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             /** @description The ledger or the change watcher's change log does not verify. */

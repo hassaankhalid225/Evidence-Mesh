@@ -1,10 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import type { Gap } from "../api/client";
 import { gapsQuery } from "../api/queries";
 import { Badge } from "../components/Badge";
 import { GapIcon } from "../components/icons";
 import { LedgerPanel } from "../components/LedgerPanel";
+import { flattenPages, LoadMore, PagedError } from "../components/Paged";
 import {
   buttonClass,
   Empty,
@@ -97,7 +98,8 @@ function GapsTable({ gaps }: { gaps: Gap[] }) {
 export function GapsPage() {
   const search = route.useSearch();
   const navigate = useNavigate();
-  const gaps = useQuery(gapsQuery(search.stream ? { stream: search.stream } : {}));
+  const options = gapsQuery(search.stream ? { stream: search.stream } : {});
+  const gaps = useInfiniteQuery(options);
   return (
     <>
       <PageHeader title="Gaps">
@@ -125,13 +127,26 @@ export function GapsPage() {
           </Link>
         ) : null}
       </form>
-      <QueryView query={gaps} label="gaps">
-        {(data) => (
-          <div className="space-y-3">
-            <LedgerPanel ledger={data.ledger} compact />
-            <GapsTable gaps={data.gaps} />
-          </div>
-        )}
+      <QueryView query={gaps} label="gaps" renderError={(e) => <PagedError error={e} queryKey={options.queryKey} />}>
+        {(data) => {
+          const { items, last } = flattenPages(data.pages, (p) => p.gaps);
+          return (
+            <div className="space-y-3">
+              {last ? <LedgerPanel ledger={last.ledger} compact /> : null}
+              <GapsTable gaps={items} />
+              {items.length > 0 ? (
+                <LoadMore
+                  shown={items.length}
+                  noun="gaps"
+                  nounOne="gap"
+                  hasNextPage={gaps.hasNextPage}
+                  isFetchingNextPage={gaps.isFetchingNextPage}
+                  fetchNextPage={gaps.fetchNextPage}
+                />
+              ) : null}
+            </div>
+          );
+        }}
       </QueryView>
     </>
   );

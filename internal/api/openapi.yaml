@@ -37,6 +37,24 @@ info:
     for the recipient's own method validation or verification. Nothing here states that a method
     is valid or makes any claim about admissibility.
 
+    **Pagination.** `GET /api/v1/drift/events`, `/api/v1/drift/issues` and `/api/v1/gaps`
+    return one page at a time (`limit`, default 100, at most 500) in the same order as an
+    unpaginated list. `nextCursor` is always present: a string when more items match, `null` on
+    the last page. Pass it back unchanged, with the same filters, as `cursor`. A cursor names a
+    position in the ledger together with the hash of a ledger entry; when the served ledger no
+    longer holds that entry with that hash (the ledger was replaced, rebuilt or truncated, and for
+    drift issues also when the ledger has grown), the answer is `409` with problem type
+    `ledger-changed` and the client starts again from the first page. Items are never skipped
+    without that error.
+
+    **Entity tags.** The JSON lists computed from the ledger or the change log (streams, runs,
+    drift events and issues, gaps, heads, changes, weekly) carry a strong `ETag`: the SHA-256 of
+    the exact response body, which names the ledger head and every other input. A request whose
+    `If-None-Match` matches gets `304 Not Modified` with no body. The response is computed (and
+    the ledger verified) before the comparison, so an error such as `503 ledger-unverified` is
+    never answered with `304`. Responses keep `Cache-Control: no-store`, so browsers do not send
+    `If-None-Match` on their own.
+
     Errors use RFC 9457 problem details (`application/problem+json`). Problem `type` URIs are
     identifiers under `https://evidencemesh.io/problems/`; they are not published pages yet.
   license:
@@ -116,12 +134,17 @@ paths:
         One entry per test stream (provider/evidenceType/fixture/recipe) recorded in the ledger,
         sorted by stream, with verdict counts, the latest run and the number of open drift issues
         (suspected, confirmed or flaky).
+      parameters:
+        - $ref: "#/components/parameters/IfNoneMatch"
       responses:
         "200":
           description: Stream summaries from the verified ledger.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/StreamList"}
+        "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
@@ -160,12 +183,16 @@ paths:
           in: query
           description: The `nextCursor` of the previous page.
           schema: {type: string, maxLength: 512}
+        - $ref: "#/components/parameters/IfNoneMatch"
       responses:
         "200":
           description: One page of runs.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/RunList"}
+        "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
@@ -233,18 +260,29 @@ paths:
       tags: [drift]
       security: [{sessionCookie: []}, {bearerToken: []}]
       summary: Drift status transitions, in ledger order
+      description: |
+        Drift events of the verified ledger, oldest first (ledger entry, then the event's position
+        within the entry), one page at a time. A ledger that only grew keeps every earlier
+        position, so new events appear on later pages.
       parameters:
         - name: stream
           in: query
           description: Only events of this stream (exact match).
           schema: {type: string, maxLength: 512}
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/IfNoneMatch"
       responses:
         "200":
-          description: Every drift event recorded in the verified ledger, oldest first.
+          description: One page of drift events, oldest first.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/DriftEventList"}
+        "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "409": {$ref: "#/components/responses/LedgerChanged"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
@@ -254,6 +292,10 @@ paths:
       tags: [drift]
       security: [{sessionCookie: []}, {bearerToken: []}]
       summary: Tracked drift issues, by stream and signature
+      description: |
+        The drift state after the whole ledger, one page at a time. Every new ledger entry can
+        change an issue's state, so a cursor only works while the ledger has not grown since the
+        first page; otherwise `409 ledger-changed` and the client starts again.
       parameters:
         - name: status
           in: query
@@ -266,13 +308,20 @@ paths:
           in: query
           description: Only issues of this stream (exact match).
           schema: {type: string, maxLength: 512}
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/IfNoneMatch"
       responses:
         "200":
-          description: Issues as replayed from the verified ledger, sorted by stream then signature.
+          description: One page of issues as replayed from the verified ledger, sorted by stream then signature.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/DriftIssueList"}
+        "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "409": {$ref: "#/components/responses/LedgerChanged"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
@@ -291,13 +340,20 @@ paths:
           in: query
           description: Only gaps of this stream (exact match).
           schema: {type: string, maxLength: 512}
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/IfNoneMatch"
       responses:
         "200":
-          description: Every gap recorded in the verified ledger, oldest first.
+          description: One page of gaps recorded in the verified ledger, oldest first.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/GapList"}
+        "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "409": {$ref: "#/components/responses/LedgerChanged"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
@@ -315,12 +371,17 @@ paths:
         publisher key and a TSA root the answer is 503 trust-unavailable. A head that verifies
         but is not part of the served ledger is reported with `inLedger: false` and
         `consistent: false`; that is what published heads exist to reveal.
+      parameters:
+        - $ref: "#/components/parameters/IfNoneMatch"
       responses:
         "200":
           description: The verified heads, oldest first (file order).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/HeadList"}
+        "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "503":
@@ -357,12 +418,16 @@ paths:
           in: query
           description: Only entries with seq below this value (paging; use nextBefore).
           schema: {type: integer, minimum: 0}
+        - $ref: "#/components/parameters/IfNoneMatch"
       responses:
         "200":
           description: One page of change entries.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/ChangeList"}
+        "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "404": {$ref: "#/components/responses/NotFound"}
@@ -412,12 +477,16 @@ paths:
         (UTC) is reported.
       parameters:
         - $ref: "#/components/parameters/Week"
+        - $ref: "#/components/parameters/IfNoneMatch"
       responses:
         "200":
           description: The report.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/WeeklyReport"}
+        "304": {$ref: "#/components/responses/NotModified"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "503":
@@ -487,7 +556,31 @@ components:
       schema:
         type: string
         pattern: "^[0-9]{4}-W[0-9]{2}$"
+    PageLimit:
+      name: limit
+      in: query
+      required: false
+      description: Items per page.
+      schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+    PageCursor:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        The `nextCursor` of the previous page, unchanged; send the same filters with it. Opaque to
+        clients (base64url without padding). A cursor issued by another list or for other filters
+        gives `400`; one whose ledger entry is no longer in the served ledger gives `409`.
+      schema: {type: string, maxLength: 512}
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches.
+      schema: {type: string}
   headers:
+    ETag:
+      description: Strong entity tag, the SHA-256 of the exact response body in hex, in double quotes.
+      schema: {type: string, pattern: "^\"[0-9a-f]{64}\"$"}
     ContentSecurityPolicy:
       description: Set on every response. JSON responses allow nothing; the report allows inline styles only.
       schema: {type: string}
@@ -526,6 +619,23 @@ components:
             title: Bad Request
             status: 400
             detail: limit must be an integer from 1 to 200
+    NotModified:
+      description: The response would be identical to the one whose `ETag` the request sent in `If-None-Match`. No body.
+      headers:
+        ETag: {$ref: "#/components/headers/ETag"}
+    LedgerChanged:
+      description: |
+        The page cursor names a ledger entry the served ledger no longer holds with the same hash
+        (the ledger was replaced, rebuilt or truncated), or, for drift issues, the ledger has grown
+        since the first page. Problem type `ledger-changed`. Start again from the first page.
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+          example:
+            type: https://evidencemesh.io/problems/ledger-changed
+            title: Conflict
+            status: 409
+            detail: "ledger entry 4 no longer has the hash the cursor was issued for (the ledger was replaced or rebuilt since then); start again from the first page (without cursor)"
     NotFound:
       description: The ledger has no such run.
       content:
@@ -571,6 +681,7 @@ components:
             - https://evidencemesh.io/problems/unauthenticated
             - https://evidencemesh.io/problems/origin-not-allowed
             - https://evidencemesh.io/problems/idp-unavailable
+            - https://evidencemesh.io/problems/ledger-changed
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
@@ -853,12 +964,13 @@ components:
     DriftEventList:
       type: object
       additionalProperties: false
-      required: [ledger, events]
+      required: [ledger, events, nextCursor]
       properties:
         ledger: {$ref: "#/components/schemas/LedgerState"}
         events:
           type: array
           items: {$ref: "#/components/schemas/DriftEvent"}
+        nextCursor: {type: [string, "null"], maxLength: 512, description: "Cursor of the next page; null on the last page."}
     DriftIssue:
       type: object
       additionalProperties: false
@@ -879,12 +991,13 @@ components:
     DriftIssueList:
       type: object
       additionalProperties: false
-      required: [ledger, issues]
+      required: [ledger, issues, nextCursor]
       properties:
         ledger: {$ref: "#/components/schemas/LedgerState"}
         issues:
           type: array
           items: {$ref: "#/components/schemas/DriftIssue"}
+        nextCursor: {type: [string, "null"], maxLength: 512, description: "Cursor of the next page; null on the last page."}
     Gap:
       type: object
       additionalProperties: false
@@ -1006,12 +1119,13 @@ components:
     GapList:
       type: object
       additionalProperties: false
-      required: [ledger, gaps]
+      required: [ledger, gaps, nextCursor]
       properties:
         ledger: {$ref: "#/components/schemas/LedgerState"}
         gaps:
           type: array
           items: {$ref: "#/components/schemas/Gap"}
+        nextCursor: {type: [string, "null"], maxLength: 512, description: "Cursor of the next page; null on the last page."}
     WeeklyStatus:
       type: string
       enum: [drift-detected, under-confirmation, pass, inconclusive, not-tested]

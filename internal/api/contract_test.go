@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,7 +28,9 @@ import (
 //   - every operation is exercised against a real run store, and each response (status, media type
 //     and JSON body) must be declared for that operation and validate against its schema, with
 //     additionalProperties: false enforced, so undeclared fields fail as well as missing ones;
-//   - every example in the document validates against its schema.
+//   - every example in the document validates against its schema;
+//   - a 200 carries an ETag exactly when the operation declares one, the tag validates against the
+//     declared header schema and is the SHA-256 of the body; a 304 has no body and the same tag.
 
 type spec struct {
 	root map[string]any
@@ -402,6 +405,7 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	gapEnv := *ts.env
 	gapEnv.Store.Root = gappedRoot
 	gapEnv.Gap(t, ts.env.Clock.T.Add(time.Hour), drift.Gap{From: "2026-12-01T20:00:00Z", To: "2026-12-01T20:00:00Z", Slots: 1, Reason: drift.GapSkipped})
+	gapEnv.Gap(t, ts.env.Clock.T.Add(2*time.Hour), drift.Gap{From: "2026-12-01T21:00:00Z", To: "2026-12-01T22:00:00Z", Slots: 2, Reason: drift.GapMissed})
 	gapped := newServer(t, gappedRoot, Options{})
 
 	wd := newWatchDir(t)
@@ -419,13 +423,52 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	bearer := []string{"Authorization", "Bearer " + token}
 
 	run, report := "/api/v1/runs/"+ts.chat[1], "/api/v1/runs/"+ts.chat[1]+"/report"
+	// Page cursors issued by the server, and cursors that name ledger entries the served ledger
+	// does not hold (as from a replaced ledger).
+	nextOf := func(srv *Server, target string) string {
+		t.Helper()
+		var page struct {
+			NextCursor *string `json:"nextCursor"`
+		}
+		rec := get(t, srv, target)
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || page.NextCursor == nil {
+			t.Fatalf("%s: no nextCursor (%v): %s", target, err, rec.Body.String())
+		}
+		return url.QueryEscape(*page.NextCursor)
+	}
+	eventsNext := nextOf(good, "/api/v1/drift/events?limit=1")
+	issuesNext := nextOf(good, "/api/v1/drift/issues?status=all&limit=1")
+	foreign := func(list string, filters ...string) string {
+		return url.QueryEscape(pageCursor{list: list, filter: filterKey(list, filters...), seq: 1, hash: strings.Repeat("ab", 32)}.encode())
+	}
+	gapsNext := nextOf(gapped, "/api/v1/gaps?limit=1")
+	etagOfGet := func(srv *Server, target string) []string {
+		t.Helper()
+		tag := get(t, srv, target).Header().Get(headerETag)
+		if tag == "" {
+			t.Fatalf("%s: no ETag", target)
+		}
+		return []string{"If-None-Match", tag}
+	}
 	withHeaders := map[string][]hsample{
 		"GET /api/v1/me": {{sample{authed, "/api/v1/me", 200}, bearer},
 			{sample{withOIDC, "/api/v1/me", 200}, []string{"Cookie", SessionCookie + "=" + cookie}},
 			{sample{authed, "/api/v1/me", 401}, []string{"Authorization", "Bearer emt_nope"}},
 			{sample{authed, "/api/v1/me?x=1", 400}, bearer}},
-		"GET /api/v1/runs":         {{sample{authed, "/api/v1/runs?limit=1", 200}, bearer}},
+		"GET /api/v1/runs": {{sample{authed, "/api/v1/runs?limit=1", 200}, bearer},
+			{sample{good, "/api/v1/runs?limit=2", 304}, etagOfGet(good, "/api/v1/runs?limit=2")}},
 		"GET /api/v1/runs/{runId}": {{sample{withOIDC, run, 200}, []string{"Cookie", SessionCookie + "=" + cookie}}},
+		"GET /api/v1/streams":      {{sample{good, "/api/v1/streams", 304}, etagOfGet(good, "/api/v1/streams")}},
+		// An ETag never turns an error into 304: the ledger is verified first.
+		"GET /api/v1/drift/events": {{sample{good, "/api/v1/drift/events", 304}, etagOfGet(good, "/api/v1/drift/events")},
+			{sample{good, "/api/v1/drift/events", 304}, []string{"If-None-Match", "*"}},
+			{sample{bad, "/api/v1/drift/events", 503}, []string{"If-None-Match", "*"}}},
+		"GET /api/v1/drift/issues": {{sample{good, "/api/v1/drift/issues?status=all&cursor=" + issuesNext, 304},
+			etagOfGet(good, "/api/v1/drift/issues?status=all&cursor="+issuesNext)}},
+		"GET /api/v1/gaps":    {{sample{gapped, "/api/v1/gaps", 304}, etagOfGet(gapped, "/api/v1/gaps")}},
+		"GET /api/v1/heads":   {{sample{withHeads, "/api/v1/heads", 304}, etagOfGet(withHeads, "/api/v1/heads")}},
+		"GET /api/v1/changes": {{sample{watched, "/api/v1/changes", 304}, etagOfGet(watched, "/api/v1/changes")}},
+		"GET /api/v1/weekly":  {{sample{watched, "/api/v1/weekly?week=2026-W49", 304}, etagOfGet(watched, "/api/v1/weekly?week=2026-W49")}},
 	}
 	samples := map[string][]sample{
 		"GET /api/v1/me":           {{good, "/api/v1/me", 200}, {withOIDC, "/api/v1/me", 401}},
@@ -440,9 +483,15 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{good, "/api/v1/runs/run_x/report", 400}, {good, "/api/v1/runs/run_0123456789abcdef0123456789abcdef/report", 404},
 			{bad, report, 503}, {noTrust, report, 503}},
 		"GET /api/v1/drift/events": {{good, "/api/v1/drift/events", 200}, {good, "/api/v1/drift/events?stream=x", 200},
+			{good, "/api/v1/drift/events?limit=1", 200}, {good, "/api/v1/drift/events?limit=500&cursor=" + eventsNext, 200},
+			{good, "/api/v1/drift/events?limit=501", 400}, {good, "/api/v1/drift/events?cursor=x", 400},
+			{good, "/api/v1/drift/events?stream=x&cursor=" + eventsNext, 400},
+			{good, "/api/v1/drift/events?cursor=" + foreign(listEvents, ""), 409},
 			{good, "/api/v1/drift/events?x=1", 400}, {bad, "/api/v1/drift/events", 503}},
 		"GET /api/v1/gaps": {{gapped, "/api/v1/gaps", 200}, {good, "/api/v1/gaps", 200},
-			{good, "/api/v1/gaps?x=1", 400}, {bad, "/api/v1/gaps", 503}},
+			{gapped, "/api/v1/gaps?limit=1", 200}, {gapped, "/api/v1/gaps?limit=1&cursor=" + gapsNext, 200},
+			{good, "/api/v1/gaps?cursor=" + gapsNext, 409}, {gapped, "/api/v1/gaps?cursor=" + eventsNext, 400},
+			{good, "/api/v1/gaps?limit=0", 400}, {good, "/api/v1/gaps?x=1", 400}, {bad, "/api/v1/gaps", 503}},
 		"GET /api/v1/heads": {{good, "/api/v1/heads", 200}, {withHeads, "/api/v1/heads", 200}, {rolledBack, "/api/v1/heads", 200},
 			{badHeads, "/api/v1/heads", 503}, {bad, "/api/v1/heads", 503}, {good, "/api/v1/heads?x=1", 400}},
 		"GET /api/v1/changes": {{watched, "/api/v1/changes", 200}, {watched, "/api/v1/changes?limit=1", 200},
@@ -457,6 +506,9 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		"GET /api/v1/weekly/report": {{watched, "/api/v1/weekly/report?week=2026-W49", 200}, {good, "/api/v1/weekly/report?week=W49", 400},
 			{bad, "/api/v1/weekly/report", 503}, {brokenWatch, "/api/v1/weekly/report", 503}},
 		"GET /api/v1/drift/issues": {{good, "/api/v1/drift/issues?status=all", 200}, {good, "/api/v1/drift/issues", 200},
+			{good, "/api/v1/drift/issues?status=all&limit=1", 200}, {good, "/api/v1/drift/issues?status=all&cursor=" + issuesNext, 200},
+			{good, "/api/v1/drift/issues?cursor=" + issuesNext, 400}, {good, "/api/v1/drift/issues?status=all&limit=x", 400},
+			{good, "/api/v1/drift/issues?status=all&cursor=" + foreign(listIssues, "", "all"), 409},
 			{good, "/api/v1/drift/issues?status=x", 400}, {bad, "/api/v1/drift/issues", 503}},
 	}
 	ops := sp.operations()
@@ -490,6 +542,27 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 				t.Errorf("%s: status %d is not declared", label, resp.StatusCode)
 				return
 			}
+		}
+		// The ETag header: sent exactly when declared, valid against its schema, and (on a 200)
+		// the SHA-256 of the body.
+		etag := resp.Header.Get(headerETag)
+		headers, _ := sp.resolve(t, r.(map[string]any))["headers"].(map[string]any)
+		if decl, ok := headers[headerETag].(map[string]any); ok {
+			schema := sp.resolve(t, decl)["schema"].(map[string]any)
+			for _, e := range sp.validate(t, schema, etag, label+" ETag") {
+				t.Error(e)
+			}
+			if resp.StatusCode == http.StatusOK && etag != etagOf(body) {
+				t.Errorf("%s: ETag %s is not the SHA-256 of the body", label, etag)
+			}
+		} else if etag != "" {
+			t.Errorf("%s %d: undeclared ETag header", label, resp.StatusCode)
+		}
+		if resp.StatusCode == http.StatusNotModified {
+			if len(body) != 0 || resp.Header.Get("Content-Type") != "" {
+				t.Errorf("%s: 304 with a body or a Content-Type", label)
+			}
+			return
 		}
 		content, _ := sp.resolve(t, r.(map[string]any))["content"].(map[string]any)
 		mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))

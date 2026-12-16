@@ -38,6 +38,8 @@ export type RunsQuery = QueryOf<"listRuns">;
 export type DriftIssuesQuery = QueryOf<"listDriftIssues">;
 export type DriftEventsQuery = QueryOf<"listDriftEvents">;
 export type GapsQuery = QueryOf<"listGaps">;
+/** The filters of a paginated list: its query without the page parameters (limit and cursor). */
+export type PageFilters<Q> = Omit<Q, "limit" | "cursor">;
 export type ChangesQuery = QueryOf<"listChanges">;
 export type WeeklyQuery = QueryOf<"getWeeklyReport">;
 

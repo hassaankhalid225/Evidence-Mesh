@@ -601,6 +601,10 @@ func TestBearerTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	expired, err := apitoken.AddExpiring(file, "old", time.Now().Add(-48*time.Hour), time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
 	logs := &syncBuffer{}
 	ts := newTestStore(t)
 	// Both methods on one server.
@@ -622,6 +626,7 @@ func TestBearerTokens(t *testing.T) {
 	cookie := addSession(t, s, "u", "", "")
 	for name, rec := range map[string]*httptest.ResponseRecorder{
 		"unknown":        bearer("/api/v1/streams", "Bearer "+unknown),
+		"expired":        bearer("/api/v1/streams", "Bearer "+expired),
 		"malformed":      bearer("/api/v1/streams", "Bearer abc"),
 		"no token":       bearer("/api/v1/streams", "Bearer"),
 		"basic":          bearer("/api/v1/streams", "Basic "+tok),
@@ -652,11 +657,11 @@ func TestBearerTokens(t *testing.T) {
 	}
 	problem(t, bearer("/api/v1/streams", "Bearer "+other), http.StatusUnauthorized, ProblemUnauthenticated)
 	l := logs.String()
-	if !strings.Contains(l, "api token used") || !strings.Contains(l, "token=ci") || !strings.Contains(l, "reason=\"unknown token\"") ||
+	if !strings.Contains(l, "api token used") || !strings.Contains(l, "token=ci") || !strings.Contains(l, "reason=\"unknown token\"") || !strings.Contains(l, "reason=\"expired token\"") ||
 		!strings.Contains(l, "token file unavailable") {
 		t.Fatalf("audit log:\n%s", l)
 	}
-	if strings.Contains(l, tok) || strings.Contains(l, other) || strings.Contains(l, unknown) {
+	if strings.Contains(l, tok) || strings.Contains(l, other) || strings.Contains(l, unknown) || strings.Contains(l, expired) {
 		t.Fatal("token value in the log")
 	}
 	// A server with OIDC only refuses bearer tokens.

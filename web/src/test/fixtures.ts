@@ -148,6 +148,7 @@ export const issues: S["DriftIssueList"] = {
       window: [false, true],
     },
   ],
+  nextCursor: null,
 };
 
 export const events: S["DriftEventList"] = {
@@ -165,6 +166,7 @@ export const events: S["DriftEventList"] = {
       configChanged: [],
     },
   ],
+  nextCursor: null,
 };
 
 export const gaps: S["GapList"] = {
@@ -181,6 +183,7 @@ export const gaps: S["GapList"] = {
       detail: "",
     },
   ],
+  nextCursor: null,
 };
 
 export const changes: S["ChangeList"] = {
