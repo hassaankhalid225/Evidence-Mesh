@@ -30,6 +30,8 @@ const (
 	DocThrottling       = "https://learn.microsoft.com/graph/throttling"
 	DocThrottlingLimits = "https://learn.microsoft.com/graph/throttling-limits"
 	DocAppRBAC          = "https://learn.microsoft.com/exchange/permissions-exo/application-rbac"
+	DocDeltaMessages    = "https://learn.microsoft.com/en-us/graph/delta-query-messages"
+	DocSearchParameter  = "https://learn.microsoft.com/en-us/graph/search-query-parameter"
 )
 
 // Field names of the canonical mail.message kind.
@@ -137,6 +139,48 @@ func Limitations() []reconcile.Limitation {
 			Reason: "Immutable message IDs change when the item is moved to an archive mailbox or exported and re-imported; " +
 				"the item is still matched by its marker",
 			Source: DocImmutableID,
+		},
+	}
+}
+
+// CapsAccessDate is when the sources of Caps were read (docs/research/02-provider-apis.md,
+// docs/providers/m365-mail.md).
+const CapsAccessDate = "2026-12-15"
+
+// Caps returns the documented Graph count caps for mail (registry entries of type cap, PRD
+// FR-FIX-05). Each has a probe fixture under fixtures/probes/m365 that seeds cap-1, cap and cap+1
+// messages into separate folders. A cap reclassifies no finding: crossing a listing cap shows as
+// COMP-001 for each message not returned, and the probe compares the count with ExpectedCount.
+func Caps() []model.CountCap {
+	return []model.CountCap{
+		{
+			ID: "m365-mail-list-top", Provider: Name, Kind: "mail.message", ContainerKind: "mail.folder",
+			API:   "GET /users/{u}/mailFolders/{id}/messages?$top=1000, then @odata.nextLink",
+			Items: MaxPageSize, Behaviour: model.CapPage, Recipe: "list",
+			Description: `"Use $top to customize the page size, within the range of 1 and 1000"; further messages follow behind @odata.nextLink (paging).`,
+			Source:      DocListUserMessages, AccessDate: CapsAccessDate,
+			Unverified: "What the service does with a $top above 1000 (error, cap or ignore) is not documented; the collector never sends one.",
+			Probe:      "fixtures/probes/m365/m365-mail-cap-list-top.yaml",
+		},
+		{
+			ID: "m365-mail-delta-filter", Provider: Name, Kind: "mail.message", ContainerKind: "mail.folder",
+			API:   "GET /users/{u}/mailFolders/{id}/messages/delta?$filter=receivedDateTime ge {t}",
+			Items: 5000, Behaviour: model.CapListing,
+			Description: "Message delta with $filter returns at most 5,000 messages (docs/research/02-provider-apis.md [M3]).",
+			Source:      DocDeltaMessages, AccessDate: CapsAccessDate,
+			Unverified: "That the cap is silent (no error, no signal in the response) is an inference, not a Microsoft statement. " +
+				"No collector uses delta yet, so the probe is defined but cannot run.",
+			Probe: "fixtures/probes/m365/m365-mail-cap-delta-filter.yaml",
+		},
+		{
+			ID: "m365-mail-search", Provider: Name, Kind: "mail.message", ContainerKind: "mail.folder",
+			API:   "GET /users/{u}/mailFolders/{id}/messages?$search=\"{term}\"",
+			Items: 1000, Behaviour: model.CapListing,
+			Description: `A message $search "returns up to 1,000 results" (docs/research/02-provider-apis.md [M10]).`,
+			Source:      DocSearchParameter, AccessDate: CapsAccessDate,
+			Unverified: "A third-party vendor states 275 items per subfolder for Graph $search (research [V1]); the two numbers conflict " +
+				"and only a live probe can settle it. Silence is not documented. No collector uses $search yet, so the probe is defined but cannot run.",
+			Probe: "fixtures/probes/m365/m365-mail-cap-search.yaml",
 		},
 	}
 }

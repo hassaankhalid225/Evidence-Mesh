@@ -33,6 +33,29 @@ func Markdown() (string, error) {
 		}
 		b.WriteString("\n")
 	}
+	if caps := Caps(); len(caps) > 0 {
+		b.WriteString("Entries of type `cap` (count caps, PRD FR-FIX-05). A cap reclassifies no finding: it states what a probe " +
+			"collection must return (`page`: every item, later pages behind a continuation; `listing`: the first N items only) and " +
+			"names the probe fixture that seeds cap-1, cap and cap+1 items. Collector `none`: no collector of this build sends the " +
+			"capped request yet, so the probe is defined but cannot run.\n\n")
+		b.WriteString("| ID | Provider | Kind (container) | Request | Cap | Behaviour | Collector | Probe | Description | Source | UNVERIFIED |\n|---|---|---|---|---|---|---|---|---|---|---|\n")
+		for _, c := range caps {
+			src := "<" + c.Source + "> (accessed " + c.AccessDate + ")"
+			if c.AccessDate == "" {
+				src = "`" + c.Source + "`"
+			}
+			recipe, unv := c.Recipe, c.Unverified
+			if recipe == "" {
+				recipe = "none"
+			}
+			if unv == "" {
+				unv = "-"
+			}
+			fmt.Fprintf(&b, "| `%s` | %s | `%s` (`%s`) | `%s` | %d | `%s` | %s | `%s` | %s | %s | %s |\n",
+				c.ID, c.Provider, c.Kind, c.ContainerKind, esc.Replace(c.API), c.Items, c.Behaviour, recipe, c.Probe, esc.Replace(c.Description), src, esc.Replace(unv))
+		}
+		b.WriteString("\n")
+	}
 	b.WriteString("| Provider | Limitations | Documented caveats that are not limitations |\n|---|---|---|\n")
 	for _, p := range Providers() {
 		fmt.Fprintf(&b, "| %s | %d | `%s` |\n", p.Name, len(p.Limitations), p.Caveats)

@@ -1,0 +1,23 @@
+# Cap probe for Slack's non-Marketplace app page cap (PRD F-FIX-04, FR-FIX-05): registry cap
+# slack-history-non-marketplace, at most 15 objects per conversations.history request for
+# commercially distributed non-Marketplace apps. Channels of 14, 15 and 16 messages (three
+# pre-provisioned public test channels, keys cap-n14, cap-n15, cap-n16), collected with the
+# history recipe at pageSize 15. A page cap: every message must come back, the 16th behind
+# next_cursor. EvidenceMesh's internal app is documented as exempt, so with it this checks paging
+# at a 15-item page size.
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: slack-messages-cap-non-marketplace
+  version: 1.0.0
+  provider: slack
+  evidenceType: chat
+  description: Cap probe, channels of cap-1, cap and cap+1 messages around the 15-object page cap of non-Marketplace apps.
+spec:
+  seed: 15
+  generators:
+    - key: cap
+      kind: chat.message
+      containerKind: chat.channel
+      caps: { cap: slack-history-non-marketplace, items: 15, offsets: [-1, 0, 1] }
+      template: { text: "Cap probe {{index}}: {{sentence}}" }

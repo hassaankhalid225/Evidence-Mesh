@@ -1,0 +1,21 @@
+# Silent-cap probe for Microsoft Graph message delta with $filter (PRD F-FIX-04, FR-FIX-05):
+# registry cap m365-mail-delta-filter, at most 5,000 messages (research [M3]). Folders of 4,999,
+# 5,000 and 5,001 messages. Expected if Graph behaves as documented: all of the first two, 5,000
+# of the third. No collector uses delta yet, so this probe is defined but cannot run; seeding it
+# is about 15,000 POSTs.
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: m365-mail-cap-delta-filter
+  version: 1.0.0
+  provider: m365
+  evidenceType: mail
+  description: Silent-cap probe, folders of cap-1, cap and cap+1 draft messages around the documented 5,000-message delta $filter cap.
+spec:
+  seed: 5000
+  generators:
+    - key: cap
+      kind: mail.message
+      containerKind: mail.folder
+      caps: { cap: m365-mail-delta-filter, items: 5000, offsets: [-1, 0, 1] }
+      template: { subject: "Cap probe {{index}}", body: "{{sentence}}" }

@@ -153,14 +153,14 @@ func TestSyntheticPolicy(t *testing.T) {
 // Every fixture set shipped in fixtures/ passes the synthetic-content check with the zero Policy.
 func TestShippedFixturesAreSynthetic(t *testing.T) {
 	n := 0
-	for _, dir := range []string{"sim", "m365", "slack", "gmail"} {
+	for _, dir := range []string{"sim", "m365", "slack", "gmail", "probes/sim", "probes/m365", "probes/slack", "probes/gmail"} {
 		sets, err := fixture.LoadDir(filepath.Join("..", "..", "fixtures", dir))
 		if err != nil {
 			t.Fatalf("%s: %v", dir, err)
 		}
 		n += len(sets)
 	}
-	if n < 6 {
+	if n < 13 {
 		t.Errorf("only %d shipped fixture sets found", n)
 	}
 	if _, err := os.Stat(filepath.Join("..", "..", "fixtures", "sim", "sim-mail-core.yaml")); err != nil {

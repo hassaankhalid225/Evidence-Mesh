@@ -227,14 +227,14 @@ func TestLimitationsCommand(t *testing.T) {
 	}
 	dir := t.TempDir()
 	doc := filepath.Join(dir, "L.md")
-	if err := os.WriteFile(doc, []byte("# x\n<!-- BEGIN GENERATED LIMITATIONS REGISTRY (emctl limitations) -->\nold\n<!-- END GENERATED LIMITATIONS REGISTRY -->\ntail\n"), 0o600); err != nil {
+	if err := os.WriteFile(doc, []byte("# x\n<!-- BEGIN GENERATED LIMITATIONS REGISTRY (emctl limitations) -->\nOLD-GENERATED-TABLE\n<!-- END GENERATED LIMITATIONS REGISTRY -->\ntail\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code, _, e := runCLI("limitations", "--write", doc); code != 0 {
 		t.Fatal(e)
 	}
 	b, _ := os.ReadFile(doc) // #nosec G304 -- test temp dir
-	if strings.Contains(string(b), "old") || !strings.HasSuffix(string(b), "tail\n") || !strings.Contains(string(b), "ID-001") {
+	if strings.Contains(string(b), "OLD-GENERATED-TABLE") || !strings.HasSuffix(string(b), "tail\n") || !strings.Contains(string(b), "ID-001") {
 		t.Errorf("written: %s", b)
 	}
 	if err := os.WriteFile(doc, []byte("no markers"), 0o600); err != nil {

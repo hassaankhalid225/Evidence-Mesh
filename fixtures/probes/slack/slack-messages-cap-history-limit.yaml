@@ -1,0 +1,22 @@
+# Cap probe for Slack conversations.history (PRD F-FIX-04, FR-FIX-05): registry cap
+# slack-history-limit, limit "Maximum of 999". Channels of 998, 999 and 1,000 messages (three
+# pre-provisioned public test channels, keys cap-n998, cap-n999, cap-n1000), collected with the
+# history recipe at pageSize 999 (model.CountCap.ProbePageSize). A page cap: every message must
+# come back, later ones behind next_cursor. Seeding is about 3,000 chat.postMessage calls: plan it
+# against the rate limits (docs/providers/slack-messages.md).
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: slack-messages-cap-history-limit
+  version: 1.0.0
+  provider: slack
+  evidenceType: chat
+  description: Cap probe, channels of cap-1, cap and cap+1 messages around the documented 999-message history limit maximum.
+spec:
+  seed: 999
+  generators:
+    - key: cap
+      kind: chat.message
+      containerKind: chat.channel
+      caps: { cap: slack-history-limit, items: 999, offsets: [-1, 0, 1] }
+      template: { text: "Cap probe {{index}}: {{sentence}}" }

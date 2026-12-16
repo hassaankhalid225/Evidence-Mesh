@@ -124,6 +124,40 @@ func Limitations() []reconcile.Limitation {
 	return []reconcile.Limitation{}
 }
 
+// CapsAccessDate is when the sources of Caps were read (docs/providers/slack-messages.md).
+const CapsAccessDate = "2026-12-15"
+
+// NonMarketplacePageItems is the per-request item cap for commercially distributed
+// non-Marketplace apps (DocNonMarketplace).
+const NonMarketplacePageItems = 15
+
+// Caps returns the documented Slack count caps (registry entries of type cap, PRD FR-FIX-05),
+// each with a probe fixture under fixtures/probes/slack.
+func Caps() []model.CountCap {
+	return []model.CountCap{
+		{
+			ID: "slack-history-limit", Provider: Name, Kind: "chat.message", ContainerKind: "chat.channel",
+			API:   "GET conversations.history?channel={c}&limit=999, then cursor",
+			Items: MaxPageSize, Behaviour: model.CapPage, Recipe: "history",
+			Description: `limit: "Maximum of 999"; further messages follow behind response_metadata.next_cursor. ` +
+				`"Fewer than the requested number of items may be returned", so pages may be smaller; the listing must still return every message.`,
+			Source: DocHistory, AccessDate: CapsAccessDate,
+			Probe: "fixtures/probes/slack/slack-messages-cap-history-limit.yaml",
+		},
+		{
+			ID: "slack-history-non-marketplace", Provider: Name, Kind: "chat.message", ContainerKind: "chat.channel",
+			API:   "GET conversations.history?channel={c}&limit=15, then cursor",
+			Items: NonMarketplacePageItems, Behaviour: model.CapPage, Recipe: "history",
+			Description: "Commercially distributed non-Marketplace apps created or newly installed from 2025-05-29: " +
+				"at most 15 objects per conversations.history / conversations.replies request (and Tier 1 rate limits); later pages follow behind the cursor.",
+			Source: DocNonMarketplace, AccessDate: CapsAccessDate,
+			Unverified: "Internal customer-built apps, which EvidenceMesh uses, are documented as exempt, so this probe checks paging at a " +
+				"15-item page size rather than the cap itself; it reaches the cap only when run with a non-Marketplace distributed app.",
+			Probe: "fixtures/probes/slack/slack-messages-cap-non-marketplace.yaml",
+		},
+	}
+}
+
 // Wire types: only documented property names (DocHistory, DocReplies, DocMessageEvent,
 // DocReactionsGet, DocFileObject, DocRetrievingMessage).
 type (

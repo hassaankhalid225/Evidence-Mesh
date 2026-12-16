@@ -146,6 +146,22 @@ func Limitations() []reconcile.Limitation {
 	return []reconcile.Limitation{}
 }
 
+// CapsAccessDate is when the sources of Caps were read (docs/providers/gmail-messages.md).
+const CapsAccessDate = "2026-12-15"
+
+// Caps returns the documented Gmail count caps (registry entries of type cap, PRD FR-FIX-05),
+// each with a probe fixture under fixtures/probes/gmail.
+func Caps() []model.CountCap {
+	return []model.CountCap{{
+		ID: "gmail-messages-list-max-results", Provider: Name, Kind: "mail.message", ContainerKind: "mail.label",
+		API:   "GET /gmail/v1/users/{u}/messages?labelIds={label}&maxResults=500, then pageToken",
+		Items: MaxPageSize, Behaviour: model.CapPage, Recipe: MethodList,
+		Description: `maxResults "defaults to 100. The maximum allowed value for this field is 500."; further messages follow behind nextPageToken.`,
+		Source:      DocList, AccessDate: CapsAccessDate,
+		Probe: "fixtures/probes/gmail/gmail-messages-cap-list.yaml",
+	}}
+}
+
 // Wire types: only documented property names (DocMessage, DocLabel, DocList, DocAttachmentsGet).
 type (
 	gHeader struct {

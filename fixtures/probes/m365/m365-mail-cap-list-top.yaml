@@ -1,0 +1,22 @@
+# Cap probe for Microsoft Graph mail listing (PRD F-FIX-04, FR-FIX-05): registry cap
+# m365-mail-list-top, $top "within the range of 1 and 1000". Folders of 999, 1,000 and 1,001
+# messages, collected with the list recipe at pageSize 1000 (model.CountCap.ProbePageSize). A
+# page cap: every message must come back, the 1,001st behind @odata.nextLink. A shortfall is a
+# COMP-001 finding per message not returned. Seeding is about 3,000 POSTs: plan it against the
+# Outlook throttling limits (docs/providers/m365-mail.md).
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: m365-mail-cap-list-top
+  version: 1.0.0
+  provider: m365
+  evidenceType: mail
+  description: Cap probe, folders of cap-1, cap and cap+1 draft messages around the documented 1,000-message $top maximum.
+spec:
+  seed: 1000
+  generators:
+    - key: cap
+      kind: mail.message
+      containerKind: mail.folder
+      caps: { cap: m365-mail-list-top, items: 1000, offsets: [-1, 0, 1] }
+      template: { subject: "Cap probe {{index}}", body: "{{sentence}}" }

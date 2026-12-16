@@ -1,0 +1,22 @@
+# Silent-cap probe for Microsoft Graph message $search (PRD F-FIX-04, FR-FIX-05): registry cap
+# m365-mail-search, "returns up to 1,000 results" (research [M10]). Folders of 999, 1,000 and
+# 1,001 messages, every subject carrying the search term "capprobe". Expected if Graph behaves as
+# documented: all of the first two, 1,000 of the third; a vendor's 275-per-subfolder claim
+# (research [V1], UNVERIFIED) would show as a shortfall in all three. No collector uses $search
+# yet, so this probe is defined but cannot run.
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: m365-mail-cap-search
+  version: 1.0.0
+  provider: m365
+  evidenceType: mail
+  description: Silent-cap probe, folders of cap-1, cap and cap+1 draft messages matching one search term, around the documented 1,000-result $search cap.
+spec:
+  seed: 1001
+  generators:
+    - key: cap
+      kind: mail.message
+      containerKind: mail.folder
+      caps: { cap: m365-mail-search, items: 1000, offsets: [-1, 0, 1] }
+      template: { subject: "capprobe {{index}}", body: "{{sentence}}" }

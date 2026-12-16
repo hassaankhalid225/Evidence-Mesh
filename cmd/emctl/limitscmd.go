@@ -37,7 +37,7 @@ func cmdLimitations(_ context.Context, args []string, stdout, stderr io.Writer) 
 		}
 		e := json.NewEncoder(stdout)
 		e.SetIndent("", "  ")
-		return e.Encode(map[string]any{"version": limits.Version, "hash": h, "limitations": limits.All()})
+		return e.Encode(map[string]any{"version": limits.Version, "hash": h, "limitations": limits.All(), "caps": limits.Caps()})
 	}
 	md, err := limits.Markdown()
 	if err != nil {

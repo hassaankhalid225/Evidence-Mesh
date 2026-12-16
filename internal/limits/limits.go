@@ -34,7 +34,7 @@ import (
 
 // Version is the registry version. Bump it whenever an entry is added, removed or changed; the
 // generated document and a test pin it together with the content hash.
-const Version = "lr-1.0.0"
+const Version = "lr-1.1.0"
 
 // Provider is one provider's part of the registry.
 type Provider struct {
@@ -67,12 +67,18 @@ func All() []reconcile.Limitation {
 	return out
 }
 
-// Hash is "sha256:" + the SHA-256 of the RFC 8785 canonical JSON of {version, limitations}.
+// Hash is "sha256:" + the SHA-256 of the RFC 8785 canonical JSON of {version, limitations, caps}
+// (caps since lr-1.1.0).
 func Hash() (string, error) {
+	caps := Caps()
+	if caps == nil {
+		caps = []model.CountCap{}
+	}
 	b, err := canon.Marshal(struct {
 		Version     string                 `json:"version"`
 		Limitations []reconcile.Limitation `json:"limitations"`
-	}{Version, nonNil(All())})
+		Caps        []model.CountCap       `json:"caps"`
+	}{Version, nonNil(All()), caps})
 	if err != nil {
 		return "", err
 	}
@@ -94,7 +100,19 @@ var idRE = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)+$`)
 // catalogue declares, a reason, and an https source on a host other than ours. A limitation that
 // matched a rule for every kind of every provider would hide real drift, so a provider entry
 // must name a kind.
-func Check() error { return check(Providers()) }
+//
+// Entries of type cap (Caps) are checked by checkCaps.
+func Check() error {
+	return errors.Join(check(Providers()), checkCaps(Caps(), catalogues(), limitationIDs()))
+}
+
+func limitationIDs() map[string]bool {
+	ids := map[string]bool{}
+	for _, l := range All() {
+		ids[l.ID] = true
+	}
+	return ids
+}
 
 func check(ps []Provider) error {
 	var errs []error
