@@ -356,42 +356,13 @@ func manifestSummary(m *evidence.Manifest) *ManifestSummary {
 }
 
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) *Problem {
-	if _, p := query(r); p != nil {
-		return p
-	}
-	_, run, p := s.runFromPath(r)
+	d, runID, p := s.runReport(r)
 	if p != nil {
 		return p
-	}
-	opts, _, p := s.verifyOptions()
-	if p != nil {
-		return p
-	}
-	release, p := s.acquire(r)
-	if p != nil {
-		return p
-	}
-	defer release()
-	dir := s.store.RunDir(run.RunID)
-	ps := s.packState(dir, run)
-	switch {
-	case !ps.Present:
-		return newProblem(http.StatusConflict, ProblemPackNotVerified, "the ledger records this run but its pack is missing from the store")
-	case !ps.MatchesLedger:
-		return newProblem(http.StatusConflict, ProblemPackNotVerified, "the pack's manifest.json does not match the manifest hash recorded in the ledger")
-	}
-	d, err := report.Build(dir, opts, s.opts.Now())
-	if errors.Is(err, report.ErrNotVerified) {
-		return newProblem(http.StatusConflict, ProblemPackNotVerified,
-			"a report is only produced for a pack that verifies; GET /api/v1/runs/"+run.RunID+" lists the failing checks")
-	}
-	if err != nil {
-		s.log.Error("building report", "run", run.RunID, "err", err)
-		return internalError()
 	}
 	html, err := report.RenderHTML(d)
 	if err != nil {
-		s.log.Error("rendering report", "run", run.RunID, "err", err)
+		s.log.Error("rendering report", "run", runID, "err", err)
 		return internalError()
 	}
 	h := w.Header()

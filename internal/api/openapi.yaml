@@ -53,7 +53,9 @@ info:
     `If-None-Match` matches gets `304 Not Modified` with no body. The response is computed (and
     the ledger verified) before the comparison, so an error such as `503 ledger-unverified` is
     never answered with `304`. Responses keep `Cache-Control: no-store`, so browsers do not send
-    `If-None-Match` on their own.
+    `If-None-Match` on their own. The downloads (the run's evidence pack as a ZIP, the run and
+    weekly reports as PDF) carry the same kind of tag, the SHA-256 of the exact bytes, and an
+    RFC 9530 `Repr-Digest` with the same digest.
 
     Errors use RFC 9457 problem details (`application/problem+json`). Problem `type` URIs are
     identifiers under `https://evidencemesh.io/problems/`; they are not published pages yet.
@@ -249,6 +251,88 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
           description: The pack is missing, does not match the ledger, or does not verify.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/runs/{runId}/report.pdf:
+    get:
+      operationId: getRunReportPDF
+      tags: [runs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Validation Evidence Report of one run as PDF
+      description: |
+        The same report as `GET /api/v1/runs/{runId}/report`, from the same data and behind the
+        same gate (the pack is present, its `manifest.json` matches the ledger and it verifies on
+        this request; otherwise `409`), rendered as PDF by the deterministic writer of ADR-0011
+        (`emctl report --pack --pdf`). The PDF carries the report's generation time ("Date of
+        report" and `/CreationDate`), so its bytes and its `ETag` change with that time. Sent as
+        an attachment.
+      parameters:
+        - $ref: "#/components/parameters/RunId"
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: The report as PDF.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+            Repr-Digest: {$ref: "#/components/headers/ReprDigest"}
+            Content-Disposition: {$ref: "#/components/headers/ContentDisposition"}
+          content:
+            application/pdf:
+              schema: {type: string, format: binary}
+        "304": {$ref: "#/components/responses/NotModified"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: The pack is missing, does not match the ledger, or does not verify.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/runs/{runId}/pack:
+    get:
+      operationId: getRunPack
+      tags: [runs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: The run's sealed evidence pack as a ZIP
+      description: |
+        The files of the run's evidence pack (docs/architecture/EVIDENCE_PACK_SPEC.md §2) in one
+        ZIP archive, under the directory `<runId>/`. Served only when the pack is present, its
+        `manifest.json` matches the hash the ledger recorded, and the offline verifier passes on
+        this request with the same trust inputs as `GET /api/v1/runs/{runId}`; otherwise `409`
+        and no bytes. The server reads each file once (regular files at pack-layout paths only;
+        a symbolic link or any other file is refused), verifies exactly those bytes and archives
+        them, so the archive holds what verified. Deterministic: entries sorted by path, stored
+        without compression, fixed time 1980-01-01 00:00, no extra fields, so the same pack gives
+        the same bytes. Unzip it and run `emverify <runId>` on the directory, ideally with an
+        independently obtained `--key` and `--tsa-root`.
+      parameters:
+        - $ref: "#/components/parameters/RunId"
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: The pack as a ZIP archive.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+            Repr-Digest: {$ref: "#/components/headers/ReprDigest"}
+            Content-Disposition: {$ref: "#/components/headers/ContentDisposition"}
+          content:
+            application/zip:
+              schema: {type: string, format: binary}
+        "304": {$ref: "#/components/responses/NotModified"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: |
+            Problem type `pack-not-verified`: the pack is missing, holds something other than
+            regular files of the pack layout, does not match the ledger, or does not verify.
+            Problem type `pack-too-large`: the pack is over the server's download limit (this
+            says nothing about whether it verifies).
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -573,6 +657,38 @@ paths:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/weekly/report.pdf:
+    get:
+      operationId: getWeeklyReportPDF
+      tags: [drift]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Weekly Drift Report of one ISO week (PDF)
+      description: |
+        The same report as `GET /api/v1/weekly`, rendered as the PDF that `emctl weekly` writes
+        (ADR-0011). The weekly PDF has no date of its own, so the same week and inputs give the
+        same bytes and the same `ETag`. Sent as an attachment.
+      parameters:
+        - $ref: "#/components/parameters/Week"
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: The report as PDF.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+            Repr-Digest: {$ref: "#/components/headers/ReprDigest"}
+            Content-Disposition: {$ref: "#/components/headers/ContentDisposition"}
+          content:
+            application/pdf:
+              schema: {type: string, format: binary}
+        "304": {$ref: "#/components/responses/NotModified"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "503":
+          description: The ledger or the change watcher's change log does not verify.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
     sessionCookie:
@@ -630,6 +746,14 @@ components:
     ETag:
       description: Strong entity tag, the SHA-256 of the exact response body in hex, in double quotes.
       schema: {type: string, pattern: "^\"[0-9a-f]{64}\"$"}
+    ReprDigest:
+      description: |
+        RFC 9530 §3 `Repr-Digest`: the SHA-256 of the body as a Structured Fields Byte Sequence
+        (`sha-256=:<base64>:`). The same digest as the `ETag`, in another encoding.
+      schema: {type: string, pattern: "^sha-256=:[A-Za-z0-9+/]{43}=:$"}
+    ContentDisposition:
+      description: '`attachment; filename="<name>"` with an ASCII file name: `<runId>.zip`, `<runId>-report.pdf` or `weekly-<week>.pdf`.'
+      schema: {type: string, pattern: "^attachment; filename=\"[A-Za-z0-9_.-]+\"$"}
     ContentSecurityPolicy:
       description: Set on every response. JSON responses allow nothing; the report allows inline styles only.
       schema: {type: string}
@@ -731,6 +855,7 @@ components:
             - https://evidencemesh.io/problems/origin-not-allowed
             - https://evidencemesh.io/problems/idp-unavailable
             - https://evidencemesh.io/problems/ledger-changed
+            - https://evidencemesh.io/problems/pack-too-large
         title: {type: string}
         status: {type: integer}
         detail: {type: string}

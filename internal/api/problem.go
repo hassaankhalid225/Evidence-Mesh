@@ -37,6 +37,9 @@ const (
 	// ProblemLedgerChanged: a page cursor refers to a ledger state the served ledger no longer
 	// matches (replaced, rebuilt or truncated; for drift issues, also grown). Start again.
 	ProblemLedgerChanged = problemBase + "ledger-changed"
+	// ProblemPackTooLarge: the run's pack is larger than the server's download limit. It says
+	// nothing about whether the pack verifies.
+	ProblemPackTooLarge = problemBase + "pack-too-large"
 )
 
 func newProblem(status int, typ, detail string) *Problem {

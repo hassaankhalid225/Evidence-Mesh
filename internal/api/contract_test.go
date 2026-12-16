@@ -2,6 +2,8 @@ package api
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"mime"
@@ -423,6 +425,7 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	bearer := []string{"Authorization", "Bearer " + token}
 
 	run, report := "/api/v1/runs/"+ts.chat[1], "/api/v1/runs/"+ts.chat[1]+"/report"
+	reportPDF, pack := report+".pdf", run+"/pack"
 	firstIssue := decode[DriftIssuesResponse](t, get(t, good, "/api/v1/drift/issues?status=all")).Issues[0]
 	issueDetail := detailURL(firstIssue.Stream, firstIssue.Signature)
 	// Page cursors issued by the server, and cursors that name ledger entries the served ledger
@@ -473,6 +476,16 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		"GET /api/v1/heads":   {{sample{withHeads, "/api/v1/heads", 304}, etagOfGet(withHeads, "/api/v1/heads")}},
 		"GET /api/v1/changes": {{sample{watched, "/api/v1/changes", 304}, etagOfGet(watched, "/api/v1/changes")}},
 		"GET /api/v1/weekly":  {{sample{watched, "/api/v1/weekly?week=2026-W49", 304}, etagOfGet(watched, "/api/v1/weekly?week=2026-W49")}},
+		"GET /api/v1/weekly/report.pdf": {{sample{watched, "/api/v1/weekly/report.pdf?week=2026-W49", 304},
+			etagOfGet(watched, "/api/v1/weekly/report.pdf?week=2026-W49")},
+			{sample{bad, "/api/v1/weekly/report.pdf", 503}, []string{"If-None-Match", "*"}}},
+		"GET /api/v1/runs/{runId}/report.pdf": {{sample{good, reportPDF, 304}, etagOfGet(good, reportPDF)},
+			{sample{bad, reportPDF, 503}, []string{"If-None-Match", "*"}}},
+		// A pack that does not verify is never answered with 304, whatever tag the client sends.
+		"GET /api/v1/runs/{runId}/pack": {{sample{good, pack, 304}, etagOfGet(good, pack)},
+			{sample{tampered, "/api/v1/runs/" + ts.chat[0] + "/pack", 409}, []string{"If-None-Match", "*"}},
+			{sample{withOIDC, pack, 200}, []string{"Cookie", SessionCookie + "=" + cookie}},
+			{sample{authed, pack, 200}, bearer}},
 	}
 	samples := map[string][]sample{
 		"GET /api/v1/me":           {{good, "/api/v1/me", 200}, {withOIDC, "/api/v1/me", 401}},
@@ -486,6 +499,16 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		"GET /api/v1/runs/{runId}/report": {{good, report, 200}, {tampered, "/api/v1/runs/" + ts.chat[0] + "/report", 409},
 			{good, "/api/v1/runs/run_x/report", 400}, {good, "/api/v1/runs/run_0123456789abcdef0123456789abcdef/report", 404},
 			{bad, report, 503}, {noTrust, report, 503}},
+		"GET /api/v1/runs/{runId}/report.pdf": {{good, reportPDF, 200}, {tampered, "/api/v1/runs/" + ts.chat[0] + "/report.pdf", 409},
+			{good, "/api/v1/runs/run_x/report.pdf", 400}, {good, "/api/v1/runs/run_0123456789abcdef0123456789abcdef/report.pdf", 404},
+			{good, reportPDF + "?x=1", 400}, {bad, reportPDF, 503}, {noTrust, reportPDF, 503}},
+		"GET /api/v1/runs/{runId}/pack": {{good, pack, 200}, {good, "/api/v1/runs/" + ts.mail + "/pack", 200},
+			{tampered, "/api/v1/runs/" + ts.chat[0] + "/pack", 409},
+			{good, "/api/v1/runs/run_x/pack", 400}, {good, "/api/v1/runs/run_0123456789abcdef0123456789abcdef/pack", 404},
+			{good, pack + "?x=1", 400}, {bad, pack, 503}, {noTrust, pack, 503}},
+		"GET /api/v1/weekly/report.pdf": {{watched, "/api/v1/weekly/report.pdf?week=2026-W49", 200}, {good, "/api/v1/weekly/report.pdf", 200},
+			{good, "/api/v1/weekly/report.pdf?week=W49", 400}, {good, "/api/v1/weekly/report.pdf?x=1", 400},
+			{bad, "/api/v1/weekly/report.pdf", 503}, {brokenWatch, "/api/v1/weekly/report.pdf", 503}},
 		"GET /api/v1/drift/events": {{good, "/api/v1/drift/events", 200}, {good, "/api/v1/drift/events?stream=x", 200},
 			{good, "/api/v1/drift/events?limit=1", 200}, {good, "/api/v1/drift/events?limit=500&cursor=" + eventsNext, 200},
 			{good, "/api/v1/drift/events?limit=501", 400}, {good, "/api/v1/drift/events?cursor=x", 400},
@@ -584,7 +607,19 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			return
 		}
 		if mt != mediaJSON && mt != "application/problem+json" {
-			return // the HTML report and the YAML document are string bodies
+			// The HTML reports and the YAML document are string bodies; the ZIP and the PDFs are
+			// binary bodies, and declare the RFC 9530 digest of their bytes.
+			if decl, ok := headers[headerReprDigest].(map[string]any); ok {
+				got := resp.Header.Get(headerReprDigest)
+				for _, e := range sp.validate(t, sp.resolve(t, decl)["schema"].(map[string]any), got, label+" Repr-Digest") {
+					t.Error(e)
+				}
+				sum := sha256.Sum256(body)
+				if want := "sha-256=:" + base64.StdEncoding.EncodeToString(sum[:]) + ":"; got != want {
+					t.Errorf("%s: Repr-Digest %q, want %q", label, got, want)
+				}
+			}
+			return
 		}
 		for _, e := range sp.validate(t, media["schema"].(map[string]any), decodeJSON(t, body), fmt.Sprintf("%s %d", label, resp.StatusCode)) {
 			t.Error(e)

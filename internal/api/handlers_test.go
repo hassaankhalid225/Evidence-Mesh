@@ -442,7 +442,8 @@ func TestTamperedLedgerIs503(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, target := range []string{"/api/v1/streams", "/api/v1/runs", "/api/v1/runs/" + ts.chat[0],
-		"/api/v1/runs/" + ts.chat[0] + "/report", "/api/v1/drift/events", "/api/v1/drift/issues"} {
+		"/api/v1/runs/" + ts.chat[0] + "/report", "/api/v1/runs/" + ts.chat[0] + "/report.pdf", "/api/v1/runs/" + ts.chat[0] + "/pack",
+		"/api/v1/weekly/report.pdf", "/api/v1/drift/events", "/api/v1/drift/issues"} {
 		p := problem(t, get(t, s, target), http.StatusServiceUnavailable, ProblemLedgerUnverified)
 		if !strings.Contains(p.Detail, "does not verify") {
 			t.Fatalf("detail %q", p.Detail)

@@ -70,6 +70,10 @@ type Options struct {
 	MaxLedgerBytes int64
 	// MaxConcurrentVerify caps concurrent pack verifications and report renderings (default 4).
 	MaxConcurrentVerify int
+	// MaxPackBytes caps the total size of the pack files read for one ZIP download of a run's
+	// evidence pack (default DefaultMaxPackBytes, 256 MiB). The pack is held in memory and copied
+	// to a temporary directory for verification while the archive is built.
+	MaxPackBytes int64
 	// Now is the clock used for report generation times (default time.Now).
 	Now func() time.Time
 	// Logger receives server-side error details that are not sent to clients (default: discard).
@@ -164,6 +168,8 @@ func New(storeDir string, opts Options) (*Server, error) {
 		{http.MethodGet, "/api/v1/runs", s.handleRuns},
 		{http.MethodGet, "/api/v1/runs/{runId}", s.handleRun},
 		{http.MethodGet, "/api/v1/runs/{runId}/report", s.handleReport},
+		{http.MethodGet, "/api/v1/runs/{runId}/report.pdf", s.handleReportPDF},
+		{http.MethodGet, "/api/v1/runs/{runId}/pack", s.handlePack},
 		{http.MethodGet, "/api/v1/drift/events", s.handleDriftEvents},
 		{http.MethodGet, "/api/v1/drift/issues", s.handleDriftIssues},
 		{http.MethodGet, "/api/v1/drift/issues/detail", s.handleDriftIssueDetail},
@@ -173,6 +179,7 @@ func New(storeDir string, opts Options) (*Server, error) {
 		{http.MethodGet, "/api/v1/feed.atom", s.handleFeed},
 		{http.MethodGet, "/api/v1/weekly", s.handleWeekly},
 		{http.MethodGet, "/api/v1/weekly/report", s.handleWeeklyReport},
+		{http.MethodGet, "/api/v1/weekly/report.pdf", s.handleWeeklyReportPDF},
 	}
 	if s.auth, err = newAuth(&opts); err != nil {
 		return nil, err
