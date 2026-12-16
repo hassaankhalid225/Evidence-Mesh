@@ -166,7 +166,7 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		ledger = lf
 	}
 	sum := demoSummary{Drift: *driftName, KeyID: pub.Signer.KeyID(), TSA: pub.TSA.Name(), Verdict: "PASS"}
-	rank := map[string]int{"PASS": 0, "WARN": 1, "INCONCLUSIVE": 2, "FAIL": 3}
+	rank := map[string]int{"PASS": 0, "WARN": 1, "INCONCLUSIVE": 2, "SEED_INCOMPLETE": 3, "FAIL": 4}
 	for _, s := range sets {
 		name := s.Metadata.Name
 		res, err := runSet(ctx, setRun{Prov: env.prov, Set: s, GroundTruth: gts[name], Captures: store,

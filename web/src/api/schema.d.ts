@@ -701,8 +701,12 @@ export interface components {
             method: "none";
             permissions: components["schemas"]["Permissions"];
         };
-        /** @enum {string} */
-        Verdict: "PASS" | "WARN" | "FAIL" | "INCONCLUSIVE";
+        /**
+         * @description Run verdict (docs/architecture/RULES.md). SEED_INCOMPLETE: seed verification could not prove
+         *     every seeded item present as planted, so no PASS/FAIL was given; summaries count it as inconclusive.
+         * @enum {string}
+         */
+        Verdict: "PASS" | "WARN" | "FAIL" | "INCONCLUSIVE" | "SEED_INCOMPLETE";
         RunId: string;
         Sha256: string;
         /** @description Identifies the verified ledger the response was computed from. */
@@ -877,11 +881,27 @@ export interface components {
                 rule: string;
                 count: number;
             }[];
+            /** @description Seed verification (PRD FR-SEED-02) before collection; null when none was performed. */
+            seedCheck: components["schemas"]["SeedCheck"] | null;
             resultHash: string;
             /** @description SHA-256 of the configuration fingerprint components. */
             configurationFingerprint: string;
             tsa: string;
             wording: string;
+        };
+        /** @description Every seeded item read back by the provider ID recorded at seed time. When not complete, the verdict is SEED_INCOMPLETE. */
+        SeedCheck: {
+            /** @description Read path used, e.g. GET /api/items/{id}; empty when pre-registered but not recorded. */
+            method: string;
+            /** @description Seeded items to read back. */
+            items: number;
+            /** @description Items read back with the identity the ground truth records. */
+            verified: number;
+            complete: boolean;
+            /** @description Keys of items that could not be read back, sorted. */
+            missing: string[];
+            /** @description Keys of items read back with a different kind, container, parent or deletion state, sorted. */
+            mismatched: string[];
         };
         RunDetail: {
             ledger: components["schemas"]["LedgerState"];
@@ -1303,7 +1323,7 @@ export interface components {
          *           "version": "1.0.0"
          *         },
          *         "recipe": "sim-list-all",
-         *         "ruleSet": "rs-1.0.0",
+         *         "ruleSet": "rs-1.1.0",
          *         "engineVersion": "0.1.0",
          *         "collectorVersion": "sim-0.1.0"
          *       }

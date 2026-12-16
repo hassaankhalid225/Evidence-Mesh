@@ -72,6 +72,46 @@ func TestInconclusiveRunsChangeNothing(t *testing.T) {
 	}
 }
 
+// FR-DRF-03: a SEED_INCOMPLETE run neither advances nor resets confirmation counters, even when
+// its findings differ from the stream's (here: the issue is absent, which would resolve it).
+func TestSeedIncompleteRunsChangeNothing(t *testing.T) {
+	tr, _ := NewTracker(DefaultPolicy)
+	tr.Observe(obs(1, a))
+	for _, sigs := range [][]string{nil, {a}, {a, b}} {
+		si := obs(2, sigs...)
+		si.Verdict = reconcile.SeedIncomplete
+		if ev := tr.Observe(si); ev != nil {
+			t.Errorf("SEED_INCOMPLETE run produced events %v", ev)
+		}
+	}
+	if tr.Runs[obs(1).Stream] != 1 {
+		t.Errorf("SEED_INCOMPLETE runs counted as conclusive: %d", tr.Runs[obs(1).Stream])
+	}
+	if got := transitions(tr.Observe(obs(3, a))); got != a+":suspected>confirmed" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestObservationNamesSeedIncompleteItems(t *testing.T) {
+	r := &reconcile.Result{Verdict: reconcile.SeedIncomplete, SeedCheck: &reconcile.SeedCheck{
+		Missing:    []reconcile.SeedIssue{{Key: "m2"}, {Key: "m9"}},
+		Mismatched: []reconcile.SeedIssue{{Key: "c1", Field: "kind"}, {Key: "m2", Field: "parent"}},
+	}}
+	o := ObservationFromResult("s", "run-x", "2026-12-01T09:00:00Z", "", r)
+	if strings.Join(o.SeedIncomplete, ",") != "c1,m2,m9" {
+		t.Errorf("seedIncomplete %v", o.SeedIncomplete)
+	}
+	r.Verdict = reconcile.Fail
+	if o := ObservationFromResult("s", "run-x", "2026-12-01T09:00:00Z", "", r); o.SeedIncomplete != nil {
+		t.Errorf("seedIncomplete on a FAIL run: %v", o.SeedIncomplete)
+	}
+	g := GapObservation("s", "2026-12-01T09:00:00Z", Gap{From: "2026-12-01T09:00:00Z", To: "2026-12-01T09:00:00Z", Slots: 1, Reason: GapMissed})
+	g.SeedIncomplete = []string{"x"}
+	if validGap(g) == nil {
+		t.Error("a gap entry carrying seed data was accepted")
+	}
+}
+
 func TestFlaky(t *testing.T) {
 	tr, _ := NewTracker(DefaultPolicy)
 	var last []Event

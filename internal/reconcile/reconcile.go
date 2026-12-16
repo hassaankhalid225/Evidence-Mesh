@@ -44,7 +44,21 @@ const (
 	Warn         Verdict = "WARN"
 	Fail         Verdict = "FAIL"
 	Inconclusive Verdict = "INCONCLUSIVE"
+	// SeedIncomplete: seed verification could not prove that every seeded item still exists as
+	// planted (PRD FR-SEED-02), so the ground truth is not proven intact and no PASS, WARN or FAIL
+	// is given. It takes precedence over every other verdict.
+	SeedIncomplete Verdict = "SEED_INCOMPLETE"
 )
+
+// Verdicts lists every verdict, in the order reports show them.
+var Verdicts = []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}
+
+// Conclusive reports whether the verdict is a test result about the collection (PASS, WARN or
+// FAIL). INCONCLUSIVE and SEED_INCOMPLETE runs are not: they neither advance nor reset drift
+// state (PRD FR-DRF-03) and are counted as inconclusive in summaries.
+func (v Verdict) Conclusive() bool {
+	return v == Pass || v == Warn || v == Fail
+}
 
 // Stats summarises a reconciliation.
 type Stats struct {
@@ -63,6 +77,9 @@ type Result struct {
 	Verdict  Verdict   `json:"verdict"`
 	Stats    Stats     `json:"stats"`
 	Findings []Finding `json:"findings"`
+	// SeedCheck is the seed verification outcome; absent when none was performed. When it is
+	// not complete the verdict is SEED_INCOMPLETE. Findings are still listed, never dropped.
+	SeedCheck *SeedCheck `json:"seedCheck,omitempty"`
 }
 
 // Limitation is a documented provider behaviour that would otherwise fire a rule. Matching
@@ -84,6 +101,10 @@ type Options struct {
 	// set, differences produce STRUCT-001 findings.
 	BaselineSchema []string
 	CurrentSchema  []string
+	// SeedVerification is set when the plan pre-registered seed verification: a collection
+	// without a read-back then leaves every seeded item unproven (SEED_INCOMPLETE). A recorded
+	// read-back is checked whether or not this is set.
+	SeedVerification bool
 }
 
 type engine struct {
@@ -705,7 +726,18 @@ func (e *engine) result() *Result {
 	if e.findings == nil {
 		e.findings = []Finding{}
 	}
-	return &Result{RuleSet: RuleSetVersion, Verdict: e.verdict(), Stats: e.stats, Findings: e.findings}
+	res := &Result{RuleSet: RuleSetVersion, Verdict: e.verdict(), Stats: e.stats, Findings: e.findings}
+	var rb *provider.SeedReadBack
+	if e.col != nil {
+		rb = e.col.SeedReadBack
+	}
+	if e.opts.SeedVerification || rb != nil {
+		res.SeedCheck = CheckSeed(e.gt, rb)
+		if !res.SeedCheck.Complete() {
+			res.Verdict = SeedIncomplete
+		}
+	}
+	return res
 }
 
 func (e *engine) verdict() Verdict {

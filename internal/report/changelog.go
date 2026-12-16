@@ -178,7 +178,7 @@ func buildMatrix(l *drift.Ledger, cutoff time.Time, entries []ChangelogEntry) ([
 		}
 		if cutoff.Sub(at) <= MatrixFreshness {
 			c.fresh++
-			if o.Verdict != reconcile.Inconclusive {
+			if o.Verdict.Conclusive() {
 				c.freshConclusive++
 			}
 		}

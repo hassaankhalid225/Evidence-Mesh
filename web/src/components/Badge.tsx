@@ -38,6 +38,8 @@ export const verdictTone: Record<Verdict, Tone> = {
   WARN: "warn",
   FAIL: "fail",
   INCONCLUSIVE: "neutral",
+  // The seeded ground truth was not proven intact: no PASS/FAIL was given.
+  SEED_INCOMPLETE: "neutral",
 };
 
 export function VerdictBadge({ verdict }: { verdict: Verdict }) {

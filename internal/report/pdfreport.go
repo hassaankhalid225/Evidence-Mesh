@@ -134,6 +134,13 @@ func RenderPDF(d *Data) ([]byte, error) {
 		{Key: "Child objects expected / matched", Value: pdf.Plain(fmt.Sprintf("%d / %d", st.ExpectedChildren, st.MatchedChildren))},
 		{Key: "API requests", Value: pdf.Plain(strconv.Itoa(m.Counts.Requests))},
 	})
+	if d.Seed != "" {
+		doc.Heading(pdf.Plain("Seed verification"))
+		doc.Para(pdf.Plain(d.Seed))
+		if len(d.SeedIssues) > 0 {
+			doc.List(plainList(d.SeedIssues), false)
+		}
+	}
 	doc.Heading(pdf.Plain("Findings"))
 	if len(d.Findings) > 0 {
 		ft := pdf.Table{Columns: []pdf.Column{{Header: "Rule", Width: 1.25}, {Header: "Severity", Width: 0.9}, {Header: "Category", Width: 1.1},

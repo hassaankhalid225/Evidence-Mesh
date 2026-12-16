@@ -175,6 +175,9 @@ func facts(a Alert) [][2]string {
 			out = append(out, [2]string{"Detail", clip(g.Detail)})
 		}
 	}
+	if sd := a.Seed; sd != nil {
+		out = append(out, [2]string{"Run", sd.RunID}, [2]string{"Seeded items not proven present", clip(strings.Join(sd.Items, ", "))})
+	}
 	out = append(out, [2]string{"Alert ID", a.ID})
 	if a.LedgerSeq >= 0 { // a delivery test comes from no ledger entry
 		out = append(out, [2]string{"Ledger entry", strconv.Itoa(a.LedgerSeq)})

@@ -89,6 +89,8 @@ Supply the publisher's key and a trusted TSA root to <code>emverify</code> to re
 <tr><th>Child objects expected / matched</th><td>{{.Manifest.Results.Stats.ExpectedChildren}} / {{.Manifest.Results.Stats.MatchedChildren}}</td></tr>
 <tr><th>API requests</th><td>{{.Manifest.Counts.Requests}}</td></tr>
 </table>
+{{if .Seed}}<h3>Seed verification</h3>
+<p>{{.Seed}}</p>{{if .SeedIssues}}<ul>{{range .SeedIssues}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
 <h3>Findings</h3>
 {{if .Findings}}<table><tr><th>Rule</th><th>Severity</th><th>Category</th><th>Subject</th><th>Expected</th><th>Observed</th><th>Explanation</th></tr>
 {{range .Findings}}<tr><td class="rule">{{.Rule}}<br><small>{{(index $.Rules .Rule).Name}}</small></td><td class="sev-{{.Severity}}">{{.Severity}}</td><td>{{(index $.Rules .Rule).Category}}</td><td class="mono">{{subject .}}</td><td class="mono">{{.Expected}}</td><td class="mono">{{.Observed}}</td><td>{{.Explanation}}</td></tr>{{end}}

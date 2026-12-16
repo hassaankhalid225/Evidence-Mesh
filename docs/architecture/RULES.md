@@ -1,4 +1,4 @@
-# Reconciliation & drift rule catalogue — rule set `rs-1.0.0`
+# Reconciliation & drift rule catalogue — rule set `rs-1.1.0`
 
 _Status: draft v1 · 2026-12-15_
 
@@ -43,7 +43,7 @@ annotation citing the provider documentation; limitations never remove findings.
 ## Rules
 
 <!-- BEGIN GENERATED RULE TABLE (emctl rules) -->
-Rule set **`rs-1.0.0`**.
+Rule set **`rs-1.1.0`**.
 
 | ID | Name | Fires when | Class | Severity | Error category |
 |---|---|---|---|---|---|
@@ -70,12 +70,33 @@ Rule set **`rs-1.0.0`**.
 <!-- END GENERATED RULE TABLE -->
 
 ## Verdict
+Evaluated in this order; the first that applies is the verdict.
+- **SEED_INCOMPLETE** (since `rs-1.1.0`, PRD FR-SEED-02): seed verification was performed and at
+  least one seeded item was not proven present as planted (`results.seedCheck.missing` or
+  `.mismatched` is not empty). Seed verification runs when the plan pre-registers it
+  (`plan.seedVerification`) or a read-back is recorded; a pre-registered check with no read-back
+  leaves every item unproven. Findings are still computed and kept. See "Seed verification" below.
 - **FAIL**: any `completeness` or `meaning` finding of severity ≥ major not covered by the known-limitations registry.
 - **INCONCLUSIVE**: FAIL conditions coincide with degraded transport (XPORT-001: throttling or
   server errors during collection). _(Planned: also when missing items are still inside a
   provider's documented settle window.)_
 - **WARN**: only `structure`/`identity` findings, minor completeness/meaning findings, or `cosmetic` findings of severity ≥ minor (e.g. precision loss).
 - **PASS**: otherwise.
+
+## Seed verification (`reconcile.CheckSeed`)
+A pure function of the ground truth and the provider's read-back (`collection.json` →
+`seedReadBack`). For each ground-truth item, in key order:
+
+| Outcome | When | Recorded in |
+|---|---|---|
+| missing | no provider ID recorded at seed time; no read recorded for the key (or for another provider ID); the read did not find the item (404, 5xx after retries, malformed response) | `seedCheck.missing` (with HTTP status and raw capture digest) |
+| mismatched | the item was read back but an identity field the read path declares (`compared`: `container`, `deleted`, `kind`, `parent`) differs from ground truth | `seedCheck.mismatched` (one entry per field, with expected and observed values) |
+| verified | otherwise | counted in `seedCheck.verified` |
+
+Content fields, children and timestamps are **not** compared here; they are reconciliation's job.
+Lists are sorted by key, provider ID, then field, so the result hash is independent of read order.
+Examples and tests: `internal/reconcile/seed_test.go` (positive, each negative case, precedence,
+determinism), `internal/e2e/seed_test.go` (simulated provider end to end).
 
 ## Drift (across runs)
 _Implemented in `internal/drift` (`emctl demo --ledger`, `emctl drift`). Every run is appended to a
@@ -88,3 +109,5 @@ A *finding signature* = `(rule ID, fixture set, item key or field path)`.
   re-collection → **confirmed drift** (alerts fire).
 - Signature that disappears → **resolved**.
 - Signature that flips ≥3 times in 10 runs → **flaky** (tracked separately; never silently dropped).
+- INCONCLUSIVE and SEED_INCOMPLETE runs neither advance nor reset any of these counters
+  (FR-DRF-03); a SEED_INCOMPLETE run raises a `seed-incomplete` ops alert instead.

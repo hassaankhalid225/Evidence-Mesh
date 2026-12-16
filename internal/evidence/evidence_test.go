@@ -57,6 +57,13 @@ func buildPack(t *testing.T, p sim.Profile, baseline []string) built {
 // buildPackSigned is buildPack with a given signer (for example one with a message limit).
 func buildPackSigned(t *testing.T, p sim.Profile, baseline []string, signer evidence.Signer) built {
 	t.Helper()
+	return buildPackAfterSeed(t, p, nil, baseline, signer)
+}
+
+// buildPackAfterSeed is buildPackSigned with an optional profile switched to after seeding (a
+// change in the tenant or the provider after the ground truth was established).
+func buildPackAfterSeed(t *testing.T, p sim.Profile, after *sim.Profile, baseline []string, signer evidence.Signer) built {
+	t.Helper()
 	_, file, _, _ := runtime.Caller(0)
 	set, err := fixture.LoadFile(filepath.Join(filepath.Dir(file), "..", "..", "fixtures", "sim", "sim-chat-core.yaml"))
 	if err != nil {
@@ -71,6 +78,9 @@ func buildPackSigned(t *testing.T, p sim.Profile, baseline []string, signer evid
 	_, gt, err := campaign.Seed(context.Background(), prov, set, store, now)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if after != nil {
+		srv.SetProfile(*after)
 	}
 	tsa, err := evidence.NewLocalTSA(now)
 	if err != nil {

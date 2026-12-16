@@ -25,6 +25,7 @@ import (
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/canon"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
 
 // Schema identifies the alert payload format.
@@ -39,6 +40,9 @@ const Note = "Test results from EvidenceMesh known-answer testing of evidence co
 const (
 	KindDrift = "drift"
 	KindGap   = "gap"
+	// KindSeed is a SEED_INCOMPLETE run: seed verification could not prove the seeded ground
+	// truth intact, so the run gave no PASS/FAIL and changed no drift state (PRD FR-SEED-02).
+	KindSeed = "seed-incomplete"
 	// KindTest is a delivery test (emctl alerts --test). It comes from no ledger entry and
 	// carries no test result.
 	KindTest = "test"
@@ -87,6 +91,7 @@ type Alert struct {
 	At        string       `json:"at"` // the ledger entry's time
 	Drift     *drift.Event `json:"drift,omitempty"`
 	Gap       *drift.Gap   `json:"gap,omitempty"`
+	Seed      *SeedAlert   `json:"seed,omitempty"`
 	Note      string       `json:"note"`
 
 	sev Severity
@@ -95,8 +100,16 @@ type Alert struct {
 // Level returns the alert's severity.
 func (a Alert) Level() Severity { return a.sev }
 
+// SeedAlert details a seed-incomplete alert.
+type SeedAlert struct {
+	RunID string `json:"runId"`
+	// Items are the keys of the seeded items not proven present as planted, sorted.
+	Items []string `json:"items"`
+}
+
 // FromEntry returns the alerts of one ledger entry: one per drift transition, in the entry's
-// order, and one for a gap entry. Runs without transitions yield none.
+// order, one for a gap entry, and one for a SEED_INCOMPLETE run. Other runs without transitions
+// yield none.
 func FromEntry(e drift.Entry) []Alert {
 	var out []Alert
 	mk := func(i int, kind string, sev Severity, summary string) Alert {
@@ -109,6 +122,11 @@ func FromEntry(e drift.Entry) []Alert {
 		gc := *g
 		a.Gap = &gc
 		return append(out, a)
+	}
+	if o := e.Observation; o.Verdict == reconcile.SeedIncomplete {
+		a := mk(len(e.Events), KindSeed, Medium, seedSummary(o))
+		a.Seed = &SeedAlert{RunID: o.RunID, Items: append([]string{}, o.SeedIncomplete...)}
+		out = append(out, a)
 	}
 	for i, ev := range e.Events {
 		a := mk(i, KindDrift, driftSeverity(ev.To), driftSummary(ev))
@@ -171,6 +189,17 @@ func gapSeverity(reason string) Severity {
 		return Low
 	}
 	return Medium
+}
+
+func seedSummary(o drift.Observation) string {
+	keys := o.SeedIncomplete
+	const show = 5
+	list := strings.Join(keys[:min(len(keys), show)], ", ")
+	if len(keys) > show {
+		list += fmt.Sprintf(" and %d more", len(keys)-show)
+	}
+	return fmt.Sprintf("run %s is SEED_INCOMPLETE: %d seeded item(s) not proven present as planted (%s); "+
+		"no PASS/FAIL was given and drift state did not change; re-seed the fixture", o.RunID, len(keys), list)
 }
 
 func gapSummary(g *drift.Gap) string {

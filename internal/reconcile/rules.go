@@ -69,8 +69,9 @@ type Rule struct {
 }
 
 // RuleSetVersion identifies this rule catalogue. Bump it whenever a rule's behaviour changes;
-// it is recorded in every manifest.
-const RuleSetVersion = "rs-1.0.0"
+// it is recorded in every manifest. rs-1.1.0 added the SEED_INCOMPLETE verdict (seed
+// verification, PRD FR-SEED-02); the 20 rules are unchanged.
+const RuleSetVersion = "rs-1.1.0"
 
 var rules = []Rule{
 	{"COMP-001", "Missing item", Completeness, Critical, "An expected item has no match in the collection.", Incompleteness},

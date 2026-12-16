@@ -311,7 +311,7 @@ func weeklyStatus(s *WeeklyStream) string {
 	if suspected {
 		return WeeklyUnderConfirmation
 	}
-	if s.Verdicts[string(reconcile.Inconclusive)] == s.Runs {
+	if s.Verdicts[string(reconcile.Inconclusive)]+s.Verdicts[string(reconcile.SeedIncomplete)] == s.Runs {
 		return WeeklyInconclusive
 	}
 	return WeeklyPass

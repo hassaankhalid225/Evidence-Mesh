@@ -261,7 +261,7 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 			len(digests), bad, missing, len(unexpected), unexpected, short(capRoot)))
 
 	// 7. Independent recomputation of results from ground truth + collection.
-	opt := reconcile.Options{Limitations: plan.Limitations}
+	opt := reconcile.Options{Limitations: plan.Limitations, SeedVerification: plan.SeedVerification != ""}
 	if len(plan.BaselineSchema) > 0 {
 		cur, err := reconcile.Fingerprint(&col, store)
 		if err != nil {
@@ -423,6 +423,11 @@ func (r *Report) Text() string {
 		fmt.Fprintf(&b, "Recorded test verdict: %s (%d findings) for %s/%s fixture %s@%s.\n",
 			r.Manifest.Results.Verdict, len(r.Manifest.Results.Findings), r.Manifest.Provider, r.Manifest.EvidenceType,
 			r.Manifest.Fixture.Name, r.Manifest.Fixture.Version)
+		if sc := r.Manifest.Results.SeedCheck; sc != nil && !sc.Complete() {
+			fmt.Fprintf(&b, "Seed verification: %d of %d seeded items not proven present as planted (%s); "+
+				"the ground truth is not proven intact, so the run gives no PASS or FAIL.\n",
+				sc.Items-sc.Verified, sc.Items, strings.Join(sc.IncompleteKeys(), ", "))
+		}
 	} else {
 		b.WriteString("\n")
 	}

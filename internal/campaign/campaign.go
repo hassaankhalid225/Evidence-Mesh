@@ -1,5 +1,5 @@
-// Package campaign runs one evidence-producing test: pre-register the plan, collect, reconcile,
-// and seal a signed evidence pack. Seeding is separate (ground truth is long-lived and reused by
+// Package campaign runs one evidence-producing test: pre-register the plan, verify the seed,
+// collect, reconcile, and seal a signed evidence pack. Seeding is separate (ground truth is long-lived and reused by
 // many runs); see Seed.
 package campaign
 
@@ -56,7 +56,10 @@ type Outcome struct {
 	PackDir  string
 }
 
-// Run executes plan → collect → reconcile → seal.
+// Run executes plan → seed verification → collect → reconcile → seal. Seed verification runs
+// when the provider implements provider.SeedVerifier; when it finds a seeded item missing or
+// changed, the run still collects and reconciles (findings are evidence too) but its verdict is
+// SEED_INCOMPLETE.
 func Run(ctx context.Context, c Config) (*Outcome, error) {
 	if c.Now == nil {
 		c.Now = time.Now
@@ -67,9 +70,19 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 		return nil, err
 	}
 	plan.BaselineSchema = c.BaselineSchema
+	sv, verifies := c.Provider.(provider.SeedVerifier)
+	if verifies {
+		plan.SeedVerification = provider.SeedVerificationReadBack
+	}
 	planHash, err := w.CommitPlan(ctx, plan)
 	if err != nil {
 		return nil, fmt.Errorf("campaign: commit plan: %w", err)
+	}
+	var readBack *provider.SeedReadBack
+	if verifies {
+		if readBack, err = sv.VerifySeed(ctx, c.GroundTruth, c.Store); err != nil {
+			return nil, fmt.Errorf("campaign: seed verification: %w", err)
+		}
 	}
 	started := c.Now()
 	col, err := c.Provider.Collect(ctx, c.GroundTruth, c.Recipe, c.Store)
@@ -77,12 +90,14 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 		return nil, fmt.Errorf("campaign: collect: %w", err)
 	}
 	ended := c.Now()
+	col.SeedReadBack = readBack
 	schema, err := reconcile.Fingerprint(col, c.Store)
 	if err != nil {
 		return nil, err
 	}
 	res := reconcile.Reconcile(c.GroundTruth, col, reconcile.Options{
 		Limitations: plan.Limitations, BaselineSchema: plan.BaselineSchema, CurrentSchema: schemaIf(plan.BaselineSchema, schema),
+		SeedVerification: plan.SeedVerification != "",
 	})
 	m, err := w.Seal(ctx, evidence.SealInput{
 		Plan: plan, PlanPayloadSHA256: planHash, GroundTruth: c.GroundTruth, Collection: col, Result: res,

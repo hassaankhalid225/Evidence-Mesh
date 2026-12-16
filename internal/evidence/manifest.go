@@ -49,10 +49,16 @@ type Plan struct {
 	// BaselineSchema is the raw-response schema fingerprint from an earlier run, fixed before
 	// collection so STRUCT-001 compares against a pre-registered baseline. Empty = no check.
 	BaselineSchema []string `json:"baselineSchema,omitempty"`
+	// SeedVerification pre-registers the method used to prove, before collection, that every
+	// seeded item still exists as planted (PRD FR-SEED-02): provider.SeedVerificationReadBack when
+	// the provider supports it. A run whose plan sets it must record a read-back in the
+	// collection, or every seeded item counts as unproven (SEED_INCOMPLETE).
+	SeedVerification string `json:"seedVerification,omitempty"`
 }
 
 // DefaultAcceptance is the verdict policy recorded in every plan (docs/architecture/RULES.md).
 var DefaultAcceptance = []string{
+	"SEED_INCOMPLETE if seed verification was performed and any seeded item could not be read back by its recorded provider ID, or read back with a different identity (kind, container, parent or deletion state); no PASS, WARN or FAIL is given because the ground truth is not proven intact.",
 	"FAIL if any completeness or meaning finding of severity >= major is not covered by a documented known limitation.",
 	"INCONCLUSIVE if FAIL conditions coincide with degraded transport (HTTP 429/5xx) during collection.",
 	"WARN if only structure/identity findings, minor completeness/meaning findings, or cosmetic findings of severity >= minor occur.",

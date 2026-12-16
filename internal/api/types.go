@@ -134,10 +134,22 @@ type ManifestSummary struct {
 	Verdict           string         `json:"verdict"`
 	Findings          int            `json:"findings"`
 	FindingsByRule    []RuleCount    `json:"findingsByRule"`
+	SeedCheck         *SeedSummary   `json:"seedCheck"`
 	ResultHash        string         `json:"resultHash"`
 	FingerprintSHA256 string         `json:"configurationFingerprint"`
 	TSA               string         `json:"tsa"`
 	Wording           string         `json:"wording"`
+}
+
+// SeedSummary is the run's seed verification outcome (reconcile.SeedCheck): how many seeded
+// items were read back as planted and the keys of those that were not.
+type SeedSummary struct {
+	Method     string   `json:"method"`
+	Items      int      `json:"items"`
+	Verified   int      `json:"verified"`
+	Complete   bool     `json:"complete"`
+	Missing    []string `json:"missing"`
+	Mismatched []string `json:"mismatched"`
 }
 
 // Check is one verifier check (evidence.Check).

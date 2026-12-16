@@ -25,6 +25,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
 )
 
 // The contract test treats internal/api/openapi.yaml as the source of truth:
@@ -422,6 +423,15 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	gapEnv.Gap(t, ts.env.Clock.T.Add(2*time.Hour), drift.Gap{From: "2026-12-01T21:00:00Z", To: "2026-12-01T22:00:00Z", Slots: 2, Reason: drift.GapMissed})
 	gapped := newServer(t, gappedRoot, Options{})
 
+	// A store whose last run is SEED_INCOMPLETE (a seeded item lost from the tenant).
+	seededRoot := copyStore(t, ts.root)
+	seedEnv := *ts.env
+	seedEnv.Store.Root = seededRoot
+	seedEnv.Runs = append([]string(nil), ts.env.Runs...)
+	seedEnv.Run(t, ts.env.Clock.T.Add(time.Hour), sim.NamedProfiles()["seed-item-lost"])
+	seedRun := "/api/v1/runs/" + seedEnv.Runs[len(seedEnv.Runs)-1]
+	seeded := newServer(t, seededRoot, Options{})
+
 	wd := newWatchDir(t)
 	watched := newServer(t, ts.root, Options{WatchDir: wd})
 	brokenWD := newWatchDir(t)
@@ -549,10 +559,12 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		"GET /api/v1/me":           {{good, "/api/v1/me", 200}, {withOIDC, "/api/v1/me", 401}},
 		"GET /api/v1/health":       {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
 		"GET /api/v1/openapi.yaml": {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},
-		"GET /api/v1/streams":      {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}},
+		"GET /api/v1/streams":      {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}, {seeded, "/api/v1/streams", 200}},
 		"GET /api/v1/runs": {{good, "/api/v1/runs", 200}, {good, "/api/v1/runs?limit=2", 200}, {good, "/api/v1/runs?verdict=FAIL&limit=1", 200},
+			{seeded, "/api/v1/runs?verdict=SEED_INCOMPLETE", 200},
 			{good, "/api/v1/runs?limit=999", 400}, {bad, "/api/v1/runs", 503}},
 		"GET /api/v1/runs/{runId}": {{good, run, 200}, {tampered, "/api/v1/runs/" + ts.chat[0], 200}, {good, "/api/v1/runs/run_x", 400},
+			{seeded, seedRun, 200},
 			{good, "/api/v1/runs/run_0123456789abcdef0123456789abcdef", 404}, {bad, run, 503}, {noTrust, run, 503}},
 		"GET /api/v1/runs/{runId}/report": {{good, report, 200}, {tampered, "/api/v1/runs/" + ts.chat[0] + "/report", 409},
 			{good, "/api/v1/runs/run_x/report", 400}, {good, "/api/v1/runs/run_0123456789abcdef0123456789abcdef/report", 404},

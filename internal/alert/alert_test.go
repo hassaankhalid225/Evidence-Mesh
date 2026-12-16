@@ -308,3 +308,48 @@ func TestNewWebhookValidation(t *testing.T) {
 		t.Error("sanitize")
 	}
 }
+
+// A SEED_INCOMPLETE run fires one ops alert naming the seeded items not proven present.
+func TestSeedIncompleteAlert(t *testing.T) {
+	l, err := drift.NewLedger(drift.DefaultPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := run(1, "COMP-001|inbox|m2||")
+	o.Verdict = reconcile.SeedIncomplete
+	o.SeedIncomplete = []string{"a1", "a2", "a3", "a4", "a5", "m2"}
+	e, err := l.Append(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Events) != 0 {
+		t.Fatalf("SEED_INCOMPLETE run changed drift state: %v", e.Events)
+	}
+	as := FromEntry(e)
+	if len(as) != 1 {
+		t.Fatalf("%d alerts, want 1", len(as))
+	}
+	a := as[0]
+	if a.Kind != KindSeed || a.Level() != Medium || a.Seed == nil || a.Seed.RunID != o.RunID || len(a.Seed.Items) != 6 {
+		t.Fatalf("alert %+v", a)
+	}
+	for _, want := range []string{"SEED_INCOMPLETE", "6 seeded item(s)", "a1, a2, a3, a4, a5 and 1 more", "re-seed"} {
+		if !strings.Contains(a.Summary, want) {
+			t.Errorf("summary %q lacks %q", a.Summary, want)
+		}
+	}
+	if again := FromEntry(e); again[0].ID != a.ID {
+		t.Error("alert ID is not derived from the ledger entry")
+	}
+	m, err := Match{Kinds: []string{KindSeed}}.compile()
+	if err != nil || !m.matches(a) {
+		t.Errorf("seed-incomplete kind not routable: %v", err)
+	}
+	var vals []string
+	for _, f := range facts(a) {
+		vals = append(vals, f[0]+"="+f[1])
+	}
+	if got := strings.Join(vals, ";"); !strings.Contains(got, "Run="+o.RunID) || !strings.Contains(got, "a1, a2, a3, a4, a5, m2") {
+		t.Errorf("facts lack the run or the items: %s", got)
+	}
+}

@@ -36,22 +36,26 @@ type CategoryRow struct {
 
 // Data is everything the report template shows. It is built only from a pack that verified.
 type Data struct {
-	GeneratedAt   string
-	Plan          evidence.Plan
-	Manifest      evidence.Manifest
-	Verify        *evidence.Report
-	Kinds         []KindCount
-	Children      int
-	Categories    []CategoryRow
-	Findings      []reconcile.Finding
-	Limited       []reconcile.Finding // findings reclassified as documented limitations
-	Rules         map[string]reconcile.Rule
-	Warnings      []string
-	ApplyTo       []string
-	DoesNotApply  []string
-	PlanTime      string
-	ManifestTime  string
-	VerdictClass  string
+	GeneratedAt  string
+	Plan         evidence.Plan
+	Manifest     evidence.Manifest
+	Verify       *evidence.Report
+	Kinds        []KindCount
+	Children     int
+	Categories   []CategoryRow
+	Findings     []reconcile.Finding
+	Limited      []reconcile.Finding // findings reclassified as documented limitations
+	Rules        map[string]reconcile.Rule
+	Warnings     []string
+	ApplyTo      []string
+	DoesNotApply []string
+	PlanTime     string
+	ManifestTime string
+	VerdictClass string
+	// Seed is the seed verification line (empty when none was performed); SeedIssues lists the
+	// seeded items not proven present as planted.
+	Seed          string
+	SeedIssues    []string
 	FailedChecks  int
 	RuleSetPinned bool
 }
@@ -103,6 +107,7 @@ func Build(packDir string, opts evidence.VerifyOptions, now time.Time) (*Data, e
 		}
 	}
 	d.VerdictClass = strings.ToLower(string(rep.Manifest.Results.Verdict))
+	d.Seed, d.SeedIssues = seedLines(rep.Manifest.Results.SeedCheck)
 	d.ApplyTo = appliesTo(&plan, len(gt.Items), d.Children,
 		"The configuration recorded in section B, during the period between the two RFC 3161 time-stamps.")
 	d.DoesNotApply = doesNotCover()
@@ -150,6 +155,33 @@ func doesNotCover() []string {
 		"Data volumes, data ages or tenant-specific settings beyond those of the synthetic test tenant.",
 		"Any judgement that a method is fit for a particular case. That judgement belongs to the recipient's own validation or verification.",
 	}
+}
+
+// seedLines describes a seed check for the report: one summary line and one line per issue.
+func seedLines(sc *reconcile.SeedCheck) (string, []string) {
+	if sc == nil {
+		return "", nil
+	}
+	line := fmt.Sprintf("Seed verification (%s): %d of %d seeded items read back by their recorded provider ID as planted.",
+		orText(sc.Method, "pre-registered, no read-back recorded"), sc.Verified, sc.Items)
+	if !sc.Complete() {
+		line += " The ground truth is not proven intact, so this run gives no PASS or FAIL (SEED_INCOMPLETE)."
+	}
+	var issues []string
+	for _, x := range sc.Missing {
+		issues = append(issues, fmt.Sprintf("%s (provider ID %s): %s", x.Key, orText(x.ProviderID, "none"), x.Explanation))
+	}
+	for _, x := range sc.Mismatched {
+		issues = append(issues, fmt.Sprintf("%s (provider ID %s): %s expected %q, read back %q.", x.Key, x.ProviderID, x.Field, x.Expected, x.Observed))
+	}
+	return line, issues
+}
+
+func orText(s, alt string) string {
+	if s == "" {
+		return alt
+	}
+	return s
 }
 
 func plural(n int, noun string) string {

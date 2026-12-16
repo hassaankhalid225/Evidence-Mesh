@@ -9,7 +9,8 @@
 //   - absent after being suspected/confirmed            → resolved
 //   - presence flips ≥ FlakyFlips times in FlakyWindow  → flaky (tracked, never dropped)
 //
-// INCONCLUSIVE runs (degraded transport) neither confirm nor resolve anything. Findings classed
+// INCONCLUSIVE runs (degraded transport) and SEED_INCOMPLETE runs (seeded ground truth not proven
+// intact) neither confirm nor resolve anything. Findings classed
 // as documented known limitations and transport telemetry are not drift.
 package drift
 
@@ -63,6 +64,9 @@ type Observation struct {
 	// When it differs from the stream's previous conclusive run, the run's events name the
 	// changed components so drift caused by our own changes is not blamed on the provider.
 	Config map[string]string `json:"config,omitempty"`
+	// SeedIncomplete lists, for a SEED_INCOMPLETE run, the keys of the seeded items that seed
+	// verification could not prove present as planted (sorted). It feeds the ops alert.
+	SeedIncomplete []string `json:"seedIncomplete,omitempty"`
 	// Gap, when set, makes this entry a record of scheduled slots with no run instead of a run
 	// (FR-DRF-07, NFR-REL-01). A gap has no run ID, verdict, manifest or signatures, and changes
 	// no drift state; it is kept so that missing days are visible and cannot be removed later.
@@ -97,7 +101,8 @@ func GapObservation(stream, at string, g Gap) Observation {
 // validGap checks a gap observation's own fields.
 func validGap(o Observation) error {
 	g := o.Gap
-	if o.RunID != "" || o.Verdict != "" || o.ManifestSHA256 != "" || len(o.Signatures) > 0 || len(o.Rules) > 0 || o.Config != nil {
+	if o.RunID != "" || o.Verdict != "" || o.ManifestSHA256 != "" || len(o.Signatures) > 0 || len(o.Rules) > 0 || o.Config != nil ||
+		len(o.SeedIncomplete) > 0 {
 		return fmt.Errorf("drift: a gap entry carries run data")
 	}
 	if g.Reason != GapMissed && g.Reason != GapSkipped && g.Reason != GapFailed {
@@ -114,6 +119,9 @@ func validGap(o Observation) error {
 // ObservationFromResult extracts the drift-relevant signatures of a result.
 func ObservationFromResult(stream, runID, at, manifestSHA256 string, r *reconcile.Result) Observation {
 	o := Observation{Stream: stream, RunID: runID, At: at, Verdict: r.Verdict, ManifestSHA256: manifestSHA256, Rules: map[string]string{}}
+	if r.Verdict == reconcile.SeedIncomplete {
+		o.SeedIncomplete = r.SeedCheck.IncompleteKeys()
+	}
 	seen := map[string]bool{}
 	for _, f := range r.Findings {
 		if f.Class == reconcile.Expected || f.Class == reconcile.Transport {
@@ -218,8 +226,8 @@ func (t *Tracker) Clone() *Tracker {
 
 // Observe applies one run and returns the resulting transitions in a stable order.
 func (t *Tracker) Observe(o Observation) []Event {
-	if o.Gap != nil || o.Verdict == reconcile.Inconclusive {
-		return nil
+	if o.Gap != nil || !o.Verdict.Conclusive() {
+		return nil // INCONCLUSIVE and SEED_INCOMPLETE runs change no drift state (FR-DRF-03)
 	}
 	t.Runs[o.Stream]++
 	var changed []string

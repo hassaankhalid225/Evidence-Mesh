@@ -179,8 +179,8 @@ func buildSnapshot(l *drift.Ledger, sum string) (*snapshot, error) {
 			ss.Warn++
 		case reconcile.Fail:
 			ss.Fail++
-		case reconcile.Inconclusive:
-			ss.Inconclusive++
+		case reconcile.Inconclusive, reconcile.SeedIncomplete:
+			ss.Inconclusive++ // SEED_INCOMPLETE gave no PASS/FAIL either
 		}
 		// Within a stream the ledger refuses backfilled runs, so ledger order is time order.
 		ss.LastRun = &LastRun{RunID: o.RunID, At: o.At, Verdict: string(o.Verdict)}

@@ -1251,7 +1251,10 @@ components:
             permissions: {$ref: "#/components/schemas/Permissions"}
     Verdict:
       type: string
-      enum: [PASS, WARN, FAIL, INCONCLUSIVE]
+      description: |
+        Run verdict (docs/architecture/RULES.md). SEED_INCOMPLETE: seed verification could not prove
+        every seeded item present as planted, so no PASS/FAIL was given; summaries count it as inconclusive.
+      enum: [PASS, WARN, FAIL, INCONCLUSIVE, SEED_INCOMPLETE]
     RunId:
       type: string
       pattern: "^run_[0-9a-f]{32}$"
@@ -1408,7 +1411,7 @@ components:
       type: object
       additionalProperties: false
       required: [schema, runId, provider, evidenceType, tenant, fixture, recipe, ruleSet, engineVersion, collectorVersion,
-        collectionStarted, collectionEnded, counts, verdict, findings, findingsByRule, resultHash, configurationFingerprint, tsa, wording]
+        collectionStarted, collectionEnded, counts, verdict, findings, findingsByRule, seedCheck, resultHash, configurationFingerprint, tsa, wording]
       properties:
         schema: {type: string}
         runId: {$ref: "#/components/schemas/RunId"}
@@ -1449,10 +1452,27 @@ components:
             properties:
               rule: {type: string}
               count: {type: integer}
+        seedCheck:
+          description: Seed verification (PRD FR-SEED-02) before collection; null when none was performed.
+          oneOf:
+            - {$ref: "#/components/schemas/SeedCheck"}
+            - {type: "null"}
         resultHash: {type: string}
         configurationFingerprint: {type: string, description: "SHA-256 of the configuration fingerprint components."}
         tsa: {type: string}
         wording: {type: string}
+    SeedCheck:
+      description: Every seeded item read back by the provider ID recorded at seed time. When not complete, the verdict is SEED_INCOMPLETE.
+      type: object
+      additionalProperties: false
+      required: [method, items, verified, complete, missing, mismatched]
+      properties:
+        method: {type: string, description: "Read path used, e.g. GET /api/items/{id}; empty when pre-registered but not recorded."}
+        items: {type: integer, minimum: 0, description: "Seeded items to read back."}
+        verified: {type: integer, minimum: 0, description: "Items read back with the identity the ground truth records."}
+        complete: {type: boolean}
+        missing: {type: array, items: {type: string}, description: "Keys of items that could not be read back, sorted."}
+        mismatched: {type: array, items: {type: string}, description: "Keys of items read back with a different kind, container, parent or deletion state, sorted."}
     RunDetail:
       type: object
       additionalProperties: false
@@ -1940,7 +1960,7 @@ components:
         pack: {present: true, manifestSha256: "0000000000000000000000000000000000000000000000000000000000000000", matchesLedger: true}
         configurationFingerprint: "1111111111111111111111111111111111111111111111111111111111111111"
         plan: {planPayloadSha256: "2222222222222222222222222222222222222222222222222222222222222222", fixture: {name: sim-chat-core, version: "1.0.0"},
-          recipe: sim-list-all, ruleSet: rs-1.0.0, engineVersion: "0.1.0", collectorVersion: sim-0.1.0}
+          recipe: sim-list-all, ruleSet: rs-1.1.0, engineVersion: "0.1.0", collectorVersion: sim-0.1.0}
     PackStreamSummary:
       type: object
       additionalProperties: false

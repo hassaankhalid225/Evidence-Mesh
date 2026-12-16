@@ -36,6 +36,7 @@ var runIDRE = regexp.MustCompile(`^run_[0-9a-f]{32}$`)
 
 var verdicts = map[string]bool{
 	string(reconcile.Pass): true, string(reconcile.Warn): true, string(reconcile.Fail): true, string(reconcile.Inconclusive): true,
+	string(reconcile.SeedIncomplete): true,
 }
 
 // query validates the query string: only the named parameters, each at most once.
@@ -146,7 +147,7 @@ func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) *Problem {
 	}
 	verdict := q.Get("verdict")
 	if verdict != "" && !verdicts[verdict] {
-		return badRequest("verdict must be one of PASS, WARN, FAIL, INCONCLUSIVE")
+		return badRequest("verdict must be one of PASS, WARN, FAIL, INCONCLUSIVE, SEED_INCOMPLETE")
 	}
 	from, p := parseTime(q, "from")
 	if p != nil {
@@ -356,7 +357,22 @@ func manifestSummary(m *evidence.Manifest) *ManifestSummary {
 		ms.FindingsByRule = append(ms.FindingsByRule, RuleCount{Rule: rule, Count: n})
 	}
 	sort.Slice(ms.FindingsByRule, func(i, j int) bool { return ms.FindingsByRule[i].Rule < ms.FindingsByRule[j].Rule })
+	if sc := m.Results.SeedCheck; sc != nil {
+		ms.SeedCheck = &SeedSummary{Method: sc.Method, Items: sc.Items, Verified: sc.Verified, Complete: sc.Complete(),
+			Missing: issueKeys(sc.Missing), Mismatched: issueKeys(sc.Mismatched)}
+	}
 	return ms
+}
+
+// issueKeys returns the sorted, unique item keys of seed issues.
+func issueKeys(xs []reconcile.SeedIssue) []string {
+	out := []string{}
+	for _, x := range xs {
+		if len(out) == 0 || out[len(out)-1] != x.Key {
+			out = append(out, x.Key)
+		}
+	}
+	return out
 }
 
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) *Problem {

@@ -224,3 +224,58 @@ func TestLimitationsCommand(t *testing.T) {
 		t.Error("both flags accepted")
 	}
 }
+
+// A seeded item lost from the tenant after seeding: the run is SEED_INCOMPLETE (never FAIL), its
+// pack verifies, the drift state is neither advanced nor reset (FR-DRF-03), an ops alert names
+// the lost items, and the period pack counts the run as inconclusive.
+func TestDemoSeedItemLost(t *testing.T) {
+	dir := t.TempDir()
+	store := filepath.Join(dir, "store")
+	fx := filepath.Join(dir, "fixtures")
+	src, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "sim", "sim-chat-core.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(fx, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fx, "sim-chat-core.yaml"), src, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var outs []string
+	for _, p := range []string{"reactions-dropped", "seed-item-lost", "reactions-dropped"} {
+		code, out, e := runCLI("demo", "--fixtures", fx, "--out", filepath.Join(dir, "out"), "--store", store, "--drift", p)
+		if code != 0 {
+			t.Fatalf("demo %s: %s", p, e)
+		}
+		outs = append(outs, out)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "out", "summary.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(outs[1], "verdict SEED_INCOMPLETE") || strings.Contains(outs[1], "drift ") {
+		t.Errorf("seed-item-lost run:\n%s", outs[1])
+	}
+	// Without FR-DRF-03 the lost-seed run would have resolved COMP-004 and the third run would be
+	// "suspected" again.
+	if !strings.Contains(outs[2], "suspected  -> confirmed") {
+		t.Errorf("third run should confirm the drift seen before the SEED_INCOMPLETE run:\n%s", outs[2])
+	}
+	var s demoSummary
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Verdict != "FAIL" { // the last run (reactions-dropped)
+		t.Errorf("last summary %s", s.Verdict)
+	}
+
+	code, out, e := runCLI("alerts", "--store", store, "--min-severity", "medium")
+	if code != 0 || !strings.Contains(out, "SEED_INCOMPLETE") || !strings.Contains(out, "re-seed") {
+		t.Errorf("alerts: %d %s %s", code, out, e)
+	}
+	period := filepath.Join(dir, "period")
+	if code, out, e := runCLI("bundle", "--store", store, "--out", period); code != 0 || !strings.Contains(out, "INCONCLUSIVE 1") {
+		t.Errorf("bundle: %d %s %s", code, out, e)
+	}
+}

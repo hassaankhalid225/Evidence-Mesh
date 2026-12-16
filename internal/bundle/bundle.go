@@ -228,7 +228,9 @@ func derive(l *drift.Ledger, from, to time.Time, streams []string) (*derived, er
 			s.Warn++
 		case reconcile.Fail:
 			s.Fail++
-		case reconcile.Inconclusive:
+		case reconcile.Inconclusive, reconcile.SeedIncomplete:
+			// SEED_INCOMPLETE is counted as inconclusive: no PASS/FAIL was given. The run
+			// list shows each run's own verdict.
 			s.Inconclusive++
 		}
 		events = append(events, e.Events...)

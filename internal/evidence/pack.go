@@ -263,7 +263,8 @@ func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
 	return m, nil
 }
 
-// referencedCaptures returns sorted unique capture digests referenced by seeding and collection.
+// referencedCaptures returns sorted unique capture digests referenced by seeding, seed
+// verification and collection.
 func referencedCaptures(gt *provider.GroundTruth, col *provider.Collection) []string {
 	set := map[string]bool{}
 	for _, l := range gt.Log {
@@ -274,6 +275,13 @@ func referencedCaptures(gt *provider.GroundTruth, col *provider.Collection) []st
 	for _, r := range col.Telemetry.Requests {
 		if r.CaptureRef != "" {
 			set[r.CaptureRef] = true
+		}
+	}
+	if col.SeedReadBack != nil {
+		for _, r := range col.SeedReadBack.Items {
+			if r.CaptureRef != "" {
+				set[r.CaptureRef] = true
+			}
 		}
 	}
 	var walk func([]model.Item)
