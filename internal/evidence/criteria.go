@@ -448,7 +448,7 @@ func scopeOf(gt *provider.GroundTruth, r provider.Recipe) *scope {
 			containers[it.Container] = true
 		}
 		spec := gt.Cat[it.Kind]
-		if it.Deleted && !(spec.Observability.DeletedVisible && r.IncludeDeleted) {
+		if it.Deleted && (!spec.Observability.DeletedVisible || !r.IncludeDeleted) {
 			continue
 		}
 		s.items++

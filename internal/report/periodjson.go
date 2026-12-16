@@ -660,8 +660,7 @@ func (d *PeriodData) runsJSON() (any, bool) {
 		}
 		cj := criteriaStreamJSON{Stream: cs.Stream, Runs: cs.Runs, RunsWithoutCriteria: cs.WithoutCriteria, Criteria: []criteriaPeriodRowJSON{}}
 		for _, r := range cs.Rows {
-			cj.Criteria = append(cj.Criteria, criteriaPeriodRowJSON{ID: r.ID, Criterion: r.Criterion, Versions: r.Versions, Runs: r.Runs,
-				Met: r.Met, NotMet: r.NotMet, NotAssessed: r.NotAssessed})
+			cj.Criteria = append(cj.Criteria, criteriaPeriodRowJSON(r))
 		}
 		h.AcceptanceCriteria = append(h.AcceptanceCriteria, cj)
 	}
