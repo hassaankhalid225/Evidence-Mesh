@@ -22,6 +22,11 @@ versioning: [SemVer](https://semver.org/).
   error class, redacted error; never a URL path or query, secret or payload).
   `emctl alerts history` lists deliveries or attempts; `emctl alerts redeliver --delivery ID`
   resends a failed one; delivery tests are recorded too.
+- Web app **Alert deliveries** page (`/alerts`, `/alerts/:deliveryId`) over
+  `GET /api/v1/alerts/deliveries`: totals by state, a state filter, the deliveries with their last
+  outcome, and one delivery's every attempt (time, destination kind and host, outcome, HTTP status,
+  error class, redacted error, retry wait or `notBefore`). Read only. A 403 says the page needs the
+  `alerts:admin` permission. web/README.md.
 - `GET /api/v1/alerts/deliveries`: the alert delivery history, read only. The first route that
   needs `alerts:admin` (ADR-0013 "Manage subscriptions"); a caller with `read` only, including a
   loopback server without authentication, gets 403.

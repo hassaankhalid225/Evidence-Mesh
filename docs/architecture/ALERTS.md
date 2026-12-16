@@ -137,7 +137,9 @@ its ledger size limit (`api.Options.MaxLedgerBytes`, 256 MiB by default) of it. 
 `emctl alerts history [--store DIR] [--state delivered|pending|failed] [--delivery ID]
 [--attempts] [--json]` prints one line per delivery (state, attempts, last attempt and, unless
 delivered, its outcome and error) or, with `--attempts`, one line per attempt.
-`GET /api/v1/alerts/deliveries` serves the same (API.md); it needs `alerts:admin`.
+`GET /api/v1/alerts/deliveries` serves the same (API.md); it needs `alerts:admin`. The web app's
+**Alert deliveries** page (`/alerts`, read only, `web/README.md`) shows it: totals, a state filter,
+the deliveries and, per delivery, every attempt. Without `alerts:admin` the page says so.
 
 ### Semantics: at least once
 - A receiver can get an alert more than once: when it accepted the alert but the answer was lost
@@ -333,8 +335,8 @@ never customer data (there is none in v1) and never credentials.
 
 ## 5. Not built yet
 
-Alert digests and routes managed from the web app (an alerts page, M7; the delivery history is
-in the API, `GET /api/v1/alerts/deliveries`, but no web page shows it yet). Forwarding a failed
+Alert digests and routes managed from the web app (the web app's Alert deliveries page shows the
+delivery history, read only; nothing is configured or sent from it). Forwarding a failed
 delivery to another destination, and rotating the delivery history.
 The weekly summary of the same ledger is the Weekly Drift Report (`WEEKLY_REPORT.md`); it can be
 emailed (`WEEKLY_REPORT.md` §6). Delivery from `emserver` (when the scheduler role moves there) will use the same cursor.
