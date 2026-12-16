@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/limits"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/gmail"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/m365"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
@@ -96,8 +97,12 @@ func cmdFixtures(_ context.Context, args []string, stdout, stderr io.Writer) err
 
 // expandFor expands a fixture set against the catalogue of the provider it names
 // (metadata.provider) and applies that provider's own seeding checks, so a fixture is reported
-// invalid here exactly when its provider would refuse to seed it.
+// invalid here exactly when its provider would refuse to seed it. A caps generator (a cap probe)
+// must also match the registry cap it names (limits.CheckProbeSet).
 func expandFor(s *fixture.Set) (*fixture.Expanded, error) {
+	if err := limits.CheckProbeSet(s); err != nil {
+		return nil, err
+	}
 	switch s.Metadata.Provider {
 	case "sim":
 		return fixture.Expand(s, sim.Catalogue())

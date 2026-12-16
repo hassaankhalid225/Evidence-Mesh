@@ -26,7 +26,8 @@ fail() { printf 'DEMO FAILED: %s\n' "$*" >&2; exit 1; }
 verdict_of() { grep -o '"overallVerdict": *"[A-Z_]*"' "$1/summary.json" | grep -o '[A-Z_]*"$' | tr -d '"'; }
 
 step "1. Validate fixtures"
-"$BIN/emctl" fixtures validate fixtures/sim fixtures/m365 fixtures/slack fixtures/gmail
+"$BIN/emctl" fixtures validate fixtures/sim fixtures/m365 fixtures/slack fixtures/gmail \
+  fixtures/probes/sim fixtures/probes/m365 fixtures/probes/slack fixtures/probes/gmail
 
 step "2. Clean run (provider behaves as at seeding time)"
 "$BIN/emctl" demo --out "$WORK/clean"
@@ -95,6 +96,14 @@ step "5c. Settle window and stability re-read (FR-SEED-02, FR-SEED-05)"
 "$BIN/emctl" demo --out "$WORK/unstable" --drift seed-item-lost-during-collection | grep -E '^(run|stability)'
 [[ "$(verdict_of "$WORK/unstable")" == SEED_INCOMPLETE ]] || fail "tenant instability was not reported as SEED_INCOMPLETE"
 "$BIN/emverify" "$WORK/unstable/sim-chat-core" | grep -q 'tenant-instability-suspected' || fail "verifier does not show the stability re-read"
+
+echo "-- silent-cap probe (PRD FR-FIX-05): cap-1 and cap return everything; cap+1 loses one item silently"
+"$BIN/emctl" probe caps --coverage | grep -c '^covered' | sed 's/^/caps with a probe crossing them: /'
+"$BIN/emctl" probe caps || fail "the simulator's silent cap did not behave as the registry documents"
+if "$BIN/emctl" probe caps --drift baseline >/dev/null 2>&1; then fail "a missing cap was not reported"; fi
+echo "with the cap absent the probe reports a difference, as required"
+"$BIN/emctl" demo --fixtures fixtures/probes/sim --out "$WORK/cap" --drift silent-listing-cap | grep -E '^run'
+[[ "$(verdict_of "$WORK/cap")" == FAIL ]] || fail "the item beyond the silent cap was not detected"
 
 step "6. Drift ledger: suspected -> confirmed -> resolved across runs (kept in a run store)"
 STORE="$WORK/store"
