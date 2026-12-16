@@ -68,6 +68,13 @@ func TestParseRejects(t *testing.T) {
 		{"syntax error", "apiVersion: [\n", fixture.CodeSyntax, "did not find expected node content"},
 		{"wrong scalar type", strings.Replace(validYAML, "seed: 42", "seed: forty-two", 1), fixture.CodeType, "cannot unmarshal"},
 		{"not a mapping", "- a\n- b\n", fixture.CodeType, "cannot unmarshal"},
+		{"integer for a string", strings.Replace(validYAML, "name: unit-chat", "name: 123", 1), fixture.CodeType, "metadata.name: int \"123\" where a string is expected"},
+		{"boolean for a string", strings.Replace(validYAML, "evidenceType: chat", "evidenceType: true", 1), fixture.CodeType, "bool"},
+		{"integer in a container", strings.Replace(validYAML, "name: general}", "name: 7}", 1), fixture.CodeType, "spec.containers[0].name"},
+		{"integer template value", validYAML + "  generators:\n    - {key: g, kind: chat.message, container: general, count: 2, template: {text: 5}}\n", fixture.CodeType, "spec.generators[0].template.text"},
+		{"null scalar", strings.Replace(validYAML, "  description: unit test set\n", "  description:\n", 1), fixture.CodeType, "metadata.description: empty value"},
+		{"null list", strings.Replace(validYAML, "  containers:\n    - {key: general, kind: chat.channel, name: general}\n", "  containers:\n", 1), fixture.CodeType, "spec.containers: empty value"},
+		{"null seed", strings.Replace(validYAML, "seed: 42", "seed: ~", 1), fixture.CodeType, "spec.seed: empty value"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

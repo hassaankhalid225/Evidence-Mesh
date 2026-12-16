@@ -40,7 +40,7 @@ message), e.g. `FDL-FLOAT: yaml line 18: float "1.50" not allowed`:
 | `FDL-UNKNOWN-FIELD` | a key the FDL v1 schema does not define | a misspelt key (`lifecyle:`) would otherwise be ignored silently |
 | `FDL-DUPLICATE-KEY` | the same key twice in one mapping | which value wins would be invisible |
 | `FDL-MULTIPLE-DOCS` | a second YAML document (`---`) | a reader stopping at the first would see a different set |
-| `FDL-TYPE` | a value of the wrong YAML type for its key (`seed: forty-two`) | |
+| `FDL-TYPE` | a value of the wrong YAML type for its key (`seed: forty-two`); an integer or boolean where a string is expected (`name: 123`, `template: {text: 5}`: no conversion to its text); an empty value (`description:`, `seed: ~`) | the value would mean something other than its YAML type says; leave an optional key out instead of leaving it empty. Values inside `fields` are typed by the provider catalogue and checked at expansion |
 | `FDL-SYNTAX` | YAML that is not well formed | |
 
 Negative fixtures for every code are in `internal/fixture/testdata/invalid/` (file name
