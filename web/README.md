@@ -116,7 +116,8 @@ browser's origin is :5173); test sign-out against the embedded build.
    `sim/mail`) on 2026-12-09..16 with one missed day (a gap slot per stream on 2026-12-11), a chat
    drift that is suspected, confirmed and resolved (three FAIL runs), and a mail drift that is still
    open (FAIL, suspected); plus a change watcher directory polled from a local feed (two simulated
-   provider changes, one a drift candidate, linked to the chat drift issue);
+   provider changes, one a drift candidate, linked to the chat drift issue); and the public
+   methodology and limitations pages (`emctl public`), which `public.spec.ts` opens from disk;
 3. starts `emserver` on a free loopback port with no authentication (read permission only), runs
    `npx playwright test --trace off` and always stops the server.
 
@@ -134,6 +135,7 @@ server address the script sets (`EM_E2E_BASE_URL`).
 | `drift.spec.ts` | FR-WEB-02 | From the Overview to a Change Event (JSON) download in 3 clicks; a confirmed and resolved issue: what changed, runs compared, affected items, before/after with "removed:"/"added:" text, recorded request, configuration fingerprint, the linked provider change, state history, Change Event (HTML) download. |
 | `packs.spec.ts` | FR-WEB-04 | Preview lists every run; every FAIL run is marked "Included, cannot be excluded"; no checkbox, switch or button in the run list; **an attempt to exclude a FAIL run is refused**: an `exclude` URL parameter is ignored by the app (the run stays) and the API answers 400 with "There is no parameter that excludes a run" (FR-EVD-07); narrowing by stream is stated. |
 | `pages.spec.ts` | | Gaps (3 missed slots, reason in words); Weekly Drift Report for the week of the runs (status text and icon per stream, rules, PDF download); provider changes (candidate flag, filter, external links in a new tab); alert deliveries answer 403 on a server without sign-in and the page explains `alerts:admin`. |
+| `public.spec.ts` | F-WEB-08 | The public methodology and known-limitations pages (static files from `emctl public`, ADR-0016, opened from disk): one h1, scope note, navigation between them, no console or CSP errors, the style applied under the page's own CSP, axe in light and dark, skip link and visible focus, the methodology contents list, and a source link with an access date for every limitation and provider cap. |
 | `a11y.spec.ts`, `keyboard.spec.ts` | FR-WEB-07 (part) | Dark theme chosen, kept across reload, axe in dark; system theme follows the browser; skip link; every main navigation link reached with Tab in order, visible focus outline, Enter opens it and focus moves to the page heading; keyboard-only journeys UJ-1→UJ-2 (to the Change Event download), UJ-3 (filter, open run, pack download), UJ-4 (type the period, preview). |
 
 Not covered by E2E, because the product does not have it yet: FR-WEB-02's "from an alert link"

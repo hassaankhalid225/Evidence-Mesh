@@ -11,6 +11,7 @@
 #    - a mail drift that is still open (FAIL run on 12-16, suspected),
 #    and a change watcher directory polled from a local feed (two provider changes, one a drift
 #    candidate, linked to the chat drift issue).
+#    It also writes the public methodology and limitations pages (`emctl public`), opened from disk.
 # 3. Starts emserver on a free loopback port (no authentication: read permission only) and runs
 #    the Playwright tests in web/e2e against it. The server is always stopped (trap).
 #
@@ -59,6 +60,9 @@ echo "== build the web app and the binaries (emserver with the web app embedded)
 mkdir -p "$WORK/bin"
 CGO_ENABLED=0 go build -trimpath -tags webui -o "$WORK/bin/" ./cmd/emctl ./cmd/emserver ./cmd/emverify
 EMCTL=$WORK/bin/emctl
+
+echo "== public methodology and known-limitations pages (static files, F-WEB-08, ADR-0016)"
+"$EMCTL" public --out "$WORK/public" >/dev/null
 
 echo "== simulated store: daily runs 2026-12-09..16, a missed day, a resolved and an open drift"
 spec() { # $1 = file, $2 = chat profile, $3 = mail profile
@@ -146,7 +150,7 @@ echo "emserver at $BASE_URL"
 echo "== Playwright tests"
 (
   cd web
-  EM_E2E_BASE_URL=$BASE_URL EM_E2E_STORE=$S EM_E2E_EMVERIFY=$WORK/bin/emverify \
+  EM_E2E_BASE_URL=$BASE_URL EM_E2E_STORE=$S EM_E2E_EMVERIFY=$WORK/bin/emverify EM_E2E_PUBLIC_DIR=$WORK/public \
     npx playwright test --trace off "${PW_ARGS[@]}"
 )
 echo "E2E OK"
