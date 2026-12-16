@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -152,11 +155,15 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 			return err
 		}
 	}
-	var ledger *drift.Ledger
+	var ledger ledgerAppender // nil: no ledger
 	if *ledgerPath != "" {
-		if ledger, err = drift.LoadFile(*ledgerPath, drift.DefaultPolicy); err != nil {
+		// Appends go through the ledger lock (ADR-0014), so a scheduler or another demo writing
+		// the same store at the same time cannot lose this run or break the chain.
+		lf, _, err := drift.OpenLedgerFile(*ledgerPath, drift.DefaultPolicy)
+		if err != nil {
 			return fmt.Errorf("ledger: %w", err)
 		}
+		ledger = lf
 	}
 	sum := demoSummary{Drift: *driftName, KeyID: pub.Signer.KeyID(), TSA: pub.TSA.Name(), Verdict: "PASS"}
 	rank := map[string]int{"PASS": 0, "WARN": 1, "INCONCLUSIVE": 2, "FAIL": 3}
@@ -174,11 +181,6 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		}
 		sum.Packs = append(sum.Packs, demoPackResult{Set: name, Dir: res.Dir, Verdict: v, Findings: len(o.Result.Findings),
 			ByRule: o.Result.Stats.FindingsByRule, Items: o.Result.Stats.ExpectedItems, Verified: res.Report.OK})
-	}
-	if ledger != nil {
-		if err := ledger.SaveFile(*ledgerPath); err != nil {
-			return err
-		}
 	}
 	b, err := json.MarshalIndent(sum, "", "  ")
 	if err != nil {
@@ -232,8 +234,14 @@ type setRun struct {
 	PackDir string
 	// Store is a run store root: the pack is kept in <Store>/runs/<runId>.
 	Store string
-	// Ledger, when set, receives the run (the caller saves it).
-	Ledger *drift.Ledger
+	// Ledger, when set, receives the run.
+	Ledger ledgerAppender
+}
+
+// ledgerAppender records a run in a drift ledger: a *drift.LedgerFile (appended and saved under
+// the ledger lock) or, in tests, an in-memory *drift.Ledger.
+type ledgerAppender interface {
+	Append(drift.Observation) (drift.Entry, error)
 }
 
 // setResult is the outcome of runSet.
@@ -251,9 +259,17 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 	name := r.Set.Metadata.Name
 	dir := r.PackDir
 	if r.Store != "" {
-		dir = filepath.Join(r.Store, bundle.DirRuns, ".pending-"+name)
-	}
-	if err := os.RemoveAll(dir); err != nil {
+		// A fresh, uniquely named directory: several processes may write runs of the same fixture
+		// set into one store (ADR-0014), and none may remove another's half-written pack. The
+		// name never matches a run ID, so listings and period packs ignore it.
+		pending, err := mkdirUnique(filepath.Join(r.Store, bundle.DirRuns), ".pending-"+name+"-")
+		if err != nil {
+			return nil, err
+		}
+		// Removes a failed run's leftovers; a no-op once the pack is renamed into place.
+		defer func() { _ = os.RemoveAll(pending) }()
+		dir = pending
+	} else if err := os.RemoveAll(dir); err != nil {
 		return nil, err
 	}
 	o, err := campaign.Run(ctx, campaign.Config{
@@ -286,9 +302,29 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 	return res, nil
 }
 
+// mkdirUnique creates a new directory parent/prefix<random hex> (mode 0750, like run
+// directories) that no other process can have chosen too.
+func mkdirUnique(parent, prefix string) (string, error) {
+	for range 10 {
+		var b [8]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return "", err
+		}
+		p := filepath.Join(parent, prefix+hex.EncodeToString(b[:]))
+		err := os.Mkdir(p, 0o750)
+		if err == nil {
+			return p, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("could not create a unique directory in %s", parent)
+}
+
 // recordRun appends a verified run to the drift ledger. The observation time is the manifest's
 // RFC 3161 time, not the local clock.
-func recordRun(l *drift.Ledger, dir string, o *campaign.Outcome, rep *evidence.Report, stdout io.Writer) ([]drift.Event, error) {
+func recordRun(l ledgerAppender, dir string, o *campaign.Outcome, rep *evidence.Report, stdout io.Writer) ([]drift.Event, error) {
 	mb, err := os.ReadFile(filepath.Join(dir, evidence.FileManifest))
 	if err != nil {
 		return nil, err

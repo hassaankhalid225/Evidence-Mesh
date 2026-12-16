@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/canon"
@@ -212,14 +213,30 @@ func LoadFile(path string, p Policy) (*Ledger, error) {
 	return ReadJSONL(f)
 }
 
-// SaveFile writes the ledger atomically.
+// SaveFile writes the ledger atomically: a new temporary file in the same directory (a unique
+// name, so concurrent writers never share one), synced, then renamed over path. Readers see the
+// old or the new ledger, never a partial one. Writers that share a ledger use LedgerFile, which
+// also serialises them.
 func (l *Ledger) SaveFile(path string) error {
 	var buf bytes.Buffer
 	if err := l.WriteJSONL(&buf); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, buf.Bytes(), 0o600); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }() // no-op after a successful rename
+	if _, err := f.Write(buf.Bytes()); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)

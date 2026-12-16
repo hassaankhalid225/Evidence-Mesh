@@ -185,3 +185,12 @@ are `<kind>:<stream>:<slot>`, unique per schedule, not across stores); pruning f
 `LISTEN/NOTIFY` wake-ups; checkpointed campaign steps; connection-pool flags. For a remote
 database put `sslmode=verify-full` in the DSN; the scheduler does not enforce TLS.
 
+
+## Note (2026-12-16): several processes per store and checkpoints — ADR-0014
+Two follow-ups above are decided in ADR-0014. **Several processes on one store:** one scheduler
+process per store and schedule (an `flock` on `<store>/schedule/<name>.lock`; a second one is
+refused), plus any number of `emctl schedule --worker` processes with the PostgreSQL queue, which
+only lease and run jobs. Ledger appends from every process go through a lock with a full re-read
+and verification of the ledger (`drift.LedgerFile`); alert, watcher, weekly-report and
+key-creation writes take their own locks. **Checkpointed campaign steps:** deferred until live
+tenants are scheduled; a retry re-runs the whole fixture set against a fresh simulated tenant.

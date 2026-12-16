@@ -14,6 +14,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/alert"
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
+	"github.com/hassaankhalid225/evidence-mesh/internal/filelock"
 )
 
 // fileAlertState is the alert delivery cursor inside a run store.
@@ -259,6 +260,17 @@ func (a *alerter) dispatch(ctx context.Context) (alert.Result, error) {
 		return alert.Result{}, fmt.Errorf("ledger: %w", err)
 	}
 	statePath := filepath.Join(a.store, fileAlertState)
+	// One deliverer at a time per store (ADR-0014): two processes moving the same cursor would
+	// send every alert twice and could move the cursor backwards. A busy cursor is not an error
+	// worth retrying at once: the other process is delivering the same alerts.
+	lock, ok, err := filelock.TryAcquire(statePath + ".lock")
+	if err != nil {
+		return alert.Result{}, err
+	}
+	if !ok {
+		return alert.Result{}, fmt.Errorf("another process (%s) is delivering this store's alerts", filelock.Holder(statePath+".lock"))
+	}
+	defer func() { _ = lock.Release() }()
 	st, err := alert.LoadState(statePath)
 	if err != nil {
 		return alert.Result{}, err

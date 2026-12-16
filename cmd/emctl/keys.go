@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/filelock"
 )
 
 const (
@@ -33,6 +34,7 @@ const (
 	fileSigningPub = "signing-key.pub.pem"
 	fileRootPub    = "root-key.pub.pem"
 	fileHistory    = "history.jsonl"
+	fileKeysLock   = "keys.lock" // serialises creating the first key and the dev TSA (ADR-0014)
 	dirRetired     = "retired"
 	dirNextKey     = ".next-key"
 )
@@ -56,6 +58,20 @@ func openPublisher(ctx context.Context, keyPath, keyDir, tsaURL string) (*publis
 		keyDir = filepath.Dir(filepath.Clean(keyPath))
 	}
 	p := &publisher{Dir: keyDir}
+	// Creating the first key or the development TSA must happen once, even when several emctl
+	// processes start on a fresh store together (ADR-0014): under the key directory's lock, where
+	// the creating functions check again for what another process created first. A directory
+	// that already has both is only read, without the lock.
+	if keyPath == "" && (!exists(filepath.Join(keyDir, fileSigningKey)) || (tsaURL == "" && !exists(filepath.Join(keyDir, "dev-tsa-key.pem")))) {
+		if err := os.MkdirAll(keyDir, 0o700); err != nil {
+			return nil, err
+		}
+		lock, err := filelock.Acquire(filepath.Join(keyDir, fileKeysLock))
+		if err != nil {
+			return nil, fmt.Errorf("key directory %s: %w", keyDir, err)
+		}
+		defer func() { _ = lock.Release() }()
+	}
 	var err error
 	if p.TSA, p.TSARoot, err = devOrRealTSA(tsaURL, keyDir); err != nil {
 		return nil, err

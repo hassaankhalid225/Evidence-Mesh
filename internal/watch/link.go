@@ -154,6 +154,11 @@ func RecordLink(dir string, l Link, changes []Change) error {
 	if _, err := time.Parse(time.RFC3339, l.At); err != nil {
 		return errors.New("watch: link time must be RFC 3339")
 	}
+	unlock, err := lockDir(dir, true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	log, err := LoadChain(LinkLogPath(dir))
 	if err != nil {
 		return err

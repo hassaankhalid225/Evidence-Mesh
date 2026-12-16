@@ -27,6 +27,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/filelock"
 )
 
 // Source kinds.
@@ -258,13 +260,52 @@ type SourceResult struct {
 	Err         string `json:"error,omitempty"`
 }
 
+// ErrBusy is returned by Poll when another process is working in the watch directory.
+var ErrBusy = errors.New("watch: another process is polling or recording links in this watch directory")
+
+// LockFile is the lock file of a watch directory. Poll and RecordLink hold it while they change
+// the directory's hash-chained logs and source state, so two processes (`emctl watch` and
+// `emctl schedule --watch-sources`) never lose each other's records.
+const LockFile = "watch.lock"
+
+// lockDir takes the watch directory's lock: waiting for it, or failing with ErrBusy at once.
+func lockDir(dir string, wait bool) (func(), error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, LockFile)
+	if wait {
+		l, err := filelock.Acquire(path)
+		if err != nil {
+			return nil, err
+		}
+		return func() { _ = l.Release() }, nil
+	}
+	l, ok, err := filelock.TryAcquire(path)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("%w (%s)", ErrBusy, filelock.Holder(path))
+	}
+	return func() { _ = l.Release() }, nil
+}
+
 // ChangeLogPath is the change log inside a watch directory.
 func ChangeLogPath(dir string) string { return filepath.Join(dir, "changes.jsonl") }
 
 // Poll polls every source once at time now. A failing source does not stop the others: its
 // error is in its result (FR-WAT-01: fetch failures must reach operations). The change log is
 // saved after each source.
+//
+// Only one process polls a watch directory at a time (ADR-0014): if another holds the
+// directory's lock, Poll returns ErrBusy and changes nothing.
 func (w *Watcher) Poll(ctx context.Context, sources []Source, now time.Time) ([]SourceResult, error) {
+	unlock, err := lockDir(w.Dir, false)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	log, err := LoadChain(ChangeLogPath(w.Dir))
 	if err != nil {
 		return nil, err

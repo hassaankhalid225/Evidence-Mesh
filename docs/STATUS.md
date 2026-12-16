@@ -285,6 +285,15 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   dropped cursors, dropped items, a pagination loop the collector must refuse, and throttling
   with or without `Retry-After`. It runs through the simulator (`emctl defects`) and through the
   Graph collector (15/15 detected, 0/3 control false alarms).
+- **Several scheduler processes per store** (ADR-0014): one scheduler process per store and
+  schedule (held by an OS file lock; it ticks, owns the state file and runs the side tasks) plus
+  any number of `emctl schedule --worker` processes on the PostgreSQL queue. Every ledger append
+  takes `<ledger>.lock`, re-reads and verifies the whole chain and refuses a rewritten ledger,
+  then writes atomically; before this, two writers silently lost entries (a test reproduces it).
+  Pack staging directories, key creation, the alert cursor, the watcher logs and the weekly
+  output are locked or uniquely named too. Uses `flock(2)` from the standard library: Linux and
+  macOS only. On Windows the commands that write a store now refuse to run (`emverify` and
+  read-only commands still work); whether `flock` holds over NFS/SMB is `UNVERIFIED`.
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).
@@ -300,8 +309,10 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 2. KMS signer (M8). The pack format is ready: per ADR-0008, a signer with a message limit signs a
    digest statement, and both verifiers accept it (AWS KMS limit of 4096 bytes verified on the
    `Sign` page, 2026-12-15). The KMS client still needs an AWS account to test against.
-3. Checkpointed campaign steps and several scheduler processes per store (ADR-0002; the
-   PostgreSQL queue is built), and M365 streams in `emctl schedule` once a tenant exists.
+3. M365 streams in `emctl schedule` once a tenant exists. Several scheduler processes per store
+   are done (ADR-0014); deferred there: checkpointed campaign steps (revisit with live tenants),
+   Windows file locks (`LockFileEx`, needs a Windows CI runner), scheduler failover, and
+   incremental ledger verification (a locked append costs about 0.34 s on a 5,000-entry ledger).
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
 5. Pack builder slice 2 (ADR-0012): token scopes and roles are done (ADR-0013); next the
    tamper-evident audit log (FR-ADM-03; its mechanism waits on the patent-attorney check), then an async generation
