@@ -16,8 +16,8 @@ import (
 // set").
 func TestRuleSetRegistry(t *testing.T) {
 	ids := ReleasedRuleSetIDs()
-	if len(ids) < 2 || ids[0] != "rs-1.0.0" || ids[1] != "rs-1.1.0" {
-		t.Fatalf("released rule sets %v: rs-1.0.0 and rs-1.1.0 were released and must stay first", ids)
+	if len(ids) < 3 || ids[0] != "rs-1.0.0" || ids[1] != "rs-1.1.0" || ids[2] != "rs-1.2.0" {
+		t.Fatalf("released rule sets %v: rs-1.0.0, rs-1.1.0 and rs-1.2.0 were released and must stay first", ids)
 	}
 	if ids[len(ids)-1] != RuleSetVersion {
 		t.Fatalf("RuleSetVersion %s is not the last released rule set %v: append it to the registry in rulesets.go", RuleSetVersion, ids)
@@ -79,6 +79,13 @@ func TestReleasedRuleSetSemantics(t *testing.T) {
 	}
 	if !r1.SeedCheck || !r1.Gives(SeedIncomplete) {
 		t.Error("rs-1.1.0 added seed verification and SEED_INCOMPLETE")
+	}
+	if r0.SettleWindow || r0.StabilityReRead || r1.SettleWindow || r1.StabilityReRead {
+		t.Error("the settle window and the stability re-read arrived with rs-1.2.0")
+	}
+	r2, err := LookupRuleSet("rs-1.2.0")
+	if err != nil || !r2.SeedCheck || !r2.SettleWindow || !r2.StabilityReRead || r2.CatalogueSHA256 != r1.CatalogueSHA256 {
+		t.Errorf("rs-1.2.0: %+v %v", r2, err)
 	}
 	// The value recorded in plan.ruleCatalogueHash by the builds that sealed rs-1.0.0 packs.
 	const sealed = "36431f61edcd9ad511b896fa8ad06652af0da68e29ed58615a94cdc7b03f226d"

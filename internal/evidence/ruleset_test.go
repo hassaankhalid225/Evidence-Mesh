@@ -25,18 +25,21 @@ import (
 
 // testdata/rulesets/<rule set>/pack is a real pack sealed by a build that used that rule set, with
 // the publisher's root key (root-key.pub.pem) and development TSA root (tsa-root.pem) next to it.
-// Both were made with `emctl demo --fixtures <dir holding only fixtures/sim/sim-files-core.yaml>
-// --drift seed-item-lost --out <dir>` (one seeded file lost from the simulated tenant after
-// seeding), by the builds of these commits:
+// They were made with `emctl demo --fixtures <dir holding only fixtures/sim/sim-files-core.yaml>
+// --drift <profile> --out <dir>` by the builds of these commits:
 //
-//	rs-1.0.0: 3f2f8cf (the last commit whose engine used rs-1.0.0); verdict FAIL, 2 findings
-//	rs-1.1.0: c581c4f;                                                 verdict SEED_INCOMPLETE
+//	rs-1.0.0: 3f2f8cf (last engine on rs-1.0.0), seed-item-lost: FAIL, 2 findings
+//	rs-1.1.0: c581c4f (last engine on rs-1.1.0), seed-item-lost: SEED_INCOMPLETE (seed check)
+//	rs-1.2.0: 3e66a31, seed-item-lost-during-collection: SEED_INCOMPLETE (settle window recorded,
+//	          stability re-read: tenant-instability-suspected)
 //
-// The same loss gives FAIL under rs-1.0.0 (no seed verification) and SEED_INCOMPLETE under
-// rs-1.1.0. Only public keys and certificates are committed.
+// seed-item-lost loses one seeded file from the simulated tenant after seeding: FAIL under rs-1.0.0
+// (no seed verification), SEED_INCOMPLETE under rs-1.1.0. Only public keys and certificates are
+// committed.
 var committedVerdicts = map[string]reconcile.Verdict{
 	"rs-1.0.0": reconcile.Fail,
 	"rs-1.1.0": reconcile.SeedIncomplete,
+	"rs-1.2.0": reconcile.SeedIncomplete,
 }
 
 func committedPack(t *testing.T, id string) (string, evidence.VerifyOptions) {
@@ -86,6 +89,9 @@ func TestCommittedPackOfEveryReleasedRuleSetVerifies(t *testing.T) {
 			if rs.SeedCheck != (rep.Recomputed.SeedCheck != nil) {
 				t.Errorf("%s: seed check present = %v", rs.ID, rep.Recomputed.SeedCheck != nil)
 			}
+			if rs.ID == "rs-1.2.0" && rep.Recomputed.StabilityCheck == nil {
+				t.Error("the rs-1.2.0 test pack should carry a stability check")
+			}
 			if v10 := checkOf(rep, "V10"); !strings.Contains(v10.Detail, "recomputed under "+rs.ID) {
 				t.Errorf("V10 detail %q", v10.Detail)
 			}
@@ -103,6 +109,7 @@ type sealSpec struct {
 	label     string       // rule set written into the plan and results ("" = semantics)
 	seed      bool         // pre-register seed verification and record a read-back
 	after     *sim.Profile // provider behaviour after seeding (nil: unchanged)
+	plan      func(*evidence.Plan)
 }
 
 var lostProfile = func() *sim.Profile { p := sim.NamedProfiles()["seed-item-lost"]; return &p }()
@@ -155,6 +162,9 @@ func sealUnder(t *testing.T, s sealSpec) built {
 	}
 	if s.seed {
 		plan.SeedVerification = provider.SeedVerificationReadBack
+	}
+	if s.plan != nil {
+		s.plan(plan)
 	}
 	w := &evidence.Writer{Dir: b.dir, Signer: b.signer, TSA: tsa, TSARootPEM: tsa.RootPEM}
 	planHash, err := w.CommitPlan(ctx, plan)
@@ -357,4 +367,52 @@ func TestCatalogueHashOfRuleSetIsChecked(t *testing.T) {
 	if v10 := checkOf(rep, "V10"); v10.OK || !strings.Contains(v10.Detail, "is not the catalogue of rs-1.0.0") {
 		t.Errorf("V10 %v: %s", v10.OK, v10.Detail)
 	}
+}
+
+// The settle window and the stability re-read arrived with rs-1.2.0: an rs-1.1.0 (or rs-1.0.0)
+// pack carrying them is rejected, and they never influence the recomputation under those rule sets.
+func TestSettleAndStabilityUnderOlderRuleSetsAreRejected(t *testing.T) {
+	settle := func(p *evidence.Plan) {
+		p.SeedSettle = &provider.SeedSettle{WindowMillis: 2000, FirstBackoffMillis: 100, MaxBackoffMillis: 500, Source: "test"}
+	}
+	stability := func(p *evidence.Plan) { p.StabilityReRead = provider.StabilityReReadByID }
+	cases := []struct {
+		name string
+		spec sealSpec
+		want string
+	}{
+		{"rs-1.1.0 with plan.seedSettle", sealSpec{semantics: "rs-1.1.0", seed: true, after: lostProfile, plan: settle},
+			"plan.seedSettle is set, but the settle window is not part of rs-1.1.0"},
+		{"rs-1.1.0 with plan.stabilityReRead", sealSpec{semantics: "rs-1.1.0", seed: true, after: lostProfile, plan: stability},
+			"plan.stabilityReRead is set, but the stability re-read is not part of rs-1.1.0"},
+		{"rs-1.0.0 with plan.stabilityReRead", sealSpec{semantics: "rs-1.0.0", plan: stability},
+			"plan.stabilityReRead is set, but the stability re-read is not part of rs-1.0.0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := sealUnder(t, tc.spec)
+			rep := evidence.Verify(b.dir, b.strict())
+			if v10 := checkOf(rep, "V10"); rep.OK || v10.OK || !strings.Contains(v10.Detail, tc.want) {
+				t.Fatalf("V10 %v: %s", v10.OK, v10.Detail)
+			}
+			// The fields did not change the recomputation: it matches what the old engine sealed.
+			if !checkOf(rep, "V14").OK || rep.Recomputed.StabilityCheck != nil {
+				t.Errorf("V14: %s", checkOf(rep, "V14").Detail)
+			}
+		})
+	}
+	t.Run("rs-1.1.0 with a re-signed results.stabilityCheck", func(t *testing.T) {
+		b := sealUnder(t, sealSpec{semantics: "rs-1.1.0", seed: true})
+		dir := copyDir(t, b.dir)
+		m := readManifest(t, dir)
+		m.Results.StabilityCheck = &reconcile.StabilityCheck{Keys: []string{"x"}, Label: reconcile.TenantInstabilitySuspected}
+		m.Results.Verdict = reconcile.SeedIncomplete
+		m.ResultHash, _ = evidence.ResultHash(&m.Results)
+		resign(t, dir, b, m)
+		rep := evidence.Verify(dir, b.strict())
+		v10 := checkOf(rep, "V10")
+		if rep.OK || v10.OK || checkOf(rep, "V14").OK || !strings.Contains(v10.Detail, "results.stabilityCheck is present") {
+			t.Fatalf("V10 %v: %s; failed %v", v10.OK, v10.Detail, failed(rep))
+		}
+	})
 }
