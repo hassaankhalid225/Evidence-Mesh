@@ -181,8 +181,11 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   Endpoints: health, the spec itself, streams, runs (cursor pagination), run detail with the
   verifier's checks, run report (HTML, strict CSP), drift events, drift issues, gaps. Ledger data
   is served only from a ledger that verifies (503 otherwise); a failing pack is shown as data.
-  No authentication yet: it listens on loopback by default and checks the Host header against
-  DNS rebinding.
+  Drift events, issues and gaps are paginated (`limit`, `cursor`). A cursor is anchored to a
+  ledger entry's hash, so a cursor from a replaced ledger gets 409 `ledger-changed` instead of
+  silently skipping items. Ledger-derived JSON carries a strong `ETag` (SHA-256 of the body), and
+  `If-None-Match` gives 304. Authentication: see the entry above. The Host header is checked
+  against DNS rebinding.
 - **Published ledger heads** (ADR-0009, NFR-REL-01): `emctl heads` signs and time-stamps the
   ledger's current head each day; `emverify --heads` (P11) fails a period pack whose ledger was
   rebuilt after a head was published, even for a customer who has no earlier pack. The demo
