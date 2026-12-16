@@ -184,7 +184,8 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 			len(digests), bad, missing, len(unexpected), unexpected, short(capRoot)))
 
 	// 7. Independent recomputation of results from ground truth + collection.
-	opt := reconcile.Options{Limitations: plan.Limitations, SeedVerification: plan.SeedVerification != ""}
+	opt := reconcile.Options{Limitations: plan.Limitations, SeedVerification: plan.SeedVerification != "",
+		SeedSettle: plan.SeedSettle, StabilityReRead: plan.StabilityReRead != ""}
 	if len(plan.BaselineSchema) > 0 {
 		cur, err := reconcile.Fingerprint(&col, store)
 		if err != nil {
@@ -445,6 +446,14 @@ func (r *Report) Text() string {
 			fmt.Fprintf(&b, "Seed verification: %d of %d seeded items not proven present as planted (%s); "+
 				"the ground truth is not proven intact, so the run gives no PASS or FAIL.\n",
 				sc.Items-sc.Verified, sc.Items, strings.Join(sc.IncompleteKeys(), ", "))
+		}
+		if st := r.Manifest.Results.StabilityCheck; st != nil {
+			if st.Complete() {
+				fmt.Fprintf(&b, "Stability re-read: all %d item(s) the collection missed still read back by their recorded provider ID after collection, so the tenant still held them.\n", st.Items)
+			} else {
+				fmt.Fprintf(&b, "Stability re-read: %d of %d item(s) the collection missed were also absent or changed on a direct read after collection (%s): %s, not provider drift.\n",
+					st.Items-st.Verified, st.Items, strings.Join(st.IncompleteKeys(), ", "), reconcile.TenantInstabilitySuspected)
+			}
 		}
 	} else {
 		b.WriteString("\n")

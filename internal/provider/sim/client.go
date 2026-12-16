@@ -36,7 +36,21 @@ type Provider struct {
 var (
 	_ provider.Provider     = (*Provider)(nil)
 	_ provider.SeedVerifier = (*Provider)(nil)
+	_ provider.SeedSettler  = (*Provider)(nil)
 )
+
+// SeedSettle is the simulator's documented settle window for the seed read-back (PRD FR-SEED-02):
+// unreadable items are re-read for up to 2 s, waiting 100 ms, then 200 ms, then 400 ms, then
+// 500 ms between rounds. It is a property of this simulator (Profile.VisibilityDelay), not of any
+// real provider.
+var SeedSettle = provider.SeedSettle{WindowMillis: 2000, FirstBackoffMillis: 100, MaxBackoffMillis: 500,
+	Source: "EvidenceMesh simulator (internal/provider/sim, Profile.VisibilityDelay); not a real provider"}
+
+// SeedSettleWindow implements provider.SeedSettler with SeedSettle.
+func (p *Provider) SeedSettleWindow() *provider.SeedSettle {
+	w := SeedSettle
+	return &w
+}
 
 // Name implements provider.Provider.
 func (p *Provider) Name() string { return "sim" }

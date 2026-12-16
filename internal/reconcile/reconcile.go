@@ -80,6 +80,12 @@ type Result struct {
 	// SeedCheck is the seed verification outcome; absent when none was performed. When it is
 	// not complete the verdict is SEED_INCOMPLETE. Findings are still listed, never dropped.
 	SeedCheck *SeedCheck `json:"seedCheck,omitempty"`
+	// StabilityCheck is the stability re-read outcome (PRD FR-SEED-05): whether the items the
+	// collection missed (COMP-001) still read back as planted after collection. Absent when no
+	// re-read was pre-registered or recorded, or when it was pre-registered and the collection
+	// missed nothing. When it is not complete the verdict is SEED_INCOMPLETE and the items are
+	// labelled tenant-instability-suspected.
+	StabilityCheck *StabilityCheck `json:"stabilityCheck,omitempty"`
 }
 
 // Limitation is a documented provider behaviour that would otherwise fire a rule. Matching
@@ -105,6 +111,12 @@ type Options struct {
 	// without a read-back then leaves every seeded item unproven (SEED_INCOMPLETE). A recorded
 	// read-back is checked whether or not this is set.
 	SeedVerification bool
+	// SeedSettle is the settle window the plan pre-registered for seed verification (nil: none).
+	SeedSettle *provider.SeedSettle
+	// StabilityReRead is set when the plan pre-registered the stability re-read: then every
+	// COMP-001 item must have been re-read after collection, or it counts as not proven. A
+	// recorded re-read is checked whether or not this is set.
+	StabilityReRead bool
 }
 
 type engine struct {
@@ -732,12 +744,37 @@ func (e *engine) result() *Result {
 		rb = e.col.SeedReadBack
 	}
 	if e.opts.SeedVerification || rb != nil {
-		res.SeedCheck = CheckSeed(e.gt, rb)
+		res.SeedCheck = CheckSeed(e.gt, rb, e.opts.SeedSettle)
 		if !res.SeedCheck.Complete() {
 			res.Verdict = SeedIncomplete
 		}
 	}
+	var srb *provider.SeedReadBack
+	if e.col != nil {
+		srb = e.col.StabilityReadBack
+	}
+	if keys := StabilityKeys(e.findings); (e.opts.StabilityReRead && len(keys) > 0) || srb != nil {
+		res.StabilityCheck = CheckStability(e.gt, keys, srb)
+		if !res.StabilityCheck.Complete() {
+			res.Verdict = SeedIncomplete
+		}
+	}
 	return res
+}
+
+// StabilityKeys returns the sorted, unique item keys of the COMP-001 findings that are not
+// documented limitations: the items the stability re-read (PRD FR-SEED-05) must read back.
+func StabilityKeys(findings []Finding) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, f := range findings {
+		if f.Rule == "COMP-001" && f.Class != Expected && f.Key != "" && !seen[f.Key] {
+			seen[f.Key] = true
+			out = append(out, f.Key)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (e *engine) verdict() Verdict {

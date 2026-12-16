@@ -54,11 +54,21 @@ type Plan struct {
 	// the provider supports it. A run whose plan sets it must record a read-back in the
 	// collection, or every seeded item counts as unproven (SEED_INCOMPLETE).
 	SeedVerification string `json:"seedVerification,omitempty"`
+	// SeedSettle pre-registers the provider's settle window for seed verification (PRD
+	// FR-SEED-02): items that cannot yet be read back are polled again, with backoff, until the
+	// window ends. The read-back must record following exactly this window, or no seeded item
+	// counts as proven. Absent when the provider documents no window.
+	SeedSettle *provider.SeedSettle `json:"seedSettle,omitempty"`
+	// StabilityReRead pre-registers the stability re-read (PRD FR-SEED-05):
+	// provider.StabilityReReadByID when the provider supports seed verification. Every item the
+	// collection missed (COMP-001) must then be re-read after collection; one that is absent, or
+	// has no recorded re-read, is tenant instability suspected and the verdict is SEED_INCOMPLETE.
+	StabilityReRead string `json:"stabilityReRead,omitempty"`
 }
 
 // DefaultAcceptance is the verdict policy recorded in every plan (docs/architecture/RULES.md).
 var DefaultAcceptance = []string{
-	"SEED_INCOMPLETE if seed verification was performed and any seeded item could not be read back by its recorded provider ID, or read back with a different identity (kind, container, parent or deletion state); no PASS, WARN or FAIL is given because the ground truth is not proven intact.",
+	"SEED_INCOMPLETE if seed verification was performed and any seeded item could not be read back by its recorded provider ID within the pre-registered settle window, or read back with a different identity (kind, container, parent or deletion state), or if an item the collection missed (COMP-001) could not be read back the same way after collection (tenant-instability-suspected); no PASS, WARN or FAIL is given because the ground truth is not proven intact.",
 	"FAIL if any completeness or meaning finding of severity >= major is not covered by a documented known limitation.",
 	"INCONCLUSIVE if FAIL conditions coincide with degraded transport (HTTP 429/5xx) during collection.",
 	"WARN if only structure/identity findings, minor completeness/meaning findings, or cosmetic findings of severity >= minor occur.",

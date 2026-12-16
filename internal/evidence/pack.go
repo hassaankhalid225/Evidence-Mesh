@@ -264,7 +264,7 @@ func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
 }
 
 // referencedCaptures returns sorted unique capture digests referenced by seeding, seed
-// verification and collection.
+// verification (every settle round), collection and the stability re-read.
 func referencedCaptures(gt *provider.GroundTruth, col *provider.Collection) []string {
 	set := map[string]bool{}
 	for _, l := range gt.Log {
@@ -277,10 +277,16 @@ func referencedCaptures(gt *provider.GroundTruth, col *provider.Collection) []st
 			set[r.CaptureRef] = true
 		}
 	}
-	if col.SeedReadBack != nil {
-		for _, r := range col.SeedReadBack.Items {
+	for _, rb := range []*provider.SeedReadBack{col.SeedReadBack, col.StabilityReadBack} {
+		if rb == nil {
+			continue
+		}
+		for _, r := range rb.Items {
 			if r.CaptureRef != "" {
 				set[r.CaptureRef] = true
+			}
+			for _, d := range r.EarlierCaptureRefs {
+				set[d] = true
 			}
 		}
 	}

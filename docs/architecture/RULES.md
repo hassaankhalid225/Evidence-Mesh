@@ -43,7 +43,7 @@ annotation citing the provider documentation; limitations never remove findings.
 ## Rules
 
 <!-- BEGIN GENERATED RULE TABLE (emctl rules) -->
-Rule set **`rs-1.1.0`**.
+Rule set **`rs-1.2.0`**.
 
 | ID | Name | Fires when | Class | Severity | Error category |
 |---|---|---|---|---|---|
