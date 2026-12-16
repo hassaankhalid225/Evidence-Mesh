@@ -5,14 +5,20 @@
 //
 // The output depends only on what the caller adds: there is no clock, no randomness and no map
 // iteration in the output path. The same calls give byte-identical files, so a PDF's SHA-256 can
-// be recorded. Text uses the standard 14 fonts Helvetica, Helvetica-Bold and Courier with
+// be recorded. Text uses three embedded Go fonts (Go Regular, Go Bold, Go Mono; font.go) with
 // WinAnsiEncoding; characters outside it get an explicit ASCII spelling (→ is written "->") or
-// are shown as [U+XXXX]. Fonts are not embedded, so the files are not PDF/A (see ADR-0011).
+// are shown as [U+XXXX].
+//
+// The files are written to conform to PDF/A-2b (ISO 19005-2, level B; ADR-0019): embedded font
+// subsets, an sRGB output intent with an embedded ICC profile, and XMP metadata that identifies the
+// PDF/A part and conformance level and repeats the Info dictionary. CI checks the demo's files with
+// veraPDF (scripts/verapdf.sh); this package does not validate PDF/A itself.
 package pdf
 
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/ascii85"
 	"encoding/hex"
 	"fmt"
 	"math"
@@ -58,6 +64,7 @@ type Doc struct {
 	sec   *section
 	log   []string // text blocks in reading order, for the wording lint
 	subs  int
+	used  [3][256]bool // codes shown in each font: the embedded subsets keep their glyphs
 }
 
 // section is a part of the document with a clause-map margin column.
@@ -185,6 +192,9 @@ func (d *Doc) drawLine(l line, x, y, size float64) {
 	for _, p := range l.pieces {
 		if len(p.b) == 0 {
 			continue
+		}
+		for _, c := range p.b {
+			d.used[p.f][c] = true
 		}
 		fmt.Fprintf(d.cur, "BT %s rg %s %s Tf %s %s Td (%s) Tj ET\n",
 			rgb(p.c), fontName(p.f), num(fontSize(p.f, size)), num(x+p.x), num(y), escape(p.b))
@@ -732,6 +742,7 @@ func plainSpan(t Text) string {
 // infoString encodes an Info dictionary text string: a literal string when s is printable ASCII,
 // otherwise UTF-16BE with a byte order mark (ISO 32000-1 7.9.2.2), written in hex.
 func infoString(s string) string {
+	s = infoText(s) // the same value as in the XMP metadata
 	ascii := true
 	for _, r := range s {
 		if r < 0x20 || r > 0x7e {
@@ -751,8 +762,12 @@ func infoString(s string) string {
 	return "<" + strings.ToUpper(hex.EncodeToString(b)) + ">"
 }
 
-// Producer names this writer in the Info dictionary.
-const Producer = "EvidenceMesh internal/report/pdf v1"
+// Producer names this writer in the Info dictionary and the XMP metadata (pdf:Producer). v2 is
+// the PDF/A-2b format of ADR-0019; v1 (ADR-0011) did not embed its fonts.
+const Producer = "EvidenceMesh internal/report/pdf v2"
+
+// Creator is the Info /Creator and the XMP xmp:CreatorTool.
+const Creator = "EvidenceMesh"
 
 // Bytes finishes the document (running header and footer with page numbers) and returns the file.
 func (d *Doc) Bytes() ([]byte, error) {
@@ -784,22 +799,34 @@ func (d *Doc) Bytes() ([]byte, error) {
 		}
 		streams[i] = b.Bytes()
 	}
+	// Object numbers are fixed: 1 catalog, 2 page tree, 3-5 fonts, 6 Info, 7 XMP metadata,
+	// 8 output intent, 9 ICC profile, 10-12 font descriptors, 13-15 font programs, then a page and
+	// its content stream per page.
+	const firstPage = 16
 	var out bytes.Buffer
 	var offsets []int
 	obj := func(body string) {
 		offsets = append(offsets, out.Len())
 		fmt.Fprintf(&out, "%d 0 obj\n%s\nendobj\n", len(offsets), body)
 	}
-	out.WriteString("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
-	// Objects 1-6: catalog, page tree, three fonts, info; then a page and its content per page.
+	// PDF/A-2 is based on ISO 32000-1 (PDF 1.7). The comment line after the header has four bytes
+	// above 127, which ISO 19005 asks for so that the file is recognised as binary.
+	out.WriteString("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
 	kids := make([]string, n)
 	for i := range kids {
-		kids[i] = fmt.Sprintf("%d 0 R", 7+2*i)
+		kids[i] = fmt.Sprintf("%d 0 R", firstPage+2*i)
 	}
-	obj("<< /Type /Catalog /Pages 2 0 R /Lang (en) >>")
+	obj("<< /Type /Catalog /Pages 2 0 R /Lang (en) /Metadata 7 0 R /OutputIntents [8 0 R] >>")
 	obj(fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), n))
-	for _, f := range []string{"Helvetica", "Helvetica-Bold", "Courier"} {
-		obj("<< /Type /Font /Subtype /Type1 /BaseFont /" + f + " /Encoding /WinAnsiEncoding >>")
+	var programs [3][]byte
+	var baseFonts [3]string
+	for f := range fonts {
+		prog, tag, err := fonts[f].subset(&d.used[f])
+		if err != nil {
+			return nil, err // a bug in this package or a corrupt font
+		}
+		programs[f], baseFonts[f] = prog, tag+"+"+fonts[f].psName
+		obj(fontDict(fonts[f], baseFonts[f], 10+f))
 	}
 	info := []string{}
 	if d.meta.Title != "" {
@@ -808,15 +835,26 @@ func (d *Doc) Bytes() ([]byte, error) {
 	if d.meta.Subject != "" {
 		info = append(info, "/Subject "+infoString(d.meta.Subject))
 	}
-	info = append(info, "/Creator (EvidenceMesh)", "/Producer "+infoString(Producer))
+	info = append(info, "/Creator ("+Creator+")", "/Producer "+infoString(Producer))
 	if !d.meta.Created.IsZero() {
 		info = append(info, "/CreationDate ("+d.meta.Created.UTC().Format("D:20060102150405")+"+00'00)")
 	}
 	obj("<< " + strings.Join(info, " ") + " >>")
+	// The metadata stream is not filtered (PDF/A-2 6.6.2.1) and is plain ASCII (see xmp).
+	obj(stream("/Type /Metadata /Subtype /XML", []byte(xmp(d.meta))))
+	obj("<< /Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB IEC61966-2.1) " +
+		"/RegistryName (http://www.color.org) /Info (sRGB IEC61966-2.1) /DestOutputProfile 9 0 R >>")
+	obj(stream("/N 3 /Filter /ASCII85Decode", ascii85Data(srgbICC)))
+	for f := range fonts {
+		obj(fontDescriptor(fonts[f], baseFonts[f], 13+f))
+	}
+	for f := range fonts {
+		obj(stream(fmt.Sprintf("/Length1 %d /Filter /ASCII85Decode", len(programs[f])), ascii85Data(programs[f])))
+	}
 	for i, s := range streams {
 		obj(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %s %s] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> /ProcSet [/PDF /Text] >> /Contents %d 0 R >>",
-			num(PageWidth), num(PageHeight), 8+2*i))
-		obj(fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(s), s))
+			num(PageWidth), num(PageHeight), firstPage+1+2*i))
+		obj(stream("", s))
 	}
 	// The file identifier is derived from the content, so it is the same for the same document
 	// (ISO 32000-1 14.4 allows any method; uniqueness comes from the content hash).
@@ -833,4 +871,57 @@ func (d *Doc) Bytes() ([]byte, error) {
 		return nil, err // a bug in this package; never hand out a broken file
 	}
 	return out.Bytes(), nil
+}
+
+// stream is a stream object with the given dictionary entries. /Length comes last and counts the
+// data only: the end-of-line marker before "endstream" is not part of it (ISO 32000-1 7.3.8.1;
+// PDF/A-2 6.1.7.1 requires the exact count).
+func stream(dict string, data []byte) string {
+	if dict != "" {
+		dict += " "
+	}
+	return fmt.Sprintf("<< %s/Length %d >>\nstream\n%s\nendstream", dict, len(data), data)
+}
+
+// ascii85Data encodes binary data (font programs, the ICC profile) with the ASCII85Decode filter
+// (ISO 32000-1 7.4.3) in lines of 80 characters, ending with the "~>" end-of-data marker, so that
+// the file stays ASCII after its binary-marker comment line. ASCII85 is used instead of Flate
+// compression because its output is fixed by the data alone, whatever the Go version.
+func ascii85Data(b []byte) []byte {
+	enc := make([]byte, ascii85.MaxEncodedLen(len(b)))
+	enc = enc[:ascii85.Encode(enc, b)]
+	var out bytes.Buffer
+	for len(enc) > 80 {
+		out.Write(enc[:80])
+		out.WriteByte('\n')
+		enc = enc[80:]
+	}
+	out.Write(enc)
+	out.WriteString("~>")
+	return out.Bytes()
+}
+
+// fontDict is the font dictionary of a simple TrueType font (ISO 32000-1 9.6.3) over codes 32-255
+// of WinAnsiEncoding. /Widths holds the advance widths of the embedded font, so PDF/A-2 6.2.11.5
+// (widths consistent with the font program) holds by construction.
+func fontDict(t *ttFont, baseFont string, descriptor int) string {
+	ws := make([]string, 0, 224)
+	for c := 32; c <= 255; c++ {
+		ws = append(ws, strconv.Itoa(t.width[c]))
+	}
+	return fmt.Sprintf("<< /Type /Font /Subtype /TrueType /BaseFont /%s /FirstChar 32 /LastChar 255 /Widths [%s] /Encoding /WinAnsiEncoding /FontDescriptor %d 0 R >>",
+		baseFont, strings.Join(ws, " "), descriptor)
+}
+
+// fontDescriptor is the font descriptor (ISO 32000-1 9.8) with the embedded font program. Flags:
+// bit 6 Nonsymbolic (the font uses the standard Latin character set), plus bit 1 FixedPitch for Go
+// Mono. Metrics come from the font's 'head', 'hhea' and 'OS/2' tables, in 1/1000 em.
+func fontDescriptor(t *ttFont, baseFont string, program int) string {
+	flags := 32
+	if t.fixedPitch {
+		flags |= 1
+	}
+	return fmt.Sprintf("<< /Type /FontDescriptor /FontName /%s /Flags %d /FontBBox [%d %d %d %d] /ItalicAngle 0 /Ascent %d /Descent %d /CapHeight %d /StemV %d /FontFile2 %d 0 R >>",
+		baseFont, flags, t.units(int(t.bbox[0])), t.units(int(t.bbox[1])), t.units(int(t.bbox[2])), t.units(int(t.bbox[3])),
+		t.units(int(t.ascent)), t.units(int(t.descent)), t.units(int(t.capHeight)), t.stemV, program)
 }

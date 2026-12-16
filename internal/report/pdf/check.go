@@ -90,10 +90,11 @@ func parse(b []byte) (*file, error) {
 		if lm := lengthRE.FindSubmatchIndex(body); lm != nil && lm[0] < bytes.Index(body, []byte("\nendobj\n")) {
 			n, _ := strconv.Atoi(string(body[lm[2]:lm[3]]))
 			end := lm[1] + n
-			if end+len("endstream\nendobj\n") > len(body) || !bytes.HasPrefix(body[end:], []byte("endstream\nendobj\n")) {
-				return nil, fmt.Errorf("pdf: object %d: /Length %d does not end at endstream", i, n)
+			// The data is followed by an end-of-line marker that /Length does not count.
+			if end+len("\nendstream\nendobj\n") > len(body) || !bytes.HasPrefix(body[end:], []byte("\nendstream\nendobj\n")) {
+				return nil, fmt.Errorf("pdf: object %d: /Length %d does not end at EOL endstream", i, n)
 			}
-			f.objs[i] = body[:end+len("endstream")]
+			f.objs[i] = body[:end+len("\nendstream")]
 		} else {
 			e := bytes.Index(body, []byte("\nendobj\n"))
 			if e < 0 {
@@ -206,7 +207,7 @@ func ExtractText(b []byte) ([]string, error) {
 		c, _ := strconv.Atoi(string(cm[1]))
 		s := f.objs[c]
 		lm := lengthRE.FindIndex(s)
-		text, err := showText(s[lm[1] : len(s)-len("endstream")])
+		text, err := showText(s[lm[1] : len(s)-len("\nendstream")])
 		if err != nil {
 			return nil, fmt.Errorf("pdf: page object %d: %w", p, err)
 		}
