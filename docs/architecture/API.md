@@ -81,6 +81,8 @@ API only. A plain `go build` has no web app and needs no Node toolchain.
 | `GET /api/v1/runs?stream=&verdict=&from=&to=&limit=&cursor=` | Runs from the ledger, newest first (manifest time, then run ID, descending). `limit` 1–200, default 50. Opaque cursor (base64url of the last run's time and ID); a page starts strictly after it, so runs recorded later never shift a page. |
 | `GET /api/v1/runs/{runId}` | The ledger record, the pack on disk compared with the ledger's manifest hash, a summary of the signed manifest, and the verifier's full check list (same checks as `emverify`), computed on this request. |
 | `GET /api/v1/runs/{runId}/report` | The HTML Validation Evidence Report (`report.Build` + `RenderHTML`, as `emctl report --pack`). |
+| `GET /api/v1/runs/{runId}/report.pdf` | The same report as PDF (`report.RenderPDF`, ADR-0011), same data and same gate. Attachment. See "Downloads" below. |
+| `GET /api/v1/runs/{runId}/pack` | The run's sealed evidence pack as a deterministic ZIP, only when it matches the ledger and verifies on this request. Attachment. See "Downloads" below. |
 | `GET /api/v1/drift/events?stream=&limit=&cursor=` | Drift status transitions in ledger order, each with its ledger entry number. Paginated (see below). |
 | `GET /api/v1/drift/issues?status=&stream=&limit=&cursor=` | Tracked issues, by stream then signature; `status` is `open` (default: suspected, confirmed or flaky), `all`, `suspected`, `confirmed`, `flaky` or `resolved`. Paginated (see below). |
 | `GET /api/v1/drift/issues/detail?stream=&signature=` | One drift issue in detail (PRD F-WEB-02, UJ-2): the issue as listed, its status transitions, open since / resolved at, the rule's description from the rule catalogue, the findings of its signature in the first and last runs that saw it, the affected item's canonical record before (last PASS run before the issue first appeared) and after (first run that saw it), and the configuration fingerprints of those two runs. Query parameters, because signatures contain `|` and streams `/`. See "Drift issue detail" below. |
@@ -89,6 +91,7 @@ API only. A plain `go build` has no web app and needs no Node toolchain.
 | `GET /api/v1/changes?source=&candidates=&limit=&before=` | The change watcher's log (`emserver --watch-dir`; `docs/architecture/CHANGE_WATCHER.md`), newest first. `candidates=true` lists drift candidates only. `limit` 1–200, default 50; `nextBefore` pages to older entries. The hash chain is verified on every request. Without `--watch-dir` the answer is 404. |
 | `GET /api/v1/weekly?week=` | The Weekly Drift Report (`docs/architecture/WEEKLY_REPORT.md`) for an ISO week such as `2026-W50` (default: the last complete week, UTC), computed on this request from the verified ledger and, with `--watch-dir`, the verified change log. Same content as `emctl weekly`. |
 | `GET /api/v1/weekly/report?week=` | The same report as print-ready HTML (no scripts; the report CSP). |
+| `GET /api/v1/weekly/report.pdf?week=` | The same report as PDF (`report.RenderWeeklyPDF`, the file `emctl weekly` writes). Attachment. |
 | `GET /api/v1/feed.atom` | The Atom drift feed (`application/atom+xml`): confirmed, flaky and resolved drift events from the verified ledger, with recorded links, plus provider drift candidates when `--watch-dir` is set. Deterministic: the same bytes for the same inputs. |
 
 Sign-in routes (browser flow, not part of the JSON contract in `openapi.yaml`; only with
@@ -169,6 +172,9 @@ The JSON lists computed from the ledger or the change log carry a strong `ETag`:
 - Responses keep `Cache-Control: no-store`, so browsers do not store them and do not send
   `If-None-Match` by themselves (the web app fetches with `cache: "no-store"`). Scripts and sync
   jobs that keep the body can send the tag back.
+- The downloads (`/runs/{runId}/pack`, `/runs/{runId}/report.pdf`, `/weekly/report.pdf`) are
+  tagged the same way, and a pack or report that does not verify is `409` whatever
+  `If-None-Match` says (see "Downloads").
 - Not tagged: `health`, `openapi.yaml`, `me`, the run detail (it re-verifies the pack each time),
   the HTML reports and the Atom feed.
 
@@ -187,8 +193,9 @@ under `https://evidencemesh.io/problems/` (the same convention as the schema IDs
 | 403 | `origin-not-allowed` | `POST /auth/logout` without an `Origin` naming this server. |
 | 404 | `not-found` | Unknown route, non-canonical path (`..`, `.`, `//`), a run the ledger does not record, or a stream or drift issue signature the ledger does not track. |
 | 405 | `method-not-allowed` | Anything but GET/HEAD. |
-| 304 | (no body) | `If-None-Match` matches the response's `ETag` (ledger-derived lists only). |
-| 409 | `pack-not-verified` | Report requested for a pack that is missing, does not match the ledger's manifest hash, or does not verify. |
+| 304 | (no body) | `If-None-Match` matches the response's `ETag` (ledger-derived lists and the downloads). |
+| 409 | `pack-not-verified` | Report (HTML or PDF) or pack download requested for a pack that is missing, does not match the ledger's manifest hash, or does not verify; for the pack download also a pack directory that is a symbolic link or holds anything but regular files at evidence-pack-layout paths. |
+| 409 | `pack-too-large` | Pack download: the pack is over the server's download limit (256 MiB in total or 65,535 files). Says nothing about whether the pack verifies. |
 | 409 | `ledger-changed` | A page cursor's anchor entry is not in the served ledger with the same hash (replaced, rebuilt or truncated ledger), or, for drift issues, the ledger has grown since the first page. Start again from the first page. |
 | 503 | `ledger-unverified` | The ledger does not verify, is over the size limit (256 MiB), or is missing while runs exist. No ledger data is served. |
 | 503 | `trust-unavailable` | A store trust file (`keys/root-key.pub.pem`, `dev-tsa-root.pem`, `history.jsonl`) is present but unreadable or invalid. There is no silent fallback. |
@@ -234,6 +241,78 @@ What the data does **not** support yet, so the response leaves it out rather tha
   after records. Only the findings are test results; a difference in the records is not one by
   itself.
 
+## Downloads
+
+PRD UJ-3 step 4 ("download the signed run bundle") and FR-WEB-03 ("download → `emverify`
+passes"). Three routes return files as `Content-Disposition: attachment; filename="…"` with a
+strong `ETag` and an RFC 9530 `Repr-Digest`:
+
+| Route | Body | File name |
+|---|---|---|
+| `GET /api/v1/runs/{runId}/pack` | `application/zip`: the run's evidence pack | `<runId>.zip` |
+| `GET /api/v1/runs/{runId}/report.pdf` | `application/pdf`: `report.RenderPDF` of the data behind `/runs/{runId}/report` | `<runId>-report.pdf` |
+| `GET /api/v1/weekly/report.pdf?week=` | `application/pdf`: `report.RenderWeeklyPDF` of the data behind `/weekly` | `weekly-<week>.pdf` |
+
+**The evidence pack (ZIP).** We never hand out unverified material as evidence, so the archive is
+served only after the same gate as the run detail and the report: the pack is present, the
+SHA-256 of its `manifest.json` equals the hash the ledger recorded, and `evidence.Verify` passes
+with the same trust inputs (operator, else store, else pack; see below). Otherwise `409
+pack-not-verified` and no bytes; `GET /api/v1/runs/{runId}` lists the failing checks.
+
+- **What is read.** The run directory (`<store>/runs/<runId>`, the run ID matched against its
+  pattern first) must be a plain directory, not a symbolic link. It is opened as an `os.Root`, so
+  nothing outside it can be opened, and walked without following links. Only regular files at the
+  paths of the pack layout (EVIDENCE_PACK_SPEC.md §2, the same rules as check V13) are accepted; a
+  symbolic link, any other file type or any other path is a refusal (`409`), not something left
+  out silently, because the archive must hold exactly the pack.
+- **What is verified is what is served.** Each file is read once into memory. Those bytes are
+  written to a private temporary directory (mode 0700, removed afterwards) and the verifier runs on
+  that copy, and the archive is built from the same bytes. A pack changed in the store between two
+  reads therefore cannot slip unverified bytes into the archive.
+- **Limits.** At most 256 MiB in total (`Options.MaxPackBytes`, the same figure as the per-file
+  limit for pack files read by the issue detail) and 65,535 files (no ZIP64); over that, `409
+  pack-too-large`. The pack is held in memory and on temporary disk while the archive is built;
+  downloads share the verification semaphore (at most 4 at once).
+- **Deterministic archive.** Entries are the pack's files under the directory `<runId>/`, sorted
+  by path; no directory entries; stored without compression (like ADR-0011's uncompressed PDF
+  streams, so the bytes do not depend on a compressor's output across Go versions); modification
+  time 1980-01-01 00:00:00 written into the MS-DOS date fields (the same fixed time as the DOCX
+  templates, without the extended-timestamp extra field Go adds when `Modified` is set); no extra
+  fields, comments or data descriptors; "version 2.0", MS-DOS host. The same pack gives
+  byte-identical archives (tested across requests and servers).
+- **Verifying it.** `emverify` takes a directory, not a ZIP: unzip, then `emverify --key
+  root.pub.pem --tsa-root tsa-root.pem <runId>` with trust obtained independently. The handler
+  tests unzip every archive and run `evidence.Verify` (the verifier `emverify` runs) on it. A ZIP
+  argument to `emverify` (PRD UJ-7 step 3) is not built.
+
+**The PDFs** are rendered by the deterministic writer of ADR-0011 from exactly the data the HTML
+endpoints use: the run report behind the same gate (`409` for a missing, mismatched or failing
+pack), the weekly report from the verified ledger and change log (`503` if either does not
+verify). The run report carries its generation time ("Date of report", `/CreationDate`, from the
+server clock), so its bytes and tag change with that time; the weekly PDF has no date and is
+byte-identical for the same week and inputs.
+
+**Headers.** `ETag` is the SHA-256 of the exact body, as for the lists; a matching `If-None-Match`
+gives `304` with no body, and only after the body was built from material that verified on this
+request. `Repr-Digest` follows RFC 9530 §3 (Digest Fields, <https://www.rfc-editor.org/rfc/rfc9530>,
+read 2026-12-16): a Structured Fields Dictionary whose key is the algorithm (`sha-256`, registered
+as "Active" in §7.2) and whose value is a Byte Sequence (RFC 8941 §3.3.5, base64 between colons):
+`Repr-Digest: sha-256=:<base64 of the SHA-256>:`. The body is sent without content coding, so the
+representation data is the body. The JSON security headers (including the `sandbox` CSP) apply
+unchanged; the files are downloads, not pages.
+
+**Web app.** The run page shows "Download evidence pack (ZIP)" and "Download report (PDF)" next
+to the HTML report link when the run detail says the pack verifies, and the Weekly page a
+"Download PDF" link. They are plain same-origin `<a href download>` links: the browser sends the
+`__Host-em_session` cookie (SameSite=Lax, same origin), and the SPA's CSP restricts fetches and
+embedding, not downloads. An API token client sends `Authorization: Bearer` as usual. The server
+checks the pack again on every download, so a pack that changed after the page was loaded is
+refused with a problem document instead of the file.
+
+**Not built.** Period packs (`emctl bundle`) are not served: the server has no notion of a period
+pack yet (no route builds, stores or verifies one; see "Planned"). No ZIP of the period pack, no
+`emverify pack.zip`.
+
 ## Verified data only
 
 - **Ledger.** Each request reads `ledger.jsonl` in full and hashes it. If the SHA-256 equals the
@@ -243,7 +322,7 @@ What the data does **not** support yet, so the response leaves it out rather tha
   still caught. Parsing the bytes that were hashed means the file cannot change between check and
   use. A failing ledger is never cached. The snapshot is immutable; a mutex guards only the cache
   pointer, so concurrent requests are safe (tested with `-race`).
-- **Run packs.** Verified on every detail or report request. No cache, because a pack can be
+- **Run packs.** Verified on every detail, report or download request. No cache, because a pack can be
   tampered with at any time. At most 4 verifications run at once (`Options.MaxConcurrentVerify`).
 - **Trust inputs**, in order: material the operator passes to `emserver` (`--key`, `--tsa-root`,
   `--key-history`, read once at start), else the store's `keys/` directory (re-read per request
@@ -346,6 +425,15 @@ What the data does **not** support yet, so the response leaves it out rather tha
   ledger; a tampered pack → 200 with V12 failing and report 409; a missing or swapped pack; trust
   sources (operator, store, pack, wrong key, corrupt files); Host allow-list; gaps; concurrency
   and determinism.
+- **Downloads** (`download_test.go`): every run's ZIP holds exactly the pack's files, sorted,
+  stored, at 1980-01-01, with no extra field in the central directory or the local headers; it is
+  byte-identical across requests and servers; unzipped, it verifies with `evidence.Verify` and
+  independently supplied trust; `ETag`, `Repr-Digest`, `Content-Disposition`, `304`, HEAD.
+  Refusals (`409`, no download headers, an old tag does not give `304`): a pack that does not
+  verify, a wrong operator key, a missing or swapped pack, an extra file, a symbolic link to a
+  file outside the pack, a symlinked `captures/` directory, a symlinked run directory, a pack over
+  the limit (`pack-too-large`). The PDFs equal `report.RenderPDF` / `RenderWeeklyPDF` of the
+  same data byte for byte, and the run PDF has the report's gate.
 
 ## Planned (not built)
 
@@ -355,8 +443,8 @@ What the data does **not** support yet, so the response leaves it out rather tha
    (FR-ADM-03), per-tenant authorisation once the store is multi-tenant (ADR-0002).
 2. **Write endpoints**: trigger a run, acknowledge an issue, build a period pack. Each will need
    auth, CSRF protection for browser sessions, and an audit log first.
-3. Period packs and their report over the API (`bundle.Verify`, `report.BuildPeriod`), and the
-   key history. (Published ledger heads: built, `GET /api/v1/heads`.)
+3. Period packs and their report over the API (`bundle.Verify`, `report.BuildPeriod`), including
+   a period-pack ZIP download like the run pack's, and the key history. (Published ledger heads: built, `GET /api/v1/heads`.)
 4. Rate limiting; streaming of large ledgers; caching of per-pack verification keyed on pack
    content. (Pagination of drift events, issues and gaps, and `ETag` / `If-None-Match`: built,
    see above.)

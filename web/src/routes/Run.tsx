@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { reportUrl, type Check, type RunDetail, type TrustSource } from "../api/client";
+import { packUrl, reportPdfUrl, reportUrl, type Check, type RunDetail, type TrustSource } from "../api/client";
 import { runQuery } from "../api/queries";
 import { Badge, VerdictBadge } from "../components/Badge";
 import { Hash } from "../components/Hash";
@@ -97,21 +97,41 @@ function ReportLink({ d }: { d: RunDetail }) {
   if (!available) {
     return (
       <p className="text-sm">
-        No HTML report: the server produces it only for a pack that is present, matches the ledger&apos;s manifest hash
-        and verifies.
+        No report and no evidence pack download: the server produces them only for a pack that is present, matches the
+        ledger&apos;s manifest hash and verifies.
       </p>
     );
   }
   return (
-    <a
-      href={reportUrl(d.run.runId)}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="inline-flex items-center gap-1 font-semibold"
-    >
-      Open the Validation Evidence Report <ExternalIcon />
-      <span className="sr-only">(opens in a new tab)</span>
-    </a>
+    <>
+      <a
+        href={reportUrl(d.run.runId)}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-1 font-semibold"
+      >
+        Open the Validation Evidence Report <ExternalIcon />
+        <span className="sr-only">(opens in a new tab)</span>
+      </a>
+      <a href={reportPdfUrl(d.run.runId)} download className="font-semibold">
+        Download report (PDF)
+      </a>
+      <a href={packUrl(d.run.runId)} download className="font-semibold">
+        Download evidence pack (ZIP)
+      </a>
+    </>
+  );
+}
+
+function VerifyHint({ d }: { d: RunDetail }) {
+  if (!(d.pack.present && d.pack.matchesLedger && d.verification.ok)) return null;
+  return (
+    <p className="mb-6 max-w-3xl text-sm text-muted">
+      The server checks the pack again before each download and refuses one that no longer verifies. To check the
+      evidence pack yourself, unzip it and run{" "}
+      <code className="font-mono break-all">emverify --key root.pub.pem --tsa-root tsa-root.pem {d.run.runId}</code>{" "}
+      with a publisher key and TSA root you obtained independently.
+    </p>
   );
 }
 
@@ -133,6 +153,7 @@ function RunBody({ d }: { d: RunDetail }) {
         </span>
         <ReportLink d={d} />
       </div>
+      <VerifyHint d={d} />
 
       <Section title="Verification" id="verification-heading">
         <div className="space-y-3">

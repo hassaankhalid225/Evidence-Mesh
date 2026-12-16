@@ -99,7 +99,8 @@ merge, stamp); it has no text layout engine, so it is not an option for writing 
 - **Output.** `emctl weekly` (and `emctl schedule --weekly-out`) writes `weekly-<week>.pdf` after
   the `.html` and `.json`; if the PDF is missing while the JSON exists, the scheduler renders it
   from that JSON (the PDF is a function of the JSON, tested byte for byte). `emctl report --pdf`
-  writes `<name>.pdf` next to the HTML. The API (`internal/api`) does not serve PDFs yet.
+  writes `<name>.pdf` next to the HTML. The API serves the run report and the weekly report as PDF
+  (`/api/v1/runs/{runId}/report.pdf`, `/api/v1/weekly/report.pdf`, `docs/architecture/API.md`).
 
 ## PDF/A: not claimed, not feasible in this step
 PDF/A is ISO 19005; the ISO text is not freely available and was **not** read for this ADR. The
@@ -144,6 +145,6 @@ further clause-level requirement (for example on the trailer `/ID`, or on Info/X
    with a `ToUnicode` map so that non-Latin text can be shown; add XMP metadata with the PDF/A
    identification; resolve the colour requirement from ISO 19005 itself; validate with veraPDF in
    CI. Only then may a report say "PDF/A".
-2. Serve PDFs from the API (`/api/v1/weekly` and the run report) once `internal/api` is free.
-3. Email delivery of the weekly PDF + JSON (FR-ALR-04).
+2. ~~Serve PDFs from the API~~: done (2026-12-16, `docs/architecture/API.md` "Downloads").
+3. ~~Email delivery of the weekly PDF + JSON (FR-ALR-04)~~: done (2026-12-16, `WEEKLY_REPORT.md` §6).
 4. Optional: link annotations for URLs (the weekly report prints the URL as text today).

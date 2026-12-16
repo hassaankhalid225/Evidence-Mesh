@@ -136,6 +136,11 @@ versioning: [SemVer](https://semver.org/).
   provider, evidence type, stream pattern, kind, drift state and severity. The file names
   environment variables for credentials and is checked before anything is sent.
   `emctl alerts --dry-run` shows which routes each pending alert would go to.
+- Known-limitations registry (F-ENG-04, `internal/limits`): the providers' documented limitations
+  gathered under a version (`lr-1.0.0`) and a content hash pinned by a test; every entry is checked
+  (ID, rule in the rule set, a kind and field from the provider's catalogue, a reason, an https
+  provider source). `emctl limitations [--json | --write FILE]`;
+  `docs/methodology/LIMITATIONS.md` is generated from the code and a test keeps it current.
 - `emctl alerts --test`: one delivery-test alert (kind `test`, no ledger entry, no test result) to
   every destination, routes included whatever their filter; reports each and exits 1 on any
   failure (PRD FR-WEB-05 test-send).
@@ -162,6 +167,17 @@ versioning: [SemVer](https://semver.org/).
   issues. Linked provider changes (`changeLinks`, from the watcher's verified link log, with
   who linked them and why) are shown with the issue. Not yet: raw response bodies, page tokens,
   recommended action and change-event export.
+- Downloads (PRD UJ-3 "download the proof", FR-WEB-03): `GET /api/v1/runs/{runId}/pack` serves
+  the run's evidence pack as a deterministic ZIP (entries sorted, stored, fixed 1980-01-01 time,
+  no extra fields) only when the pack matches the ledger and verifies on the request; the server
+  reads each file once (regular files at pack-layout paths only, through `os.Root`), verifies
+  exactly those bytes and archives them; otherwise `409 pack-not-verified` (or `409
+  pack-too-large` over the 256 MiB download limit). `GET /api/v1/runs/{runId}/report.pdf` and
+  `GET /api/v1/weekly/report.pdf?week=` serve the PDFs of ADR-0011 from the same data and gate as
+  the HTML reports. Each download carries `ETag` (SHA-256, `304` on `If-None-Match`), an RFC 9530
+  `Repr-Digest` and `Content-Disposition: attachment`. Web app: "Download evidence pack (ZIP)"
+  and "Download report (PDF)" on the run page (with the `emverify` command for the unzipped
+  pack), "Download PDF" on the Weekly page. Not built: period packs over the API.
 
 ### Changed
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots

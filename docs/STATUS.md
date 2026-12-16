@@ -25,7 +25,7 @@ _Last updated: 2026-12-15 (session 1, later)_
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
 Next: the KMS signer client (needs an AWS account), live connector runs (need the founder's
-tenants), and the web app's next slice (pack download).
+tenants), and period packs on the server (pack builder, UJ-4).
 
 The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
@@ -162,6 +162,12 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   inline scripts or styles) and passed axe-core (WCAG 2.2 A/AA) on every page in both themes.
   A 401 sends the browser to the server's sign-in. `make build-full` embeds it in `emserver`,
   which serves it at `/` under its own strict CSP (checked in Chromium: no console errors).
+- **Downloads** (UJ-3): `GET /api/v1/runs/{runId}/pack` serves a run's evidence pack as a
+  deterministic ZIP (stored, sorted, fixed dates) only when it verifies on the request; the ZIP is
+  built from the same bytes that were verified, symlinks and extra files are refused, and the
+  unzipped pack passes `emverify`. The run report and the weekly report are served as PDF. ETag,
+  `Repr-Digest` (RFC 9530). The web app links them on the Run and Weekly pages. Not yet: period
+  packs on the server; `emverify` reads a directory, not the ZIP.
 - **Drift issue detail** (F-WEB-02, UJ-2; `GET /api/v1/drift/issues/detail`, page
   `/drift/issue`): the issue's state history, open since and age, the rule's catalogue text, the
   runs compared (last PASS before the issue, first and latest run that saw it, each pack verified
@@ -188,6 +194,11 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   and the wording lint, and `qpdf --check` is clean. `emctl weekly` writes `.pdf` with `.html` and
   `.json`; `emctl report --pdf` for run and period reports. Not PDF/A: standard fonts are named,
   not embedded (ADR-0011 lists what PDF/A would need).
+- **Known-limitations registry** (F-ENG-04, `internal/limits`, `docs/methodology/LIMITATIONS.md`):
+  one versioned, hashed list of the providers' documented limitations (one entry today, for M365
+  immutable IDs; Gmail and Slack caveats are avoided by their recipes and recorded in their
+  provider documents). Entries are checked against the rule and kind catalogues; the document is
+  generated (`emctl limitations --write`).
 - **Customer templates** (FR-EVD-10, F-EVD-09, F-DRF-07, `internal/templates`,
   `docs/user-guide/TEMPLATES.md`): `emctl templates` writes four editable, unsigned documents
   (DOCX and Markdown) marked "To be completed and signed by the customer": end-user requirements,
@@ -249,7 +260,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 3. Postgres queue and checkpointed campaign steps (ADR-0002), and M365 streams in `emctl schedule`
    once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
-5. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP, veraPDF in CI), PDFs over the API, the weekly report to chat;
+5. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP, veraPDF in CI);
    a first live Slack, Teams or email delivery. API: period-pack endpoints, write endpoints, token
    scopes; more web app pages on the OpenAPI contract. Change watcher: an OpenAPI YAML
    differ if ever needed.

@@ -189,3 +189,35 @@ func TestFixturesValidateUsesProviderCatalogue(t *testing.T) {
 		t.Fatalf("unknown provider accepted: code %d err %q", code, e)
 	}
 }
+
+func TestLimitationsCommand(t *testing.T) {
+	code, out, e := runCLI("limitations")
+	if code != 0 || !strings.Contains(out, "Registry **`lr-") || !strings.Contains(out, "m365-mail-immutable-id-archive") {
+		t.Fatalf("markdown: %d %q %q", code, out, e)
+	}
+	code, out, _ = runCLI("limitations", "--json")
+	if code != 0 || !strings.Contains(out, `"hash": "sha256:`) || !strings.Contains(out, `"rule": "ID-001"`) {
+		t.Fatalf("json: %d %q", code, out)
+	}
+	dir := t.TempDir()
+	doc := filepath.Join(dir, "L.md")
+	if err := os.WriteFile(doc, []byte("# x\n<!-- BEGIN GENERATED LIMITATIONS REGISTRY (emctl limitations) -->\nold\n<!-- END GENERATED LIMITATIONS REGISTRY -->\ntail\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, e := runCLI("limitations", "--write", doc); code != 0 {
+		t.Fatal(e)
+	}
+	b, _ := os.ReadFile(doc) // #nosec G304 -- test temp dir
+	if strings.Contains(string(b), "old") || !strings.HasSuffix(string(b), "tail\n") || !strings.Contains(string(b), "ID-001") {
+		t.Errorf("written: %s", b)
+	}
+	if err := os.WriteFile(doc, []byte("no markers"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runCLI("limitations", "--write", doc); code != 1 {
+		t.Error("no markers accepted")
+	}
+	if code, _, _ := runCLI("limitations", "--json", "--write", doc); code != 2 {
+		t.Error("both flags accepted")
+	}
+}
