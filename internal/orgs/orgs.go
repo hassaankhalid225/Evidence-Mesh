@@ -29,6 +29,10 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
+	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
+	"github.com/hassaankhalid225/evidence-mesh/internal/grant"
 )
 
 // MaxFileBytes caps the size of an organisations file.
@@ -294,4 +298,64 @@ func Check(list []Organisation) error {
 		}
 	}
 	return nil
+}
+
+// Summary is what CheckCredentials read from one organisation's credential files.
+type Summary struct {
+	ID                  string
+	Tokens, People      int // API tokens; people in the roles file
+	Grants, GrantTokens int // auditor grants; of those, grants held by a token
+	HasTokens, HasRoles bool
+	HasGrants           bool
+}
+
+// CheckCredentials reads every organisation's token, roles and grants file strictly (the same
+// parsers emserver uses) and refuses an API token or grant token hash held by two organisations:
+// a credential must resolve to exactly one organisation (ADR-0017 §3). It returns what each file
+// holds, in list order.
+func CheckCredentials(list []Organisation) ([]Summary, error) {
+	tokenOwner, grantOwner := map[string]string{}, map[string]string{}
+	out := make([]Summary, 0, len(list))
+	for _, o := range list {
+		s := Summary{ID: o.ID, HasTokens: o.APITokens != "", HasRoles: o.Roles != "", HasGrants: o.AuditorGrants != ""}
+		if o.APITokens != "" {
+			entries, err := apitoken.ReadFile(o.APITokens)
+			if err != nil {
+				return nil, fmt.Errorf("orgs: organisation %q: API tokens: %w", o.ID, err)
+			}
+			for _, e := range entries {
+				if prev, dup := tokenOwner[e.SHA256]; dup {
+					return nil, fmt.Errorf("orgs: the API token %q of organisation %q is also in organisation %q's token file; a token belongs to one organisation", e.Name, o.ID, prev)
+				}
+				tokenOwner[e.SHA256] = o.ID
+			}
+			s.Tokens = len(entries)
+		}
+		if o.Roles != "" {
+			t, err := authz.ReadRolesFile(o.Roles)
+			if err != nil {
+				return nil, fmt.Errorf("orgs: organisation %q: roles: %w", o.ID, err)
+			}
+			s.People = t.Len()
+		}
+		if o.AuditorGrants != "" {
+			gs, err := grant.ReadFile(o.AuditorGrants)
+			if err != nil {
+				return nil, fmt.Errorf("orgs: organisation %q: auditor grants: %w", o.ID, err)
+			}
+			for _, g := range gs {
+				if g.SHA256 == "" {
+					continue
+				}
+				s.GrantTokens++
+				if prev, dup := grantOwner[g.SHA256]; dup {
+					return nil, fmt.Errorf("orgs: the grant token of grant %q of organisation %q is also in organisation %q's grants file; a grant belongs to one organisation", g.Name, o.ID, prev)
+				}
+				grantOwner[g.SHA256] = o.ID
+			}
+			s.Grants = len(gs)
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }

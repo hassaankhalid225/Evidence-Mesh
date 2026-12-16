@@ -181,7 +181,11 @@ func checkOrgs(list []OrgOptions, opts Options) error {
 			owner[p] = o.ID
 		}
 	}
-	return orgs.Check(paths)
+	if err := orgs.Check(paths); err != nil {
+		return err
+	}
+	_, err := orgs.CheckCredentials(paths)
+	return err
 }
 
 func cleanOrEmpty(p string) string {
@@ -191,8 +195,8 @@ func cleanOrEmpty(p string) string {
 	return filepath.Clean(p)
 }
 
-// checkOrgCredentials refuses a token or grant token hash held by two organisations (it could not
-// be resolved to one), and an organisation nobody can reach.
+// checkOrgCredentials refuses an organisation nobody can reach. (A token or grant token hash held
+// by two organisations is refused earlier, by orgs.CheckCredentials in checkOrgs.)
 func checkOrgCredentials(list []*orgServer, oidc bool) error {
 	if oidc {
 		roles := false
@@ -203,37 +207,9 @@ func checkOrgCredentials(list []*orgServer, oidc bool) error {
 			return errors.New("api: OIDC sign-in with several organisations needs a roles file in at least one: a session belongs to an organisation whose roles file names the person")
 		}
 	}
-	tokenOwner, grantOwner := map[string]string{}, map[string]string{}
 	for _, o := range list {
 		if o.creds.tokens == nil && o.creds.grants == nil && (o.creds.roles == nil || !oidc) {
 			return fmt.Errorf("api: organisation %q has no API tokens, no auditor grants and no roles file with OIDC: nobody could reach it", o.id)
-		}
-		if o.creds.tokens != nil {
-			entries, err := apitoken.ReadFile(o.creds.tokens.Path())
-			if err != nil {
-				return fmt.Errorf("api: organisation %q: API tokens: %w", o.id, err)
-			}
-			for _, e := range entries {
-				if prev, dup := tokenOwner[e.SHA256]; dup {
-					return fmt.Errorf("api: the API token %q of organisation %q is also in organisation %q's token file; a token belongs to one organisation", e.Name, o.id, prev)
-				}
-				tokenOwner[e.SHA256] = o.id
-			}
-		}
-		if o.creds.grants != nil {
-			gs, err := grant.ReadFile(o.creds.grants.Path())
-			if err != nil {
-				return fmt.Errorf("api: organisation %q: auditor grants: %w", o.id, err)
-			}
-			for _, g := range gs {
-				if g.SHA256 == "" {
-					continue
-				}
-				if prev, dup := grantOwner[g.SHA256]; dup {
-					return fmt.Errorf("api: the grant token of grant %q of organisation %q is also in organisation %q's grants file; a grant belongs to one organisation", g.Name, o.id, prev)
-				}
-				grantOwner[g.SHA256] = o.id
-			}
 		}
 	}
 	return nil

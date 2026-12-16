@@ -3,8 +3,13 @@ package orgs
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
+	"github.com/hassaankhalid225/evidence-mesh/internal/grant"
 )
 
 func TestParseValid(t *testing.T) {
@@ -149,5 +154,71 @@ func TestLoadChecksFilesOnDisk(t *testing.T) {
 	}
 	if _, err := Load(filepath.Join(dir, "absent.json")); err == nil {
 		t.Fatal("missing file accepted")
+	}
+}
+
+func TestCheckCredentials(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+	file := func(name string) string { return filepath.Join(dir, name) }
+	if _, err := apitoken.Add(file("a-tokens"), "a-ci", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apitoken.Add(file("b-tokens"), "b-ci", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file("a-roles"), []byte(`{"version":1,"people":[{"subject":"s","role":"Owner"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := grant.Add(file("a-grants"), grant.Request{Name: "g", Token: true, Runs: []string{"run_0123456789abcdef0123456789abcdef"},
+		Now: now, Expires: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := grant.Add(file("a-grants"), grant.Request{Name: "p", Subject: "s", Runs: []string{"run_0123456789abcdef0123456789abcdef"},
+		Now: now, Expires: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	list := []Organisation{
+		{ID: "a", APITokens: file("a-tokens"), Roles: file("a-roles"), AuditorGrants: file("a-grants")},
+		{ID: "b", APITokens: file("b-tokens")},
+	}
+	got, err := CheckCredentials(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Summary{{ID: "a", Tokens: 1, People: 1, Grants: 2, GrantTokens: 1, HasTokens: true, HasRoles: true, HasGrants: true},
+		{ID: "b", Tokens: 1, HasTokens: true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+	// The same token line in both organisations' files is refused; so is the same grant token.
+	copyFile := func(from, to string) {
+		b, err := os.ReadFile(file(from))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file(to), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyFile("a-tokens", "dup-tokens")
+	copyFile("a-grants", "dup-grants")
+	for name, l := range map[string][]Organisation{
+		"token": {list[0], {ID: "b", APITokens: file("dup-tokens")}},
+		"grant": {list[0], {ID: "b", AuditorGrants: file("dup-grants")}},
+	} {
+		if _, err := CheckCredentials(l); err == nil || !strings.Contains(err.Error(), "belongs to one organisation") {
+			t.Errorf("%s in two organisations: %v", name, err)
+		}
+	}
+	// A malformed or missing file is an error naming the organisation.
+	if err := os.WriteFile(file("bad"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range [][]Organisation{{{ID: "z", APITokens: file("bad")}}, {{ID: "z", Roles: file("bad")}}, {{ID: "z", AuditorGrants: file("bad")}},
+		{{ID: "z", APITokens: file("missing")}}} {
+		if _, err := CheckCredentials(l); err == nil || !strings.Contains(err.Error(), `"z"`) {
+			t.Errorf("%+v: %v", l, err)
+		}
 	}
 }
