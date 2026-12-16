@@ -427,6 +427,11 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   paths; each is reconciled against ground truth and against the other; the pack shows per-path
   verdicts and divergent signatures. Simulator `export` path and Gmail `list` vs `list-raw`
   (contract fake). Not built: Purview, Vault and Slack-export paths (need licensed tenants).
+- **Several organisations on one server** (F-ADM-06 / FR-ADM-04, ADR-0018): `emserver --orgs`
+  serves organisations each with its own store, keys and credential files; the organisation comes
+  from the credential, never from the request; a route-table test and a fuzz test prove no
+  cross-organisation reads. `emctl orgs check`. Not built: per-organisation sign-in providers,
+  organisation admin over HTTP, per-organisation audit log (no audit log yet).
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).
