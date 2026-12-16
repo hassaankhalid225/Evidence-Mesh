@@ -1506,7 +1506,7 @@ components:
       additionalProperties: false
       required: [schema, runId, provider, evidenceType, tenant, fixture, recipe, ruleSet, engineVersion, collectorVersion,
         collectionStarted, collectionEnded, counts, verdict, findings, findingsByRule, seedCheck, criteriaAssessment, resultHash,
-        configurationFingerprint, tsa, wording]
+        configurationFingerprint, configurationComponents, tsa, wording]
       properties:
         schema: {type: string}
         runId: {$ref: "#/components/schemas/RunId"}
@@ -1561,8 +1561,30 @@ components:
             - {type: "null"}
         resultHash: {type: string}
         configurationFingerprint: {type: string, description: "SHA-256 of the configuration fingerprint components."}
+        configurationComponents:
+          description: >-
+            Every component of the configuration fingerprint (PRD FR-EVD-04) as the signed manifest records it: first in the
+            engine's canonical order, then any other recorded component by name, so a component added later is listed too.
+            Two runs are compared component by component from these (the web app's run comparison).
+          type: array
+          items: {$ref: "#/components/schemas/FingerprintComponent"}
         tsa: {type: string}
         wording: {type: string}
+    FingerprintComponent:
+      description: One component of a run's configuration fingerprint.
+      type: object
+      additionalProperties: false
+      required: [name, sha256, described, detail]
+      properties:
+        name: {type: string, description: "Component name, e.g. engine, ruleSet, recipe, api, scopes."}
+        sha256: {type: string, pattern: "^[0-9a-f]{64}$", description: "SHA-256 of the component's canonical JSON, as recorded."}
+        described:
+          type: boolean
+          description: >-
+            True when detail is the value the component hashes, from the same signed manifest: only when its canonical JSON
+            hashes to sha256 exactly. False for a component this server does not know how to describe: only the hash is shown.
+        detail: {description: "The value the component hashes (any JSON value) when described; null otherwise."}
+      example: {name: ruleSet, sha256: "eccd543c046d1ce52e4fcd6a06e1fc2fb21920509058a4e829b95587f5f7c766", described: true, detail: "rs-1.4.0"}
     CriteriaAssessment:
       description: >-
         Criterion-by-criterion outcome from the signed manifest. A criterion is met when its findings outside documented known

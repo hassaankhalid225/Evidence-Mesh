@@ -39,6 +39,7 @@ export interface StreamSummary {
 }
 export interface RunListItem {
   runId: string;
+  seq: number;
   stream: string;
   at: string;
   verdict: string;

@@ -4,6 +4,7 @@ import { NotFoundPage } from "./routes/NotFound";
 import { OverviewPage } from "./routes/Overview";
 import { RunsPage } from "./routes/Runs";
 import { RunPage } from "./routes/Run";
+import { CompareRunsPage } from "./routes/CompareRuns";
 import { DriftPage } from "./routes/Drift";
 import { DriftIssuePage } from "./routes/DriftIssue";
 import { GapsPage } from "./routes/Gaps";
@@ -24,6 +25,12 @@ export interface RunsSearch {
   verdict?: (typeof VERDICTS)[number] | undefined;
   cursor?: string | undefined;
 }
+/** Run comparison: the two run IDs as typed (checked on the page, so a bad ID is reported). */
+export interface CompareSearch {
+  a?: string | undefined;
+  b?: string | undefined;
+}
+
 export interface DriftSearch {
   status?: (typeof ISSUE_STATUSES)[number] | undefined;
   stream?: string | undefined;
@@ -73,6 +80,14 @@ const runsRoute = createRoute({
 });
 
 const runRoute = createRoute({ getParentRoute: () => rootRoute, path: "/runs/$runId", component: RunPage });
+
+// A static segment ranks before the $runId parameter, so /runs/compare is never read as a run ID.
+const compareRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/runs/compare",
+  validateSearch: (s: Record<string, unknown>): CompareSearch => ({ a: str(s["a"], 64), b: str(s["b"], 64) }),
+  component: CompareRunsPage,
+});
 
 const driftRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -156,6 +171,7 @@ const routeTree = rootRoute.addChildren([
   overviewRoute,
   runsRoute,
   runRoute,
+  compareRoute,
   driftRoute,
   driftIssueRoute,
   gapsRoute,

@@ -352,7 +352,7 @@ func manifestSummary(m *evidence.Manifest) *ManifestSummary {
 		Counts: CountsSummary{ExpectedItems: m.Counts.ExpectedItems, CollectedItems: m.Counts.CollectedItems,
 			MatchedItems: m.Counts.MatchedItems, Requests: m.Counts.Requests, Captures: m.Counts.Captures},
 		Verdict: string(m.Results.Verdict), Findings: len(m.Results.Findings), FindingsByRule: []RuleCount{},
-		ResultHash: m.ResultHash, FingerprintSHA256: m.Fingerprint.SHA256, TSA: m.TSA, Wording: m.Wording}
+		ResultHash: m.ResultHash, FingerprintSHA256: m.Fingerprint.SHA256, FingerprintComponents: fingerprintComponents(m), TSA: m.TSA, Wording: m.Wording}
 	for rule, n := range m.Results.Stats.FindingsByRule {
 		ms.FindingsByRule = append(ms.FindingsByRule, RuleCount{Rule: rule, Count: n})
 	}
