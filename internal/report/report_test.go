@@ -126,3 +126,30 @@ func TestRenderRefusesForbiddenWording(t *testing.T) {
 		t.Errorf("forbidden wording rendered: %v", err)
 	}
 }
+
+// FR-SEED-04: the pack shows the scope manifest table and a SCOPE_EXCESS warning (section B and
+// the trust warnings from V19); the verdict is unaffected.
+func TestReportShowsScopeExcess(t *testing.T) {
+	dir := makePack(t, sim.NamedProfiles()["scope-excess"])
+	d, err := Build(dir, evidence.VerifyOptions{}, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Manifest.Results.Verdict != reconcile.Pass {
+		t.Errorf("verdict %s, want PASS", d.Manifest.Results.Verdict)
+	}
+	html, err := RenderHTML(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(html)
+	for _, want := range []string{"Provider identities and scopes", "SCOPE_EXCESS: sim.containers.write, sim.items.write",
+		"V19 Scope manifest and SCOPE_EXCESS warnings", sim.ScopeManifestVersion} {
+		if !strings.Contains(s, want) {
+			t.Errorf("report lacks %q", want)
+		}
+	}
+	if _, err := RenderPDF(d); err != nil {
+		t.Fatal(err)
+	}
+}

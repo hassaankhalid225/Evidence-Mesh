@@ -295,6 +295,10 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 		return nil, errors.New("freshly written pack failed verification:\n" + rep.Text())
 	}
 	printSeedChecks(stdout, name, o)
+	if sc := o.Manifest.Configuration.Scopes; sc != nil && len(sc.Warnings) > 0 {
+		fmt.Fprintf(stdout, "scopes   %-18s %s (configuration warning; the verdict does not depend on it)\n",
+			name, evidence.ScopeWarningsText(sc.Warnings))
+	}
 	res := &setResult{Outcome: o, Dir: dir, Report: rep}
 	if r.Ledger != nil {
 		if res.Events, err = recordRun(r.Ledger, dir, o, rep, stdout); err != nil {

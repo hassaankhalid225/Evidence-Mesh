@@ -59,6 +59,46 @@ type Data struct {
 	SeedIssues    []string
 	FailedChecks  int
 	RuleSetPinned bool
+	// Scopes is the scope manifest table (PRD FR-SEED-04), one row per role; empty when the pack
+	// records no scope manifest. ScopeNote names the manifest and how grants were observed.
+	Scopes    []ScopeRow
+	ScopeNote string
+}
+
+// ScopeRow is one role of the scope manifest table.
+type ScopeRow struct {
+	Role, Identity, Declared, Granted string
+	// Excess is "SCOPE_EXCESS: a, b" when the role was granted more than it declares, else "".
+	Excess string
+}
+
+// scopeRows renders the pack's scope record (nil: none).
+func scopeRows(r *evidence.ScopeRecord) ([]ScopeRow, string) {
+	if r == nil {
+		return nil, ""
+	}
+	granted := map[provider.Role]provider.GrantedScopes{}
+	for _, g := range r.Granted {
+		granted[g.Role] = g
+	}
+	excess := map[provider.Role][]string{}
+	for _, w := range r.Warnings {
+		excess[w.Role] = w.Scopes
+	}
+	var rows []ScopeRow
+	for _, rs := range r.Manifest.Roles {
+		row := ScopeRow{Role: string(rs.Role), Identity: orText(rs.Identity, "none"),
+			Declared: orText(strings.Join(r.Manifest.Declared(rs.Role), ", "), "none ("+rs.Note+")"), Granted: "not observed"}
+		if g, ok := granted[rs.Role]; ok {
+			row.Granted = orText(strings.Join(g.Scopes, ", "), "none") + " (" + g.Source + ")"
+		}
+		if x := excess[rs.Role]; len(x) > 0 {
+			row.Excess = provider.ScopeExcess + ": " + strings.Join(x, ", ")
+		}
+		rows = append(rows, row)
+	}
+	return rows, fmt.Sprintf("Scope manifest %s. Granted scopes observed from: %s. %s is a configuration warning: "+
+		"findings and the verdict do not depend on it.", r.Manifest.Version, r.Manifest.Observation, provider.ScopeExcess)
 }
 
 // ErrNotVerified is returned when a report is requested for a pack that does not verify.
@@ -118,6 +158,7 @@ func Build(packDir string, opts evidence.VerifyOptions, now time.Time) (*Data, e
 	d.ApplyTo = appliesTo(&plan, len(gt.Items), d.Children,
 		"The configuration recorded in section B, during the period between the two RFC 3161 time-stamps.")
 	d.DoesNotApply = doesNotCover()
+	d.Scopes, d.ScopeNote = scopeRows(rep.Manifest.Configuration.Scopes)
 	return d, nil
 }
 
