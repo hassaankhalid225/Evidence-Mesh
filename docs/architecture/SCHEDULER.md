@@ -1,6 +1,6 @@
 # Scheduler and run history (M4)
 
-_Status: v1 (offline, single process) · 2026-12-15 · Owner: engine_
+_Status: v1 (single process; queue in the state file or in PostgreSQL) · 2026-12-16 · Owner: engine_
 
 Test streams must run on a cadence without anyone typing `emctl demo`, and a drift that is first
 seen as **suspected** must be re-tested soon, not a whole interval later. This document describes
@@ -17,7 +17,10 @@ schedule spec (YAML) ──► Tick(now) ──► queue: run jobs ──► wor
 ```
 
 - **Spec** (`fixtures/schedules/*.yaml`): which streams run, how often, against which tenant.
-- **Queue** (`internal/queue`): durable jobs with leases, retries and per-tenant locks.
+- **Queue** (`internal/queue`): durable jobs with leases, retries and per-tenant locks. Two
+  implementations with the same semantics: `queue.Memory` (saved in the state file) and
+  `internal/queue/pgqueue` (PostgreSQL, §5.1). Both pass one conformance suite
+  (`internal/queue/queuetest`).
 - **Scheduler** (`internal/scheduler`): turns the spec into jobs (`Tick`), runs due jobs
   (`RunNext`, `Drain`, `Once`, `Loop`) through an injected `Runner`, and enqueues confirmation runs.
 - **Runner** (`cmd/emctl/schedule.go`): does for one stream exactly what `emctl demo --store` does
@@ -124,6 +127,40 @@ job. A job that was leased when the process died is re-leased once its lease exp
 
 `internal/queue` also offers `Memory.SaveFile` / `LoadFile` for using the queue on its own.
 
+### 5.1 Queue in PostgreSQL (`--queue-dsn-env NAME`)
+
+With `--queue-dsn-env NAME` the jobs live in PostgreSQL (ADR-0002, `internal/queue/pgqueue`) and
+the state file keeps only the stream state (no `queue` key). Everything else stays where it was:
+
+| What | Where |
+|---|---|
+| Jobs (pending, leased, done, failed; leases, attempts, last error) | PostgreSQL table `queue_jobs` (+ `schema_version`, sequence `queue_job_seq`) |
+| Stream state (next slot, active job IDs, counters, last verdict) | `<store>/schedule/<name>.state.json` |
+| Runs, drift ledger, keys, alert / watcher / weekly state | the store, unchanged |
+
+- The connection string is read **only** from the environment variable `NAME`; it is never a flag
+  value (a DSN given as `NAME` is refused without being echoed), never logged, and no error
+  contains it or its password. The start-up line says `queue postgres (DSN from $NAME)`. PostgreSQL
+  settings such as `search_path` or `sslmode` go in the DSN (use `sslmode=verify-full` for a remote
+  server).
+- The schema is created or upgraded on start (`Migrate`: embedded, versioned, idempotent,
+  serialised by an advisory lock). Once migrated, a role without `CREATE` privilege is enough
+  (grants in ADR-0002's implementation notes).
+- Semantics are those of §3, with time from the scheduler clock (never the database clock), so
+  `--now` simulated runs work unchanged. Per-tenant exclusion is a partial unique index over
+  leased jobs; leasing uses `SELECT … FOR UPDATE SKIP LOCKED` (details and citations in ADR-0002).
+- The file-backed and PostgreSQL modes refuse each other's state files (a file-backed state with
+  unfinished jobs, or a PostgreSQL-mode state in file-backed mode) instead of orphaning jobs.
+- Stream state and queue are no longer saved in one atomic write. A crash between them is
+  harmless for the same reason as in §4: the same slot gives the same job ID, and the queue
+  rejects the duplicate.
+- Use one database or schema per store: job IDs are unique per schedule, not across stores.
+
+Tests: `scripts/test-postgres.sh` starts a throwaway PostgreSQL 16 cluster (Unix socket only, in a
+temporary directory it removes afterwards), sets `EVIDENCEMESH_TEST_POSTGRES_DSN` and runs the
+queue tests and the `emctl` PostgreSQL test. Without that variable those tests skip; CI runs them
+against a `postgres:16` service container (job `postgres`).
+
 ## 6. Running it
 
 ```
@@ -132,6 +169,9 @@ make build
 bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store --once
 # keep running on the wall clock until interrupted (Ctrl-C saves state and exits)
 bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store
+# the same with the job queue in PostgreSQL (the DSN only ever in the environment)
+EM_QUEUE_DSN='host=/run/postgresql dbname=evidencemesh' \
+  bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store --once --queue-dsn-env EM_QUEUE_DSN
 # replay three days of schedule on a simulated clock, without waiting
 bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/sim --until 72h --now 2026-12-15T09:00:00Z
 # then, as for any run store
@@ -167,16 +207,13 @@ a failure is printed and retried later, and never stops test collection.
 
 ## 7. What is not built yet
 
-- **Postgres queue.** ADR-0002's production queue (`SELECT … FOR UPDATE SKIP LOCKED`, advisory
-  locks per tenant) is not implemented; there is no database in the offline build. The
-  `queue.Queue` and `queue.Inspector` interfaces are kept small so it can follow without changes to
-  the scheduler.
 - **Several processes on one store.** The in-memory queue is safe for many workers in one process,
   but two `emctl schedule` processes on the same store would each load their own copy of the state
-  file and could run the same job. Run one scheduler process per store.
+  file and could run the same job. With `--queue-dsn-env` the queue itself is safe for many
+  processes, but the stream state is still a file. Run one scheduler process per store.
 - **Checkpointed, resumable campaign steps.** A retried or re-leased job re-runs the whole fixture
   set (fresh seeding, new run ID). ADR-0002's per-step checkpoints are future work.
-- **Pruning.** Finished jobs stay in the state file. At a daily cadence this is a few hundred
-  small records a year; pruning can be added when it matters.
+- **Pruning.** Finished jobs stay in the state file (or in `queue_jobs`). At a daily cadence this
+  is a few hundred small records a year; pruning can be added when it matters.
 - **Real providers.** Only `provider: sim` is accepted. Scheduling the Microsoft 365 connector
   needs the live tenant and a credential source (see `docs/STATUS.md`).

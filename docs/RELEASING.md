@@ -44,6 +44,9 @@ accessed 2026-12-15). It lists what was actually linked, not what `go.mod` menti
   commit and every build setting (GOOS, GOARCH, CGO_ENABLED, -trimpath, …) as properties.
 - `components`: one `library` per linked module with a `pkg:golang/` Package URL and its
   `go.sum` hash (`h1:`) as a property; `dependencies` links them to the binary.
+  Since 2026-12-16 `emctl` links the PostgreSQL driver for the job queue (`github.com/lib/pq`
+  v1.12.3, no further modules; ADR-0002), so its SBOM lists it. `emverify` and `emserver` do not
+  link it: `emverify` stays free of any database dependency.
 - No `timestamp` and no `serialNumber` (both optional in CycloneDX 1.6; the spec says a serial
   number SHOULD be present). Leaving them out keeps the SBOM reproducible along with the binary.
 - Sources: CycloneDX 1.6 JSON reference https://cyclonedx.org/docs/1.6/json/ (required top-level

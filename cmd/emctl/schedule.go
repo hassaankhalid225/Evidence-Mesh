@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"syscall"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
 	"github.com/hassaankhalid225/evidence-mesh/internal/queue"
+	"github.com/hassaankhalid225/evidence-mesh/internal/queue/pgqueue"
 	"github.com/hassaankhalid225/evidence-mesh/internal/scheduler"
 )
 
@@ -40,11 +42,12 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	watchInterval := fs.Duration("watch-interval", 24*time.Hour, "minimum time between change-watcher polls")
 	weeklyOut := fs.String("weekly-out", "", "after jobs, write the Weekly Drift Report of the last complete ISO week into this directory once (see emctl weekly)")
 	weeklyEmailTo := fs.String("weekly-email-to", "", "email each weekly report once to these comma-separated addresses (needs --weekly-out; uses the --alert-email-from and --alert-smtp-* settings)")
+	queueDSNEnv := fs.String("queue-dsn-env", "", "keep the job queue in PostgreSQL (ADR-0002): name of the environment variable holding the connection string; the DSN itself is never a flag and never printed. Default: the queue lives in the state file")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *specPath == "" || *storeDir == "" || fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339] [--alerts] [--alert-webhook URL] [--alert-chat slack|teams] [--alert-email-to ADDRS] [--weekly-out DIR [--weekly-email-to ADDRS]]")
+		fmt.Fprintln(stderr, "usage: emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339] [--alerts] [--alert-webhook URL] [--alert-chat slack|teams] [--alert-email-to ADDRS] [--weekly-out DIR [--weekly-email-to ADDRS]] [--queue-dsn-env NAME]")
 		return errUsage
 	}
 	if *weeklyEmailTo != "" && *weeklyOut == "" {
@@ -72,11 +75,12 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		return err
 	}
 	statePath := filepath.Join(*storeDir, scheduleDir, spec.Name+".state.json")
-	prior, q, err := scheduler.LoadState(statePath, spec.Name, queue.DefaultBackoff)
+	sq, err := openScheduleQueue(ctx, *queueDSNEnv, statePath, spec.Name)
 	if err != nil {
 		return err
 	}
-	s, err := scheduler.New(scheduler.Config{Spec: spec, Queue: q, Runner: runner.run, Gaps: runner.recordGap, Log: stdout}, prior)
+	defer sq.close()
+	s, err := scheduler.New(scheduler.Config{Spec: spec, Queue: sq.queue, Runner: runner.run, Gaps: runner.recordGap, Log: stdout}, sq.prior)
 	if err != nil {
 		return err
 	}
@@ -102,7 +106,7 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		}
 	}
 	persist := func() error {
-		if err := scheduler.SaveState(statePath, s, q); err != nil {
+		if err := scheduler.SaveState(statePath, s, sq.memory); err != nil {
 			return err
 		}
 		if al != nil {
@@ -121,7 +125,7 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		return nil
 	}
 	opts := scheduler.LoopOptions{Persist: persist}
-	fmt.Fprintf(stdout, "schedule %s: %d stream(s), clock %s, state %s\n", spec.Name, len(spec.Streams), clockName(clock), statePath)
+	fmt.Fprintf(stdout, "schedule %s: %d stream(s), clock %s, state %s, queue %s\n", spec.Name, len(spec.Streams), clockName(clock), statePath, sq.name)
 	switch {
 	case *once:
 		_, err = s.Once(ctx, clock, opts)
@@ -149,6 +153,50 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	}
 	printScheduleState(stdout, spec, s.States())
 	return nil
+}
+
+// scheduleQueue is the job queue of `emctl schedule` and the stream state that goes with it.
+type scheduleQueue struct {
+	queue  scheduler.JobQueue
+	memory *queue.Memory // the file-backed queue saved with the stream state; nil for PostgreSQL
+	prior  map[string]scheduler.StreamState
+	name   string // for the log: never contains the DSN
+	close  func()
+}
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// openScheduleQueue opens the file-backed in-memory queue (dsnEnv empty) or the PostgreSQL queue
+// whose DSN is in the environment variable dsnEnv. The DSN is a credential: it is read only from
+// the environment, and no message or error here or in pgqueue contains it.
+func openScheduleQueue(ctx context.Context, dsnEnv, statePath, schedule string) (*scheduleQueue, error) {
+	if dsnEnv == "" {
+		prior, q, err := scheduler.LoadState(statePath, schedule, queue.DefaultBackoff)
+		if err != nil {
+			return nil, err
+		}
+		return &scheduleQueue{queue: q, memory: q, prior: prior, name: "file (in the state file)", close: func() {}}, nil
+	}
+	if !envName.MatchString(dsnEnv) {
+		return nil, errors.New("--queue-dsn-env takes the NAME of an environment variable (letters, digits, _), not a connection string")
+	}
+	dsn := os.Getenv(dsnEnv)
+	if dsn == "" {
+		return nil, fmt.Errorf("--queue-dsn-env: environment variable %s is empty or not set", dsnEnv)
+	}
+	prior, err := scheduler.LoadStreams(statePath, schedule)
+	if err != nil {
+		return nil, err
+	}
+	pq, err := pgqueue.Open(ctx, dsn, queue.DefaultBackoff)
+	if err != nil {
+		return nil, fmt.Errorf("queue database from $%s: %w", dsnEnv, err)
+	}
+	if err := pq.Migrate(ctx); err != nil {
+		pq.Close()
+		return nil, fmt.Errorf("queue database from $%s: %w", dsnEnv, err)
+	}
+	return &scheduleQueue{queue: pq, prior: prior, name: "postgres (DSN from $" + dsnEnv + ")", close: pq.Close}, nil
 }
 
 func scheduleClock(now string) (scheduler.Clock, error) {

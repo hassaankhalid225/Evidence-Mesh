@@ -556,3 +556,53 @@ func TestStateRoundTrip(t *testing.T) {
 		t.Errorf("state without streams: %v %v", st, err)
 	}
 }
+
+// With an external queue (PostgreSQL) the state file holds only the stream state; the two modes
+// refuse each other's files rather than lose or orphan jobs.
+func TestExternalQueueState(t *testing.T) {
+	r := &fakeRunner{script: map[string][]RunOutcome{"a": {suspected("a")}}}
+	spec := testSpec(stream("a", "t", 24*time.Hour))
+	s, q, _ := newTest(t, spec, r)
+	if _, err := s.Once(ctx, NewFakeClock(t0), LoopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	external := filepath.Join(dir, "external.json")
+	if err := SaveState(external, s, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(external); strings.Contains(string(b), `"queue"`) {
+		t.Errorf("external-queue state embeds a queue:\n%s", b)
+	}
+	streams, err := LoadStreams(external, "test")
+	if err != nil || !reflect.DeepEqual(streams, s.States()) {
+		t.Fatalf("LoadStreams: %+v %v", streams, err)
+	}
+	if _, _, err := LoadState(external, "test", queue.DefaultBackoff); err == nil || !strings.Contains(err.Error(), "external") {
+		t.Errorf("file-backed load of an external-queue state: %v", err)
+	}
+	if _, err := LoadStreams(external, "other"); err == nil {
+		t.Error("state of another schedule accepted")
+	}
+	if fresh, err := LoadStreams(filepath.Join(dir, "none.json"), "test"); err != nil || len(fresh) != 0 {
+		t.Errorf("missing state file: %v %v", fresh, err)
+	}
+	// A file-backed state with an unfinished job (the pending confirmation) is refused.
+	fileBacked := filepath.Join(dir, "file.json")
+	if err := SaveState(fileBacked, s, q); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadStreams(fileBacked, "test"); err == nil || !strings.Contains(err.Error(), "unfinished") {
+		t.Errorf("external load of a file-backed state with active jobs: %v", err)
+	}
+	// Once every job is finished, switching to the external queue keeps the stream state.
+	if _, err := s.Once(ctx, NewFakeClock(t0.Add(15*time.Minute)), LoopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveState(fileBacked, s, q); err != nil {
+		t.Fatal(err)
+	}
+	if streams, err := LoadStreams(fileBacked, "test"); err != nil || streams["a"].Confirmations != 1 {
+		t.Errorf("external load of a drained file-backed state: %+v %v", streams, err)
+	}
+}

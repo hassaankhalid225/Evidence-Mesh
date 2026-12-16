@@ -29,6 +29,42 @@ jobs:
         run: ./scripts/demo.sh
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+  postgres:
+    # ADR-0002: the PostgreSQL job queue (internal/queue/pgqueue) runs the same conformance suite
+    # as the in-memory queue, plus the emctl schedule --queue-dsn-env test, against a real server.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # postgres:16 (16.16 on 2026-12-16). Pinned by the digest of its multi-platform image
+        # index, checked against registry-1.docker.io on 2026-12-16 (sha256 of the index body).
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: evidencemesh
+          POSTGRES_DB: evidencemesh
+          # Throwaway database on the ephemeral runner, for this job only: no password to leak.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U evidencemesh -d evidencemesh"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      EVIDENCEMESH_TEST_POSTGRES_DSN: postgres://evidencemesh@localhost:5432/evidencemesh?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: wait for PostgreSQL
+        run: timeout 60 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/5432) 2>/dev/null; do sleep 1; done'
+      - name: queue conformance and emctl schedule --queue-dsn-env against PostgreSQL 16
+        env:
+          EVIDENCEMESH_TEST_POSTGRES_REQUIRED: "1" # fail instead of skipping without a database
+        run: |
+          go test -race -count=1 ./internal/queue/...
+          go test -race -count=1 -run Postgres ./cmd/emctl/
   reproducible:
     # FR-CLI-02: every release binary (6 platforms) is built twice, from copies of the commit at
     # two different paths, and must be byte-identical; SBOM generation is exercised too.

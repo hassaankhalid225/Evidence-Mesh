@@ -185,8 +185,25 @@ versioning: [SemVer](https://semver.org/).
   fields. RSS needs an absolute site link, so `emserver --public-url` (new) enables it; the URL
   comes from configuration, never from the request. Deterministic; OpenAPI schemas and contract
   test. The web app links to the Atom and JSON feeds.
+- PostgreSQL job queue (ADR-0002, `internal/queue/pgqueue`): `queue.Queue` and `queue.Inspector`
+  with the in-memory queue's semantics (lease order, expiry, deterministic backoff, max attempts,
+  permanent failures, per-lock-key exclusion). Leasing with `SELECT … FOR UPDATE SKIP LOCKED`;
+  per-tenant exclusion by a partial unique index; times stored as int64 nanoseconds and IDs with
+  `COLLATE "C"`; time only from the caller, so simulated clocks work. Embedded, versioned
+  migration (`schema_version`, idempotent, advisory-locked `Migrate`). Driver `github.com/lib/pq`
+  v1.12.3 (no dependencies); pgx was not used because the releases that build with Go 1.24 have
+  known vulnerabilities (ADR-0002 implementation notes).
+- Shared queue conformance suite (`internal/queue/queuetest`), run against the in-memory and the
+  PostgreSQL queue: a differential transcript compared step by step, and concurrency cases under
+  `-race`. `scripts/test-postgres.sh` runs the PostgreSQL tests against a throwaway local
+  PostgreSQL 16 cluster; CI job `postgres` runs them against a `postgres:16` service container.
+- `emctl schedule --queue-dsn-env NAME` keeps the job queue in PostgreSQL; the DSN is read only
+  from that environment variable and never printed. Stream state stays in the state file.
 
 ### Changed
+- Both job queues refuse times outside the int64-nanosecond range (years 1678–2262) and IDs, kinds,
+  lock keys and worker IDs that are not valid UTF-8 or contain NUL; failure texts are stored with
+  such characters replaced by U+FFFD.
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots
   before it as one missed gap.
 
