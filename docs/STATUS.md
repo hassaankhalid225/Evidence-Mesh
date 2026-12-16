@@ -163,8 +163,15 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   the issues open at week end, missed slots, and the provider changes flagged as drift candidates
   that week. Rebuilt by replaying the verified ledger, so the same ledger always gives the same
   JSON. `emctl weekly`, or `emctl schedule --weekly-out DIR` to write last week's report once
-  each Monday; `GET /api/v1/weekly` serves it as JSON or HTML. PDF output and delivery are not
-  built yet.
+  each Monday; `GET /api/v1/weekly` serves it as JSON or HTML. Delivery (email) is not built
+  yet.
+- **PDF reports** (F-EVD-05, FR-ALR-04, ADR-0011, `internal/report/pdf`): the run, period and
+  weekly reports also render as PDF with a small writer built on the Go standard library
+  (A4, clause-map margin, header rows repeated across pages, "Page N of M"). The same data gives
+  a byte-identical PDF (no clock; `/ID` from the content), every PDF passes a structural check
+  and the wording lint, and `qpdf --check` is clean. `emctl weekly` writes `.pdf` with `.html` and
+  `.json`; `emctl report --pdf` for run and period reports. Not PDF/A: standard fonts are named,
+  not embedded (ADR-0011 lists what PDF/A would need).
 - **Change watcher and drift feed** (M6, `internal/watch`, `docs/architecture/CHANGE_WATCHER.md`):
   `emctl watch poll` reads 8 published sources (Graph changelog and `$metadata` CSDL,
   Gmail/Drive/Vault Discovery documents, Gmail release notes, Workspace updates, Slack changelog) into a hash-chained change
@@ -216,7 +223,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 3. Postgres queue and checkpointed campaign steps (ADR-0002), and M365 streams in `emctl schedule`
    once a tenant exists.
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
-5. Alerts and the weekly report: per-stream routing, a PDF renderer, the weekly report by email;
+5. Alerts and the weekly report: per-stream routing, PDF/A (embedded font, XMP, veraPDF in CI), PDFs over the API, the weekly report by email;
    a first live Slack, Teams or email delivery. API: period-pack endpoints, write endpoints, token
    scopes; more web app pages on the OpenAPI contract. Change watcher: an OpenAPI YAML
    differ if ever needed.
@@ -243,6 +250,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
      inside packs, and Free-plan deletion;
    - items 21–26: Gmail restricted scopes, customer-run delegation, Workspace terms, developer
      policies, key-based or keyless delegation, and quotas.
+   - item 27: Adobe font metric data in the PDF writer (notice kept; is an extract covered?).
 7. For the first live Microsoft 365 run: one licensed test mailbox with no real data, two app
    registrations (seeder Mail.ReadWrite, collector Mail.Read) with certificate credentials kept in
    a secrets manager, and Exchange RBAC for Applications scoped to that mailbox

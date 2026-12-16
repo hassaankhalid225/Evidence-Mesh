@@ -150,3 +150,10 @@ Source details are in `docs/research/02-provider-apis.md`. All sources were acce
     does it change any terms? The connector signs through `crypto.Signer`, so either works.
 26. **Quota and billing.** Does sustained monitoring stay within the default quotas (6,000 units a
     minute per user)? If not, which paid or scaled tiers are needed, and under which terms?
+27. **Font metric data in PDF reports.** `internal/report/pdf/metrics.go` holds glyph advance
+    widths extracted from Adobe's Core 35 AFM files (CTAN), with Adobe's copyright notice and the
+    ReadMe's licence paragraph kept verbatim and the modification noted. The paragraph allows use
+    and distribution "with or without modification" provided notices are kept and "the AFM files
+    are not distributed without this file". We distribute an extract, not the AFM files. Is the
+    extract covered, and is keeping the notice and paragraph in the source file enough? No font
+    program is embedded (ADR-0011).
