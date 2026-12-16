@@ -5,6 +5,7 @@
 #   1. a clean run PASSes and verifies with independently supplied trust,
 #   2. a single changed byte in a pack is detected,
 #   3. a provider behaviour change after seeding is detected (FAIL) and the FAIL pack verifies,
+#      while seeded data lost from the tenant is SEED_INCOMPLETE (seed verification), never FAIL,
 #   4. the scheduler re-tests a suspected drift soon after, instead of a whole interval later.
 # No network access and no credentials are needed.
 set -euo pipefail
@@ -19,7 +20,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 step() { printf '\n== %s\n' "$*"; }
 fail() { printf 'DEMO FAILED: %s\n' "$*" >&2; exit 1; }
-verdict_of() { grep -o '"overallVerdict": *"[A-Z]*"' "$1/summary.json" | grep -o '[A-Z]*"$' | tr -d '"'; }
+verdict_of() { grep -o '"overallVerdict": *"[A-Z_]*"' "$1/summary.json" | grep -o '[A-Z_]*"$' | tr -d '"'; }
 
 step "1. Validate fixtures"
 "$BIN/emctl" fixtures validate fixtures/sim fixtures/m365 fixtures/slack fixtures/gmail
@@ -57,6 +58,11 @@ if "$BIN/emctl" report --pack "$WORK/tampered" --out "$WORK/x.html" >/dev/null 2
 fi
 echo "report refused for the tampered pack, as required"
 if [[ -n "${DEMO_KEEP:-}" ]]; then cp "$WORK/drift-report.html" "$DEMO_KEEP"; fi
+
+step "5b. Seed verification: a seeded item lost from the tenant after seeding is SEED_INCOMPLETE, not FAIL"
+"$BIN/emctl" demo --out "$WORK/seedlost" --drift seed-item-lost | grep -E '^run'
+[[ "$(verdict_of "$WORK/seedlost")" == SEED_INCOMPLETE ]] || fail "lost seed data was not reported as SEED_INCOMPLETE"
+"$BIN/emverify" "$WORK/seedlost/sim-chat-core" | tail -2
 
 step "6. Drift ledger: suspected -> confirmed -> resolved across runs (kept in a run store)"
 STORE="$WORK/store"
@@ -190,4 +196,4 @@ echo "change event deterministic, and refused for a tampered ledger, as required
 step "10. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), customer templates written unsigned for the customer to complete, and a deterministic Change Event exported with every customer-decision field empty.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, lost seed data reported as SEED_INCOMPLETE (not FAIL), drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), customer templates written unsigned for the customer to complete, and a deterministic Change Event exported with every customer-decision field empty.\n'
