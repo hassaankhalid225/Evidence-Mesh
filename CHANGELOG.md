@@ -5,6 +5,22 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- Alert delivery retries and delivery history (PRD FR-ALR-03, ALERTS.md §2). Each alert to each
+  destination is a delivery with a stable ID, sent by the signed webhook as `Idempotency-Key`.
+  Within a dispatch a failing delivery is retried up to 4 times with exponential backoff and
+  equal jitter (`--retries`, `--retry-base`; `--alert-` prefixed in `emctl schedule`);
+  `Retry-After` on 429/503 is honoured; HTTP 4xx other than 408/429, SMTP 5xx and unsendable
+  messages are not retried. A delivery still failing 24 hours after its first attempt, or refused
+  for good, is `failed`: it stops holding back the alert cursor, is printed as an
+  `ALERT ops delivery-failed` line and makes `emctl alerts` exit 1. A destination that accepted an
+  alert is no longer sent it again because another destination was down. Every attempt is
+  appended to `<store>/alerts.deliveries.jsonl` (time, destination host, outcome, HTTP status,
+  error class, redacted error; never a URL path or query, secret or payload).
+  `emctl alerts history` lists deliveries or attempts; `emctl alerts redeliver --delivery ID`
+  resends a failed one; delivery tests are recorded too.
+- `GET /api/v1/alerts/deliveries`: the alert delivery history, read only. The first route that
+  needs `alerts:admin` (ADR-0013 "Manage subscriptions"); a caller with `read` only, including a
+  loopback server without authentication, gets 403.
 - Period Validation Evidence Report as JSON: `emctl report --period DIR --format json` writes
   schema `period-report/v1` (`internal/report/period-report-v1.schema.json`, embedded) from the
   same model as the HTML and PDF. Every FR-EVD-05 section A–P is present in order with its clause
