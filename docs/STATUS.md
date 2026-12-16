@@ -339,7 +339,19 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   `Idempotency-Key` per alert × destination, a terminal `failed` state after 24 h (ops alert,
   `emctl alerts redeliver`), an append-only redacted history (`emctl alerts history`,
   `GET /api/v1/alerts/deliveries`, permission `alerts:admin`). At-least-once, documented in
-  ALERTS.md §2. No web page for it yet.
+  ALERTS.md §2. Web page "Alert deliveries" (read-only; 403 explains the `alerts:admin` need).
+- **Overview matrix** (FR-WEB-01): provider × evidence-type table with status text + icon, last
+  run, last PASS, open drift issues and gaps, "not tested" cells; built from `GET /api/v1/streams`.
+- **Wording guard everywhere** (FR-EVD-12): shared `internal/wording` lint now also guards every
+  alert channel (a refused alert is a permanent "rejected" delivery), the Atom/JSON/RSS drift
+  feeds, weekly JSON and email, and changelog JSON; provider text is quoted verbatim and skipped.
+- **Endpoint allow-list** (FR-REC-02): per-provider list of official endpoints (with doc source);
+  a runtime guard refuses any other request before a token is fetched, and a static scan fails the
+  build if provider code builds an unlisted path. Query parameters are not covered (threat model).
+- **Fixture loader codes and size generator** (FR-FIX-02, F-FIX-02): every loader refusal has a
+  stable code (`FDL-*`), floats are refused, 16 negative fixtures; a `sizes` generator at size
+  thresholds declared per kind (only M365 attachments so far; 3 MB read as 3×1024×1024 UNVERIFIED).
+- **`--as-of`** on `emctl report`: byte-identical run and period reports for a fixed time.
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).
