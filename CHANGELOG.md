@@ -22,6 +22,11 @@ versioning: [SemVer](https://semver.org/).
   its first page. The API already paged these lists (`limit` 1–500, default 100) and is
   unchanged; a contract test pins every list's documented limits to the server's and checks that
   all accept the web app's largest page size (200).
+- **Smaller first download** (web). Every page is a separate chunk loaded on first use
+  (`lazyRouteComponent`, a dynamic import), with the page skeleton while a slow chunk loads. The
+  entry chunk is 397 kB (125 kB gzip), down from 560 kB, so Vite no longer warns; `npm run
+  check:bundle` (part of `npm run check`) keeps it within 500 kB. emserver embeds and serves the
+  chunks unchanged under the same CSP.
 - **Dual official-path runs** (PRD F-REC-04, FR-REC-05; ADR-0017), rule set **`rs-1.5.0`**.
   - The signed plan can pre-register a second official path to the same containers
     (`plan.pathB`: same provider, evidence type, containers and deleted-item setting, another

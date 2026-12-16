@@ -68,6 +68,20 @@ app never sees a token (`src/lib/auth.ts`).
   no longer verifies, the server answers with a problem document (401 or 409) instead of the file,
   and the app's login redirect does not apply to it.
 
+## Code splitting
+
+Every page is its own chunk (`src/router.tsx`, `lazyRouteComponent` from the router: a dynamic
+`import()`, no extra dependency), fetched the first time the page is opened. The entry chunk that
+`index.html` loads holds the shell (layout, navigation, command palette), React, TanStack Query and
+Router and the API client: about 397 kB minified (125 kB gzip) instead of 560 kB for everything.
+The router loads a page's chunk before rendering it, so a navigation shows the new page whole and
+focus still moves to its heading; if the chunk takes longer than 200 ms, the page skeleton
+(`RoutePending`, the same bars as a page's loading state) is shown for at least 300 ms. A chunk
+that no longer exists (emserver upgraded while a tab was open: emserver answers 404 for an unknown
+asset) makes the router reload the page once. "Not found" stays in the entry chunk.
+`npm run check:bundle` fails when the entry chunk exceeds 500 kB or a page is no longer split off.
+Chunks are same-origin files under `/assets/`, so the CSP below is unchanged.
+
 ## Security
 
 - Same-origin relative URLs only (`/api/v1/...`), `credentials: same-origin`, `redirect: error`.
@@ -137,6 +151,7 @@ npm run lint
 npm test             # Vitest + Testing Library + axe-core (jsdom)
 npm run gen:api      # regenerate src/api/schema.d.ts from ../internal/api/openapi.yaml
 npm run check:api    # fails if src/api/schema.d.ts is stale (run in CI)
+npm run check:bundle # after a build: the entry chunk is within its 500 kB budget and pages are split off
 npm run check        # all of the above
 ../scripts/e2e.sh    # browser E2E tests against a real emserver (see "E2E tests"; = make e2e)
 ```

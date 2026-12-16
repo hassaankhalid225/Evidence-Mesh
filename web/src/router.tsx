@@ -1,19 +1,13 @@
-import { createRootRoute, createRoute, createRouter, type RouterHistory } from "@tanstack/react-router";
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  lazyRouteComponent,
+  type RouterHistory,
+} from "@tanstack/react-router";
 import { Layout } from "./components/Layout";
+import { RoutePending } from "./components/QueryView";
 import { NotFoundPage } from "./routes/NotFound";
-import { OverviewPage } from "./routes/Overview";
-import { RunsPage } from "./routes/Runs";
-import { RunPage } from "./routes/Run";
-import { CompareRunsPage } from "./routes/CompareRuns";
-import { DriftPage } from "./routes/Drift";
-import { DriftIssuePage } from "./routes/DriftIssue";
-import { GapsPage } from "./routes/Gaps";
-import { ChangesPage } from "./routes/Changes";
-import { WeeklyPage } from "./routes/Weekly";
-import { PacksPage } from "./routes/Packs";
-import { AlertDeliveriesPage, AlertDeliveryPage } from "./routes/AlertDeliveries";
-import { SettingsPage } from "./routes/Settings";
-import { HelpPage } from "./routes/Help";
 import { ISO_WEEK_RE } from "./lib/isoweek";
 import { isUtcDate } from "./lib/period";
 import { nonNegInt, oneOf, parseSearch, str, stringifySearch } from "./lib/search";
@@ -93,6 +87,29 @@ export interface PacksSearch {
 export interface AlertDeliveriesSearch extends TableSearch {
   state?: (typeof DELIVERY_STATES)[number] | undefined;
 }
+
+// Every page is its own chunk, loaded with a dynamic import the first time it is opened, so the
+// main bundle holds only the shell (layout, navigation, command palette), the libraries and the
+// API client. lazyRouteComponent (the router's dynamic-import wrapper, no extra dependency) lets
+// the router load a page's chunk before it renders the page, so a client-side navigation shows the
+// new page whole and the layout's focus-to-heading runs on the rendered page; RoutePending, the
+// same skeleton as a page's loading state, covers a slow chunk. If a chunk is gone (the server was
+// upgraded while the tab was open), the router reloads the page once to fetch the new bundle.
+// NotFound stays in the main chunk: it is tiny and must render even when chunks cannot load.
+const OverviewPage = lazyRouteComponent(() => import("./routes/Overview"), "OverviewPage");
+const RunsPage = lazyRouteComponent(() => import("./routes/Runs"), "RunsPage");
+const RunPage = lazyRouteComponent(() => import("./routes/Run"), "RunPage");
+const CompareRunsPage = lazyRouteComponent(() => import("./routes/CompareRuns"), "CompareRunsPage");
+const DriftPage = lazyRouteComponent(() => import("./routes/Drift"), "DriftPage");
+const DriftIssuePage = lazyRouteComponent(() => import("./routes/DriftIssue"), "DriftIssuePage");
+const GapsPage = lazyRouteComponent(() => import("./routes/Gaps"), "GapsPage");
+const ChangesPage = lazyRouteComponent(() => import("./routes/Changes"), "ChangesPage");
+const WeeklyPage = lazyRouteComponent(() => import("./routes/Weekly"), "WeeklyPage");
+const PacksPage = lazyRouteComponent(() => import("./routes/Packs"), "PacksPage");
+const AlertDeliveriesPage = lazyRouteComponent(() => import("./routes/AlertDeliveries"), "AlertDeliveriesPage");
+const AlertDeliveryPage = lazyRouteComponent(() => import("./routes/AlertDeliveries"), "AlertDeliveryPage");
+const SettingsPage = lazyRouteComponent(() => import("./routes/Settings"), "SettingsPage");
+const HelpPage = lazyRouteComponent(() => import("./routes/Help"), "HelpPage");
 
 const rootRoute = createRootRoute({ component: Layout, notFoundComponent: NotFoundPage });
 
@@ -251,6 +268,11 @@ export function createAppRouter(history?: RouterHistory) {
     parseSearch,
     stringifySearch,
     defaultPreload: false,
+    // While a page's chunk loads: the page skeleton, shown only if loading takes longer than
+    // 200 ms (no flash on a fast connection) and then for at least 300 ms (no flicker).
+    defaultPendingComponent: RoutePending,
+    defaultPendingMs: 200,
+    defaultPendingMinMs: 300,
     ...(history ? { history } : {}),
   });
 }
