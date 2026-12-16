@@ -246,8 +246,23 @@ versioning: [SemVer](https://semver.org/).
   - **`GET /api/v1/me`** now reports `role`, `scopes` and `permissions`; the web app shows the
     role next to the signed-in person and explains a 403.
   - User guide `docs/user-guide/ACCESS.md`.
+- Several processes per run store (ADR-0014):
+  - `emctl schedule` holds `<store>/schedule/<name>.lock` and refuses a second scheduler process
+    for the same store and schedule, naming the holder;
+  - `emctl schedule --worker` (with `--queue-dsn-env`) adds processes that only lease and run
+    jobs; each process leases under its own holder ID (`emctl-<host>-<pid>-<n>`);
+  - `drift.LedgerFile`: every ledger append locks `<ledger>.lock`, re-reads and verifies the
+    whole ledger, refuses a ledger that no longer extends what the process saw, and saves
+    atomically; `internal/filelock` (`flock(2)` from Go's standard library);
+  - alert delivery, change-watcher polls and links, the scheduler's weekly report and the
+    creation of a store's first key and development TSA each hold a lock;
+  - checkpointed campaign steps are deferred (ADR-0014).
 
 ### Changed
+- On platforms without `flock(2)` in Go's standard library (Windows among them), emctl refuses
+  the writes that now need a lock (`schedule`, `demo --store/--ledger`, `alerts`, `watch
+  poll|link`, creating a key directory) instead of running them unprotected (ADR-0014).
+- `Ledger.SaveFile` writes a uniquely named temporary file and syncs it before the rename.
 - Both job queues refuse times outside the int64-nanosecond range (years 1678–2262) and IDs, kinds,
   lock keys and worker IDs that are not valid UTF-8 or contain NUL; failure texts are stored with
   such characters replaced by U+FFFD.
@@ -260,6 +275,10 @@ versioning: [SemVer](https://semver.org/).
 - CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.
 
 ### Fixed
+- Two processes writing one run store (`emctl schedule` and `emctl demo --store`, or two of
+  either) silently lost ledger entries: each saved its own copy of the ledger and the last save
+  won, leaving a valid but shorter chain. They could also delete each other's half-written pack
+  (`runs/.pending-<set>`) and, on a fresh store, both create a signing key (ADR-0014).
 - The large number in the period report's "slots without a run" card rendered at body size when it was not zero.
 - Fixture loader: malformed second YAML document accepted; date-like text rewritten as a
   timestamp; lifecycle edits could set server-assigned fields.

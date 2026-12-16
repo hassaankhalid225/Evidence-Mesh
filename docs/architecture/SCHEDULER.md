@@ -1,6 +1,6 @@
 # Scheduler and run history (M4)
 
-_Status: v1 (single process; queue in the state file or in PostgreSQL) · 2026-12-16 · Owner: engine_
+_Status: v1 (one scheduler process per store and schedule, plus `--worker` processes with the PostgreSQL queue, ADR-0014; queue in the state file or in PostgreSQL) · 2026-12-16 · Owner: engine_
 
 Test streams must run on a cadence without anyone typing `emctl demo`, and a drift that is first
 seen as **suspected** must be re-tested soon, not a whole interval later. This document describes
@@ -27,7 +27,7 @@ schedule spec (YAML) ──► Tick(now) ──► queue: run jobs ──► wor
   for one fixture set. Both commands call the same function (`runSet`): seed a fresh simulated
   tenant, switch it to the stream's behaviour profile, run the campaign (signed plan → collect →
   reconcile → signed, time-stamped pack), move the pack to `<store>/runs/<runId>`, verify it, and
-  append the run to `<store>/ledger.jsonl` with `bundle.Observation`. Scheduled runs can therefore
+  append the run to `<store>/ledger.jsonl` with `bundle.Observation`, under the ledger lock (§5.2). Scheduled runs can therefore
   be packed into a period Validation Evidence Pack with `emctl bundle` like any other run.
 
 ## 2. Schedule spec
@@ -156,10 +156,48 @@ the state file keeps only the stream state (no `queue` key). Everything else sta
   rejects the duplicate.
 - Use one database or schema per store: job IDs are unique per schedule, not across stores.
 
+### 5.2 Several processes on one store (ADR-0014)
+
+| Process | Started with | Does | Does not |
+|---|---|---|---|
+| **Scheduler** (exactly one per store and schedule) | `emctl schedule …` | ticks (enqueues runs, records missed and skipped slots), runs jobs, saves the state file, runs the side tasks (alerts, watcher, weekly report) | — |
+| **Worker** (any number; PostgreSQL queue only) | `emctl schedule … --queue-dsn-env NAME --worker` | leases and runs jobs, appends runs and failed-slot gaps to the ledger, enqueues the confirmation of a run it ran | tick, read or write the state file, run side tasks (`--alerts`, `--alert-*`, `--watch-sources`, `--weekly-*` are refused) |
+
+- **Scheduler lock.** The scheduler process holds `<store>/schedule/<name>.lock` (`flock(2)`)
+  for its whole life. A second scheduler process for the same store and schedule refuses to
+  start and names the holder (`pid N since …`), with either queue. The file-backed queue lives in
+  that process's state file, so `--worker` needs `--queue-dsn-env`. The operating system releases
+  the lock when the process ends, crash included; lock files are never deleted.
+- **Ledger lock.** Every run and gap is appended through `drift.LedgerFile`: lock
+  `<store>/ledger.jsonl.lock`, read and fully verify the ledger, check it still extends the last
+  entry this process saw (else refuse: the ledger was replaced or rewritten), append, save
+  atomically, unlock. `emctl demo --store` does the same, so it can run beside a scheduler.
+- **Other shared files.** Packs are written into a uniquely named `runs/.pending-<set>-<random>`
+  directory; the first signing key and the development TSA are created under
+  `<store>/keys/keys.lock`; alert delivery holds `alerts.state.json.lock`, a watcher poll holds
+  `<watch>/watch.lock`, the weekly report holds `<weekly-out>/.weekly.lock`. A side task that
+  finds its lock busy is skipped and retried after the next job.
+- **Lease holders.** With PostgreSQL each process leases as `emctl-<host>-<pid>-<n>` (recorded
+  only in `queue_jobs.lease_holder`), so the queue says which process ran a job.
+- **Determinism.** Verdicts depend only on their own run; drift status on one stream's entries
+  in order. Runs of one stream share a lock key and never overlap, and the ledger refuses an
+  entry older than its stream's latest, so each stream's entries are in time-stamp order whatever
+  process appends them. Only the interleaving of different streams in the ledger depends on
+  timing, as it did with one process.
+- **Limits.** Confirmation de-duplication ("at most one unfinished confirmation per stream") holds
+  per process: two regular runs of one stream finished by different processes while a
+  confirmation is pending can each enqueue one (still at most one per regular run). The state
+  file's counters count the scheduler process's own jobs; the ledger is the record. Workers do
+  not take over when the scheduler stops (slots are then recorded as missed): run it under a
+  supervisor. Keep the store on a local filesystem: `flock` over NFS or SMB is **UNVERIFIED**.
+  On platforms without `flock(2)` in Go's standard library (Windows among them) every
+  lock-guarded write is refused with a message saying so (ADR-0014).
+
 Tests: `scripts/test-postgres.sh` starts a throwaway PostgreSQL 16 cluster (Unix socket only, in a
 temporary directory it removes afterwards), sets `EVIDENCEMESH_TEST_POSTGRES_DSN` and runs the
-queue tests and the `emctl` PostgreSQL test. Without that variable those tests skip; CI runs them
-against a `postgres:16` service container (job `postgres`).
+queue tests and the `emctl` PostgreSQL tests (one runs a scheduler and two workers at once).
+Without that variable those tests skip; CI runs them against a `postgres:16` service container
+(job `postgres`).
 
 ## 6. Running it
 
@@ -172,6 +210,9 @@ bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store
 # the same with the job queue in PostgreSQL (the DSN only ever in the environment)
 EM_QUEUE_DSN='host=/run/postgresql dbname=evidencemesh' \
   bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store --once --queue-dsn-env EM_QUEUE_DSN
+# with the PostgreSQL queue, more processes on the same store run jobs in parallel (other tenants)
+EM_QUEUE_DSN='host=/run/postgresql dbname=evidencemesh' \
+  bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store --queue-dsn-env EM_QUEUE_DSN --worker
 # replay three days of schedule on a simulated clock, without waiting
 bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/sim --until 72h --now 2026-12-15T09:00:00Z
 # then, as for any run store
@@ -222,12 +263,12 @@ a failure is printed and retried later, and never stops test collection.
 
 ## 7. What is not built yet
 
-- **Several processes on one store.** The in-memory queue is safe for many workers in one process,
-  but two `emctl schedule` processes on the same store would each load their own copy of the state
-  file and could run the same job. With `--queue-dsn-env` the queue itself is safe for many
-  processes, but the stream state is still a file. Run one scheduler process per store.
-- **Checkpointed, resumable campaign steps.** A retried or re-leased job re-runs the whole fixture
-  set (fresh seeding, new run ID). ADR-0002's per-step checkpoints are future work.
+- **Scheduler failover.** One scheduler process per store and schedule ticks (§5.2); a worker
+  does not take over when it stops. Several hosts on one store (network filesystem) are not
+  supported.
+- **Checkpointed, resumable campaign steps** (deferred, ADR-0014). A retried or re-leased job
+  re-runs the whole fixture set (fresh seeding, new run ID). Revisit when live tenants are
+  scheduled and a re-run after a crash becomes costly.
 - **Pruning.** Finished jobs stay in the state file (or in `queue_jobs`). At a daily cadence this
   is a few hundred small records a year; pruning can be added when it matters.
 - **Real providers.** Only `provider: sim` is accepted. Scheduling the Microsoft 365 connector

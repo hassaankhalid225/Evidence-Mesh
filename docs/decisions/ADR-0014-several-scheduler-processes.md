@@ -1,0 +1,179 @@
+# ADR-0014 — Several scheduler processes per store: one scheduler, extra workers, locked appends
+
+- **Status:** Accepted (delegated, see ADR-0000; not a GATE, so there is no GATE-LOG entry).
+  Implemented: `internal/filelock`, `drift.LedgerFile`, `emctl schedule --worker`.
+- **Date:** 2026-12-16
+- **Related:** ADR-0002 (job queue; this ADR answers its follow-up "several scheduler processes on
+  one store" and decides about "checkpointed campaign steps"), `docs/architecture/SCHEDULER.md`.
+
+## Context
+ADR-0002's PostgreSQL queue is safe for many processes, but everything around it lived in files
+of the run store that each process read once and wrote back whole. Before deciding, we checked
+what actually breaks when two processes share one store. References are to commit `09790da`
+(the state before this ADR).
+
+### What broke with two processes on one store
+1. **Ledger appends lose entries without a trace (the worst).** `emctl schedule` loads the ledger
+   once at start (`cmd/emctl/schedule.go:261`), appends in memory and writes the whole file after
+   every run and gap (`schedule.go:313`, `:344`); `emctl demo --store` does the same
+   (`cmd/emctl/demo.go:157`, `:179`). There is no file lock. Two writers each save their own copy
+   and the last save wins: the other writer's entries disappear, while the file on disk is a
+   perfectly valid hash chain, so `ReadJSONL` notices nothing. The lost run's pack stays in
+   `runs/`, not in the ledger, so period packs leave it out. Only a published head (P11) or an
+   earlier period pack (P10) that already contained the lost entry would catch it. Reproduced
+   deterministically in `TestUnlockedWritersLoseEntries`.
+2. **Shared temporary file names.** `Ledger.SaveFile` writes `ledger.jsonl.tmp` and renames it
+   (`internal/drift/ledger.go:221-225`), without `fsync`; the alert cursor
+   (`internal/alert/alert.go:266-270`), the watcher's chains and source state
+   (`internal/watch/chain.go:106-110`, `internal/watch/watch.go:364-368`) and the heads file
+   (`internal/bundle/heads.go:97-101`) do the same. Two writers overwrite each other's temporary
+   file, and one rename then fails or installs the other's content.
+3. **A half-written pack is deleted by the next writer.** `runSet` writes each run into
+   `runs/.pending-<fixture set>` after `os.RemoveAll` of that name (`demo.go:254-256`). A second
+   process running the same fixture set (a re-leased job whose first lease is still running, or
+   `emctl demo --store` beside the scheduler) deletes the first one's pack while it is written.
+4. **Scheduler state and the in-memory queue are per process.** With the file-backed queue each
+   process loads its own copy of jobs and stream state (`internal/scheduler/state.go:46`), so
+   both lease and run the same job, and the last `SaveState` (`state.go:30`, called from
+   `schedule.go:109`) wins. With the PostgreSQL queue the jobs are safe, but the stream state is
+   still one file per schedule (`schedule.go:187`, `:109`): a second process that starts with no
+   state puts its streams on a grid starting at its own start time (`scheduler.go:220`), so the
+   two processes enqueue different job IDs for the same stream and run it twice per interval;
+   counters and the next slot flip between the processes' views on every save. Confirmation
+   de-duplication uses the process's own `ActiveConfirm` (`scheduler.go:403`).
+5. **Side tasks run in every process.** After every job each process dispatches alerts
+   (`schedule.go:115`, cursor `alerts.state.json` read and written without a lock,
+   `cmd/emctl/alertscmd.go:262-268`), polls the change watcher (`schedule.go:120`; `Poll` loads,
+   extends and saves the hash-chained change log, `watch.go:267`), and writes and emails the
+   weekly report (`schedule.go:123`; existence check then write, `weeklycmd.go:157`,
+   `weeklymail.go:100`). Two processes send alerts and the weekly email twice, can move the alert
+   cursor backwards (at-least-once delivery hides most of it), and lose change-log records.
+   `emctl watch link` (`watch/link.go:136`) races with a poll in the same way.
+6. **Key creation on a fresh store.** `createRootKey` checks for a key and then writes it
+   (`cmd/emctl/keys.go:75`, `internal/evidence/keys.go:48-62`); the development TSA likewise
+   (`internal/evidence/localtsa_store.go:25`). Two processes starting on an empty store can both
+   create a key: one overwrites the other's private key, and the loser signs with a key that is
+   not in the history.
+7. **Lease holder names.** Every scheduler uses the worker ID `worker-1`
+   (`scheduler.go:45`). Lease tokens still differ per attempt, so leases cannot be confused, but
+   the queue cannot say which process held a job.
+
+What does **not** break: readers (`emctl bundle`, `emserver`, `emctl drift`, alerts' and the
+weekly report's ledger reads) open the ledger by path and see either the old or the new file,
+because every writer replaces it by rename. Lock files placed next to the ledger never reach a
+pack: `bundle.Build` copies only `ledger.jsonl` and the run directories the ledger lists, and the
+API lists only directories named like run IDs.
+
+## Options
+| Option | Correct? | Cost | Gives |
+|---|---|---|---|
+| (a) One writer per store: an OS lock held by the whole `emctl schedule` process; a second process refuses to start | Yes, for scheduler processes; `emctl demo --store` beside it would still lose entries unless it takes the same lock | Smallest | Nothing beyond one process |
+| (b) Ledger append lock with re-read-and-verify before each append; one scheduler process (lock) owns ticking, stream state and side tasks; extra `--worker` processes only lease and run jobs | Yes (below) | Small: one lock package, one ledger wrapper, a `--worker` mode | Parallel collection across tenants, rolling restarts, every ledger writer safe |
+| (c) Ledger in PostgreSQL | Yes | Large: a second ledger store, migration, verifier and period-pack changes, and the offline/customer-run mode needs files anyway | Several hosts |
+
+## Decision
+**(b)**, with (a)'s lock as the scheduler-process rule.
+
+1. **`internal/filelock`**: exclusive advisory locks with `flock(2)` through `syscall.Flock` from
+   the standard library (no new dependency). Locks belong to the open file description, so two
+   `Acquire` calls exclude each other even in one process; "the lock is released either by an
+   explicit LOCK_UN operation on any of these duplicate file descriptors, or when all such file
+   descriptors have been closed", so a crashed process leaves no stale lock
+   ([flock(2)](https://man7.org/linux/man-pages/man2/flock.2.html), accessed 2026-12-16). Lock
+   files are never deleted. The holder writes `pid N since TIME` into the file, only for error
+   messages.
+2. **Ledger appends: `drift.LedgerFile`.** Every change takes `<ledger>.lock`, reads the file
+   again and verifies it completely (`ReadJSONL`: chain, sequence numbers, replay), checks that
+   it still extends the last entry this writer saw (otherwise `ErrLedgerRewritten`: a replaced
+   or truncated ledger is refused, not continued), appends, and saves atomically (unique
+   temporary file, `fsync`, rename) before unlocking. A gap's "already recorded?" check and its
+   append happen under one lock, so two processes reporting the same missed slots record them
+   once. `emctl demo --store/--ledger` and `emctl schedule` use it for every run and gap.
+3. **One scheduler process per store and schedule**: `emctl schedule` takes
+   `<store>/schedule/<name>.lock` with a non-blocking lock and **refuses to start** while another
+   process holds it, naming the holder. Only that process ticks, owns the state file and runs
+   the side tasks. With the file-backed queue this is the whole answer: its queue is in that
+   process's state file.
+4. **Extra workers** (`emctl schedule --worker`, PostgreSQL queue only): lease and run jobs, append
+   runs and failed-slot gaps through the ledger lock, enqueue the confirmation of a run they ran,
+   and nothing else. No tick, no state file, no alerts, watcher or weekly report (those flags are
+   refused). Each process gets the lease-holder ID `emctl-<host>-<pid>-<n>`, kept only in the
+   queue.
+5. **Everything else that two processes could write** takes its own lock: run packs are written
+   into a uniquely named `runs/.pending-<set>-<random>` directory; creating the first signing key
+   and the development TSA happens under `<keys>/keys.lock`; alert delivery holds
+   `alerts.state.json.lock` (busy → skipped and retried); a watcher poll holds `<watch>/watch.lock`
+   (busy → `watch.ErrBusy`), recording a link waits for it; the scheduler's weekly report holds
+   `<out>/.weekly.lock` (busy → skipped).
+
+### Why this is correct
+- **The chain:** appends are serialised by the lock, each extends the head read under the lock,
+  and the read verifies the whole chain, so no writer appends to a stale or forged copy. Tests:
+  concurrent goroutines, a shared `LedgerFile`, and four operating-system processes appending at
+  once keep every entry and a valid chain (`-race`); a rewritten or truncated ledger is refused.
+- **Determinism:** a verdict depends only on its own run. Drift status is a function of one
+  stream's entries in order (the tracker is keyed by stream), runs of one stream never overlap
+  (they share a lock key), and the ledger refuses an entry older than its stream's latest
+  (`ErrOutOfOrder`), so the per-stream order is the time-stamp order whatever process appends.
+  Only the interleaving of different streams (sequence numbers and hashes) depends on timing,
+  exactly as it already did within one process.
+- **No job twice:** jobs are leased from PostgreSQL (`FOR UPDATE SKIP LOCKED` plus the partial
+  unique index, ADR-0002); there is one grid per stream because only the scheduler process ticks.
+
+### Limits we accept (documented in SCHEDULER.md)
+- **Confirmation de-duplication is per process.** If two regular runs of one stream that are
+  finished by different processes both raise a suspicion while the first confirmation is still
+  pending (only possible when the interval is close to `confirmDelay`), each enqueues one
+  confirmation. Still at most one per regular run, and confirmations never trigger more; drift
+  status is decided by the ledger either way.
+- **Stream counters** in the state file (`runs`, `confirms`, last verdict) count jobs the
+  scheduler process ran itself. The ledger is the record of runs.
+- **A worker does not take over** when the scheduler process stops: slots are then missed and
+  recorded as gaps when it is back. Run the scheduler under a supervisor.
+- **Local filesystem only.** On NFS, "clients support flock() locks by emulating them as fcntl(2)
+  byte-range locks on the entire file" (flock(2), above); whether that holds for a given NFS or
+  SMB server is **UNVERIFIED**. Several hosts sharing one store over a network filesystem are not
+  supported.
+- **Platforms.** `syscall.Flock` exists for linux, darwin, freebsd, netbsd, openbsd and dragonfly
+  (`go doc` for each `GOOS`, Go 1.24.7, 2026-12-16) and is used there. Windows (and solaris, aix)
+  has none in the standard library: `filelock` returns `ErrUnsupported` and emctl **refuses**
+  every lock-guarded write with a message saying so: `emctl schedule`, `emctl demo` with
+  `--store`/`--ledger`, `emctl alerts`, `emctl watch poll|link`, and creating a new key
+  directory. Before this ADR these ran on Windows without any protection against a second
+  process. `emverify` and read-only commands are unaffected. A Windows lock (`LockFileEx` through
+  `syscall.NewLazyDLL`, still standard library) waits for a Windows CI runner to test it.
+- **Not locked:** `emctl heads` (run it from one cron job; it only reads the ledger) and a manual
+  `emctl weekly` beside the scheduler's weekly report.
+- **Leftovers:** a process that crashes mid-run leaves a `runs/.pending-*` directory (ignored by
+  listings and period packs) and, as before, possibly a pack in `runs/` that the ledger does not
+  list.
+
+### Checkpointed campaign steps: deferred
+ADR-0002 planned per-step checkpoints (seed → settle → collect → reconcile → sign) so that a
+crashed worker resumes. We defer them:
+- Every scheduled run today seeds a **fresh simulated tenant**; a retry re-runs the whole fixture
+  set in seconds, and nothing is lost but time. Re-running is also the stronger evidence: a pack
+  never mixes captures made by two processes or two leases.
+- A resumable run needs its partial state (plan, ground truth, captures) in storage every worker
+  can reach, and an idempotent, resumable seed against a real tenant. Neither exists before the
+  first live connector run (M365 is blocked on the founder's tenant).
+- The signed plan is time-stamped before collection; resuming collection under an old plan after
+  a long pause raises evidence questions (how long may a plan stay open?) that need a decision
+  of their own.
+- **Revisit** when live tenants are scheduled and a run takes long enough (seeding throttled by
+  the provider) that re-running it after a crash is costly.
+
+## Consequences
+- `emctl schedule` refuses a second scheduler on the same store and schedule (two schedules with
+  different names still run side by side). With `--queue-dsn-env`, add `--worker` processes to
+  run more tenants in parallel.
+- `emctl demo --store` can run beside a scheduler on the same store.
+- The store gains lock files: `ledger.jsonl.lock`, `alerts.state.json.lock`,
+  `schedule/<name>.lock`, `keys/keys.lock`, `watch/watch.lock`, and `.weekly.lock` in the weekly
+  report directory. None is part of a pack (tested: the period pack of a store written by three
+  concurrent `emctl demo --store` runs verifies and contains no lock file).
+- A ledger append now re-reads and re-verifies the whole ledger under the lock. Measured on the
+  development container (2026-12-16): about 0.34 s per append on a 5,000-entry ledger (the
+  replay dominates); at today's daily cadence with three streams that is about four and a half
+  years of entries. Acceptable next to runs that take seconds to minutes. If it matters, cache
+  the verified prefix (its byte length and SHA-256) and replay only the new entries.
