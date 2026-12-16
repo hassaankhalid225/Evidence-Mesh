@@ -15,8 +15,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BIN=${BIN:-bin}
-if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  proof '; then
-  make build >/dev/null # missing, or built before the proof command existed
+if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  public '; then
+  make build >/dev/null # missing, or built before the public command existed
 fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -237,7 +237,16 @@ if "$BIN/emctl" changeevent --store "$WORK/store-tampered" --stream "$STREAM" --
 fi
 echo "change event deterministic, and refused for a tampered ledger, as required"
 
+step "9c. Public methodology and known-limitations pages (F-WEB-08): generated, deterministic"
+"$BIN/emctl" public --out "$WORK/public" | sed -n 1,2p
+"$BIN/emctl" public --out "$WORK/public-again" >/dev/null
+for page in methodology.html limitations.html; do
+  cmp -s "$WORK/public/$page" "$WORK/public-again/$page" || fail "$page differs between two runs"
+done
+grep -q '(accessed 20[0-9][0-9]-[0-9][0-9]-[0-9][0-9])' "$WORK/public/limitations.html" || fail "the limitations page shows no access date"
+echo "public pages written twice with the same bytes (not published: that is the founder's decision)"
+
 step "10. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, one message proven part of its sealed run by an item inclusion proof, drift detected (FAIL) and its pack verified, lost seed data reported as SEED_INCOMPLETE (not FAIL), eventual consistency waited out inside the pre-registered settle window, data lost during collection labelled tenant-instability-suspected by the stability re-read, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), customer templates written unsigned for the customer to complete, and a deterministic Change Event exported with every customer-decision field empty.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, one message proven part of its sealed run by an item inclusion proof, drift detected (FAIL) and its pack verified, lost seed data reported as SEED_INCOMPLETE (not FAIL), eventual consistency waited out inside the pre-registered settle window, data lost during collection labelled tenant-instability-suspected by the stability re-read, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), customer templates written unsigned for the customer to complete, a deterministic Change Event exported with every customer-decision field empty, and the public methodology and limitations pages generated deterministically.\n'

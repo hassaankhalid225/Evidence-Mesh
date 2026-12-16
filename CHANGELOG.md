@@ -25,6 +25,24 @@ versioning: [SemVer](https://semver.org/).
 - Run and period reports show each limitation's scope ("items after the first N of one container
   listing") and its source with the access date; the period JSON (`period-report/v1`) gains
   optional `accessDate` and `beyondListingPosition` in `limitations.declared[]`.
+- Public methodology and known-limitations pages (PRD F-WEB-08, ADR-0016): `emctl public
+  [--docs DIR] [--out DIR]` writes `methodology.html` and `limitations.html`, static and
+  self-contained, generated from `METHODOLOGY.md`, `LIMITATIONS.md` and the registry of the build
+  (`internal/publicpages`). Every limitation and count cap shows its source link and access date
+  (a repository source is named as such); a stale `LIMITATIONS.md`, a missing access date or
+  forbidden wording is refused. A strict Markdown subset renderer (standard library) refuses
+  constructs it does not know. The pages use the web app's colour tokens (light and dark), allow
+  nothing but their own style element by CSP, and are deterministic (source hashes in the
+  footer). Each provider package exports `DocsAccessDate`. Publishing the pages is a founder
+  decision. E2E: `web/e2e/public.spec.ts` (axe in light and dark, keyboard, CSP, sources).
+- Public feeds of the provider changelog (F-FEED-02 / FR-FEED-02): `emctl changelog` also writes
+  `changelog.feed.json` (JSON Feed 1.1) and, with `--site-url URL`, `changelog.rss` (RSS 2.0). They
+  list only the public changelog's entries; the `emserver` drift feeds remain the authenticated
+  feeds. Not yet written by `emctl schedule --changelog-out`.
+- Offline feed checks (FR-FEED-02, `internal/feedspec`): the required elements of JSON Feed 1.1 and
+  RSS 2.0, each rule quoted from the specification (accessed 2026-12-16), with a negative test per
+  rule; the drift feeds (renderers and `emctl watch feed` output) and the changelog feeds are
+  checked. Not yet run through an external validator (`UNVERIFIED`).
 - Silent-cap probes (PRD F-FIX-04, FR-FIX-05): registry entries of type **cap**
   (`model.CountCap`, `Caps()` next to each provider catalogue) with request, number, behaviour
   (`page`: the rest follows behind a continuation; `listing`: the rest is not returned), the

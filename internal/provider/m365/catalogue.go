@@ -34,6 +34,10 @@ const (
 	DocSearchParameter  = "https://learn.microsoft.com/en-us/graph/search-query-parameter"
 )
 
+// DocsAccessDate is when the Doc* pages above were read (YYYY-MM-DD). The public known-limitations
+// page (emctl public) shows it next to the source of each of this provider's Limitations.
+const DocsAccessDate = "2026-12-15"
+
 // Field names of the canonical mail.message kind.
 const (
 	fSubject    = "subject"

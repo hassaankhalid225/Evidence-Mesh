@@ -1,6 +1,6 @@
 # Public provider changelog (F-FEED-01)
 
-`emctl changelog` writes `changelog.html` and `changelog.json`: the drift that EvidenceMesh's
+`emctl changelog` writes `changelog.html` and `changelog.json` (and the feeds of §6): the drift that EvidenceMesh's
 known-answer tests **confirmed** and that **a named person attributed to the provider**, once a
 publication delay has passed. It is the "public changelog" of PRD F-FEED-01 / FR-FEED-01.
 
@@ -11,7 +11,7 @@ publication delay has passed. It is the "public changelog" of PRD F-FEED-01 / FR
 
 ```
 emctl changelog [--store DIR | --ledger FILE] [--watch-dir DIR] [--out DIR]
-                [--delay 168h] [--as-of 2026-12-16T00:00:00Z]
+                [--delay 168h] [--as-of 2026-12-16T00:00:00Z] [--site-url URL]
 ```
 
 The ledger, the change log and the link log are verified before anything is written. The command
@@ -96,7 +96,33 @@ emctl schedule --spec FILE --store DIR [--watch-sources FILE] [--watch-dir DIR]
 
 Details: `docs/architecture/SCHEDULER.md` §6.
 
-## 6. Not built yet
+## 6. Public feeds (F-FEED-02)
 
-- Serving the changelog from `emserver`, and feeds of it. The drift feeds (Atom, JSON Feed,
-  RSS) are separate and need sign-in.
+`emctl changelog` also writes the changelog's entries as feeds, next to the page:
+
+```
+emctl changelog ... [--site-url https://example.org/changelog/]
+```
+
+- `changelog.feed.json`: JSON Feed 1.1, always. With `--site-url`, `home_page_url` is the
+  changelog page, `feed_url` the feed, and each item's `url` its entry on the page.
+- `changelog.rss`: RSS 2.0, only with `--site-url` (RSS requires the channel link). The channel
+  links to the changelog page and names its own URL in `atom:link rel="self"`; each item's
+  `guid` is the entry ID (a URN, `isPermaLink="false"`). Without `--site-url`, a `changelog.rss`
+  left by an earlier run is removed, so no stale feed stays next to the new files.
+- `--site-url` is the URL of the directory the files will be published in: absolute http(s),
+  ending in `/`, without credentials, query or fragment.
+- The feeds hold exactly the changelog's entries (newest first) and nothing it withholds. They
+  do not depend on the as-of time: an item's date is its confirmation, and the feed's last change
+  is the newest confirmation (the Unix epoch when there is none). They pass the wording lint and
+  the JSON Feed 1.1 and RSS 2.0 checks of `internal/feedspec` (tests).
+- These are the **public** feeds. The drift feeds of `emserver` (`/api/v1/feed.json`,
+  `/api/v1/feed.rss`, `/api/v1/feed.atom`) are the **authenticated** feeds
+  (`docs/architecture/CHANGE_WATCHER.md` §6).
+
+## 7. Not built yet
+
+- Serving the changelog and its feeds from `emserver`.
+- Feeds from `emctl schedule --changelog-out`: the scheduler keeps `changelog.html` and
+  `changelog.json` current but does not write the feeds yet; run `emctl changelog` for them.
+- A run through an external feed validator (`UNVERIFIED`; the checks above are offline).

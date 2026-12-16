@@ -17,12 +17,14 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/watch"
 )
 
-const changelogUsage = "usage: emctl changelog [--store DIR | --ledger FILE] [--watch-dir DIR] [--out DIR] [--delay 168h] [--as-of RFC3339]"
+const changelogUsage = "usage: emctl changelog [--store DIR | --ledger FILE] [--watch-dir DIR] [--out DIR] [--delay 168h] [--as-of RFC3339] [--site-url URL]"
 
 // cmdChangelog writes the public provider changelog (F-FEED-01, FR-FEED-01): confirmed drift that a
 // named person attributed to the provider, after a publication delay, as changelog.html and
-// changelog.json. The ledger, change log and link log are verified first. It only writes files:
-// publishing them is the founder's decision (docs/legal/OPEN_QUESTIONS.md #12).
+// changelog.json, and its public feeds (F-FEED-02): changelog.feed.json (JSON Feed 1.1) and, with
+// --site-url, changelog.rss (RSS 2.0 needs the channel link). The ledger, change log and link log
+// are verified first. It only writes files: publishing them is the founder's decision
+// (docs/legal/OPEN_QUESTIONS.md #12).
 func cmdChangelog(_ context.Context, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("changelog", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -32,6 +34,7 @@ func cmdChangelog(_ context.Context, args []string, stdout, stderr io.Writer) er
 	out := flags.String("out", ".", "directory for changelog.html and changelog.json")
 	delay := flags.Duration("delay", report.DefaultChangelogDelay, "publication delay: list a drift only this long after its confirmation")
 	asOfFlag := flags.String("as-of", "", "compute the changelog as of this RFC 3339 time (default: now)")
+	site := flags.String("site-url", "", "URL of the directory the files will be published in (ending in /): links in the feeds, and the RSS feed (needs it)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -59,8 +62,18 @@ func cmdChangelog(_ context.Context, args []string, stdout, stderr io.Writer) er
 	if err != nil {
 		return err
 	}
+	if err := cl.feeds(*site); err != nil {
+		return err
+	}
 	if err := cl.write(*out); err != nil {
 		return err
+	}
+	if cl.rss == nil {
+		// No stale RSS feed may stay next to the new files: remove one an earlier run with
+		// --site-url left.
+		if err := os.Remove(filepath.Join(*out, report.ChangelogRSSFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	c, held := cl.c, cl.held
 	fmt.Fprintf(stdout, "provider changelog as of %s: %d entr%s (confirmations up to %s)\n", c.AsOf, len(c.Entries), map[bool]string{true: "y", false: "ies"}[len(c.Entries) == 1], c.Cutoff)
@@ -68,14 +81,37 @@ func cmdChangelog(_ context.Context, args []string, stdout, stderr io.Writer) er
 		held.InternalChange, held.NotAttributed, held.Delayed)
 	fmt.Fprintf(stdout, "wrote %s and %s (not published: publishing is the founder's decision, legal question #12)\n",
 		filepath.Join(*out, "changelog.html"), filepath.Join(*out, "changelog.json"))
+	if cl.rss == nil {
+		fmt.Fprintf(stdout, "feeds: %s (no RSS feed: it needs --site-url)\n", filepath.Join(*out, report.ChangelogJSONFeedFile))
+	} else {
+		fmt.Fprintf(stdout, "feeds: %s and %s\n", filepath.Join(*out, report.ChangelogJSONFeedFile), filepath.Join(*out, report.ChangelogRSSFile))
+	}
 	return nil
 }
 
-// changelogFiles is a computed changelog and its two files, rendered but not yet written.
+// changelogFiles is a computed changelog and its files, rendered but not yet written. The feeds
+// are set by feeds; rss stays nil without a site URL.
 type changelogFiles struct {
-	c          *report.Changelog
-	held       report.ChangelogWithheld
-	json, html []byte
+	c             *report.Changelog
+	held          report.ChangelogWithheld
+	json, html    []byte
+	feedJSON, rss []byte
+}
+
+// feeds renders the public feeds of the changelog (F-FEED-02): the JSON Feed always, the RSS feed
+// only with a site URL (RSS requires the channel link).
+func (f *changelogFiles) feeds(site string) error {
+	j, err := report.ChangelogJSONFeed(f.c, site)
+	if err != nil {
+		return err
+	}
+	f.feedJSON, f.rss = j, nil
+	if site != "" {
+		if f.rss, err = report.ChangelogRSS(f.c, site); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // errNoLinkLog is returned when the change watcher has no link log yet.
@@ -127,14 +163,25 @@ func buildChangelogFiles(ledgerPath, watchDir string, asOf time.Time, delay time
 	return &changelogFiles{c: c, held: held, json: j, html: h}, nil
 }
 
-// write writes changelog.html, then changelog.json, into out, each atomically. The JSON goes
-// last: when it is there, the HTML next to it was written from the same changelog.
+// write writes changelog.html, the feeds (when rendered), then changelog.json, into out, each
+// atomically. The JSON goes last: when it is there, the files next to it were written from the
+// same changelog.
 func (f *changelogFiles) write(out string) error {
 	if err := os.MkdirAll(out, 0o750); err != nil {
 		return err
 	}
 	if err := writeFileAtomic(filepath.Join(out, "changelog.html"), f.html); err != nil {
 		return err
+	}
+	if f.feedJSON != nil {
+		if err := writeFileAtomic(filepath.Join(out, report.ChangelogJSONFeedFile), f.feedJSON); err != nil {
+			return err
+		}
+	}
+	if f.rss != nil {
+		if err := writeFileAtomic(filepath.Join(out, report.ChangelogRSSFile), f.rss); err != nil {
+			return err
+		}
 	}
 	return writeFileAtomic(filepath.Join(out, "changelog.json"), f.json)
 }
