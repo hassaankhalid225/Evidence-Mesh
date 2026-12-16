@@ -1,4 +1,4 @@
-# ADR-0017 — Organisation isolation: one store and one set of credential files per organisation, the organisation taken from the credential
+# ADR-0018 — Organisation isolation: one store and one set of credential files per organisation, the organisation taken from the credential
 
 - **Status:** Accepted (delegated, see ADR-0000; not a GATE, so there is no GATE-LOG entry).
   Implemented: `internal/orgs`, `internal/api` (`api.NewMulti`, `internal/api/org.go`),

@@ -1,7 +1,7 @@
 # Who can do what: roles and API token scopes
 
 _PRD FR-ADM-02, FR-ADM-05, FR-API-04, the RBAC matrix (§9.11). ADR-0010 (sign-in), ADR-0013
-(this page), ADR-0017 (several organisations). Commands: `emserver --roles`, `emserver
+(this page), ADR-0018 (several organisations). Commands: `emserver --roles`, `emserver
 --auditor-grants`, `emserver --orgs`, `emctl tokens new --scope`, `emctl grants`, `emctl orgs
 check`. API: `GET /api/v1/me`._
 

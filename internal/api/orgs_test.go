@@ -26,7 +26,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/oidc/oidctest"
 )
 
-// Organisation isolation (ADR-0017, PRD F-ADM-06 / FR-ADM-04).
+// Organisation isolation (ADR-0018, PRD F-ADM-06 / FR-ADM-04).
 
 // testOrg is one organisation of a multi-organisation test server: its own run store (with an
 // alert delivery history), watcher directory, token file, roles file and grants file, and one
@@ -430,7 +430,7 @@ func TestOrgTokenBinding(t *testing.T) {
 	}
 }
 
-// Sign-in binds a session to one organisation (ADR-0017 §3), through the whole OIDC flow.
+// Sign-in binds a session to one organisation (ADR-0018 §3), through the whole OIDC flow.
 func TestOrgSessions(t *testing.T) {
 	idp := oidctest.New(t)
 	idp.Now = func() time.Time { return fixedNow }

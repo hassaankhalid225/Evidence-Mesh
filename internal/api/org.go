@@ -19,7 +19,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/orgs"
 )
 
-// Organisations (ADR-0017, PRD F-ADM-06 / FR-ADM-04). One server may serve several organisations.
+// Organisations (ADR-0018, PRD F-ADM-06 / FR-ADM-04). One server may serve several organisations.
 // Each has its own run store, trust material, change watcher directory and credential files
 // (API tokens, roles, auditor grants), and the server builds one set of handlers per organisation
 // that holds those and nothing of any other organisation. No route takes an organisation: the
@@ -43,7 +43,7 @@ type OrgOptions struct {
 	AuditorGrantsFile string
 }
 
-// NewMulti returns a server for several organisations (ADR-0017). opts holds what they share
+// NewMulti returns a server for several organisations (ADR-0018). opts holds what they share
 // (limits, clock, logger, allowed hosts, public URL, OIDC sign-in, web app); its per-store fields
 // (trust material, watch directory and credential files) must be empty, because each organisation
 // has its own in list.
@@ -335,7 +335,7 @@ func (o *orgServer) member(subject, email string, emailVerified bool) bool {
 	return ok && err == nil
 }
 
-// sessionOrg chooses the organisation a new session is bound to (ADR-0017 §3): the requested one
+// sessionOrg chooses the organisation a new session is bound to (ADR-0018 §3): the requested one
 // when its roles file names the person, or, with none requested, the first organisation in
 // configuration order whose roles file names the person. A single-store server has one
 // organisation and no membership check (its behaviour before organisations). "" means refused.

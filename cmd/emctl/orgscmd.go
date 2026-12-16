@@ -13,7 +13,7 @@ import (
 
 const orgsUsage = `usage: emctl orgs check --config FILE`
 
-// cmdOrgs checks an organisations file for emserver --orgs (ADR-0017) without starting a server:
+// cmdOrgs checks an organisations file for emserver --orgs (ADR-0018) without starting a server:
 // the format, that no two organisations share a store, watcher directory or credential file (also
 // through links), that every credential file parses, and that no API token or grant token is in
 // two organisations' files. It prints what each organisation's files hold, never a secret.

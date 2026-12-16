@@ -1,5 +1,5 @@
 // Command emserver serves the read-only EvidenceMesh HTTP API over one run store, or over several
-// organisations' run stores (--orgs, ADR-0017).
+// organisations' run stores (--orgs, ADR-0018).
 //
 //	emserver (--store DIR | --orgs FILE) [--addr 127.0.0.1:8080] [--key root.pub.pem]... [--tsa-root root.pem]...
 //	         [--key-history history.jsonl] [--allowed-host host:port]... [--watch-dir DIR] [--public-url URL]
@@ -21,7 +21,7 @@
 // grant lets one auditor (a signed-in External Auditor, or a grant token, Bearer ema_…) read only
 // the runs it names until it expires; it is re-read when it changes, and an invalid file stops the
 // start.
-// Organisations (ADR-0017): --orgs names a JSON file (internal/orgs) listing several
+// Organisations (ADR-0018): --orgs names a JSON file (internal/orgs) listing several
 // organisations, each with its own run store, trust material, watch directory, API token, roles
 // and grants files; it replaces --store and those per-store flags. A request's organisation is the
 // one its credential belongs to; no request parameter names it. Authentication is required.
@@ -129,7 +129,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	fs := flag.NewFlagSet("emserver", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	store := fs.String("store", "", "run store directory (<store>/ledger.jsonl, <store>/runs/, <store>/keys/)")
-	orgsFile := fs.String("orgs", "", "organisations file (JSON, ADR-0017): several organisations, each with its own store and credential files; replaces --store and the per-store flags")
+	orgsFile := fs.String("orgs", "", "organisations file (JSON, ADR-0018): several organisations, each with its own store and credential files; replaces --store and the per-store flags")
 	addr := fs.String("addr", api.DefaultAddr, "listen address; keep it on loopback unless an authenticating proxy is in front")
 	var keys, roots, hosts multi
 	fs.Var(&keys, "key", "independently obtained publisher root public key (PEM); repeatable. Default: <store>/keys/root-key.pub.pem")

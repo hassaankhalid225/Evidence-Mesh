@@ -5,7 +5,7 @@ _Status: built, read-only, optional authentication (ADR-0010) and authorisation 
 The API is the foundation the web app (ADR-0005) will use. This first slice serves **one run
 store** read-only: test results, drift history, gaps, and the offline verifier's checks for each
 run. It does not run tests, sign anything or change the store. With `--orgs` one server serves
-several organisations, each from its own run store (see "Organisations" below, ADR-0017).
+several organisations, each from its own run store (see "Organisations" below, ADR-0018).
 
 - Contract: [`internal/api/openapi.yaml`](../../internal/api/openapi.yaml) (OpenAPI 3.1,
   hand-written, the source of truth). The server also serves it at `GET /api/v1/openapi.yaml`.
@@ -155,7 +155,7 @@ A grant lets one auditor read only the runs it names, until it expires. It gives
 - **What else a holder sees:** the run detail's `ledger` block (entry count and head hash of
   the whole ledger).
 
-## Organisations (ADR-0017, F-ADM-06, FR-ADM-04)
+## Organisations (ADR-0018, F-ADM-06, FR-ADM-04)
 
 `emserver --orgs FILE` serves several organisations from one process. Each has its own run
 store, key material, change watcher directory and credential files (API tokens, roles, auditor
@@ -778,9 +778,9 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
      run;
    - a tamper-evident audit log (FR-ADM-03);
    - per-tenant authorisation once the store is multi-tenant (ADR-0002; several organisations
-     on one server, each with its own store, are built: ADR-0017);
+     on one server, each with its own store, are built: ADR-0018);
    - per-organisation OIDC issuers and allow-lists, and organisation administration over HTTP
-     (ADR-0017).
+     (ADR-0018).
 2. **Write endpoints**: trigger a run, acknowledge an issue, build a period pack (ADR-0012
    slice 2 lists the open questions), register a fixture set version (`POST /api/v1/fixtures`,
    answering `409 immutable` for a registered version with other content, PRD FR-FIX-04; the

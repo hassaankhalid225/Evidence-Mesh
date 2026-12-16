@@ -84,7 +84,7 @@ func (s *orgServer) resolvePermissions(id *identity) {
 		if s.creds.roles == nil {
 			// A single store without a roles file: every allowed person reads (ADR-0013 §6). With
 			// several organisations a session is only bound to one whose roles file names the
-			// person (ADR-0017 §3), so this is never reached there; it would mean nothing.
+			// person (ADR-0018 §3), so this is never reached there; it would mean nothing.
 			if !s.multi {
 				id.perms = sessionDefaultPermissions
 			}
@@ -125,7 +125,7 @@ func (s *orgServer) authorize(w http.ResponseWriter, r *http.Request, perm authz
 	}
 	id, _ := r.Context().Value(identityKey{}).(*identity)
 	if id != nil && id.org != s.id {
-		// Defence in depth (ADR-0017 §2): the front hands a request only to the organisation its
+		// Defence in depth (ADR-0018 §2): the front hands a request only to the organisation its
 		// credential belongs to. Anything else is a bug, and nothing is served.
 		s.log.Error("request reached another organisation's handlers; refused", "credentialOrg", id.org, "subject", id.subject,
 			"method", r.Method, "path", r.URL.Path)

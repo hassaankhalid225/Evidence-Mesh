@@ -15,7 +15,7 @@
 # 3. Starts emserver on a free loopback port (no authentication: read permission only), and a
 #    second emserver over the same store with an External Auditor grants file only (ADR-0013 §4):
 #    `emctl grants new --token` grants one run, and the auditor test sends that token. A third
-#    emserver serves two organisations (`--orgs`, ADR-0017): "alpha" over the same store and watch
+#    emserver serves two organisations (`--orgs`, ADR-0018): "alpha" over the same store and watch
 #    directory, "beta" over a second, smaller store, each with its own API token file; the
 #    organisations test sends each organisation's token. Runs the Playwright tests in web/e2e
 #    against them. The servers are always stopped (trap).
@@ -161,7 +161,7 @@ PIDS+=($!)
 AUDITOR_URL=$(wait_for_line "$WORK/emserver-auditor.log" 'addr=http://127\.0\.0\.1:[0-9]+' | cut -d= -f2)
 echo "auditor emserver at $AUDITOR_URL (grant for ${E2E_RUNS[0]})"
 
-echo "== two-organisation emserver (ADR-0017): alpha = this store, beta = a second store; one token each"
+echo "== two-organisation emserver (ADR-0018): alpha = this store, beta = a second store; one token each"
 BETA=$WORK/beta-store
 cat >"$WORK/beta.yaml" <<YAML
 apiVersion: evidencemesh.io/v1

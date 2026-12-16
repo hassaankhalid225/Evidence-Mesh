@@ -38,7 +38,7 @@ versioning: [SemVer](https://semver.org/).
   - **Not built:** Purview eDiscovery export, Google Vault export and Slack workspace export
     paths (they need E5 / Vault licences or workspace export on real tenants); per-path listing
     caps.
-- **Several organisations on one server** (PRD F-ADM-06, FR-ADM-04; ADR-0017). `emserver --orgs
+- **Several organisations on one server** (PRD F-ADM-06, FR-ADM-04; ADR-0018). `emserver --orgs
   FILE` serves several organisations, each from its own run store, key material, change watcher
   directory and API token, roles and auditor grants files, in place of `--store` and the
   per-store flags.

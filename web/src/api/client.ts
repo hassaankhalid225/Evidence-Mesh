@@ -36,7 +36,7 @@ export type Health = Schemas["Health"];
 export type Me = Schemas["Me"];
 /** One active External Auditor grant of the caller (ADR-0013 §4). */
 export type MeGrant = Schemas["MeGrant"];
-/** An organisation of a server with several organisations (ADR-0017). */
+/** An organisation of a server with several organisations (ADR-0018). */
 export type MeOrganisation = Schemas["MeOrganisation"];
 export type WeeklyReport = Schemas["WeeklyReport"];
 export type WeeklyStream = Schemas["WeeklyStream"];

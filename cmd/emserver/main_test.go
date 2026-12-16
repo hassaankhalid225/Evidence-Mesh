@@ -318,7 +318,7 @@ func (s *safeBuffer) String() string {
 	return s.b.String()
 }
 
-// --orgs (ADR-0017): each organisation's token reads that organisation only; the per-store flags
+// --orgs (ADR-0018): each organisation's token reads that organisation only; the per-store flags
 // and running without authentication are refused.
 func TestServeWithOrgs(t *testing.T) {
 	dir := t.TempDir()

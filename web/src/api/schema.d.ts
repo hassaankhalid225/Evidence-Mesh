@@ -62,7 +62,7 @@ export interface paths {
          *     is. A web client can call this first and, on `401`, send the browser to
          *     `/auth/login?next=<current path>`.
          *
-         *     On a server with several organisations (`emserver --orgs`, ADR-0017) every caller also
+         *     On a server with several organisations (`emserver --orgs`, ADR-0018) every caller also
          *     gets `organisation`: the one its credential belongs to, which is the only organisation
          *     whose data it can read. A signed-in person also gets `organisations`: every organisation
          *     whose roles file names them, the current one included; signing in again with
@@ -767,7 +767,7 @@ export interface components {
             /** @description Only for an External Auditor on a server with a grants file. The person's active grants; empty when none is active. */
             grants?: components["schemas"]["MeGrant"][];
             organisation?: components["schemas"]["MeOrganisation"];
-            /** @description Only on a server with several organisations (ADR-0017). The organisations whose roles files name the person, in the server's configuration order, the current one included. */
+            /** @description Only on a server with several organisations (ADR-0018). The organisations whose roles files name the person, in the server's configuration order, the current one included. */
             organisations?: components["schemas"]["MeOrganisation"][];
         } | {
             /** @enum {string} */
@@ -801,7 +801,7 @@ export interface components {
             permissions: components["schemas"]["Permissions"];
         };
         /**
-         * @description An organisation of a server with several organisations (ADR-0017). Present in `Me` only
+         * @description An organisation of a server with several organisations (ADR-0018). Present in `Me` only
          *     there. For `organisation`, the one the caller's credential belongs to: an API token or
          *     grant token belongs to the organisation whose file holds it, a session to the one it was
          *     signed in to.

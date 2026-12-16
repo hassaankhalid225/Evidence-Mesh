@@ -4,7 +4,7 @@ import { nav } from "../lib/auth";
 import { mockApi, renderApp } from "../test/render";
 import * as fx from "../test/fixtures";
 
-// Several organisations on one server (ADR-0017): the header names the caller's organisation and
+// Several organisations on one server (ADR-0018): the header names the caller's organisation and
 // lets a person named by several organisations switch by signing in again.
 
 const health = { body: { status: "ok", version: "test", api: "v1" } };

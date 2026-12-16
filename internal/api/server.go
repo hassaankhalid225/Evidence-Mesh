@@ -103,7 +103,7 @@ type Options struct {
 }
 
 // Server is the read-only HTTP API over one run store, or over several organisations' run stores
-// (NewMulti, ADR-0017). It is safe for concurrent use.
+// (NewMulti, ADR-0018). It is safe for concurrent use.
 //
 // The Server itself is the front: security headers, the Host check, the web app's files, the
 // public routes and authentication. Every other route is served by one organisation's handlers
@@ -132,7 +132,7 @@ type route struct {
 // New returns a server for the run store at storeDir. The directory must exist. Operator-supplied
 // trust material in opts is parsed now; a malformed key or root is an error. The store is served
 // as one organisation (internal ID "default") and the server behaves as it did before
-// organisations existed (ADR-0017 §5).
+// organisations existed (ADR-0018 §5).
 func New(storeDir string, opts Options) (*Server, error) {
 	if storeDir == "" {
 		return nil, errors.New("api: store directory is required")
@@ -364,7 +364,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		serveRoute(w, r, s.public) // no organisation: health, the OpenAPI document, sign-in
 		return
 	}
-	// The organisation comes from the credential, never from the request (ADR-0017): a server
+	// The organisation comes from the credential, never from the request (ADR-0018): a server
 	// without authentication has exactly one organisation (New; NewMulti requires authentication).
 	org := s.orgs[0]
 	if s.auth != nil {

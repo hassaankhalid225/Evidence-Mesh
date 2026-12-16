@@ -125,7 +125,7 @@ function AuditorAccess() {
   );
 }
 
-/** The caller's organisation on a server with several organisations (ADR-0017); undefined otherwise. */
+/** The caller's organisation on a server with several organisations (ADR-0018); undefined otherwise. */
 function organisationOf(me: Me | undefined): MeOrganisation | undefined {
   return me && me.method !== "none" ? me.organisation : undefined;
 }

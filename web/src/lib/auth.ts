@@ -49,7 +49,7 @@ export function resetAuthRedirectState(): void {
 }
 
 /**
- * Where to send the window to switch organisation (ADR-0017): a new sign-in bound to that
+ * Where to send the window to switch organisation (ADR-0018): a new sign-in bound to that
  * organisation. The server checks that the organisation's roles file names the person; the next
  * page is the overview, because a path of the current organisation (a run, an issue) does not
  * exist in another. The full page load also drops every cached answer of the current one.

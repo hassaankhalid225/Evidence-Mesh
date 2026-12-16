@@ -37,7 +37,7 @@ type MeResponse struct {
 	// Absent for every other caller.
 	Grants *[]MeGrant `json:"grants,omitempty"`
 	// Organisation is the organisation the caller's credential belongs to, on a server with
-	// several organisations (ADR-0017). Absent on a single-store server.
+	// several organisations (ADR-0018). Absent on a single-store server.
 	Organisation *MeOrganisation `json:"organisation,omitempty"`
 	// Organisations are, for a signed-in person on a server with several organisations, the
 	// organisations whose roles files name them (configuration order, the current one included):

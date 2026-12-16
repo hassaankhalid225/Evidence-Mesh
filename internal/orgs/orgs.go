@@ -1,4 +1,4 @@
-// Package orgs reads the organisations file of a multi-organisation emserver (ADR-0017, PRD
+// Package orgs reads the organisations file of a multi-organisation emserver (ADR-0018, PRD
 // F-ADM-06 / FR-ADM-04): which organisations one server serves, and for each the run store and
 // the credential and trust files that belong to it and to nobody else.
 //
@@ -311,7 +311,7 @@ type Summary struct {
 
 // CheckCredentials reads every organisation's token, roles and grants file strictly (the same
 // parsers emserver uses) and refuses an API token or grant token hash held by two organisations:
-// a credential must resolve to exactly one organisation (ADR-0017 §3). It returns what each file
+// a credential must resolve to exactly one organisation (ADR-0018 §3). It returns what each file
 // holds, in list order.
 func CheckCredentials(list []Organisation) ([]Summary, error) {
 	tokenOwner, grantOwner := map[string]string{}, map[string]string{}

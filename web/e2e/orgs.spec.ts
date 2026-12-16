@@ -1,4 +1,4 @@
-// F-ADM-06 / FR-ADM-04 (ADR-0017): one emserver, two organisations. scripts/e2e.sh starts it with
+// F-ADM-06 / FR-ADM-04 (ADR-0018): one emserver, two organisations. scripts/e2e.sh starts it with
 // --orgs: "alpha" serves the main E2E store, "beta" a second store with one files run; each has
 // its own API token file. The organisation is taken from the token; nothing in a request selects
 // it.

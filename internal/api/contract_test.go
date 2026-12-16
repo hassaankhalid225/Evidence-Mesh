@@ -625,7 +625,7 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	} {
 		withHeaders[op] = append(withHeaders[op], list...)
 	}
-	// Several organisations (ADR-0017): /me names the caller's organisation, and a person's.
+	// Several organisations (ADR-0018): /me names the caller's organisation, and a person's.
 	multi, orgA, orgB := twoOrgs(t, nil)
 	for op, list := range map[string][]hsample{
 		"GET /api/v1/me": {{sample{multi, "/api/v1/me", 200}, []string{"Authorization", "Bearer " + orgA.token}},

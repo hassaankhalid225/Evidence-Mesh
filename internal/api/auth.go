@@ -67,7 +67,7 @@ type OIDCOptions struct {
 
 // identity is the authenticated caller of one request.
 type identity struct {
-	// org is the ID of the organisation the credential belongs to (ADR-0017): the file that holds
+	// org is the ID of the organisation the credential belongs to (ADR-0018): the file that holds
 	// the token's hash, or the organisation the session was signed in to.
 	org           string
 	method        string // "session", "token" or "grant" (an External Auditor grant token)
@@ -95,7 +95,7 @@ type identity struct {
 type identityKey struct{}
 
 type session struct {
-	org                  string // the organisation the session is bound to (ADR-0017 §3)
+	org                  string // the organisation the session is bound to (ADR-0018 §3)
 	subject, email, name string
 	emailVerified        bool // for email entries of the roles file
 	created, lastSeen    time.Time
@@ -272,7 +272,7 @@ func unauthenticated(detail string) *Problem {
 
 // authenticate returns the caller's organisation and identity, or a 401 problem. An
 // Authorization header, when present, is the only credential considered (a bad token is never
-// rescued by a cookie). The organisation is the one the credential belongs to (ADR-0017 §3);
+// rescued by a cookie). The organisation is the one the credential belongs to (ADR-0018 §3);
 // nothing in the request names it.
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*orgServer, *identity, *Problem) {
 	a := s.auth
@@ -421,7 +421,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) *Problem {
 		}
 	}
 	next := safeNext(q.Get("next"))
-	// The organisation asked for (ADR-0017 §3). Whether it exists and names the person is decided
+	// The organisation asked for (ADR-0018 §3). Whether it exists and names the person is decided
 	// at the callback, with the same answer for both, so organisations cannot be enumerated here.
 	org := q.Get("org")
 	if _, given := q["org"]; given && !orgs.IDRE.MatchString(org) {
@@ -547,7 +547,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 		writePage(w, http.StatusForbidden, "Not allowed", "This account is not allowed to use this EvidenceMesh server. Ask its operator for access.", false)
 		return nil
 	}
-	// The session is bound to one organisation (ADR-0017 §3): on a multi-organisation server, the
+	// The session is bound to one organisation (ADR-0018 §3): on a multi-organisation server, the
 	// one asked for, or the first, whose roles file names the person.
 	org := s.sessionOrg(claims.Subject, claims.Email, claims.EmailVerified, pending.org)
 	if org == "" {
@@ -648,7 +648,7 @@ func (s *orgServer) handleMe(w http.ResponseWriter, r *http.Request) *Problem {
 	}
 	if s.multi {
 		// The caller's own organisation, and for a person the organisations they may switch to
-		// (ADR-0017 §4). A single-store server answers as before organisations existed.
+		// (ADR-0018 §4). A single-store server answers as before organisations existed.
 		out.Organisation = &MeOrganisation{ID: s.id, Name: s.name}
 		if id.method == "session" {
 			ms := append([]MeOrganisation{}, id.memberOf...)
