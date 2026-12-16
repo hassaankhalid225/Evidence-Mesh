@@ -26,6 +26,10 @@ func NamedProfiles() map[string]Profile {
 		mk("timezone-shift", func(p *Profile) { p.TimezoneShiftHours = 1 }),
 		mk("second-precision", func(p *Profile) { p.TimePrecision = time.Second }),
 		mk("page-size-capped", func(p *Profile) { p.MaxPageSize = 5 }),
+		// A silent cap: every listing stops after SilentCapItems items without saying so. The
+		// registry documents it (Caps, sim-chat-listing-cap); its probe fixture
+		// fixtures/probes/sim/sim-chat-listing-cap.yaml crosses it.
+		mk(SilentCapProfile, func(p *Profile) { p.SilentListingCap = SilentCapItems }),
 		// Not a provider regression: seeded data lost from the tenant after seeding. Seed
 		// verification must catch it and the run must be SEED_INCOMPLETE, never PASS or FAIL.
 		mk("seed-item-lost", func(p *Profile) { p.LostItemsPerContainer = 1 }),

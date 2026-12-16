@@ -613,3 +613,77 @@ func TestSeedSettleWindow(t *testing.T) {
 		t.Error("declared window changed through the returned copy")
 	}
 }
+
+// SilentListingCap: one listing returns at most N items across all its pages, oldest first, with
+// no next cursor and a total that agrees; reads by ID still work. Off (0), the same container
+// pages to the end.
+func TestSilentListingCap(t *testing.T) {
+	listAll := func(tn *tenant, cid string, limit int) (got []string, totals []int, pages int) {
+		cursor := ""
+		for {
+			q := "limit=" + strconv.Itoa(limit)
+			if cursor != "" {
+				q += "&cursor=" + cursor
+			}
+			lr := tn.list(cid, q)
+			got, totals, pages = append(got, ids(lr.Items)...), append(totals, lr.Total), pages+1
+			if lr.NextCursor == "" {
+				return got, totals, pages
+			}
+			cursor = lr.NextCursor
+		}
+	}
+	for _, tc := range []struct {
+		name       string
+		cap, items int
+		wantItems  int
+	}{
+		{"off", 0, 6, 6},
+		{"below cap", 5, 4, 4},
+		{"at cap", 5, 5, 5},
+		{"above cap", 5, 6, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := DefaultProfile()
+			p.SilentListingCap = tc.cap
+			tn := newTenant(t, p)
+			cid := tn.container("chat.channel")
+			var created []string
+			for i := 0; i < tc.items; i++ {
+				created = append(created, tn.create(cid, "chat.message", map[string]string{"text": "m" + strconv.Itoa(i)}).ID)
+			}
+			got, totals, _ := listAll(tn, cid, 2)
+			if strings.Join(got, ",") != strings.Join(created[:tc.wantItems], ",") {
+				t.Errorf("listed %v, want the oldest %d of %v", got, tc.wantItems, created)
+			}
+			for _, tot := range totals {
+				if tot != tc.wantItems {
+					t.Errorf("reported total %d, want %d (a silent cap reports what it returns)", tot, tc.wantItems)
+				}
+			}
+			for _, id := range created {
+				if s, _, _ := tn.do(http.MethodGet, "/api/items/"+id, nil); s != http.StatusOK {
+					t.Errorf("read by ID of %s: HTTP %d", id, s)
+				}
+			}
+		})
+	}
+}
+
+// The named profile and the registry entry agree on the simulator's silent cap.
+func TestSilentCapProfileMatchesRegistryEntry(t *testing.T) {
+	p, ok := NamedProfiles()[SilentCapProfile]
+	if !ok || p.SilentListingCap != SilentCapItems || p.Name != SilentCapProfile {
+		t.Fatalf("profile %+v", p)
+	}
+	if DefaultProfile().SilentListingCap != 0 {
+		t.Fatal("the baseline must not cap listings")
+	}
+	caps := Caps()
+	if len(caps) != 1 || caps[0].ID != SilentCapID || caps[0].Items != SilentCapItems || caps[0].ExpectedCount(SilentCapItems+1) != SilentCapItems {
+		t.Fatalf("caps %+v", caps)
+	}
+	if _, ok := Catalogue()[caps[0].Kind]; !ok {
+		t.Fatalf("cap kind %q not in the catalogue", caps[0].Kind)
+	}
+}

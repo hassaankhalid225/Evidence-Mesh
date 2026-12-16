@@ -56,6 +56,12 @@ type Profile struct {
 	// wall clock). It emulates eventual consistency for the seed read-back's settle window
 	// (PRD FR-SEED-02). Writes to the item work at once. Zero: items are visible at once.
 	VisibilityDelay time.Duration `json:"visibilityDelay,omitempty"`
+	// SilentListingCap > 0 is a silent cap (PRD F-FIX-04): one listing of a container returns at
+	// most this many items in total, across all its pages (the oldest first, in listing order),
+	// and nothing signals the rest: no next cursor, no error, and a total that agrees with what
+	// is returned. Only a count against ground truth shows it (COMP-001 per item not returned).
+	// Reads by ID are unaffected.
+	SilentListingCap int `json:"silentListingCap,omitempty"`
 }
 
 // DefaultProfile is the "correct" behaviour baseline.
@@ -504,6 +510,9 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request, cid string) {
 		visible = append(visible, it)
 	}
 	sort.SliceStable(visible, func(i, j int) bool { return visible[i].CreatedAt.Before(visible[j].CreatedAt) })
+	if limitCap := s.profile.SilentListingCap; limitCap > 0 && len(visible) > limitCap {
+		visible = visible[:limitCap] // simulated silent cap: the rest is simply not there
+	}
 
 	end := min(offset+limit, len(visible))
 	resp := listResp{Total: len(visible), Items: []wireItem{}, PageSize: limit}

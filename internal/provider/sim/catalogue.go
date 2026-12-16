@@ -80,3 +80,28 @@ func Catalogue() model.Catalogue {
 		},
 	}
 }
+
+// The simulator's documented silent cap: under the SilentCapProfile profile, one listing of a
+// container returns at most SilentCapItems items and does not signal the rest
+// (Profile.SilentListingCap).
+const (
+	SilentCapProfile = "silent-listing-cap"
+	SilentCapItems   = 25
+	SilentCapID      = "sim-chat-listing-cap"
+)
+
+// Caps returns the simulator's registry entries of type cap (PRD FR-FIX-05). The simulator is
+// EvidenceMesh's own test double, so its "documentation" is this repository: the source is the
+// file that specifies the behaviour.
+func Caps() []model.CountCap {
+	return []model.CountCap{{
+		ID: SilentCapID, Provider: "sim", Kind: "chat.message", ContainerKind: "chat.channel",
+		API:   "GET /api/containers/{id}/items?limit=P[&cursor=…]",
+		Items: SilentCapItems, Behaviour: model.CapListing, Recipe: "list",
+		Description: "Under the simulated behaviour profile " + SilentCapProfile + ", one listing of a container returns at most 25 items " +
+			"across all its pages, with no next cursor and a total that agrees; the rest is not returned and nothing signals it. " +
+			"Each item not returned is a COMP-001 finding.",
+		Source: "internal/provider/sim/server.go",
+		Probe:  "fixtures/probes/sim/sim-chat-listing-cap.yaml",
+	}}
+}
