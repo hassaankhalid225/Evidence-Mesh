@@ -176,6 +176,16 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   and the wording lint, and `qpdf --check` is clean. `emctl weekly` writes `.pdf` with `.html` and
   `.json`; `emctl report --pdf` for run and period reports. Not PDF/A: standard fonts are named,
   not embedded (ADR-0011 lists what PDF/A would need).
+- **Customer templates** (FR-EVD-10, F-EVD-09, F-DRF-07, `internal/templates`,
+  `docs/user-guide/TEMPLATES.md`): `emctl templates` writes four editable, unsigned documents
+  (DOCX and Markdown) marked "To be completed and signed by the customer": end-user requirements,
+  statement of validation/verification completion (FSR Code 24.13), change impact assessment
+  (24.9.18) and reviewer attestation, plus `templates.json` with hashes. Facts come only from
+  verified packs, ledgers and the change log; the impact assessment can be pre-filled with a drift
+  issue's history. Assessment, conclusion, decision and authorisation fields can never be
+  pre-filled (structural check), and a validity-language lint runs on all our text. Every clause
+  and quotation traces to `docs/research/01-standards-validation.md`. Checked in LibreOffice and
+  pandoc; not yet opened in Microsoft Word (`UNVERIFIED`).
 - **Change watcher and drift feed** (M6, `internal/watch`, `docs/architecture/CHANGE_WATCHER.md`):
   `emctl watch poll` reads 8 published sources (Graph changelog and `$metadata` CSDL,
   Gmail/Drive/Vault Discovery documents, Gmail release notes, Workspace updates, Slack changelog) into a hash-chained change
