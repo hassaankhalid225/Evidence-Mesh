@@ -49,6 +49,12 @@ type RuleSet struct {
 	// (Limitation.BeyondListingPosition); page-boundary analysis (COMP-005) leaves them out, and
 	// limitation annotations cite the source's access date (PRD FR-ENG-04). Since rs-1.4.0.
 	ListingCaps bool
+	// DualPath: a plan may pre-register a second official path (plan.pathB, collection.pathB);
+	// both paths are reconciled against the ground truth, findings carry their path, the paths are
+	// compared with each other (XPATH-001, XPATH-002; results.paths, results.crossPath), and the
+	// verdict is the worst of the two paths' and the comparison's (F-REC-04, FR-REC-05, ADR-0017).
+	// Since rs-1.5.0.
+	DualPath bool
 	// Summary says, in one sentence, what the rule set is or what it changed.
 	Summary string
 
@@ -93,6 +99,10 @@ func CatalogueSHA256(catalogue []Rule) (string, error) {
 // the plan.ruleCatalogueHash of packs sealed by the builds that used those rule sets.
 const catalogueRS1SHA256 = "36431f61edcd9ad511b896fa8ad06652af0da68e29ed58615a94cdc7b03f226d"
 
+// catalogueRS15SHA256 is the hash of the 22-rule catalogue of rs-1.5.0 (rulesRS1 plus XPATH-001
+// and XPATH-002).
+const catalogueRS15SHA256 = "72b00a14ef93b72e5e97d33c61a9569c41dd43676019461abd9b0df0cd75f7a1"
+
 // released is the registry of released rule sets, oldest first. The last entry is the rule set
 // this build seals new packs with (RuleSetVersion). Entries are append-only and never edited:
 // packs that name them exist.
@@ -104,25 +114,25 @@ const catalogueRS1SHA256 = "36431f61edcd9ad511b896fa8ad06652af0da68e29ed58615a94
 // (4) bump RuleSetVersion; (5) add a frozen test pack (internal/evidence/testdata/rulesets).
 var released = []RuleSet{
 	{
-		ID: "rs-1.0.0", CatalogueSHA256: catalogueRS1SHA256, catalogue: rules,
+		ID: "rs-1.0.0", CatalogueSHA256: catalogueRS1SHA256, catalogue: rulesRS1,
 		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive},
 		Summary:  "The 20-rule catalogue; the verdict follows from the findings only (FAIL, INCONCLUSIVE, WARN or PASS).",
 	},
 	{
-		ID: "rs-1.1.0", CatalogueSHA256: catalogueRS1SHA256, catalogue: rules,
+		ID: "rs-1.1.0", CatalogueSHA256: catalogueRS1SHA256, catalogue: rulesRS1,
 		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}, SeedCheck: true,
 		Summary: "rs-1.0.0 plus seed verification (results.seedCheck): SEED_INCOMPLETE, which takes precedence over " +
 			"every other verdict, when a seeded item is not proven present as planted. Same 20 rules and catalogue hash.",
 	},
 	{
-		ID: "rs-1.2.0", CatalogueSHA256: catalogueRS1SHA256, catalogue: rules,
+		ID: "rs-1.2.0", CatalogueSHA256: catalogueRS1SHA256, catalogue: rulesRS1,
 		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}, SeedCheck: true, SettleWindow: true, StabilityReRead: true,
 		Summary: "rs-1.1.0 plus the pre-registered settle window of seed verification (plan.seedSettle) and the stability " +
 			"re-read of the items the collection missed (results.stabilityCheck; absent there: SEED_INCOMPLETE, " +
 			"tenant-instability-suspected). Same 20 rules and catalogue hash.",
 	},
 	{
-		ID: "rs-1.3.0", CatalogueSHA256: catalogueRS1SHA256, catalogue: rules,
+		ID: "rs-1.3.0", CatalogueSHA256: catalogueRS1SHA256, catalogue: rulesRS1,
 		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}, SeedCheck: true, SettleWindow: true, StabilityReRead: true,
 		FindingTrace: true,
 		Summary: "rs-1.2.0 plus finding traceability: every finding carries its error-taxonomy category and the request " +
@@ -130,12 +140,20 @@ var released = []RuleSet{
 			"Same 20 rules and catalogue hash.",
 	},
 	{
-		ID: "rs-1.4.0", CatalogueSHA256: catalogueRS1SHA256, catalogue: rules,
+		ID: "rs-1.4.0", CatalogueSHA256: catalogueRS1SHA256, catalogue: rulesRS1,
 		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}, SeedCheck: true, SettleWindow: true, StabilityReRead: true,
 		FindingTrace: true, ListingCaps: true,
 		Summary: "rs-1.3.0 plus documented listing caps (plan.limitations[].beyondListingPosition): an item missing beyond " +
 			"a documented silent cap is classed expected and does not fail the run; one missing before the cap still does. " +
 			"Same 20 rules and catalogue hash.",
+	},
+	{
+		ID: "rs-1.5.0", CatalogueSHA256: catalogueRS15SHA256, catalogue: rules,
+		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}, SeedCheck: true, SettleWindow: true, StabilityReRead: true,
+		FindingTrace: true, ListingCaps: true, DualPath: true,
+		Summary: "rs-1.4.0 plus dual official-path reconciliation (plan.pathB): both paths are reconciled against the " +
+			"ground truth and with each other (new rules XPATH-001, XPATH-002), findings carry their path, and the verdict " +
+			"is the worst of the two paths' and the comparison's. 22 rules, new catalogue hash.",
 	},
 }
 

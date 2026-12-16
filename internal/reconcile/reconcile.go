@@ -39,11 +39,40 @@ type Finding struct {
 	Explanation string   `json:"explanation"`
 	Annotations []string `json:"annotations,omitempty"`
 	Limitation  string   `json:"limitation,omitempty"` // known-limitation ID when Class==Expected
+	// Path is the official path whose collection the finding is about in a dual-path run
+	// (PathA or PathB; rule sets with DualPath, from rs-1.5.0). Empty in single-path runs and for
+	// cross-path findings (XPATH-*), which compare both paths.
+	Path string `json:"path,omitempty"`
 }
 
-// Signature identifies "the same problem" across runs (used for drift tracking).
+// The two paths of a dual-path run (ADR-0017): A is the plan's recipe, B is plan.pathB.
+const (
+	PathA = "A"
+	PathB = "B"
+)
+
+// Signature identifies "the same problem" across runs (used for drift tracking):
+// rule|container|key|childKey|field, followed by |path for a finding of one path of a dual-path
+// run, so the same problem on the two paths is tracked separately.
 func (f Finding) Signature() string {
-	return strings.Join([]string{f.Rule, f.Container, f.Key, f.ChildKey, f.Field}, "|")
+	parts := []string{f.Rule, f.Container, f.Key, f.ChildKey, f.Field}
+	if f.Path != "" {
+		parts = append(parts, f.Path)
+	}
+	return strings.Join(parts, "|")
+}
+
+// SignatureParts splits a signature into rule, container, key, child key, field and path (empty
+// for a single-path or cross-path finding). ok is false when sig is not in that form.
+func SignatureParts(sig string) (rule, container, key, childKey, field, path string, ok bool) {
+	p := strings.Split(sig, "|")
+	switch {
+	case len(p) == 5:
+		return p[0], p[1], p[2], p[3], p[4], "", true
+	case len(p) == 6 && (p[5] == PathA || p[5] == PathB):
+		return p[0], p[1], p[2], p[3], p[4], p[5], true
+	}
+	return "", "", "", "", "", "", false
 }
 
 // Verdict of a run.
@@ -96,6 +125,44 @@ type Result struct {
 	// missed nothing. When it is not complete the verdict is SEED_INCOMPLETE and the items are
 	// labelled tenant-instability-suspected.
 	StabilityCheck *StabilityCheck `json:"stabilityCheck,omitempty"`
+	// Paths holds, in a dual-path run (rule sets with DualPath, from rs-1.5.0), each path's own
+	// result against the ground truth: path A (the plan's recipe), then path B (plan.pathB).
+	// Absent in single-path runs.
+	Paths []PathResult `json:"paths,omitempty"`
+	// CrossPath summarises the comparison of the two paths with each other (XPATH-001, XPATH-002)
+	// in a dual-path run. Absent in single-path runs.
+	CrossPath *CrossPathSummary `json:"crossPath,omitempty"`
+}
+
+// PathResult is one official path's result against the ground truth in a dual-path run: its
+// verdict under the rule set's verdict policy over the findings of that path only (Finding.Path),
+// and its own stats (findingsByRule counts that path's findings).
+type PathResult struct {
+	Path    string  `json:"path"`   // PathA or PathB
+	Recipe  string  `json:"recipe"` // recipe name
+	Method  string  `json:"method"` // collection method
+	Verdict Verdict `json:"verdict"`
+	Stats   Stats   `json:"stats"`
+}
+
+// CrossPathSummary counts the comparison of the two paths of a dual-path run with each other.
+type CrossPathSummary struct {
+	// ItemsCompared is the number of ground-truth items in scope (both paths have the same scope).
+	ItemsCompared int `json:"itemsCompared"`
+	// InBoth, OnlyA, OnlyB: items in scope returned by both paths, only by path A, only by path B.
+	InBoth int `json:"inBoth"`
+	OnlyA  int `json:"onlyA"`
+	OnlyB  int `json:"onlyB"`
+	// ChildrenCompared is the number of expected child objects of items returned by both paths.
+	ChildrenCompared int `json:"childrenCompared"`
+	// ValuesCompared is the number of field values compared between the two paths (a field set
+	// on at least one path, of an item or child returned by both).
+	ValuesCompared int `json:"valuesCompared"`
+	// Disagreements is the number of cross-path findings not covered by a documented limitation.
+	Disagreements int `json:"disagreements"`
+	// Verdict is the verdict policy applied to the cross-path findings alone (degraded transport
+	// on either path counts as degraded).
+	Verdict Verdict `json:"verdict"`
 }
 
 // Limitation is a documented provider behaviour that would otherwise fire a rule. Matching
@@ -185,6 +252,11 @@ type engine struct {
 	missing map[string][]model.Item
 	// listing caches the expected listing order of each container (listingOrder)
 	listing map[string][]string
+	// matched maps each ground-truth item in scope that the collection returned to its first
+	// matching collected item, and matchedChild each compared child (item key → child key → the
+	// matching collected child). The cross-path comparison of a dual-path run reads them.
+	matched      map[string]model.Item
+	matchedChild map[string]map[string]model.Item
 }
 
 func (e *engine) add(f Finding) {
@@ -214,10 +286,25 @@ func Reconcile(gt *provider.GroundTruth, col *provider.Collection, opts Options)
 // ReconcileUnder runs every rule of the released rule set rs with that rule set's verdict
 // semantics, as the engine that sealed a pack under rs did. The verifier uses it to recompute a
 // pack's results under the rule set the pack names. It is a pure function of its inputs.
+//
+// Under a rule set with DualPath (rs-1.5.0), a collection that carries a second path's collection
+// (col.PathB) is reconciled as a dual-path run (reconcileDual). Under an earlier rule set PathB is
+// ignored (and the verifier's V10 rejects a pack that carries one).
 func ReconcileUnder(rs RuleSet, gt *provider.GroundTruth, col *provider.Collection, opts Options) *Result {
+	if rs.DualPath && col != nil && col.PathB != nil {
+		return reconcileDual(rs, gt, col, opts)
+	}
+	e := newEngine(rs, gt, col, opts)
+	e.run()
+	return e.result()
+}
+
+// newEngine prepares an engine for one collection (col may be nil for cross-path findings).
+func newEngine(rs RuleSet, gt *provider.GroundTruth, col *provider.Collection, opts Options) *engine {
 	e := &engine{rs: rs, gt: gt, col: col, opts: opts, createSeq: map[string]int{}, keyByPID: map[string]string{},
 		reqByCapture: map[string][]int{}, reqByContainer: map[string][]int{}, captureBySeq: map[int]string{},
-		missing: map[string][]model.Item{}, listing: map[string][]string{}}
+		missing: map[string][]model.Item{}, listing: map[string][]string{},
+		matched: map[string]model.Item{}, matchedChild: map[string]map[string]model.Item{}}
 	if col != nil {
 		for _, r := range col.Telemetry.Requests {
 			if r.CaptureRef != "" {
@@ -242,8 +329,7 @@ func ReconcileUnder(rs RuleSet, gt *provider.GroundTruth, col *provider.Collecti
 			e.keyByPID[it.ProviderID] = it.Key
 		}
 	}
-	e.run()
-	return e.result()
+	return e
 }
 
 func (e *engine) inScope(container string) bool {
@@ -294,6 +380,9 @@ func (e *engine) run() {
 		}
 		for _, ci := range cands {
 			used[ci] = true
+		}
+		if len(cands) > 0 {
+			e.matched[exp.Key] = e.col.Items[cands[0]]
 		}
 		if present {
 			e.stats.ExpectedItems++
@@ -593,6 +682,10 @@ func (e *engine) compareChildren(base Finding, exp, got model.Item) {
 			used[i] = true
 		}
 		e.stats.MatchedChildren++
+		if e.matchedChild[exp.Key] == nil {
+			e.matchedChild[exp.Key] = map[string]model.Item{}
+		}
+		e.matchedChild[exp.Key][wc.Key] = got.Children[cands[0]]
 		if len(cands) > 1 {
 			f := cb
 			f.Rule, f.Observed = "COMP-003", strconv.Itoa(len(cands))
@@ -991,26 +1084,51 @@ func (e *engine) linkRequests() {
 	}
 }
 
-func (e *engine) result() *Result {
+// finish links evidence, applies documented limitations, sorts the findings and counts them per
+// rule. It runs once, after run().
+func (e *engine) finish() {
 	if e.rs.FindingTrace {
 		e.linkRequests()
 	}
 	e.applyLimitations()
-	sort.SliceStable(e.findings, func(i, j int) bool {
-		a, b := e.findings[i], e.findings[j]
+	sortFindings(e.findings)
+	e.stats.FindingsByRule = countByRule(e.findings)
+	if e.findings == nil {
+		e.findings = []Finding{}
+	}
+}
+
+// sortFindings orders findings by severity rank (critical first), then by signature.
+func sortFindings(fs []Finding) {
+	sort.SliceStable(fs, func(i, j int) bool {
+		a, b := fs[i], fs[j]
 		if a.Severity.Rank() != b.Severity.Rank() {
 			return a.Severity.Rank() > b.Severity.Rank()
 		}
 		return a.Signature() < b.Signature()
 	})
-	e.stats.FindingsByRule = map[string]int{}
-	for _, f := range e.findings {
-		e.stats.FindingsByRule[f.Rule]++
+}
+
+func countByRule(fs []Finding) map[string]int {
+	m := map[string]int{}
+	for _, f := range fs {
+		m[f.Rule]++
 	}
-	if e.findings == nil {
-		e.findings = []Finding{}
-	}
-	res := &Result{RuleSet: e.rs.ID, Verdict: e.verdict(), Stats: e.stats, Findings: e.findings}
+	return m
+}
+
+func (e *engine) result() *Result {
+	e.finish()
+	res := &Result{RuleSet: e.rs.ID, Verdict: verdictOf(e.findings, false), Stats: e.stats, Findings: e.findings}
+	e.checkSeedAndStability(res)
+	return res
+}
+
+// checkSeedAndStability adds the seed check and the stability check to res (rule sets with
+// SeedCheck and StabilityReRead) from the read-backs of e's collection, the top-level one; the
+// stability keys come from res.Findings. Either check not complete makes the verdict
+// SEED_INCOMPLETE.
+func (e *engine) checkSeedAndStability(res *Result) {
 	var rb *provider.SeedReadBack
 	if e.col != nil {
 		rb = e.col.SeedReadBack
@@ -1033,13 +1151,12 @@ func (e *engine) result() *Result {
 		srb = e.col.StabilityReadBack
 	}
 	// The stability re-read is part of the rule set since rs-1.2.0.
-	if keys := StabilityKeys(e.findings); e.rs.StabilityReRead && ((e.opts.StabilityReRead && len(keys) > 0) || srb != nil) {
+	if keys := StabilityKeys(res.Findings); e.rs.StabilityReRead && ((e.opts.StabilityReRead && len(keys) > 0) || srb != nil) {
 		res.StabilityCheck = CheckStability(e.gt, keys, srb)
 		if !res.StabilityCheck.Complete() {
 			res.Verdict = SeedIncomplete
 		}
 	}
-	return res
 }
 
 // withoutSettle returns rb as an engine before rs-1.2.0 read it: without the settle record and the
@@ -1073,9 +1190,13 @@ func StabilityKeys(findings []Finding) []string {
 	return out
 }
 
-func (e *engine) verdict() Verdict {
-	failing, warning, degraded := false, false, false
-	for _, f := range e.findings {
+// verdictOf applies the verdict policy to findings: FAIL for a completeness or meaning finding of
+// severity >= major, INCONCLUSIVE when that coincides with degraded transport (a transport finding,
+// or degraded set by the caller), WARN for any other structure, identity, completeness, meaning or
+// minor cosmetic finding, PASS otherwise. Findings classed expected never count.
+func verdictOf(findings []Finding, degraded bool) Verdict {
+	failing, warning := false, false
+	for _, f := range findings {
 		switch {
 		case f.Class == Transport:
 			degraded = true

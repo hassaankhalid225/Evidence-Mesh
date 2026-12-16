@@ -534,8 +534,10 @@ func affected(stream, sig, rule string) Affected {
 	if p := strings.Split(stream, "/"); len(p) == 4 {
 		a.Provider, a.EvidenceType, a.Fixture, a.Recipe = p[0], p[1], p[2], p[3]
 	}
-	if p := strings.Split(sig, "|"); len(p) == 5 {
-		a.Assertions[0] = Assertion{ID: sig, Rule: p[0], Container: p[1], ItemKey: p[2], ChildKey: p[3], Field: p[4]}
+	// rule|container|key|childKey|field, with |A or |B for one path of a dual-path run (ADR-0017);
+	// the path stays visible in the assertion ID.
+	if rule, container, key, childKey, field, _, ok := reconcile.SignatureParts(sig); ok {
+		a.Assertions[0] = Assertion{ID: sig, Rule: rule, Container: container, ItemKey: key, ChildKey: childKey, Field: field}
 	}
 	return a
 }

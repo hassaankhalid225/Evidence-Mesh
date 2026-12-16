@@ -853,6 +853,100 @@ var ruleCases = []ruleCase{
 			col.Telemetry.Retries = 3
 		},
 		verdict: Pass},
+
+	// XPATH-001 Paths disagree on presence (dual-path runs, rs-1.5.0)
+	{name: "path B silently drops an item path A returns", rule: "XPATH-001", fires: true,
+		mutate: func(_ *testing.T, gt *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			drop(withPathB(gt, col), "p-m1")
+		},
+		want:    []string{"COMP-001|inbox|m1|||B", "XPATH-001|inbox|m1||"},
+		verdict: Fail,
+		check: func(t *testing.T, res *Result) {
+			f := findRule(res, "XPATH-001")[0]
+			if f.Path != "" || f.Expected != "returned" || f.Observed != "not returned" || f.RawRef != "raw-m1" || f.Requests != nil {
+				t.Errorf("XPATH-001 finding %+v", f)
+			}
+		}},
+	{name: "path A drops an item path B returns", rule: "XPATH-001", fires: true,
+		mutate: func(_ *testing.T, gt *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			withPathB(gt, col)
+			drop(col, "p-f1")
+		},
+		want:    []string{"COMP-001|shared|f1|||A", "XPATH-001|shared|f1||"},
+		verdict: Fail, check: explains("XPATH-001", "path B (unit-b, method export) returned", true)},
+	{name: "path B drops a child object", rule: "XPATH-001", fires: true,
+		mutate: func(t *testing.T, gt *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			m := colItem(t, withPathB(gt, col), "p-m1")
+			m.Children = m.Children[:1]
+		},
+		want:    []string{"COMP-004|inbox|m1|att-2||B", "XPATH-001|inbox|m1|att-2|"},
+		verdict: Fail},
+	{name: "both paths agree", rule: "XPATH-001",
+		mutate: func(_ *testing.T, gt *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			withPathB(gt, col)
+		},
+		verdict: Pass},
+	{name: "both paths miss the same item: ground-truth findings only", rule: "XPATH-001",
+		mutate: func(_ *testing.T, gt *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			drop(withPathB(gt, col), "p-m1")
+			drop(col, "p-m1")
+		},
+		want:    []string{"COMP-001|inbox|m1|||A", "COMP-001|inbox|m1|||B"},
+		verdict: Fail},
+	{name: "single-path run never compares paths", rule: "XPATH-001",
+		mutate: func(_ *testing.T, _ *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			drop(col, "p-m1")
+		},
+		want:    []string{"COMP-001|inbox|m1||"},
+		verdict: Fail},
+
+	// XPATH-002 Paths disagree on a value
+	{name: "paths return different bodies that both normalise to ground truth", rule: "XPATH-002", fires: true,
+		mutate: func(t *testing.T, gt *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			colItem(t, withPathB(gt, col), "p-m1").Fields["body"] = "Line one\r\nLine two"
+		},
+		want:    []string{"XPATH-002|inbox|m1||body"},
+		verdict: Warn,
+		check: func(t *testing.T, res *Result) {
+			f := findRule(res, "XPATH-002")[0]
+			if f.Expected != "Line one\nLine two" || f.Observed != "Line one\r\nLine two" || f.RawRef != "raw-m1" {
+				t.Errorf("XPATH-002 finding %+v", f)
+			}
+		}},
+	{name: "a field the fixture does not set differs between the paths", rule: "XPATH-002", fires: true,
+		mutate: func(t *testing.T, gt *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			colItem(t, withPathB(gt, col), "p-f1").Fields["modifiedAt"] = "2026-12-01T09:00:11Z"
+		},
+		want:    []string{"XPATH-002|shared|f1||modifiedAt"},
+		verdict: Warn},
+	{name: "a child's field is absent on one path", rule: "XPATH-002", fires: true,
+		mutate: func(t *testing.T, gt *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			delete(colItem(t, withPathB(gt, col), "p-m1").Children[0].Fields, "contentType")
+		},
+		want:    []string{"FIELD-001|inbox|m1|att-1|contentType|B", "XPATH-002|inbox|m1|att-1|contentType"},
+		verdict: Fail, check: explains("XPATH-002", `child "att-1" of item "m1"`, true)},
+	{name: "a field in ignore mode may differ", rule: "XPATH-002",
+		mutate: func(t *testing.T, gt *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			setField(gt, "mail.message", "to", func(f *model.FieldSpec) { f.Mode = model.Ignore })
+			colItem(t, withPathB(gt, col), "p-m1").Fields["to"] = `["carol@example.test"]`
+		},
+		verdict: Pass},
+	{name: "a value both paths get wrong in the same way is a ground-truth finding only", rule: "XPATH-002",
+		mutate: func(t *testing.T, gt *provider.GroundTruth, col *provider.Collection, _ *Options) {
+			colItem(t, withPathB(gt, col), "p-m1").Fields["from"] = "eve@example.test"
+			colItem(t, col, "p-m1").Fields["from"] = "eve@example.test"
+		},
+		want:    []string{"MEAN-001|inbox|m1||from|A", "MEAN-001|inbox|m1||from|B"},
+		verdict: Fail},
+}
+
+// withPathB makes col a dual-path collection: path B is what a perfect collector returns through
+// a second method (recipe "unit-b", method "export"). It returns path B's collection to mutate.
+func withPathB(gt *provider.GroundTruth, col *provider.Collection) *provider.Collection {
+	b := collectionFor(gt)
+	b.Recipe.Name, b.Recipe.Method = "unit-b", "export"
+	col.PathB = b
+	return b
 }
 
 func runCase(t *testing.T, tc ruleCase) *Result {

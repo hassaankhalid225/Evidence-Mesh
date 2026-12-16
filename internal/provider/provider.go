@@ -147,6 +147,63 @@ type Collection struct {
 	// Absent when the provider has no SeedVerifier or the collection missed nothing. The campaign
 	// fills it in, never the collector under test.
 	StabilityReadBack *SeedReadBack `json:"stabilityReadBack,omitempty"`
+	// PathB is the collection made through the plan's second official path (plan.pathB) in a
+	// dual-path run (rule set rs-1.5.0, ADR-0017): the same container scope collected by another
+	// method. Same shape, but never with a seed read-back, a stability re-read or a further PathB:
+	// those check the tenant, not a path, and are recorded once on the top-level collection.
+	// Absent in single-path runs. The campaign fills it in, never the collector under test.
+	PathB *Collection `json:"pathB,omitempty"`
+}
+
+// CheckPathPair reports why the recipes a (path A, the plan's recipe) and b (path B, plan.pathB)
+// cannot be compared as two official paths to the same evidence in one dual-path run (ADR-0017),
+// or nil: both must name the same provider and evidence type, collect the same containers (the
+// same scope) with the same includeDeleted setting, and differ in method and name.
+func CheckPathPair(a, b Recipe) error {
+	var why []string
+	if a.Provider != b.Provider {
+		why = append(why, fmt.Sprintf("provider %q vs %q", a.Provider, b.Provider))
+	}
+	if a.EvidenceType != b.EvidenceType {
+		why = append(why, fmt.Sprintf("evidence type %q vs %q", a.EvidenceType, b.EvidenceType))
+	}
+	if !sameSet(a.Containers, b.Containers) {
+		why = append(why, fmt.Sprintf("containers %v vs %v", a.Containers, b.Containers))
+	}
+	if a.IncludeDeleted != b.IncludeDeleted {
+		why = append(why, fmt.Sprintf("includeDeleted %v vs %v", a.IncludeDeleted, b.IncludeDeleted))
+	}
+	if a.Method == b.Method {
+		why = append(why, fmt.Sprintf("both use method %q (a second path must be another method)", a.Method))
+	}
+	if a.Name == b.Name {
+		why = append(why, fmt.Sprintf("both are named %q", a.Name))
+	}
+	if len(why) > 0 {
+		return fmt.Errorf("provider: recipes %q and %q are not two comparable paths: %s", a.Name, b.Name, strings.Join(why, "; "))
+	}
+	return nil
+}
+
+// sameSet reports whether a and b hold the same strings, ignoring order and repeats.
+func sameSet(a, b []string) bool {
+	in := func(xs []string) map[string]bool {
+		m := make(map[string]bool, len(xs))
+		for _, x := range xs {
+			m[x] = true
+		}
+		return m
+	}
+	ma, mb := in(a), in(b)
+	if len(ma) != len(mb) {
+		return false
+	}
+	for x := range ma {
+		if !mb[x] {
+			return false
+		}
+	}
+	return true
 }
 
 // SeedVerificationReadBack is the seed verification method a plan pre-registers: every seeded
