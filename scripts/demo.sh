@@ -97,13 +97,16 @@ step "5c. Settle window and stability re-read (FR-SEED-02, FR-SEED-05)"
 [[ "$(verdict_of "$WORK/unstable")" == SEED_INCOMPLETE ]] || fail "tenant instability was not reported as SEED_INCOMPLETE"
 "$BIN/emverify" "$WORK/unstable/sim-chat-core" | grep -q 'tenant-instability-suspected' || fail "verifier does not show the stability re-read"
 
-echo "-- silent-cap probe (PRD FR-FIX-05): cap-1 and cap return everything; cap+1 loses one item silently"
+echo "-- silent-cap probe (PRD FR-FIX-05): cap-1 and cap return everything; cap+1 loses one item silently,"
+echo "   which the documented cap classes expected (FR-ENG-04, rule set rs-1.4.0): listed, not a failure"
 "$BIN/emctl" probe caps --coverage | grep -c '^covered' | sed 's/^/caps with a probe crossing them: /'
 "$BIN/emctl" probe caps || fail "the simulator's silent cap did not behave as the registry documents"
 if "$BIN/emctl" probe caps --drift baseline >/dev/null 2>&1; then fail "a missing cap was not reported"; fi
 echo "with the cap absent the probe reports a difference, as required"
-"$BIN/emctl" demo --fixtures fixtures/probes/sim --out "$WORK/cap" --drift silent-listing-cap | grep -E '^run'
-[[ "$(verdict_of "$WORK/cap")" == FAIL ]] || fail "the item beyond the silent cap was not detected"
+"$BIN/emctl" demo --fixtures fixtures/probes/sim --out "$WORK/cap" --drift silent-listing-cap | grep -E '^(limits|run)'
+[[ "$(verdict_of "$WORK/cap")" == PASS ]] || fail "the item beyond the documented cap failed the run"
+grep -q '"COMP-001": 1' "$WORK/cap/summary.json" || fail "the item beyond the documented cap is not listed"
+"$BIN/emverify" "$WORK/cap/sim-chat-listing-cap" | grep -q 'pack verified' || fail "the listing-cap pack does not verify"
 
 step "6. Drift ledger: suspected -> confirmed -> resolved across runs (kept in a run store)"
 STORE="$WORK/store"

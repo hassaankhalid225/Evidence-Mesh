@@ -190,7 +190,7 @@ Supply the publisher's root key, a trusted TSA root and the publisher's key hist
 <h3>Known-limitation entries declared in the plans</h3>
 <p>Documented provider behaviours that make a rule fire although collection behaves as documented. A matching finding is classed <em>expected</em>: it does not fail the run and it is listed below, never dropped.</p>
 {{if .Applied}}<table><tr><th>ID</th><th>Provider</th><th>Rule</th><th>Scope</th><th>Reason</th><th>Source</th><th class="num">Runs</th></tr>
-{{range .Applied}}<tr><td class="mono">{{.ID}}</td><td>{{.Provider}}</td><td>{{.Rule}}</td><td>{{.Kind}} {{.Field}}</td><td>{{.Reason}}</td><td class="mono">{{.Source}}</td><td class="num">{{.Runs}}</td></tr>{{end}}
+{{range .Applied}}<tr><td class="mono">{{.ID}}</td><td>{{.Provider}}</td><td>{{.Rule}}</td><td>{{.Scope}}</td><td>{{.Reason}}</td><td class="mono">{{.Cite}}</td><td class="num">{{.Runs}}</td></tr>{{end}}
 </table>{{else}}<p>None: no plan in this period declared a known limitation.</p>{{end}}
 <h3>Findings observed under a documented limitation</h3>
 {{if .Observed}}<table><tr><th>Stream</th><th>Limitation</th><th>Rule</th><th>Subject</th><th class="num">Runs</th></tr>

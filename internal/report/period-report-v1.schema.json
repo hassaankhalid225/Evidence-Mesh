@@ -943,6 +943,15 @@
               "source": {
                 "type": "string"
               },
+              "accessDate": {
+                "description": "When the source was read (YYYY-MM-DD). Absent when not recorded.",
+                "type": "string"
+              },
+              "beyondListingPosition": {
+                "description": "A documented listing cap (rule set rs-1.4.0 and later): only items beyond this many in one container listing are covered. Absent for other limitations.",
+                "type": "integer",
+                "minimum": 1
+              },
               "streams": {
                 "type": "array",
                 "items": {

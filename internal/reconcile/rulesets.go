@@ -43,6 +43,12 @@ type RuleSet struct {
 	// carry a raw capture, and STRUCT-001 for a new path links the first response showing it
 	// (PRD FR-ENG-06, NFR-AUD-01). Since rs-1.3.0.
 	FindingTrace bool
+	// ListingCaps: a plan limitation with beyondListingPosition (a documented listing cap,
+	// generated from the known-limitations registry's caps of behaviour "listing") covers the
+	// COMP-001 findings of the items the cap documents as not returned, and only those
+	// (Limitation.BeyondListingPosition); page-boundary analysis (COMP-005) leaves them out, and
+	// limitation annotations cite the source's access date (PRD FR-ENG-04). Since rs-1.4.0.
+	ListingCaps bool
 	// Summary says, in one sentence, what the rule set is or what it changed.
 	Summary string
 
@@ -83,7 +89,7 @@ func CatalogueSHA256(catalogue []Rule) (string, error) {
 	return hex.EncodeToString(s[:]), nil
 }
 
-// catalogueRS1SHA256 is the hash of the 20-rule catalogue shared by rs-1.0.0 to rs-1.3.0. It is
+// catalogueRS1SHA256 is the hash of the 20-rule catalogue shared by rs-1.0.0 to rs-1.4.0. It is
 // the plan.ruleCatalogueHash of packs sealed by the builds that used those rule sets.
 const catalogueRS1SHA256 = "36431f61edcd9ad511b896fa8ad06652af0da68e29ed58615a94cdc7b03f226d"
 
@@ -121,6 +127,14 @@ var released = []RuleSet{
 		FindingTrace: true,
 		Summary: "rs-1.2.0 plus finding traceability: every finding carries its error-taxonomy category and the request " +
 			"rows and raw capture that are its evidence (results.findings[].category, .requests). No verdict changes. " +
+			"Same 20 rules and catalogue hash.",
+	},
+	{
+		ID: "rs-1.4.0", CatalogueSHA256: catalogueRS1SHA256, catalogue: rules,
+		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}, SeedCheck: true, SettleWindow: true, StabilityReRead: true,
+		FindingTrace: true, ListingCaps: true,
+		Summary: "rs-1.3.0 plus documented listing caps (plan.limitations[].beyondListingPosition): an item missing beyond " +
+			"a documented silent cap is classed expected and does not fail the run; one missing before the cap still does. " +
 			"Same 20 rules and catalogue hash.",
 	},
 }

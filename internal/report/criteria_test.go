@@ -77,3 +77,33 @@ func TestRunReportWithoutCriteria(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A pack with a documented listing cap (rule set rs-1.4.0, PRD FR-ENG-04): the run report lists
+// the cap in its limitations section with its scope and source, and the item beyond the cap among
+// the findings covered by documented limitations; the PASS stands.
+func TestRunReportListsListingCap(t *testing.T) {
+	dir := filepath.Join("..", "evidence", "testdata", "rulesets", "rs-1.4.0", "listing-cap", "pack")
+	d, err := Build(dir, evidence.VerifyOptions{}, time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Limited) != 1 || d.Limited[0].Limitation != "sim-chat-listing-cap" {
+		t.Fatalf("findings covered by limitations: %+v", d.Limited)
+	}
+	html, err := RenderHTML(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"<td>sim-chat-listing-cap</td><td>COMP-001</td><td>chat.message, items after the first 25 of one container listing</td>",
+		`<td class="mono">internal/provider/sim/server.go</td>`,
+		"Findings covered by documented limitations",
+	} {
+		if !strings.Contains(string(html), want) {
+			t.Errorf("HTML lacks %q", want)
+		}
+	}
+	if _, err := RenderPDF(d); err != nil {
+		t.Fatal(err)
+	}
+}

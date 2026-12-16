@@ -628,3 +628,21 @@ func TestPeriodJSONGolden(t *testing.T) {
 		t.Errorf("period report JSON differs from %s (run with -update after an intended change):\n%s", path, got)
 	}
 }
+
+// A declared listing cap (rule set rs-1.4.0) keeps its access date and position in the JSON, and
+// the document still validates; a limitation without them omits both.
+func TestPeriodJSONListingCap(t *testing.T) {
+	d := goldenPeriodData()
+	d.Applied = append(d.Applied, AppliedLimitation{Limitation: reconcile.Limitation{ID: "sim-cap", Provider: "sim", Rule: "COMP-001",
+		Kind: "chat.message", Reason: "cap", Source: "https://example.invalid/cap", AccessDate: "2026-12-15", BeyondListingPosition: 25},
+		Streams: []string{"s"}, Runs: 1})
+	b := mustPeriodJSON(t, d)
+	if v := loadPeriodSchema(t); len(v.validate(v.root, decodeJSON(t, b), "$")) != 0 {
+		t.Fatal(v.validate(v.root, decodeJSON(t, b), "$"))
+	}
+	s := string(b)
+	if !strings.Contains(s, `"accessDate": "2026-12-15"`) || !strings.Contains(s, `"beyondListingPosition": 25`) ||
+		strings.Count(s, `"beyondListingPosition"`) != 1 || strings.Count(s, `"accessDate"`) != 1 {
+		t.Errorf("listing cap not in the JSON: %s", s)
+	}
+}

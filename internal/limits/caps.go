@@ -26,8 +26,9 @@ const maxCapItems = 9999
 
 // Caps returns every registry entry of type cap (PRD F-FIX-04, FR-FIX-05), sorted by ID: the
 // documented count caps of each provider (declared next to its catalogue) and the simulator's own
-// silent cap. A cap reclassifies no finding; it says what a probe collection must return
-// (model.CountCap.ExpectedCount) and which fixture probes it.
+// silent cap. A cap says what a probe collection must return (model.CountCap.ExpectedCount) and
+// which fixture probes it; a listing cap also generates a limitation for the items beyond it
+// (CapLimitation, rule set rs-1.4.0 and later).
 func Caps() []model.CountCap {
 	var out []model.CountCap
 	out = append(out, gmail.Caps()...)

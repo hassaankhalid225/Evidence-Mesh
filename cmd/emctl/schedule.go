@@ -408,7 +408,7 @@ func (r *storeRunner) run(ctx context.Context, st scheduler.StreamSpec) (schedul
 	}
 	switchBehaviour(env, profile, r.stdout)
 	res, err := runSet(ctx, setRun{Prov: env.prov, Set: set, GroundTruth: gt, Captures: captures,
-		Pub: r.pub, Store: r.store, Ledger: r.ledger}, r.stdout)
+		Pub: r.pub, Store: r.store, Ledger: r.ledger, SimProfile: profile.Name}, r.stdout)
 	if err != nil {
 		return scheduler.RunOutcome{}, err
 	}

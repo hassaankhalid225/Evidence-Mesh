@@ -387,15 +387,19 @@ type limitationsData struct {
 }
 
 type declaredJSON struct {
-	ID       string   `json:"id"`
-	Provider string   `json:"provider"`
-	Rule     string   `json:"rule"`
-	Kind     string   `json:"kind"`
-	Field    string   `json:"field"`
-	Reason   string   `json:"reason"`
-	Source   string   `json:"source"`
-	Streams  []string `json:"streams"`
-	Runs     int      `json:"runs"`
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+	Rule     string `json:"rule"`
+	Kind     string `json:"kind"`
+	Field    string `json:"field"`
+	Reason   string `json:"reason"`
+	Source   string `json:"source"`
+	// AccessDate and BeyondListingPosition are copied from the plan's limitation when set
+	// (listing caps, rule set rs-1.4.0 and later).
+	AccessDate            string   `json:"accessDate,omitempty"`
+	BeyondListingPosition int      `json:"beyondListingPosition,omitempty"`
+	Streams               []string `json:"streams"`
+	Runs                  int      `json:"runs"`
 }
 
 type observedJSON struct {
@@ -720,7 +724,8 @@ func (d *PeriodData) limitationsJSON() (any, bool) {
 		MethodLimitations: "Section C lists what these results do not cover. docs/methodology/METHODOLOGY.md §5 explains what a PASS does not show."}
 	for _, a := range d.Applied {
 		l.Declared = append(l.Declared, declaredJSON{ID: a.ID, Provider: a.Provider, Rule: a.Rule, Kind: a.Kind, Field: a.Field,
-			Reason: a.Reason, Source: a.Source, Streams: list(a.Streams), Runs: a.Runs})
+			Reason: a.Reason, Source: a.Source, AccessDate: a.AccessDate, BeyondListingPosition: a.BeyondListingPosition,
+			Streams: list(a.Streams), Runs: a.Runs})
 	}
 	for _, o := range d.Observed {
 		l.Observed = append(l.Observed, observedJSON(o))

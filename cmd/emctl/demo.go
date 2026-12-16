@@ -24,6 +24,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/limits"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
@@ -183,7 +184,7 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	for _, s := range sets {
 		name := s.Metadata.Name
 		res, err := runSet(ctx, setRun{Prov: env.prov, Set: s, GroundTruth: gts[name], Captures: store,
-			Pub: pub, PackDir: filepath.Join(*out, name), Store: *storeDir, Ledger: ledger, Profile: reqProfile}, stdout)
+			Pub: pub, PackDir: filepath.Join(*out, name), Store: *storeDir, Ledger: ledger, Profile: reqProfile, SimProfile: profile.Name}, stdout)
 		if err != nil {
 			return err
 		}
@@ -252,6 +253,9 @@ type setRun struct {
 	// Profile is the customer requirement profile applied to the plan's acceptance criteria
 	// (optional, PRD FR-EVD-03).
 	Profile *evidence.RequirementProfile
+	// SimProfile names the simulated behaviour the tenant runs under. The plan registers the
+	// listing caps documented for it (limits.CapLimitations; PRD FR-ENG-04).
+	SimProfile string
 }
 
 // ledgerAppender records a run in a drift ledger: a *drift.LedgerFile (appended and saved under
@@ -288,8 +292,13 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 	} else if err := os.RemoveAll(dir); err != nil {
 		return nil, err
 	}
+	recipe := simRecipe(r.Set)
+	lims := limits.CapLimitations(r.GroundTruth, recipe.Method, r.SimProfile)
+	for _, l := range lims {
+		fmt.Fprintf(stdout, "limits   %-18s plan registers the documented listing cap %s (%s)\n", name, l.ID, l.Scope())
+	}
 	o, err := campaign.Run(ctx, campaign.Config{
-		Provider: r.Prov, GroundTruth: r.GroundTruth, Recipe: simRecipe(r.Set), Store: r.Captures,
+		Provider: r.Prov, GroundTruth: r.GroundTruth, Recipe: recipe, Store: r.Captures, Limitations: lims,
 		Signer: r.Pub.Signer, TSA: r.Pub.TSA, TSARootPEM: r.Pub.TSARoot, KeyHistory: r.Pub.History, PackDir: dir,
 		TenantSettings:     map[string]string{"retention": "none (simulated tenant)", "holds": "none"},
 		RequirementProfile: r.Profile,

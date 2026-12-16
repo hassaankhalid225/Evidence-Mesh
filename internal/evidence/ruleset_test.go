@@ -32,6 +32,11 @@ import (
 //	rs-1.1.0: c581c4f (last engine on rs-1.1.0), seed-item-lost: SEED_INCOMPLETE (seed check)
 //	rs-1.2.0: 3e66a31, seed-item-lost-during-collection: SEED_INCOMPLETE (settle window recorded,
 //	          stability re-read: tenant-instability-suspected)
+//	rs-1.3.0: bff3872, seed-item-lost: SEED_INCOMPLETE (findings carry evidence links)
+//	rs-1.4.0: 02db85c, seed-item-lost: SEED_INCOMPLETE; and listing-cap/: `emctl demo
+//	          --fixtures <dir holding only fixtures/probes/sim/sim-chat-listing-cap.yaml> --drift
+//	          silent-listing-cap`: PASS with one COMP-001 finding classed expected under the
+//	          documented cap sim-chat-listing-cap
 //
 // seed-item-lost loses one seeded file from the simulated tenant after seeding: FAIL under rs-1.0.0
 // (no seed verification), SEED_INCOMPLETE under rs-1.1.0. Only public keys and certificates are
@@ -41,12 +46,15 @@ var committedVerdicts = map[string]reconcile.Verdict{
 	"rs-1.1.0": reconcile.SeedIncomplete,
 	"rs-1.2.0": reconcile.SeedIncomplete,
 	"rs-1.3.0": reconcile.SeedIncomplete,
+	"rs-1.4.0": reconcile.SeedIncomplete,
 }
 
-func committedPack(t *testing.T, id string) (string, evidence.VerifyOptions) {
+// committedPack returns the committed test pack of a rule set (sub: further path elements, e.g.
+// "listing-cap") and the options that verify it with independently supplied trust.
+func committedPack(t *testing.T, id string, sub ...string) (string, evidence.VerifyOptions) {
 	t.Helper()
 	_, file, _, _ := runtime.Caller(0)
-	dir := filepath.Join(filepath.Dir(file), "testdata", "rulesets", id)
+	dir := filepath.Join(append([]string{filepath.Dir(file), "testdata", "rulesets", id}, sub...)...)
 	keyPEM, err := os.ReadFile(filepath.Join(dir, "root-key.pub.pem"))
 	if err != nil {
 		t.Fatalf("released rule set %s has no committed test pack (EVIDENCE_PACK_SPEC.md §10, step 5): %v", id, err)
@@ -120,6 +128,7 @@ type sealSpec struct {
 	seed      bool         // pre-register seed verification and record a read-back
 	after     *sim.Profile // provider behaviour after seeding (nil: unchanged)
 	plan      func(*evidence.Plan)
+	fixture   string // fixture set under fixtures/ ("": sim/sim-chat-core.yaml)
 }
 
 var lostProfile = func() *sim.Profile { p := sim.NamedProfiles()["seed-item-lost"]; return &p }()
@@ -137,7 +146,10 @@ func sealUnder(t *testing.T, s sealSpec) built {
 	}
 	ctx := context.Background()
 	_, file, _, _ := runtime.Caller(0)
-	set, err := fixture.LoadFile(filepath.Join(filepath.Dir(file), "..", "..", "fixtures", "sim", "sim-chat-core.yaml"))
+	if s.fixture == "" {
+		s.fixture = "sim/sim-chat-core.yaml"
+	}
+	set, err := fixture.LoadFile(filepath.Join(filepath.Dir(file), "..", "..", "fixtures", filepath.FromSlash(s.fixture)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +172,7 @@ func sealUnder(t *testing.T, s sealSpec) built {
 	}
 	b := built{dir: t.TempDir(), signer: fixedSigner(t), tsa: tsa}
 	b.out = &campaign.Outcome{PackDir: b.dir}
-	recipe := provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: "sim-chat-core", Method: "list",
+	recipe := provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: set.Metadata.Name, Method: "list",
 		PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true}
 	plan, err := evidence.BuildPlan(gt, recipe, nil, "test", now())
 	if err != nil {
@@ -194,7 +206,7 @@ func sealUnder(t *testing.T, s sealSpec) built {
 	}
 	ended := now()
 	col.SeedReadBack = rb
-	res := reconcile.ReconcileUnder(rs, gt, col, reconcile.Options{SeedVerification: s.seed})
+	res := reconcile.ReconcileUnder(rs, gt, col, reconcile.Options{SeedVerification: s.seed, Limitations: plan.Limitations})
 	res.RuleSet = s.label
 	b.out.Result = res
 	if b.out.Manifest, err = w.Seal(ctx, evidence.SealInput{

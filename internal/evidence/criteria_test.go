@@ -157,14 +157,15 @@ func TestCriteriaNotAssessedWhenSeedIncomplete(t *testing.T) {
 	}
 }
 
-// The committed packs sealed before per-assertion criteria keep verifying; V20 says explicitly
-// that it does not apply to them.
+// The committed packs sealed before per-assertion criteria (rule sets up to rs-1.3.0) keep
+// verifying; V20 says explicitly that it does not apply to them. Packs of later rule sets were
+// sealed with criteria, and V20 assesses them.
 func TestCriteriaNotApplicableToOlderPacks(t *testing.T) {
 	for _, rs := range reconcile.ReleasedRuleSets() {
 		dir, opts := committedPack(t, rs.ID)
 		rep := evidence.Verify(dir, opts)
 		c := checkOf(rep, "V20")
-		if !rep.OK || !c.OK || !strings.HasPrefix(c.Detail, "not applicable") {
+		if before := !rs.ListingCaps; !rep.OK || !c.OK || strings.HasPrefix(c.Detail, "not applicable") != before {
 			t.Errorf("%s: V20 %+v; failed %v", rs.ID, c, failed(rep))
 		}
 	}

@@ -134,7 +134,10 @@ func printProbeReport(w io.Writer, rep probeReport, asJSON bool) error {
 
 // runSimCapProbe seeds the cap's probe fixture into a fresh simulated tenant under the baseline
 // behaviour, switches to profile, collects at the probe page size (model.CountCap.ProbePageSize,
-// else the demo recipe's) and reconciles with no limitations, then applies the count check.
+// else the demo recipe's) and reconciles with the cap's own limitation (limits.CapLimitation; a
+// listing cap only), then applies the count check. The limitation is the registry's claim under
+// test, so it is applied whatever the profile: with the cap absent or moved, the count check
+// reports the difference.
 func runSimCapProbe(ctx context.Context, root string, c model.CountCap, profile sim.Profile) (limits.ProbeResult, error) {
 	s, err := fixture.LoadFile(filepath.Join(root, filepath.FromSlash(c.Probe)))
 	if err != nil {
@@ -162,6 +165,10 @@ func runSimCapProbe(ctx context.Context, root string, c model.CountCap, profile 
 	if err != nil {
 		return limits.ProbeResult{}, err
 	}
-	res := reconcile.Reconcile(gt, col, reconcile.Options{})
+	var opts reconcile.Options
+	if l, ok := limits.CapLimitation(c); ok {
+		opts.Limitations = []reconcile.Limitation{l}
+	}
+	res := reconcile.Reconcile(gt, col, opts)
 	return limits.EvaluateProbe(c, s, gt, col, res), nil
 }

@@ -47,15 +47,46 @@ Cap entries live next to each provider's catalogue (`Caps()`, type `model.CountC
 The check is deterministic (`limits.EvaluateProbe`): for each probe container the collection must
 return exactly `ExpectedCount(seeded)` items (all of them for `page`; `min(seeded, N)` for
 `listing`), and every item it did not return must be a COMP-001 finding with no other finding
-about the container. `emctl probe caps` runs the simulator's probes offline.
+about the container. Under rule set `rs-1.4.0` and later, every such COMP-001 finding of a
+`listing` probe must also be classed `expected` under the cap (below), which proves that the items
+not returned are the ones beyond the cap: the right count with the wrong item missing is a
+difference. `emctl probe caps` runs the simulator's probes offline, reconciling with the cap's own
+limitation.
 
-**A cap reclassifies no finding.** Crossing a `listing` cap still produces one COMP-001 finding
-per item not returned, and the run is still FAIL under rule set `rs-1.3.0`: the cap entry
-explains the finding, the probe report says it is the documented behaviour, and a cap that moves
-(fewer items returned below it) or disappears (more items returned above it) is reported as a
-difference. Reclassifying exactly the items beyond a cap as `expected` (PRD FR-ENG-04) needs a
-limitation scoped to a listing position, which the engine does not have; it would change
-reconciliation results and is left to a future rule set.
+### Listing caps as limitations (PRD FR-ENG-04, rule set `rs-1.4.0`)
+
+A `listing` cap generates one known limitation (`limits.CapLimitation`): rule COMP-001, the cap's
+kind, its ID, its source and access date, and `beyondListingPosition` = the cap's number N. A
+`page` cap generates none, because the rest of the items must come on later pages. A plan
+registers the limitation of every `listing` cap of its provider whose collector is the plan's
+collection method and whose kind is in the ground truth (`limits.CapLimitations`); a cap with
+collector `none` is registered by no plan, because no run sends its request. The simulator's cap
+exists only under its behaviour profile `silent-listing-cap`, so only runs under that profile
+register it.
+
+Under rule set `rs-1.4.0` and later, the engine classes a COMP-001 finding `expected` under such a
+limitation **only for an item the cap documents as not returned**:
+
+- when the kind declares a listing order (`creation`, `creation-desc`): the item's 0-based position
+  in that order among the container's expected items is N or later (the 26th of 26 items for a
+  cap of 25). An item missing before position N is never covered, so it still fails the run, even
+  when the number returned equals the cap;
+- when the order is not documented (`unspecified`, for example M365 mail): which N items a listing
+  returns is not known, so the items not returned are covered only when the collection returned
+  exactly N of the container's expected items; when it returned fewer, none is covered.
+
+A covered finding stays in the signed results (class `expected`, severity `info`) with two
+annotations: `known-limitation: <reason> (<source>, accessed <date>)` and `listing-cap: …`, which
+says where the item sits. It does not fail the run, it is not re-read by the stability re-read, it
+does not count against an acceptance criterion, and page-boundary analysis (COMP-005) leaves it
+out. The plan's limitation is listed in the run and period reports' limitations sections with its
+scope ("items after the first N of one container listing") and its source. Under rule sets before
+`rs-1.4.0` a listing-cap limitation covers nothing, and the verifier rejects a pack of those rule
+sets whose plan carries one (V10).
+
+A cap that moves (fewer items returned below it) or disappears (more items returned above it) is
+still reported: the items below the cap stay findings, and the probe report says the count
+differs.
 
 ## Versioning
 
@@ -79,7 +110,7 @@ Registry **`lr-1.1.0`**, content hash `sha256:5970bdfcaba2eeb417785051ab6201a0b2
 |---|---|---|---|---|---|---|
 | `m365-mail-immutable-id-archive` | m365 | ID-001 | `mail.message` | (any) | Immutable message IDs change when the item is moved to an archive mailbox or exported and re-imported; the item is still matched by its marker | <https://learn.microsoft.com/graph/outlook-immutable-id> |
 
-Entries of type `cap` (count caps, PRD FR-FIX-05). A cap reclassifies no finding: it states what a probe collection must return (`page`: every item, later pages behind a continuation; `listing`: the first N items only) and names the probe fixture that seeds cap-1, cap and cap+1 items. Collector `none`: no collector of this build sends the capped request yet, so the probe is defined but cannot run.
+Entries of type `cap` (count caps, PRD FR-FIX-05). A cap states what a probe collection must return (`page`: every item, later pages behind a continuation; `listing`: the first N items only) and names the probe fixture that seeds cap-1, cap and cap+1 items. A `listing` cap also generates a COMP-001 limitation for the items beyond it, which a plan registers when its collector sends the capped request (rule set rs-1.4.0 and later, PRD FR-ENG-04); a `page` cap generates none. Collector `none`: no collector of this build sends the capped request yet, so the probe is defined but cannot run and no plan registers the cap.
 
 | ID | Provider | Kind (container) | Request | Cap | Behaviour | Collector | Probe | Description | Source | UNVERIFIED |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -100,12 +131,12 @@ Entries of type `cap` (count caps, PRD FR-FIX-05). A cap reclassifies no finding
 
 ## Not covered by this registry
 
-- **Silent caps** are not limitations (they reclassify nothing); they are the cap entries above.
-  No probe has run against a live tenant yet, so every provider cap is as documented, not as
+- **Silent caps** are cap entries, not limitation entries; a `listing` cap generates its
+  limitation as described above. No probe has run against a live tenant yet, so every provider cap is as documented, not as
   observed. Caps the research names but that have no kind catalogue yet (Teams 8-month chat
   delta, Teams 21/30-day deleted-message windows, Drive revision limits, Drive 10 MB export) and
   size caps (Slack 4,000/40,000-character text) have no entry: see the provider documents.
 - **Limitations of the simulated provider** (`sim`): the simulator has no documented provider
   behaviour to cite, so it has no limitation entries. Its one cap entry,
   `sim-chat-listing-cap`, documents the silent cap of its own `silent-listing-cap` behaviour
-  profile; its source is the repository file that implements it.
+  profile; its source is the repository file that implements it, with no access date.

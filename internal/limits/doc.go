@@ -34,10 +34,12 @@ func Markdown() (string, error) {
 		b.WriteString("\n")
 	}
 	if caps := Caps(); len(caps) > 0 {
-		b.WriteString("Entries of type `cap` (count caps, PRD FR-FIX-05). A cap reclassifies no finding: it states what a probe " +
+		b.WriteString("Entries of type `cap` (count caps, PRD FR-FIX-05). A cap states what a probe " +
 			"collection must return (`page`: every item, later pages behind a continuation; `listing`: the first N items only) and " +
-			"names the probe fixture that seeds cap-1, cap and cap+1 items. Collector `none`: no collector of this build sends the " +
-			"capped request yet, so the probe is defined but cannot run.\n\n")
+			"names the probe fixture that seeds cap-1, cap and cap+1 items. A `listing` cap also generates a COMP-001 limitation " +
+			"for the items beyond it, which a plan registers when its collector sends the capped request (rule set rs-1.4.0 and " +
+			"later, PRD FR-ENG-04); a `page` cap generates none. Collector `none`: no collector of this build sends the " +
+			"capped request yet, so the probe is defined but cannot run and no plan registers the cap.\n\n")
 		b.WriteString("| ID | Provider | Kind (container) | Request | Cap | Behaviour | Collector | Probe | Description | Source | UNVERIFIED |\n|---|---|---|---|---|---|---|---|---|---|---|\n")
 		for _, c := range caps {
 			src := "<" + c.Source + "> (accessed " + c.AccessDate + ")"

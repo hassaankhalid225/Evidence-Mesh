@@ -1,8 +1,8 @@
 # EvidenceMesh test methodology (v1)
 
-_Status: public, versioned with the rule set (`rs-1.3.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
-verdict, its settle window, the stability re-read and evidence links on every finding; the 20
-rules are unchanged; scope manifests and `SCOPE_EXCESS` are configuration records outside the
+_Status: public, versioned with the rule set (`rs-1.4.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
+verdict, its settle window, the stability re-read, evidence links on every finding and documented
+listing caps classed `expected` (§3c); the 20 rules are unchanged; scope manifests and `SCOPE_EXCESS` are configuration records outside the
 rule set). Last reviewed
 2026-12-16.
 This is the document a quality manager, examiner, opposing expert or court-appointed reviewer
@@ -39,7 +39,7 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
                                                   │
          collect with the method under test ──▶ collected records + every raw response
                                                   │
-              deterministic reconciliation rules (rs-1.3.0) ──▶ findings + verdict
+              deterministic reconciliation rules (rs-1.4.0) ──▶ findings + verdict
                                                   │
          stability re-read: every item the collection missed ──▶ SEED_INCOMPLETE
          read back by ID again (absent = tenant instability)      if any is absent
@@ -286,9 +286,34 @@ returned must be a COMP-001 finding, with no other finding about the container. 
 the case where items are missing and nothing in the response says so; only this count against
 ground truth shows it. On the simulator (`emctl probe caps`), under the behaviour whose 25-item
 cap the registry documents, the 24- and 25-item channels return everything and the 26-item
-channel returns 25 with one COMP-001 finding; with the cap absent the probe reports that the
-cap+1 channel returned more than documented; with the cap moved to 24 it reports a shortfall at
-the cap itself.
+channel returns 25 with one COMP-001 finding, classed `expected` (below), so the probe run is
+PASS; with the cap absent the probe reports that the cap+1 channel returned more than documented;
+with the cap moved to 24 it reports a shortfall at the cap itself, which fails the run.
+
+**Expected classification (PRD FR-ENG-04, rule set `rs-1.4.0`).** "A finding matching a
+known-limitations registry entry MUST be classed `expected`, MUST NOT fail the run, and MUST be
+listed in the pack's limitations section with the source link." A `listing` cap generates one
+known limitation (rule COMP-001, the cap's kind, source and access date, and the cap's number N as
+`beyondListingPosition`). The plan registers it, before collection, when the run's collector
+sends the capped request (on the simulator: when the run is under the behaviour that has the
+cap); a `page` cap generates none, because the rest must come on later pages. The engine then
+classes a COMP-001 finding `expected` only for an item the cap documents as not returned:
+
+- where the provider documents the listing order, an item at position N or later in that order
+  (for a 25-item cap, the 26th item and after). An item missing before the cap is **never**
+  covered and still fails the run, even when the number returned equals the cap;
+- where the order is not documented (M365 mail), which N items come back is unknown, so the items
+  not returned are covered only when the collection returned exactly N; if it returned fewer,
+  none is covered.
+
+The covered finding stays in the signed results with its annotations (the limitation's reason and
+source, and where the item sits in the listing). It is listed under "Findings covered by documented
+limitations" in the run report, and the plan's limitation is listed with its scope and source in
+the limitations section of the run and period reports. It does not count against an acceptance
+criterion and is not re-read by the stability re-read. Under rule sets before `rs-1.4.0` a cap
+reclassifies nothing, and a pack of those rule sets that carries one fails verification (V10).
+Under `rs-1.4.0` the probe check also requires every item not returned to be classed `expected`
+under the cap, so the right count with the wrong item missing is reported as a difference.
 
 **What it does not show:**
 
@@ -296,13 +321,15 @@ the cap itself.
    is as documented on the access date, not as observed.
 2. **Caps without a collector.** The Graph delta `$filter` (5,000) and `$search` (1,000) probes
    are defined but cannot run: no collector of this build sends those requests.
-3. **Expected classification.** A cap reclassifies no finding. Crossing a `listing` cap is still
-   one COMP-001 per item not returned, and the run is still FAIL under rule set `rs-1.3.0`; the
-   probe report and the registry entry explain it. Classing exactly the items beyond a cap as
-   `expected` (PRD FR-ENG-04) needs a limitation scoped to a position in a listing, which would
-   change reconciliation results and is left to a future rule set.
-4. **Which item is cut.** The check counts. It does not assert which items a cap keeps; on the
-   simulator they are the oldest, and COMP-001 names the ones not returned.
+3. **That the cap is still the documented number.** An `expected` finding means the item sits
+   beyond the cap *as documented on the access date*. If a provider raises its cap, the plan
+   still registers the old number until the registry changes; items then simply come back. If it
+   lowers the cap, the items below the documented number are findings and the run fails.
+4. **Which item is cut, where the order is undocumented.** Where the provider documents its
+   listing order, the rule names which items are beyond the cap. Where it does not (M365 mail),
+   only the count is checked: any N returned items satisfy the cap, and COMP-001 names the ones
+   not returned. Missing data behind a documented cap is still missing data: an `expected` finding
+   tells the reader that the collection method, used this way, does not return those items.
 5. **Caps not in the registry.** Caps on kinds without a catalogue yet (Teams, OneDrive, Drive,
    Vault) and size caps on text are listed in the provider documents and not probed.
 
@@ -365,7 +392,8 @@ Read these limits alongside any result:
    time, which is why tests repeat. The plan and manifest time-stamps bound when the test ran.
 5. **Known limitations.** Documented provider limits are listed in each plan and classed as
    `expected`, not hidden. The versioned registry and its rules are in `LIMITATIONS.md`, with
-   the documented count caps and their probes (§3c). A PASS with known limitations is still a PASS *only within them*.
+   the documented count caps and their probes (§3c). An item beyond a documented listing cap is
+   such a finding: it was not collected, and the PASS does not say otherwise. A PASS with known limitations is still a PASS *only within them*.
 6. **Seeding honesty.** The publisher seeds the tenant. Raw seeding responses are in the pack, and
    so are the raw seed read-back responses taken just before collection (§3a) and the stability
    re-read responses taken after it (§3b), so a reviewer can
@@ -393,8 +421,8 @@ Read these limits alongside any result:
 
 The rule set, fixture language and pack format are versioned. Any change that could alter a
 verdict gets a new rule-set version; a change to the rule catalogue text also gets a new
-rule-catalogue hash (`rs-1.1.0` and `rs-1.2.0` changed the verdict policy and `rs-1.3.0` the finding content, not the catalogue, so
-they kept the `rs-1.0.0` hash). Every released rule set stays in the verifier: a pack's results are recomputed
+rule-catalogue hash (`rs-1.1.0` and `rs-1.2.0` changed the verdict policy, `rs-1.3.0` the finding content and `rs-1.4.0` the
+classification under documented listing caps, not the catalogue, so they kept the `rs-1.0.0` hash). Every released rule set stays in the verifier: a pack's results are recomputed
 under the rule set the pack names, never a newer one, so older packs remain verifiable
 (`emverify --rule-sets` lists the rule sets a verifier has; EVIDENCE_PACK_SPEC §10). A pack naming
 a rule set the verifier does not have fails verification with that reason; it never passes.

@@ -149,8 +149,10 @@ const CapsAccessDate = "2026-12-15"
 
 // Caps returns the documented Graph count caps for mail (registry entries of type cap, PRD
 // FR-FIX-05). Each has a probe fixture under fixtures/probes/m365 that seeds cap-1, cap and cap+1
-// messages into separate folders. A cap reclassifies no finding: crossing a listing cap shows as
-// COMP-001 for each message not returned, and the probe compares the count with ExpectedCount.
+// messages into separate folders. Crossing a listing cap shows as COMP-001 for each message not
+// returned, and the probe compares the count with ExpectedCount; a plan whose collector sends a
+// listing cap's request registers the cap (limits.CapLimitations), which classes those findings
+// expected under rule set rs-1.4.0 and later. No collector sends the delta or $search requests yet.
 func Caps() []model.CountCap {
 	return []model.CountCap{
 		{

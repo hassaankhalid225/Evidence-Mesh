@@ -38,7 +38,14 @@ finding when its provider and rule match and, if set, its `field` and `kind` mat
 finding is the child's kind for child findings, the item's kind for item findings, and the
 container's kind (`groundTruth.containerKinds`) for container-level findings such as COMP-006. A
 matched finding stays in the results, reclassified as `expected` with severity `info` and an
-annotation citing the provider documentation; limitations never remove findings.
+annotation citing the provider documentation; limitations never remove findings. From rule set
+`rs-1.4.0`, a limitation with `beyondListingPosition` N is a documented **listing cap**
+(generated from a registry cap, `docs/methodology/LIMITATIONS.md`): it matches a COMP-001
+finding only for an item the cap documents as not returned, that is at 0-based position N or
+later of the kind's declared listing order among the container's items expected present, or,
+for an `unspecified` order, any item not returned when exactly N of the container's n > N items
+were returned. It adds the annotation `listing-cap: …`, and COMP-005 page-boundary analysis
+leaves the items it covers out. Under earlier rule sets it matches nothing.
 
 **Evidence links** (since `rs-1.3.0`, PRD FR-ENG-06, NFR-AUD-01). Every finding carries its rule ID, its rule's
 error-taxonomy `category`, the fixture key of its subject, and links to the evidence: `rawRef`
@@ -52,7 +59,7 @@ Field definitions: `EVIDENCE_PACK_SPEC.md` §6.1; the verifier checks them (V18)
 ## Rules
 
 <!-- BEGIN GENERATED RULE TABLE (emctl rules) -->
-Rule set **`rs-1.3.0`**.
+Rule set **`rs-1.4.0`**.
 
 | ID | Name | Fires when | Class | Severity | Error category |
 |---|---|---|---|---|---|

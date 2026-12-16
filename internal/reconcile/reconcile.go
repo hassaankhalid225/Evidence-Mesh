@@ -108,6 +108,39 @@ type Limitation struct {
 	Field    string `json:"field,omitempty"` // empty = any field
 	Reason   string `json:"reason"`
 	Source   string `json:"source"` // URL of the provider documentation
+	// AccessDate is when Source was read (YYYY-MM-DD); empty when not recorded. From rs-1.4.0.
+	AccessDate string `json:"accessDate,omitempty"`
+	// BeyondListingPosition > 0 makes the limitation a documented listing cap (rule sets with
+	// ListingCaps, from rs-1.4.0; PRD FR-ENG-04): one listing of a container returns at most this
+	// many items. It covers a COMP-001 finding only for an item the cap documents as not returned
+	// (coveredByCap): one at 0-based position BeyondListingPosition or later in the kind's
+	// documented listing order of its container. An item missing before that position is never
+	// covered. Under an earlier rule set a listing-cap limitation covers nothing.
+	BeyondListingPosition int `json:"beyondListingPosition,omitempty"`
+}
+
+// ListingCap reports whether l is a listing-cap limitation (BeyondListingPosition set).
+func (l Limitation) ListingCap() bool { return l.BeyondListingPosition != 0 }
+
+// Scope describes what the limitation covers, for reports: the kind and field, and for a listing
+// cap the items beyond it.
+func (l Limitation) Scope() string {
+	s := strings.TrimSpace(l.Kind + " " + l.Field)
+	if s == "" {
+		s = "any kind"
+	}
+	if l.ListingCap() {
+		s += fmt.Sprintf(", items after the first %d of one container listing", l.BeyondListingPosition)
+	}
+	return s
+}
+
+// Cite is the source with its access date when recorded.
+func (l Limitation) Cite() string {
+	if l.AccessDate == "" {
+		return l.Source
+	}
+	return l.Source + " (accessed " + l.AccessDate + ")"
 }
 
 // Options tunes reconciliation.
@@ -148,6 +181,10 @@ type engine struct {
 	reqByContainer map[string][]int
 	reqDegraded    []int
 	captureBySeq   map[int]string
+	// missing lists, per container, the expected items the collection did not return (COMP-001)
+	missing map[string][]model.Item
+	// listing caches the expected listing order of each container (listingOrder)
+	listing map[string][]string
 }
 
 func (e *engine) add(f Finding) {
@@ -179,7 +216,8 @@ func Reconcile(gt *provider.GroundTruth, col *provider.Collection, opts Options)
 // pack's results under the rule set the pack names. It is a pure function of its inputs.
 func ReconcileUnder(rs RuleSet, gt *provider.GroundTruth, col *provider.Collection, opts Options) *Result {
 	e := &engine{rs: rs, gt: gt, col: col, opts: opts, createSeq: map[string]int{}, keyByPID: map[string]string{},
-		reqByCapture: map[string][]int{}, reqByContainer: map[string][]int{}, captureBySeq: map[int]string{}}
+		reqByCapture: map[string][]int{}, reqByContainer: map[string][]int{}, captureBySeq: map[int]string{},
+		missing: map[string][]model.Item{}, listing: map[string][]string{}}
 	if col != nil {
 		for _, r := range col.Telemetry.Requests {
 			if r.CaptureRef != "" {
@@ -242,7 +280,7 @@ func (e *engine) run() {
 	}
 	e.stats.CollectedItems = len(e.col.Items)
 	used := make([]bool, len(e.col.Items))
-	missingByContainer := map[string][]model.Item{}
+	missingByContainer := e.missing
 
 	for _, exp := range e.gt.Items {
 		// An item is in scope if its final container is collected.
@@ -603,6 +641,9 @@ func (e *engine) compareChildren(base Finding, exp, got model.Item) {
 // pageBoundaries detects the signature of pagination defects: missing items that all sit at
 // positions k·P−1 or k·P of the expected listing order (the kind's declared ListOrder), where P is
 // the page size used.
+//
+// Under a rule set with ListingCaps (rs-1.4.0), the items a documented listing cap of the plan
+// covers (coveredByCap) are left out: the cap, not the paging, explains their absence.
 func (e *engine) pageBoundaries(missing map[string][]model.Item) {
 	p := e.col.PageSize
 	if p <= 1 {
@@ -610,6 +651,9 @@ func (e *engine) pageBoundaries(missing map[string][]model.Item) {
 	}
 	for _, ck := range sortedKeys(missing) {
 		ms := missing[ck]
+		if e.rs.ListingCaps {
+			ms = e.notCoveredByCaps(ck, ms)
+		}
 		if len(ms) < 2 {
 			continue
 		}
@@ -638,8 +682,13 @@ func (e *engine) pageBoundaries(missing map[string][]model.Item) {
 		if !all {
 			continue
 		}
+		atBoundary := map[string]bool{}
+		for _, m := range ms {
+			atBoundary[m.Key] = true
+		}
 		for i := range e.findings {
-			if e.findings[i].Rule == "COMP-001" && e.findings[i].Container == ck {
+			// Every COMP-001 finding of ck is in missing[ck]; only those left in ms are annotated.
+			if f := e.findings[i]; f.Rule == "COMP-001" && f.Container == ck && atBoundary[f.Key] {
 				e.findings[i].Annotations = append(e.findings[i].Annotations, "page-boundary")
 			}
 		}
@@ -657,6 +706,11 @@ func (e *engine) listOrder(ms []model.Item) (model.ListOrder, bool) {
 			return "", false
 		}
 	}
+	return e.kindListOrder(kind)
+}
+
+// kindListOrder returns the declared listing order of a kind; an unknown value gives ok=false.
+func (e *engine) kindListOrder(kind string) (model.ListOrder, bool) {
 	switch lo := e.gt.Cat[kind].ListOrder; lo {
 	case "", model.ListOrderCreation:
 		return model.ListOrderCreation, true
@@ -759,11 +813,116 @@ func (e *engine) applyLimitations() {
 			if l.Kind != "" && l.Kind != e.kindOf(f) {
 				continue
 			}
+			var capNote string
+			if l.ListingCap() {
+				// A listing cap covers only the items it documents as not returned, and only under
+				// a rule set that has listing caps; before rs-1.4.0 it covers nothing.
+				if !e.rs.ListingCaps || f.Rule != "COMP-001" {
+					continue
+				}
+				note, ok := e.coveredByCap(l, f.Container, f.Key)
+				if !ok {
+					continue
+				}
+				capNote = note
+			}
+			src := l.Source
+			if e.rs.ListingCaps {
+				src = l.Cite()
+			}
 			f.Class, f.Severity, f.Limitation = Expected, Info, l.ID
-			f.Annotations = append(f.Annotations, "known-limitation: "+l.Reason+" ("+l.Source+")")
+			f.Annotations = append(f.Annotations, "known-limitation: "+l.Reason+" ("+src+")")
+			if capNote != "" {
+				f.Annotations = append(f.Annotations, capNote)
+			}
 			break
 		}
 	}
+}
+
+// coveredByCap reports whether the listing-cap limitation l documents the expected item key of
+// container ck as not returned, with the annotation that says why (PRD FR-ENG-04). Let N be
+// l.BeyondListingPosition and n the number of items expected present in ck:
+//
+//   - the item's kind declares a listing order (creation, creation-desc): covered when its 0-based
+//     position in that order of ck's expected items is N or later, so an item missing before the
+//     cap is never covered, whatever else is missing;
+//   - the order is undocumented (unspecified): which N items one listing returns is not known, so
+//     the items not returned are covered only when the collection returned exactly N of the n
+//     items (n > N): every expected item of ck that was not returned is then covered, and when it
+//     returned fewer, none is.
+//
+// The key must be an expected item of ck that the collection did not return (a COMP-001 subject).
+func (e *engine) coveredByCap(l Limitation, ck, key string) (string, bool) {
+	n := l.BeyondListingPosition
+	var kind string
+	missing := false
+	for _, m := range e.missing[ck] {
+		if m.Key == key {
+			kind, missing = m.Kind, true
+			break
+		}
+	}
+	if n <= 0 || key == "" || !missing {
+		return "", false
+	}
+	lo, ok := e.kindListOrder(kind)
+	if !ok {
+		return "", false
+	}
+	order := e.listingOrder(ck, lo)
+	total := len(order)
+	if lo == model.ListOrderUnspecified {
+		if total <= n || total-len(e.missing[ck]) != n {
+			return "", false
+		}
+		return fmt.Sprintf("listing-cap: %d of %d expected items returned, exactly the documented cap of %d; "+
+			"the listing order is not documented, so every item not returned is beyond the cap", n, total, n), true
+	}
+	pos := slices.Index(order, key)
+	if pos < n {
+		return "", false
+	}
+	return fmt.Sprintf("listing-cap: item %d of %d in the documented listing order (%s) of the container; one listing returns the first %d",
+		pos+1, total, lo, n), true
+}
+
+// notCoveredByCaps returns the missing items of container ck that no listing-cap limitation of
+// the plan covers.
+func (e *engine) notCoveredByCaps(ck string, ms []model.Item) []model.Item {
+	var out []model.Item
+	for _, m := range ms {
+		covered := false
+		for _, l := range e.opts.Limitations {
+			if !l.ListingCap() || l.Rule != "COMP-001" || l.Provider != e.gt.Provider || (l.Kind != "" && l.Kind != m.Kind) || l.Field != "" {
+				continue
+			}
+			if _, ok := e.coveredByCap(l, ck, m.Key); ok {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// listingOrder returns the keys of the items expected present in container ck in the listing
+// order lo (creation order, reversed for creation-desc; creation order for unspecified, where
+// only the count is used).
+func (e *engine) listingOrder(ck string, lo model.ListOrder) []string {
+	cacheKey := ck + "\x00" + string(lo)
+	if o, ok := e.listing[cacheKey]; ok {
+		return o
+	}
+	o := e.expectedOrder(ck)
+	if lo == model.ListOrderCreationDesc {
+		slices.Reverse(o)
+	}
+	e.listing[cacheKey] = o
+	return o
 }
 
 // kindOf returns the kind of the finding's subject: the child's kind for child findings, the
