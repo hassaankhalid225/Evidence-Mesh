@@ -46,6 +46,10 @@ audit as of `979dfd4` and are not re-counted; these rows moved:
   F-FIX-01 JSON Schema; FR-FIX-01 cross-OS golden job (defined; not yet run, CI billing);
   FR-FIX-03 pins for all 13 sets; F-WEB-08 public pages (generated, not published);
   F-FEED-02 / FR-FEED-02 offline spec checks and public changelog feeds.
+- **Built (head `b10df75`):** FR-EVD-04 fingerprint diff between any two runs in the UI;
+  F-EVD-04 build digest, dependency versions and TSA identity (SKU and region still need tenants).
+- **Partly built:** F-ADM-08 External Auditor grants (scoped, expiring, CLI-managed; no audit
+  entry per view until the audit log exists).
 - **Partly built:** FR-FIX-04 (immutable registry enforced in `emctl` and three stores; no HTTP
   `POST` / `409 immutable` until the audit log exists); FR-FEED-02 not run through an external
   validator.

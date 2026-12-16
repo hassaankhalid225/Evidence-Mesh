@@ -410,6 +410,18 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 - **Feed checks** (F-FEED-02, FR-FEED-02): offline tests against JSON Feed 1.1 and RSS 2.0 (specs
   read 2026-12-16); the public changelog now has its own JSON Feed and RSS. Not run through an
   external validator (third-party service).
+- **Build, dependencies and TSA identity in the fingerprint** (F-EVD-04 / FR-EVD-04): the
+  sealing binary's executable SHA-256, Go build info and linked modules, and the TSA certificate
+  seen in `plan.tsr`, all checked by V16. A build or dependency change counts as "we changed";
+  a TSA renewal is not attributable. Not built: tenant SKU and region (need live tenants).
+- **Compare any two runs** (FR-EVD-04): `/runs/compare` in the web app lists every fingerprint
+  component of both runs and the differing values (shown only when they hash to the recorded
+  component hash); `configurationComponents` in the run detail API.
+- **External Auditor grants** (F-ADM-08, part buildable now): CLI-managed, expiring grants
+  (`emctl grants new|list|revoke`) open exactly the named runs' detail, reports and pack to one
+  auditor (signed-in subject/email or an `ema_` token stored hashed); everything else is refused.
+  Not built: a tamper-evident audit entry per view (needs the audit log), grants from the web
+  app, period-pack grants.
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).
