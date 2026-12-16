@@ -1,7 +1,7 @@
 # Verifying an EvidenceMesh Validation Evidence Pack
 
 _Status: normative for pack format v1 (`run-manifest/v1`, `test-plan/v1`, released rule sets
-`rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0` and `rs-1.4.0`).
+`rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0` and `rs-1.5.0`).
 Reference implementation: `internal/evidence/verify.go`, CLI `emverify`._
 
 This document lets anyone check a pack **without EvidenceMesh software, without network access
@@ -104,7 +104,8 @@ is "plan no later than results", not "plan before collection started". See the l
 `groundTruthSha256` and `recipe` must be equal, and `plan.ruleSet` must equal
 `manifest.versions.ruleSet`. The full ground-truth file hash matters. Besides the items, it covers
 the comparison catalogue (what the provider is declared to expose) and the seeding log, and none of
-these may change after the plan.
+these may change after the plan. In a dual-path run (`rs-1.5.0`), `plan.pathB` must also be present
+and equal `manifest.pathB.recipe`: the second path is the one pre-registered.
 
 **V10 Rule set.** Results are always recomputed (V14) under the rule set the pack names in
 `plan.ruleSet`, never under a newer one. A verifier keeps every released rule set; the reference
@@ -124,8 +125,16 @@ Check that:
   `results.stabilityCheck` and no `collection.json` → `stabilityReadBack`; under a rule set
   without finding evidence links no finding in `results.findings` has a `category` or `requests`;
   under a rule set without listing caps (before `rs-1.4.0`) no `plan.limitations` entry has a
-  `beyondListingPosition` or an `accessDate`. Under any rule set, a `beyondListingPosition` is
-  never negative, and a listing cap names rule `COMP-001` and no field.
+  `beyondListingPosition` or an `accessDate`; under a rule set without dual-path reconciliation
+  (before `rs-1.5.0`) there is no `plan.pathB`, no `manifest.pathB`, no `collection.json` →
+  `pathB`, no `results.paths` or `results.crossPath`, and no finding has a `path`. Under any rule
+  set, a `beyondListingPosition` is never negative, and a listing cap names rule `COMP-001` and no
+  field. Under `rs-1.5.0`, `plan.pathB`, `manifest.pathB`, `collection.json` → `pathB`,
+  `results.paths` and `results.crossPath` are all present or all absent; when present, path B uses
+  the same provider, evidence type, containers and `includeDeleted` as `plan.recipe` with another
+  method and name, the plan registers no listing cap, path B's collection carries no seed
+  read-back, stability re-read or nested `pathB`, and every finding's `path` is `A` or `B`, or empty
+  for an XPATH finding (and only for it).
 
 | Rule set | Catalogue hash (`plan.ruleCatalogueHash`) | Verdicts | Semantics |
 |---|---|---|---|
@@ -134,9 +143,11 @@ Check that:
 | `rs-1.2.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.1.0` plus the pre-registered settle window of the seed read-back (`plan.seedSettle`) and the stability re-read of the items the collection missed (`results.stabilityCheck`; absent there: SEED_INCOMPLETE, `tenant-instability-suspected`). |
 | `rs-1.3.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.2.0` plus evidence links on every finding: its rule's `category` and the request rows (`requests`) and raw capture (`rawRef`) behind it, checked by V18. Verdicts are computed exactly as under `rs-1.2.0`. |
 | `rs-1.4.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.3.0` plus documented listing caps (PRD FR-ENG-04): a plan limitation with `beyondListingPosition` N classes as `expected` the COMP-001 finding of an item the cap documents as not returned (V14 below), so it does not fail the run; an item missing before the cap still does. |
+| `rs-1.5.0` | `72b00a14ef93b72e5e97d33c61a9569c41dd43676019461abd9b0df0cd75f7a1` | as `rs-1.1.0` | `rs-1.4.0` plus dual official-path reconciliation (PRD F-REC-04, FR-REC-05; ADR-0017): when the plan pre-registers a second path (`plan.pathB`), both collections are reconciled against the same ground truth by the same rules (findings tagged `path` `A` or `B`), then compared with each other by the new rules XPATH-001 (presence) and XPATH-002 (values). The verdict is the worst, in the order FAIL, INCONCLUSIVE, WARN, PASS, of path A's, path B's and the cross-path verdict; SEED_INCOMPLETE still takes precedence. A single-path run is computed exactly as under `rs-1.4.0`. |
 
 The catalogue (the list in `docs/architecture/RULES.md`, generated from
-`internal/reconcile/rules.go`) is the same 20 rules for all five.
+`internal/reconcile/rules.go`) is the same 20 rules for the first five; `rs-1.5.0` adds XPATH-001
+and XPATH-002 (22 rules), so its catalogue hash differs.
 
 **V11 Ground truth.** `ground-truth.json` must be canonical JSON. Its SHA-256 must equal
 `manifest.groundTruthSha256`. The RFC 6962 root over `items` (leaf = canonical JSON of each item,
@@ -144,7 +155,11 @@ in file order) must equal `manifest.groundTruthRoot`, and the number of items mu
 `plan.groundTruthItems`.
 
 **V12 Collection.** Same for `collection.json` against `manifest.evidence.collectionSha256`,
-`manifest.evidence.collectionRoot` and `manifest.evidence.collectionItems`.
+`manifest.evidence.collectionRoot` and `manifest.evidence.collectionItems`. In a dual-path run,
+`collection.json` → `pathB` and `manifest.pathB` must both be present; the RFC 6962 root of
+`pathB.items` must equal `manifest.pathB.collectionRoot`, their number
+`manifest.pathB.collectionItems`, the number of `pathB.telemetry.requests` rows
+`manifest.pathB.requests`, and `pathB.recipe` must equal `manifest.pathB.recipe`.
 
 **V13 Raw captures.** Every file under `captures/` must sit at `captures/<d[0:2]>/<d>`, where
 `<d>` is 64 lowercase hex characters, and its SHA-256 must equal `<d>`. The set of digests must include every `captureRef` in
@@ -152,7 +167,8 @@ in file order) must equal `manifest.groundTruthRoot`, and the number of items mu
 every `rawRef` of collected items and their children, every `captureRef` and
 `earlierCaptureRefs` entry in `collection.json` → `seedReadBack.items` (raw seed read-back
 responses, every settle round), and every `captureRef` in `stabilityReadBack.items` (raw stability
-re-read responses). The RFC 6962 root over the sorted digests
+re-read responses), and, in a dual-path run, every `captureRef` in `pathB.telemetry.requests` and
+every `rawRef` of `pathB.items` and their children. The RFC 6962 root over the sorted digests
 (leaf = the 32 raw digest bytes) must equal `manifest.evidence.capturesRoot`, and the count must
 equal `captureCount`. **No other files may exist in the pack** except the documented ones
 (`VERIFY.md` is an unsigned convenience file).
@@ -186,6 +202,17 @@ class `expected`, severity `info`, the limitation's ID, and the annotations
 `known-limitation: <reason> (<source> (accessed <date>))` and `listing-cap: …`
 (`EVIDENCE_PACK_SPEC.md` §6.1); COMP-005 page-boundary analysis leaves covered items out. Under
 earlier rule sets such an entry covers nothing.
+Under `rs-1.5.0`, when the plan pre-registers a second path (`plan.pathB`), reconcile
+`collection.json` (path A) and `collection.json` → `pathB` (path B) separately against the same
+ground truth with the same rules (path B without the raw-schema baseline), tag each path's
+findings with `path` `A` or `B`, then compare the two paths with XPATH-001 and XPATH-002 ("Dual
+official-path runs" in RULES.md). The result carries `paths` (each path's recipe, method, verdict
+and statistics), `crossPath` (the comparison counts and its own verdict) and every finding of both
+paths and the comparison; its top-level `stats` are path A's except `findingsByRule`, which counts
+all findings. The verdict is the worst of path A's, path B's and the cross-path verdict (FAIL,
+then INCONCLUSIVE, WARN, PASS); one seed check and one stability check (over the COMP-001 items of
+either path) serve both paths, and an incomplete one makes the run, both paths and the comparison
+`SEED_INCOMPLETE`.
 This is the check that catches a validly signed but **false** result.
 
 **V15 Readable copies.** `plan.json` and `manifest.json` must be byte-identical to the signed
@@ -245,7 +272,9 @@ must equal the `category` of its `rule` in the rule catalogue you use (V10); eve
 capture in the pack. Which rows a finding links is fixed per rule
 (`docs/architecture/EVIDENCE_PACK_SPEC.md` §6.1, `requests`), so your recomputation in V14 already
 reproduces the links; V18 states that each one resolves inside the pack, so a reader can go from
-any finding to the exact request and raw response behind it (PRD FR-ENG-06).
+any finding to the exact request and raw response behind it (PRD FR-ENG-06). In a dual-path run a
+finding with `path` `B` links rows of `collection.json` → `pathB` → `telemetry.requests`; every
+other finding links rows of `collection.json` → `telemetry.requests`.
 
 **V19 Scope manifest and SCOPE_EXCESS warnings** (PRD FR-SEED-04). If the manifest has no
 `configuration.scopes`, V19 passes as "not recorded". Otherwise: the scope manifest
@@ -261,14 +290,17 @@ warning; it does not change findings or the verdict.
 
 **V20 Acceptance criteria assessed** (PRD FR-EVD-03). If neither `plan.assertionCriteria` nor
 `manifest.criteriaAssessment` is present, V20 passes as "not applicable" (packs sealed before
-criteria version `ac-1.0.0`, including every committed rule-set test pack). If exactly one of them
+criteria version `ac-1.0.0`, including the committed test packs of `rs-1.0.0` to `rs-1.4.0`). If exactly one of them
 is present, V20 fails. Otherwise:
-1. The criteria must be well formed: `version` is a criteria version you implement (today only
-   `ac-1.0.0`); `note` is the fixed purpose-built dataset note; criterion IDs are non-empty and
+1. The criteria must be well formed: `version` is a criteria version you implement (`ac-1.0.0`,
+   `ac-1.1.0`; a cross-path rule XPATH-001 or XPATH-002 may appear only in `ac-1.1.0` criteria of a
+   plan with `pathB`); `note` is the fixed purpose-built dataset note; criterion IDs are non-empty and
    unique; each names at least one rule, and every rule is in the catalogue of the pack's rule set
    (V10); `maxFindings` is not negative; `purposeBuilt` is true exactly when `maxFindings` is 0;
    `population` and `unit` are both present or both absent.
-2. Recompute the assessment from the criteria and the results you recomputed in V14 (`ac-1.0.0`;
+2. Recompute the assessment from the criteria and the results you recomputed in V14 (`ac-1.0.0`
+   and `ac-1.1.0` assess alike; in a dual-path run the findings of both paths and the cross-path
+   findings are assigned the same way;
    when V14 could not recompute because the rule set is unknown, V20 is not run and the pack has
    already failed):
    - Assign each finding to a criterion. A finding of `XPORT-001` (transport) is assigned to none

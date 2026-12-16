@@ -324,6 +324,16 @@ SHA-256 of every inserted RFC 2822 message (`seededRawSha256`) goes to the captu
     missing (FIELD-001), never invented.
   - **`list-raw`**: `format=raw`. The RFC 2822 bytes are hashed (`rawSha256`) and parsed locally.
     The MIME depth is limited to 16.
+- **Dual-path runs** (PRD F-REC-04, FR-REC-05; ADR-0017, rule set `rs-1.5.0`). `list` and
+  `list-raw` are two documented reads of the same messages (`messages.get` with `format=full` and
+  `format=raw`, above), so one run can pre-register `list` as path A and `list-raw` as path B
+  (`plan.pathB`, same labels, `includeDeleted` and page size). Each path is reconciled against the
+  same ground truth, and the two are compared with each other (XPATH-001, XPATH-002). Tested only
+  against the contract fake (`internal/provider/gmail/dualpath_test.go`: both paths agree; a
+  `format=full` regression that drops attachment parts fails path A and gives one XPATH-001 per
+  attachment, while path B passes). Whether the live service returns the same messages and values
+  through both formats is UNVERIFIED (§9, item 20). `emctl demo --path-b` drives only the
+  simulator today.
 - **Threads.** A reply's parent is resolved from `In-Reply-To` against a collected `Message-ID`
   in the same `threadId`. A broken thread surfaces as MEAN-006.
 - **History (optional, `includeHistory`).**
@@ -457,6 +467,9 @@ conservative choice shown in parentheses.
 19. Whether the token response's `scope` ever lists scopes delegated to the service account beyond
     those requested (§3, scope manifest). If not, a broader unrequested DWD grant is invisible to
     `SCOPE_EXCESS`.
+20. Whether `format=full` and `format=raw` return the same messages and the same values for every
+    compared field (dual-path runs, §6). (Fake: yes, unless a fault is injected into one format.)
+    A first live dual-path run will show any difference as XPATH findings.
 
 ## 10. How to run
 
