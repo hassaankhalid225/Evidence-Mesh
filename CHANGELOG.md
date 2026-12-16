@@ -5,6 +5,34 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- JSON Schema (draft 2020-12) for the Fixture Definition Language v1 (PRD F-FIX-01):
+  `internal/fixture/fdl-v1.schema.json`, `$id https://evidencemesh.io/schemas/fdl/v1`, printed by
+  `emctl fixtures schema`. Kept in step with the Go loader by tests: every fixture under
+  `fixtures/` (probes included) and two "kitchen sink" sets validate; every negative test file of
+  an unknown field or a wrong type is refused by both; 500+ generated mutations of shipped sets
+  must get the same answer from schema and loader wherever the schema refuses (the loader is the
+  authority and checks more: references, catalogue kinds, integral floats such as `3.0`, which
+  JSON Schema counts as integers); the schema's properties match the Go types. The validator is
+  a small test-only subset (no new dependency). FIXTURE_LANGUAGE §1.3.
+- Golden `expectedHash` pins for every shipped fixture set (PRD FR-FIX-03): M365, Slack and Gmail
+  sets and the probes now pinned with the simulator's, by name, version, `sourceHash`,
+  `expectedHash` and counts. A content change without a new `metadata.version` fails; so does a
+  new version without a pin.
+- CI job `fixture-golden` (PRD FR-FIX-01): the golden, determinism and schema tests on Linux
+  amd64, Linux 386, macOS and Windows (actions pinned by commit SHA, `core.autocrlf` off).
+- Fixture registry (PRD FR-FIX-04; `internal/fixture/registry`, FIXTURE_LANGUAGE §7): each
+  fixture set version with its `sourceHash` and `expectedHash`; the same name and version with
+  other content is refused as **immutable**. Stores: memory, the run store's
+  `<store>/fixtures.jsonl` (file lock, atomic writes, strict reading that fails closed) and
+  PostgreSQL (`pgregistry`, migration `0001_fixture_registry.sql`; rows cannot be updated or
+  deleted), all under one conformance suite; `scripts/test-postgres.sh` runs the PostgreSQL one.
+  `emctl demo --store` and `emctl schedule` register their sets before the first run, so a changed
+  set under a used version stops the run before anything is signed. `emctl fixtures register
+  --store <dir> | --registry-dsn-env <VAR>` and `emctl fixtures list [--json]`.
+- `GET /api/v1/fixtures` (permission `read`): the store's fixture registry, with `ETag`; 503
+  `fixture-registry-unverified` for a registry file that does not verify. Read only: registering
+  over HTTP (`409 immutable`) waits for the write-endpoint prerequisites (ADR-0013 §7b recommends
+  `scenarios:request` for it).
 - Silent-cap probes (PRD F-FIX-04, FR-FIX-05): registry entries of type **cap**
   (`model.CountCap`, `Caps()` next to each provider catalogue) with request, number, behaviour
   (`page`: the rest follows behind a continuation; `listing`: the rest is not returned), the
@@ -528,6 +556,10 @@ versioning: [SemVer](https://semver.org/).
     `seed-item-lost` (`emctl demo --drift seed-item-lost`).
 
 ### Changed
+- The fixture loader refuses implicit string conversions and empty values (FDL-TYPE): an
+  unquoted number or boolean where text is expected (`name: 123`), and `null` or an empty value
+  for any key. Quote the text or leave the key out. No shipped fixture changed.
+- `scripts/vercel-demo.sh` copies the store's `fixtures.jsonl` with the ledger.
 - Rule set `rs-1.2.0`: SEED_INCOMPLETE also when the read-back does not follow the plan's settle
   window and when the stability re-read does not find an item the collection missed; the 20 rules
   and the rule catalogue hash are unchanged. Packs and plans gained optional fields within v1

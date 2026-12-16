@@ -345,5 +345,40 @@ kind's content and reachable by the seeder (Gmail's 150 MB insert limit applies 
 RFC 5322 message, not to one attachment's content).
 
 ## 7. Versioning rules
-- Any change to items, generators or expectations → bump `metadata.version`.
-- Fixture sets are immutable once used in a signed run; the set's canonical hash is in every manifest.
+- Any change to items, generators or expectations → bump `metadata.version` (PRD FR-FIX-03).
+- Fixture sets are immutable once used in a signed run (PRD FR-FIX-04); the set's canonical hash
+  (`sourceHash`) and the hash of its expanded expected state (`expectedHash`) are in every
+  manifest (`fixture` in the plan and the run manifest).
+
+How this is enforced:
+
+1. **Golden pins** (`internal/fixture/golden_test.go`). Every fixture set shipped under
+   `fixtures/` (simulator, M365, Slack, Gmail and the probes) is pinned by name to its version,
+   `sourceHash`, `expectedHash` and item and step counts. A change to a set that keeps its
+   version fails with "needs a new metadata.version"; a new version without a new pin fails too,
+   and so does a pin without a file. Comments and formatting do not change `sourceHash` (it is
+   the hash of the canonical JSON of the parsed set). A change in a provider catalogue that
+   changes what the same content expands to changes `expectedHash`, so it also needs a new
+   version.
+2. **Different OS and architectures** (PRD FR-FIX-01). The CI job `fixture-golden` runs the
+   golden, determinism and schema tests on Linux amd64, Linux 386 (32-bit), macOS and Windows,
+   with `core.autocrlf` off so Windows checks out the same bytes.
+3. **The fixture registry** (`internal/fixture/registry`). A run store keeps
+   `<store>/fixtures.jsonl`: one line per registered set version, `{name, version, provider,
+   evidenceType, sourceHash, expectedHash}`. Registering the same name and version with the same
+   hashes is a no-op; with different hashes it is refused as **immutable** (the HTTP vocabulary
+   of FR-FIX-04 is `409 immutable`), with both hash pairs in the message. `emctl demo --store`
+   and `emctl schedule` register every set they use before the first run, so a changed set under
+   an old version stops the run before anything is signed. `emctl fixtures register --store
+   <dir> <paths>` registers by hand; `emctl fixtures list --store <dir> [--json]` lists, and
+   `GET /api/v1/fixtures` serves the same list (read only). The registry file is checked
+   strictly on every read (complete lines, known fields, valid hashes, unique name and version);
+   a file that fails is refused by every operation, not repaired. Writes take the store's file
+   lock (ADR-0014) and replace the file atomically. A PostgreSQL implementation
+   (`internal/fixture/registry/pgregistry`, table `fixture_registry` with triggers that refuse
+   `UPDATE`, `DELETE` and `TRUNCATE`) passes the same conformance tests and is reachable with
+   `emctl fixtures register|list --registry-dsn-env <VAR>`; runs do not use it yet (they use the
+   store's file).
+
+The registry guards against reusing a version for other content. It is not evidence: the signed
+manifest is, and a verifier checks the hashes there.
