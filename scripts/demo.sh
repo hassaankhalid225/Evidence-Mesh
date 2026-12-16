@@ -7,6 +7,8 @@
 #      sealed run by an item inclusion proof, without the rest of the pack,
 #   3. a provider behaviour change after seeding is detected (FAIL) and the FAIL pack verifies,
 #      while seeded data lost from the tenant is SEED_INCOMPLETE (seed verification), never FAIL,
+#      eventual consistency inside the settle window is waited out, and data lost during
+#      collection is tenant-instability-suspected (stability re-read),
 #   4. the scheduler re-tests a suspected drift soon after, instead of a whole interval later.
 # No network access and no credentials are needed.
 set -euo pipefail
@@ -82,6 +84,17 @@ step "5b. Seed verification: a seeded item lost from the tenant after seeding is
 "$BIN/emctl" demo --out "$WORK/seedlost" --drift seed-item-lost | grep -E '^run'
 [[ "$(verdict_of "$WORK/seedlost")" == SEED_INCOMPLETE ]] || fail "lost seed data was not reported as SEED_INCOMPLETE"
 "$BIN/emverify" "$WORK/seedlost/sim-chat-core" | tail -2
+
+step "5c. Settle window and stability re-read (FR-SEED-02, FR-SEED-05)"
+# Items readable only 1 s after they were written: the read-back waits inside the simulator's
+# pre-registered 2 s settle window and the run is scored as usual.
+"$BIN/emctl" demo --out "$WORK/lag" --drift visibility-lag-within-settle | grep -E '^(run|settle)'
+[[ "$(verdict_of "$WORK/lag")" == PASS ]] || fail "eventual consistency inside the settle window was not scored normally"
+# Seeded items lost from the tenant during collection: the re-read after collection does not find
+# them either, so they are tenant-instability-suspected (SEED_INCOMPLETE), not provider drift.
+"$BIN/emctl" demo --out "$WORK/unstable" --drift seed-item-lost-during-collection | grep -E '^(run|stability)'
+[[ "$(verdict_of "$WORK/unstable")" == SEED_INCOMPLETE ]] || fail "tenant instability was not reported as SEED_INCOMPLETE"
+"$BIN/emverify" "$WORK/unstable/sim-chat-core" | grep -q 'tenant-instability-suspected' || fail "verifier does not show the stability re-read"
 
 step "6. Drift ledger: suspected -> confirmed -> resolved across runs (kept in a run store)"
 STORE="$WORK/store"
@@ -215,4 +228,4 @@ echo "change event deterministic, and refused for a tampered ledger, as required
 step "10. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, one message proven part of its sealed run by an item inclusion proof, drift detected (FAIL) and its pack verified, lost seed data reported as SEED_INCOMPLETE (not FAIL), drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), customer templates written unsigned for the customer to complete, and a deterministic Change Event exported with every customer-decision field empty.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, one message proven part of its sealed run by an item inclusion proof, drift detected (FAIL) and its pack verified, lost seed data reported as SEED_INCOMPLETE (not FAIL), eventual consistency waited out inside the pre-registered settle window, data lost during collection labelled tenant-instability-suspected by the stability re-read, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), customer templates written unsigned for the customer to complete, and a deterministic Change Event exported with every customer-decision field empty.\n'
