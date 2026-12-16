@@ -50,6 +50,22 @@ type PeriodData struct {
 	Heads        string // P11 detail, empty when no published heads were checked
 	HeadsWarning bool   // P11 passed with a warning (no head older than the pack)
 	BundleTime   string
+
+	// The FR-EVD-05 sections below are computed only from the verified index, the verified run
+	// manifests and the plan and ground-truth files whose hashes those manifests commit to.
+	Scopes       []StreamScope        // A, C
+	DoesNotCover []string             // C
+	Plans        []PlanVersion        // D
+	RuleSets     []string             // E: rule sets recorded in the run manifests
+	Fixtures     []FixtureSummary     // F
+	Configs      []ConfigVersion      // G
+	Performance  []PerfRow            // I
+	Flaky        []FlakyRow           // K
+	Inconclusive []PeriodRun          // K
+	Applied      []AppliedLimitation  // L
+	Observed     []ObservedLimitation // L
+	References   []Reference          // M
+	Captures     int                  // O: raw provider responses across the period's run packs
 }
 
 // ErrPeriodNotVerified is returned when a report is requested for a period pack that does not verify.
@@ -115,8 +131,43 @@ func BuildPeriod(dir string, checks PeriodChecks, opts evidence.VerifyOptions, n
 			pr.Findings, pr.Rules = summariseFindings(m.Results.Findings)
 		}
 		d.Runs = append(d.Runs, pr)
+		if r.Verdict == reconcile.Inconclusive {
+			d.Inconclusive = append(d.Inconclusive, pr)
+		}
+	}
+	if err := d.addSections(dir, rep); err != nil {
+		return nil, err
 	}
 	return d, nil
+}
+
+// addSections computes the FR-EVD-05 sections of the period report.
+func (d *PeriodData) addSections(dir string, rep *bundle.Report) error {
+	in, err := loadPeriodInputs(dir, &d.Index, rep)
+	if err != nil {
+		return err
+	}
+	fixtures, byRef, err := loadFixtures(dir, in)
+	if err != nil {
+		return err
+	}
+	streams := d.Index.Streams
+	d.Fixtures = fixtures
+	d.Scopes = streamScopes(streams, in, byRef)
+	d.DoesNotCover = doesNotCover()
+	d.Plans = planVersions(streams, in)
+	d.Configs = configVersions(streams, in)
+	d.Performance = performance(streams, in)
+	d.Flaky = flakySignatures(&d.Index, in)
+	d.Applied = appliedLimitations(in)
+	d.Observed = observedLimitations(in)
+	d.References = references(in)
+	for _, r := range in {
+		addUnique(&d.RuleSets, r.Manifest.Versions.RuleSet)
+		d.Captures += r.Manifest.Counts.Captures
+	}
+	sort.Strings(d.RuleSets)
+	return nil
 }
 
 // summariseFindings counts findings that are not documented limitations, by rule.
@@ -149,13 +200,17 @@ func summariseFindings(fs []reconcile.Finding) (int, string) {
 // RenderPeriodHTML renders the period report and refuses output that breaks the wording rules.
 func RenderPeriodHTML(d *PeriodData) ([]byte, error) {
 	t, err := template.New("period.html.tmpl").Funcs(template.FuncMap{
-		"lower":     strings.ToLower,
-		"short":     func(s string) string { return shorten(s, 20) },
-		"join":      strings.Join,
-		"pct":       pct,
-		"day":       utcDay,
-		"label":     func(s drift.Status) string { return strings.ToUpper(string(s)) },
-		"gapReason": gapReason,
+		"lower":           strings.ToLower,
+		"short":           func(s string) string { return shorten(s, 20) },
+		"join":            strings.Join,
+		"pct":             pct,
+		"day":             utcDay,
+		"label":           func(s drift.Status) string { return strings.ToUpper(string(s)) },
+		"gapReason":       gapReason,
+		"sec":             periodSection,
+		"sections":        func() []PeriodSection { return PeriodSections },
+		"customerRecords": func() []PeriodSection { return CustomerRecords },
+		"methodology":     func() string { return MethodologyVersion },
 	}).ParseFS(templates, "templates/period.html.tmpl", "templates/style.tmpl")
 	if err != nil {
 		return nil, err

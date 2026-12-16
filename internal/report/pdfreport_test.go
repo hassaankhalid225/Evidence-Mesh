@@ -137,7 +137,7 @@ func TestPeriodReportPDF(t *testing.T) {
 	wantAll(t, text, "Period Validation Evidence Report", "This pack contains every run", "MEAN-002", "CONFIRMED",
 		"Continuity with an earlier period pack was not checked", "Published ledger heads were not checked",
 		"P05 Every recorded run and gap in the period is included", d.Index.Ledger.HeadHash, "33% pass, 67% fail",
-		"None: no scheduled slot without a run was recorded in this period.", "SWGDE 18-Q-001 5.1.2.4", "D. Every run in the period",
+		"None: no scheduled slot without a run was recorded in this period.", "SWGDE 18-Q-001 5.1.2.4", "H. Results: every run and its verdict", "Every run in the period",
 		d.Index.Wording, "Our configuration")
 
 	// Gaps, with the arrow written as "->".

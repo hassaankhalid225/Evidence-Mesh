@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/model"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
@@ -77,18 +78,7 @@ func Build(packDir string, opts evidence.VerifyOptions, now time.Time) (*Data, e
 		PlanTime: rep.PlanTime.UTC().Format(time.RFC3339), ManifestTime: rep.ManifestTime.UTC().Format(time.RFC3339),
 		Rules: map[string]reconcile.Rule{}, RuleSetPinned: plan.RuleSet == reconcile.RuleSetVersion,
 	}
-	kinds := map[string]int{}
-	for _, it := range gt.Items {
-		kinds[it.Kind]++
-		d.Children += len(it.Children)
-		for _, c := range it.Children {
-			kinds[c.Kind]++
-		}
-	}
-	for k, n := range kinds {
-		d.Kinds = append(d.Kinds, KindCount{k, n})
-	}
-	sort.Slice(d.Kinds, func(i, j int) bool { return d.Kinds[i].Kind < d.Kinds[j].Kind })
+	d.Kinds, d.Children = kindCounts(gt.Items)
 	cats := map[string][]string{}
 	for _, r := range reconcile.Rules() {
 		d.Rules[r.ID] = r
@@ -113,20 +103,53 @@ func Build(packDir string, opts evidence.VerifyOptions, now time.Time) (*Data, e
 		}
 	}
 	d.VerdictClass = strings.ToLower(string(rep.Manifest.Results.Verdict))
-	d.ApplyTo = []string{
+	d.ApplyTo = appliesTo(&plan, len(gt.Items), d.Children,
+		"The configuration recorded in section B, during the period between the two RFC 3161 time-stamps.")
+	d.DoesNotApply = doesNotCover()
+	return d, nil
+}
+
+// kindCounts counts expected objects (items and their children) by kind, sorted by kind, and
+// returns the number of child objects.
+func kindCounts(items []model.Item) ([]KindCount, int) {
+	kinds := map[string]int{}
+	children := 0
+	for _, it := range items {
+		kinds[it.Kind]++
+		children += len(it.Children)
+		for _, c := range it.Children {
+			kinds[c.Kind]++
+		}
+	}
+	out := make([]KindCount, 0, len(kinds))
+	for k, n := range kinds {
+		out = append(out, KindCount{k, n})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Kind < out[j].Kind })
+	return out, children
+}
+
+// appliesTo is the "this result applies to" statement for one pre-registered plan, shared by the
+// run report and the period report. configuration says where the configuration is recorded.
+func appliesTo(plan *evidence.Plan, items, children int, configuration string) []string {
+	return []string{
 		fmt.Sprintf("Provider %q, evidence type %q, collected with recipe %q (method %q, page size %d).",
 			plan.Provider, plan.EvidenceType, plan.Recipe.Name, plan.Recipe.Method, plan.Recipe.PageSize),
-		"The configuration recorded in section B, during the period between the two RFC 3161 time-stamps.",
+		configuration,
 		fmt.Sprintf("The %s and %s of fixture %s@%s, compared field by field as declared in the fixture.",
-			plural(len(gt.Items), "expected item"), plural(d.Children, "child object"), plan.Fixture.Name, plan.Fixture.Version),
+			plural(items, "expected item"), plural(children, "child object"), plan.Fixture.Name, plan.Fixture.Version),
 	}
-	d.DoesNotApply = []string{
+}
+
+// doesNotCover is the "this result does not cover" statement, shared by the run report and the
+// period report.
+func doesNotCover() []string {
+	return []string{
 		"Evidence types, fields or lifecycle events that the fixture does not declare.",
 		"Other configurations (API version, licence tier, tenant policy, collector version) or other dates.",
 		"Data volumes, data ages or tenant-specific settings beyond those of the synthetic test tenant.",
 		"Any judgement that a method is fit for a particular case. That judgement belongs to the recipient's own validation or verification.",
 	}
-	return d, nil
 }
 
 func plural(n int, noun string) string {

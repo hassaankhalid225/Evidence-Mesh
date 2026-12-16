@@ -22,6 +22,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
 
 // T0 is the time of the first run in Standard.
@@ -41,6 +42,8 @@ type Env struct {
 	Set     *fixture.Set
 	Runs    []string // run IDs in order
 	History []byte   // publisher key history (root key added before the first run)
+	// Limitations are declared in the plans of later runs (documented known limitations).
+	Limitations []reconcile.Limitation
 }
 
 // LoadSet loads fixtures/sim/<name>.yaml.
@@ -99,7 +102,7 @@ func (e *Env) Run(t *testing.T, at time.Time, p sim.Profile) {
 	tmp := filepath.Join(e.Store.Root, bundle.DirRuns, ".pending")
 	out, err := campaign.Run(ctx, campaign.Config{
 		Provider: prov, GroundTruth: gt, Store: mem, Signer: e.Signer, TSA: e.TSA, TSARootPEM: e.TSA.RootPEM, KeyHistory: e.History,
-		PackDir: tmp, Now: e.Clock.Now,
+		PackDir: tmp, Now: e.Clock.Now, Limitations: e.Limitations,
 		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: e.Set.Metadata.EvidenceType, Method: "list",
 			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
 	})
