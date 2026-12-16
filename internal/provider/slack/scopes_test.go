@@ -3,6 +3,7 @@ package slack
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,7 +13,8 @@ import (
 // The manifest is well formed and least privilege: every Web API method on the allow-list for a
 // role needs a scope the role declares (methodScope: the method pages' "Scopes" facts), and every
 // declared scope is needed by some method of the role (files:read for the collector: the file
-// download, DocWorkingWithFiles).
+// download, DocWorkingWithFiles). The verify role uses the collection token, so it declares
+// exactly the collect role's scopes and the scopes its own methods need are among them.
 func TestScopeManifestMatchesAllowList(t *testing.T) {
 	m := ScopeManifest()
 	if err := m.Validate(); err != nil {
@@ -37,6 +39,18 @@ func TestScopeManifestMatchesAllowList(t *testing.T) {
 			want = append(want, s)
 		}
 		want = provider.NormalizeScopes(want)
+		if r == provider.RoleVerify {
+			got := m.Declared(r)
+			if !reflect.DeepEqual(got, m.Declared(provider.RoleCollect)) {
+				t.Errorf("verify declares %v, the collection token it uses declares %v", got, m.Declared(provider.RoleCollect))
+			}
+			for _, s := range want {
+				if !slices.Contains(got, s) {
+					t.Errorf("verify needs %s, not declared", s)
+				}
+			}
+			continue
+		}
 		if got := m.Declared(r); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s declares %v, allow-list needs %v", r, got, want)
 		}
