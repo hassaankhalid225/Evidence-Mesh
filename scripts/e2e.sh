@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Browser end-to-end tests of the web app against the real server (see web/README.md, "E2E tests").
+#
+#   scripts/e2e.sh [-- PLAYWRIGHT ARGS...]   e.g. scripts/e2e.sh -- --grep packs
+#
+# 1. Builds the web app and emctl, emserver (-tags webui: the app embedded) and emverify.
+# 2. Writes a simulated run store with fixed scheduler clocks (`emctl schedule --once --now`,
+#    SIMULATED provider only, no network): a week of daily runs of three streams with
+#    - one missed day (2026-12-11: a gap slot per stream),
+#    - a chat drift that is suspected, confirmed and resolved (FAIL runs on 12-13 and 12-14),
+#    - a mail drift that is still open (FAIL run on 12-16, suspected),
+#    and a change watcher directory polled from a local feed (two provider changes, one a drift
+#    candidate, linked to the chat drift issue).
+# 3. Starts emserver on a free loopback port (no authentication: read permission only) and runs
+#    the Playwright tests in web/e2e against it. The server is always stopped (trap).
+#
+# Run timestamps are the wall clock of the machine (only the scheduler clock is fixed), so the
+# tests read dates and run IDs from the API instead of hard-coding them.
+# Browser: Chromium from PLAYWRIGHT_BROWSERS_PATH (pre-installed, or `npx playwright install
+# chromium` once). EM_E2E_KEEP=1 keeps the work directory for inspection.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+REPO=$PWD
+PW_ARGS=()
+if [[ $# -gt 0 ]]; then
+  [[ $1 == "--" ]] || { echo "usage: $0 [-- PLAYWRIGHT ARGS...]" >&2; exit 2; }
+  shift
+  PW_ARGS=("$@")
+fi
+export GOTOOLCHAIN=${GOTOOLCHAIN:-local}
+
+WORK=$(mktemp -d)
+PIDS=()
+cleanup() {
+  local p
+  for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
+  for p in "${PIDS[@]}"; do wait "$p" 2>/dev/null || true; done
+  if [[ ${EM_E2E_KEEP:-0} == 1 ]]; then echo "work directory kept: $WORK"; else rm -rf "$WORK"; fi
+}
+trap cleanup EXIT
+
+# wait_for_line FILE REGEX: print the first match of REGEX in FILE, waiting up to 20 s for it.
+wait_for_line() {
+  local i m
+  for ((i = 0; i < 200; i++)); do
+    if m=$(grep -o -m1 -E "$2" "$1" 2>/dev/null); then
+      echo "$m"
+      return 0
+    fi
+    sleep 0.1
+  done
+  echo "timed out waiting for /$2/ in $1:" >&2
+  cat "$1" >&2
+  return 1
+}
+
+echo "== build the web app and the binaries (emserver with the web app embedded)"
+(cd web && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null)
+mkdir -p "$WORK/bin"
+CGO_ENABLED=0 go build -trimpath -tags webui -o "$WORK/bin/" ./cmd/emctl ./cmd/emserver ./cmd/emverify
+EMCTL=$WORK/bin/emctl
+
+echo "== simulated store: daily runs 2026-12-09..16, a missed day, a resolved and an open drift"
+spec() { # $1 = file, $2 = chat profile, $3 = mail profile
+  cat >"$1" <<YAML
+apiVersion: evidencemesh.io/v1
+kind: Schedule
+metadata:
+  name: e2e-week
+spec:
+  confirmDelay: 10m
+  streams:
+    - {name: sim-chat-core, fixture: "$REPO/fixtures/sim/sim-chat-core.yaml", provider: sim, profile: $2, interval: 24h, lockKey: sim-tenant}
+    - {name: sim-files-core, fixture: "$REPO/fixtures/sim/sim-files-core.yaml", provider: sim, profile: baseline, interval: 24h, lockKey: sim-tenant}
+    - {name: sim-mail-core, fixture: "$REPO/fixtures/sim/sim-mail-core.yaml", provider: sim, profile: $3, interval: 24h, lockKey: sim-tenant}
+YAML
+}
+spec "$WORK/base.yaml" baseline baseline
+spec "$WORK/chat-drift.yaml" edit-flag-removed baseline
+spec "$WORK/mail-drift.yaml" baseline deleted-hidden
+S=$WORK/store
+sched() { "$EMCTL" schedule --spec "$1" --store "$S" --once --now "$2" >/dev/null; }
+sched "$WORK/base.yaml" 2026-12-09T09:00:00Z
+sched "$WORK/base.yaml" 2026-12-10T09:00:00Z
+# no tick on 2026-12-11: one missed slot per stream
+sched "$WORK/base.yaml" 2026-12-12T09:00:00Z
+sched "$WORK/chat-drift.yaml" 2026-12-13T09:00:00Z # FAIL, drift suspected
+sched "$WORK/chat-drift.yaml" 2026-12-13T09:15:00Z # confirmation run: confirmed
+sched "$WORK/chat-drift.yaml" 2026-12-14T09:15:00Z # FAIL again
+sched "$WORK/base.yaml" 2026-12-15T09:20:00Z       # PASS: resolved
+sched "$WORK/mail-drift.yaml" 2026-12-16T09:20:00Z # mail FAIL, drift suspected (open)
+for want in '"to":"confirmed"' '"to":"resolved"' '"to":"suspected"' '"reason":"missed"'; do
+  grep -q "$want" "$S/ledger.jsonl" || { echo "the e2e store has no $want entry" >&2; exit 1; }
+done
+
+echo "== change watcher: poll a local feed, link a change to the chat drift issue"
+mkdir -p "$WORK/feed"
+cat >"$WORK/feed/changes.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Simulated provider changes (E2E fixture)</title>
+<item><guid>sim-change-2</guid><title>Simulated chat: the edited flag is no longer returned</title>
+<link>https://example.com/sim/changes/2</link><pubDate>Sun, 13 Dec 2026 08:00:00 GMT</pubDate>
+<description>Simulated provider change for the E2E test store. Not a real provider announcement.</description></item>
+<item><guid>sim-change-1</guid><title>Simulated files: new optional field</title>
+<link>https://example.com/sim/changes/1</link><pubDate>Thu, 10 Dec 2026 08:00:00 GMT</pubDate>
+<description>Simulated provider change for the E2E test store. Not a real provider announcement.</description></item>
+</channel></rss>
+XML
+node -e '
+const http = require("http"), fs = require("fs");
+const body = fs.readFileSync(process.argv[1]);
+http.createServer((_, res) => { res.writeHead(200, {"Content-Type": "application/rss+xml"}); res.end(body); })
+  .listen(0, "127.0.0.1", function () { console.log("feed listening on port " + this.address().port); });
+' "$WORK/feed/changes.xml" >"$WORK/feed.log" 2>&1 &
+PIDS+=($!)
+FEED_PORT=$(wait_for_line "$WORK/feed.log" 'port [0-9]+' | cut -d' ' -f2)
+cat >"$WORK/sources.yaml" <<YAML
+apiVersion: evidencemesh.io/v1
+kind: WatchSources
+spec:
+  sources:
+    - id: sim-changelog
+      providers: [sim]
+      kind: feed
+      url: "http://127.0.0.1:$FEED_PORT/changes.xml"
+      citation: "E2E fixture (scripts/e2e.sh), simulated provider"
+YAML
+WATCH=$WORK/watch
+# --backfill 87600h (ten years): the fixed publication dates are recorded whatever the machine's date.
+"$EMCTL" watch poll --sources "$WORK/sources.yaml" --dir "$WATCH" --backfill 87600h >/dev/null
+kill "${PIDS[-1]}" && wait "${PIDS[-1]}" 2>/dev/null || true
+unset 'PIDS[-1]'
+CHANGE=$(grep 'no longer returned' "$WATCH/changes.jsonl" | grep -o '"id":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+SIG=$(grep -o '"signature":"MEAN-002|general|m-edited||edited"' "$S/ledger.jsonl" | head -n 1 | cut -d'"' -f4)
+[[ -n "$CHANGE" && -n "$SIG" ]] || { echo "no change or drift signature to link" >&2; exit 1; }
+"$EMCTL" watch link --dir "$WATCH" --change "$CHANGE" --stream sim/chat/sim-chat-core/sim-list-all --signature "$SIG" \
+  --type candidate --linker "E2E fixture" --rationale "Simulated change linked by scripts/e2e.sh" >/dev/null
+
+echo "== start emserver (loopback, free port, no authentication)"
+"$WORK/bin/emserver" --store "$S" --watch-dir "$WATCH" --addr 127.0.0.1:0 >"$WORK/emserver.log" 2>&1 &
+PIDS+=($!)
+BASE_URL=$(wait_for_line "$WORK/emserver.log" 'addr=http://127\.0\.0\.1:[0-9]+' | cut -d= -f2)
+grep -q 'webApp=true' "$WORK/emserver.log" || { echo "emserver does not serve the web app" >&2; exit 1; }
+echo "emserver at $BASE_URL"
+
+echo "== Playwright tests"
+(
+  cd web
+  EM_E2E_BASE_URL=$BASE_URL EM_E2E_STORE=$S EM_E2E_EMVERIFY=$WORK/bin/emverify \
+    npx playwright test --trace off "${PW_ARGS[@]}"
+)
+echo "E2E OK"
