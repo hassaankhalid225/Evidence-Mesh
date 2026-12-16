@@ -4,10 +4,10 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/version"
+	"github.com/hassaankhalid225/evidence-mesh/internal/wording"
 )
 
 // The machine-readable form of the period Validation Evidence Report (schema period-report/v1,
@@ -747,36 +747,8 @@ func RenderPeriodJSON(d *PeriodData) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if v := lintJSON(b); len(v) > 0 {
+	if v := wording.LintJSON(b); len(v) > 0 {
 		return nil, fmt.Errorf("report: forbidden wording in period report JSON: %v", v)
 	}
 	return append(b, '\n'), nil
-}
-
-// lintJSON applies LintText to every string value of a JSON document, each as its own paragraph,
-// as the HTML lint does for the same text.
-func lintJSON(b []byte) []Violation {
-	var v any
-	if err := json.Unmarshal(b, &v); err != nil {
-		return []Violation{{Term: "invalid JSON", Sentence: err.Error()}}
-	}
-	var texts []string
-	var walk func(any)
-	walk = func(x any) {
-		switch y := x.(type) {
-		case string:
-			texts = append(texts, y)
-		case []any:
-			for _, e := range y {
-				walk(e)
-			}
-		case map[string]any:
-			for _, e := range y {
-				walk(e)
-			}
-		}
-	}
-	walk(v)
-	sort.Strings(texts) // map iteration order must not change the result
-	return LintText(strings.Join(texts, "\n\n"))
 }
