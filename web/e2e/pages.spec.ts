@@ -16,6 +16,15 @@ test.describe("Gaps", () => {
     await expect(table.getByText("the scheduler was not running", { exact: true })).toHaveCount(3);
     await expect(table.getByText(/2026-12-11/).first()).toBeVisible();
     await expectNoSeriousA11yViolations(page, "Gaps");
+    // Rows per page: the selector asks the server for that many gaps, from the first page.
+    const asked = page.waitForRequest((r) => {
+      const u = new URL(r.url());
+      return u.pathname === "/api/v1/gaps" && u.searchParams.get("limit") === "25" && !u.searchParams.has("cursor");
+    });
+    await page.getByLabel("Per page").selectOption("25");
+    await asked;
+    await expect(page).toHaveURL(/limit=25/);
+    await expect(table.getByRole("row")).toHaveCount(4);
   });
 });
 

@@ -32,6 +32,8 @@ const routes = (url: URL) => {
       return { body: fx.events };
     case "/api/v1/changes":
       return { body: fx.changes };
+    case "/api/v1/gaps":
+      return { body: fx.gaps };
     default:
       return undefined;
   }
@@ -285,6 +287,65 @@ describe("Drift page: both tables keep their own search in the URL", () => {
     });
     await waitFor(() => expect(history.location.search).not.toContain("eq="));
     expect(await screen.findByRole("table", { name: /drift status transitions/i })).toBeInTheDocument();
+  });
+});
+
+describe("Drift and Gaps: rows per page", () => {
+  /** The limit of every request to path, in order. */
+  const limits = (fetchMock: ReturnType<typeof mockApi>, path: string) =>
+    fetchMock.mock.calls
+      .map(([u]) => new URL(String(u), "http://localhost"))
+      .filter((u) => u.pathname === path)
+      .map((u) => u.searchParams.get("limit"));
+
+  it("Drift asks for the Settings page size for both lists", async () => {
+    window.localStorage.setItem("em-prefs", JSON.stringify({ pageSize: 25 }));
+    const fetchMock = mockApi(routes);
+    renderApp("/drift");
+    expect(await screen.findByRole("table", { name: /tracked drift issues/i })).toBeInTheDocument();
+    expect(await screen.findByRole("table", { name: /drift status transitions/i })).toBeInTheDocument();
+    expect(limits(fetchMock, "/api/v1/drift/issues")).toContain("25");
+    expect(limits(fetchMock, "/api/v1/drift/events")).toContain("25");
+    expect(screen.getByLabelText("Issues per page")).toHaveValue("25");
+    expect(screen.getByLabelText("Events per page")).toHaveValue("25");
+  });
+
+  it("Drift: each list's own selector wins, is kept in the URL and reloads that list", async () => {
+    const fetchMock = mockApi(routes);
+    const { history } = renderApp("/drift?limit=200&elimit=100");
+    expect(await screen.findByRole("table", { name: /tracked drift issues/i })).toBeInTheDocument();
+    expect(await screen.findByRole("table", { name: /drift status transitions/i })).toBeInTheDocument();
+    expect(limits(fetchMock, "/api/v1/drift/issues")).toEqual(["200"]);
+    expect(limits(fetchMock, "/api/v1/drift/events")).toEqual(["100"]);
+    fireEvent.change(screen.getByLabelText("Issues per page"), { target: { value: "50" } });
+    await waitFor(() => expect(history.location.search).toContain("limit=50"));
+    expect(history.location.search).toContain("elimit=100");
+    await waitFor(() => expect(limits(fetchMock, "/api/v1/drift/issues")).toContain("50"));
+    // The other list keeps its size, and no request carries a cursor from the old size.
+    expect(limits(fetchMock, "/api/v1/drift/events")).not.toContain("50");
+    const cursors = fetchMock.mock.calls
+      .map(([u]) => new URL(String(u), "http://localhost"))
+      .filter((u) => u.pathname.startsWith("/api/v1/drift/"))
+      .map((u) => u.searchParams.get("cursor"));
+    expect(cursors.every((c) => c === null)).toBe(true);
+  });
+
+  it("Gaps asks for the Settings page size, and its selector overrides it", async () => {
+    window.localStorage.setItem("em-prefs", JSON.stringify({ pageSize: 100 }));
+    const fetchMock = mockApi(routes);
+    const { history } = renderApp("/gaps");
+    expect(await screen.findByRole("table", { name: /scheduled slots/i })).toBeInTheDocument();
+    expect(limits(fetchMock, "/api/v1/gaps")).toEqual(["100"]);
+    fireEvent.change(screen.getByLabelText("Per page"), { target: { value: "200" } });
+    await waitFor(() => expect(history.location.search).toContain("limit=200"));
+    await waitFor(() => expect(limits(fetchMock, "/api/v1/gaps")).toContain("200"));
+  });
+
+  it("an invalid limit in the URL falls back to the Settings page size", async () => {
+    const fetchMock = mockApi(routes);
+    renderApp("/gaps?limit=7");
+    expect(await screen.findByRole("table", { name: /scheduled slots/i })).toBeInTheDocument();
+    expect(limits(fetchMock, "/api/v1/gaps")).toEqual(["50"]);
   });
 });
 

@@ -141,8 +141,7 @@ export function DataTable<R>({
   const shown = useMemo(() => {
     const searchable = columns.filter((c) => c.value || c.csv);
     const text = (r: R) => searchable.map((c) => (c.csv ? c.csv(r) : c.value?.(r)) ?? null);
-    const filtered =
-      control.q && !serverSearch ? rows.filter((r) => matchesQuery(text(r), control.q)) : [...rows];
+    const filtered = control.q && !serverSearch ? rows.filter((r) => matchesQuery(text(r), control.q)) : [...rows];
     return sortCol?.value && sort ? sortRows(filtered, sortCol.value, sort.dir) : filtered;
   }, [rows, columns, control.q, sortCol, sort, serverSearch]);
 

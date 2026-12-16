@@ -83,4 +83,26 @@ test.describe("Drift (FR-WEB-02)", () => {
     await expect(page.getByRole("region", { name: "Drift events (table)" })).toBeVisible();
     await expectNoSeriousA11yViolations(page, "Drift");
   });
+
+  test("rows per page: each list asks the server for its own page size", async ({ page }) => {
+    const asked = (path: string, limit: string) =>
+      page.waitForRequest((r) => {
+        const u = new URL(r.url());
+        return u.pathname === path && u.searchParams.get("limit") === limit && !u.searchParams.has("cursor");
+      });
+    // The Settings default (50) for both lists.
+    const issues50 = asked("/api/v1/drift/issues", "50");
+    const events50 = asked("/api/v1/drift/events", "50");
+    await page.goto("/drift?status=all");
+    await pageReady(page, "Drift");
+    await Promise.all([issues50, events50]);
+    // The events list's own selector: kept in the URL, the list reloaded from its first page.
+    const events100 = asked("/api/v1/drift/events", "100");
+    await page.getByLabel("Events per page").selectOption("100");
+    await events100;
+    await expect(page).toHaveURL(/elimit=100/);
+    await expect(page.getByLabel("Issues per page")).toHaveValue("50");
+    await expect(page.getByRole("region", { name: "Drift events (table)" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Drift issues (table)" }).getByRole("link", { name: /\|/ })).toHaveCount(4);
+  });
 });

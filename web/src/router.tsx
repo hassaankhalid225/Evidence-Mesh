@@ -53,6 +53,9 @@ export interface DriftSearch extends TableSearch {
   /** Search and sort of the events table. */
   eq?: string | undefined;
   esort?: string | undefined;
+  /** Page sizes of the issues list (limit) and the events list (elimit); default from Settings. */
+  limit?: PageSize | undefined;
+  elimit?: PageSize | undefined;
   status?: (typeof ISSUE_STATUSES)[number] | undefined;
   stream?: string | undefined;
 }
@@ -63,7 +66,10 @@ export interface DriftIssueSearch {
 export interface StreamSearch {
   stream?: string | undefined;
 }
-export interface GapsSearch extends StreamSearch, TableSearch {}
+export interface GapsSearch extends StreamSearch, TableSearch {
+  /** Page size of the gaps list; default from Settings. */
+  limit?: PageSize | undefined;
+}
 export interface ChangesSearch {
   q?: string | undefined;
   limit?: PageSize | undefined;
@@ -135,6 +141,8 @@ const driftRoute = createRoute({
     sort: sortParam(s["sort"]),
     eq: qParam(s["eq"]),
     esort: sortParam(s["esort"]),
+    limit: limitParam(s["limit"]),
+    elimit: limitParam(s["elimit"]),
   }),
   component: DriftPage,
 });
@@ -156,6 +164,7 @@ const gapsRoute = createRoute({
     stream: str(s["stream"]),
     q: qParam(s["q"]),
     sort: sortParam(s["sort"]),
+    limit: limitParam(s["limit"]),
   }),
   component: GapsPage,
 });

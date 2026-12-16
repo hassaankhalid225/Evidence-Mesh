@@ -17,8 +17,8 @@ import {
 import { HelpTip } from "../components/HelpTip";
 import { QueryView } from "../components/QueryView";
 import { DataTable, type Column } from "../components/DataTable";
-import { SavedViews } from "../components/ListControls";
-import { useTableControl } from "../lib/listParams";
+import { PageSizeSelect, SavedViews } from "../components/ListControls";
+import { usePageSize, usePatchSearch, useTableControl } from "../lib/listParams";
 import { field, StreamFilter } from "../components/StreamFilter";
 import { Time } from "../components/Time";
 import { ISSUE_STATUSES, type DriftSearch } from "../router";
@@ -200,9 +200,14 @@ export function DriftPage() {
   const status = search.status ?? "open";
   const issueControl = useTableControl();
   const eventControl = useTableControl("e");
+  const patch = usePatchSearch();
+  // Rows per request of each list: the URL's (the selector), else the Settings default. The size
+  // is part of each query's key, so a new size loads that list again from its first page.
+  const issueLimit = usePageSize(search.limit);
+  const eventLimit = usePageSize(search.elimit);
   const streamQ = search.stream ? { stream: search.stream } : {};
-  const issuesOptions = driftIssuesQuery({ status, ...streamQ });
-  const eventsOptions = driftEventsQuery(streamQ);
+  const issuesOptions = driftIssuesQuery({ status, ...streamQ, limit: issueLimit });
+  const eventsOptions = driftEventsQuery({ ...streamQ, limit: eventLimit });
   const issues = useInfiniteQuery(issuesOptions);
   const events = useInfiniteQuery(eventsOptions);
   const filtered = Boolean(search.stream || search.status);
@@ -255,7 +260,7 @@ export function DriftPage() {
             Apply filters
           </button>
           {filtered ? (
-            <Link to="/drift" search={{}} className={secondaryButtonClass}>
+            <Link to="/drift" search={{ limit: search.limit, elimit: search.elimit }} className={secondaryButtonClass}>
               Clear filters
             </Link>
           ) : null}
@@ -286,6 +291,14 @@ export function DriftPage() {
                   control={issueControl}
                   noun={["issue", "issues"]}
                   searchPlaceholder="Search stream, rule, signature or status…"
+                  toolbar={
+                    <PageSizeSelect
+                      id="drift-issues-page-size"
+                      label="Issues per page"
+                      value={issueLimit}
+                      onChange={(v) => patch({ limit: v })}
+                    />
+                  }
                   empty={
                     <Empty
                       title="No drift issues match these filters."
@@ -345,6 +358,14 @@ export function DriftPage() {
                   control={eventControl}
                   noun={["event", "events"]}
                   searchPlaceholder="Search events…"
+                  toolbar={
+                    <PageSizeSelect
+                      id="drift-events-page-size"
+                      label="Events per page"
+                      value={eventLimit}
+                      onChange={(v) => patch({ elimit: v })}
+                    />
+                  }
                   empty={<Empty>No drift events are recorded for this selection.</Empty>}
                 />
                 {items.length > 0 ? (

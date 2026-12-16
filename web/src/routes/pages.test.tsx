@@ -636,7 +636,7 @@ describe("Drift and gaps", () => {
     });
     expect(within(events).getByText("new")).toBeInTheDocument();
     expect(fetchMock.mock.calls.map((c) => String(c[0]))).toContain(
-      "/api/v1/drift/issues?status=open",
+      "/api/v1/drift/issues?status=open&limit=50",
     );
     await expectNoAxeViolations(container);
   });
@@ -690,7 +690,7 @@ describe("Drift and gaps", () => {
     expect(screen.queryByRole("button", { name: /load more/i })).toBeNull();
     // The filter goes with every page; the cursor is passed back unchanged.
     expect(fetchMock.mock.calls.map((c) => String(c[0]))).toContain(
-      "/api/v1/gaps?stream=sim%2Fchat%2Fsim-chat-core%2Fsim-list-all&cursor=c1",
+      "/api/v1/gaps?stream=sim%2Fchat%2Fsim-chat-core%2Fsim-list-all&limit=50&cursor=c1",
     );
   });
 
@@ -733,7 +733,7 @@ describe("Drift and gaps", () => {
       screen.getByRole("button", { name: /load more issues/i }),
     ).toBeInTheDocument();
     const urls = fetchMock.mock.calls.map((c) => String(c[0]));
-    expect(urls).toContain("/api/v1/drift/events?cursor=e1");
+    expect(urls).toContain("/api/v1/drift/events?limit=50&cursor=e1");
     expect(urls.filter((u) => u.includes("cursor=i1"))).toEqual([]);
   });
 

@@ -57,8 +57,12 @@ export type DriftEventsQuery = QueryOf<"listDriftEvents">;
 export type GapsQuery = QueryOf<"listGaps">;
 export type DriftIssueQuery = QueryOf<"getDriftIssue">;
 export type ChangeEventQuery = QueryOf<"getChangeEvent">;
-/** The filters of a paginated list: its query without the page parameters (limit and cursor). */
-export type PageFilters<Q> = Omit<Q, "limit" | "cursor">;
+/**
+ * The filters and page size of a paginated list: its query without the cursor, which the infinite
+ * query supplies page by page. The page size (limit) is part of the query key, so changing it
+ * loads the list again from the first page.
+ */
+export type PageFilters<Q> = Omit<Q, "cursor">;
 export type ChangesQuery = QueryOf<"listChanges">;
 export type WeeklyQuery = QueryOf<"getWeeklyReport">;
 export type PackPreviewQuery = QueryOf<"previewPeriodPack">;

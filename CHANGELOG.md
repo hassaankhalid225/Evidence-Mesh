@@ -12,6 +12,16 @@ versioning: [SemVer](https://semver.org/).
   client-supplied `X-Request-Id` is ignored. Documented in `openapi.yaml` (header on every
   response) and `docs/architecture/API.md` ("Request IDs"); the web app's error panels show the
   ID (from the header, else from the problem's `requestId`).
+- **Runs search over every run** (API and web). `GET /api/v1/runs?q=` keeps runs where each word
+  of `q` is a case-insensitive substring of the run ID or stream (at most 200 bytes; same order,
+  works with the cursor and the other filters). The web Runs search box now sends `q`, so it finds
+  runs beyond the loaded page; a new search starts from the first page.
+- **Rows per page on Drift and Gaps** (web). The drift issues, drift events and gaps lists ask the
+  server for the Settings page size, and each has its own selector ("Issues per page" `limit`,
+  "Events per page" `elimit`, gaps `limit`), kept in the URL; a new size reloads that list from
+  its first page. The API already paged these lists (`limit` 1–500, default 100) and is
+  unchanged; a contract test pins every list's documented limits to the server's and checks that
+  all accept the web app's largest page size (200).
 - **Dual official-path runs** (PRD F-REC-04, FR-REC-05; ADR-0017), rule set **`rs-1.5.0`**.
   - The signed plan can pre-register a second official path to the same containers
     (`plan.pathB`: same provider, evidence type, containers and deleted-item setting, another
