@@ -2,7 +2,8 @@
 
 - **Status:** Accepted (delegated, see ADR-0000; not a GATE, so there is no GATE-LOG entry).
   Implemented: `internal/authz`, `internal/apitoken` (scopes), `internal/api/authorize.go`,
-  `emserver --roles`, `emctl tokens new --scope`.
+  `emserver --roles`, `emctl tokens new --scope`; External Auditor grants (§4, amended
+  2026-12-16): `internal/grant`, `emserver --auditor-grants`, `emctl grants`.
 - **Date:** 2026-12-16
 - **Requirements:** PRD FR-ADM-02 ("RBAC per matrix below, enforced server-side"), F-ADM-04
   (RBAC), FR-ADM-05 / F-ADM-08 (External Auditor: pack-scoped, time-boxed), FR-API-04 ("API keys
@@ -60,7 +61,7 @@
 | `pack:generate` | Generate packs / export Change Events | no (reserved, ADR-0012 slice 2; the Change Event download is `read`, §7a) |
 | `alerts:admin` | Manage subscriptions | `GET /api/v1/alerts/deliveries` (the alert delivery history; added 2026-12-16, see below) |
 | `scenarios:request` | Request custom scenarios | no (reserved) |
-| `auditors:grant` | Grant External Auditor access | no (reserved) |
+| `auditors:grant` | Grant External Auditor access | no (reserved for an HTTP route; grants are written with `emctl grants` on the server host, §4) |
 | `users:admin` | Manage users, SSO, API keys | no (reserved) |
 | `audit:read` | View/export audit log | no (reserved) |
 | `billing:admin` | Billing | no (reserved) |
@@ -81,14 +82,14 @@ missed.
 | Quality Reviewer | `read`, `pack:generate`, `alerts:admin`, `scenarios:request`, `auditors:grant`, `audit:read` |
 | Analyst | `read`, `alerts:admin`, `scenarios:request` |
 | Viewer | `read` |
-| External Auditor | none today (§4) |
+| External Auditor | none; an active grant opens named runs only (§4) |
 
 The "Service account" column is not a role: a service account is an API token, and its
 "scoped" cells are the token scopes (§3).
 
 **Where the matrix is ambiguous, and how this ADR reads it:**
-- "pack-scoped" (External Auditor, view row): read access limited to particular packs. There
-  is no way to express that today, so it grants nothing (§4).
+- "pack-scoped" (External Auditor, view row): read access limited to particular packs. This is
+  not a permission but a grant that names runs and expires (§4); the role itself grants nothing.
 - "scoped" (Service account): the permission is available as an API token scope; a token has it
   only when created with it.
 - "Generate packs / export Change Events" is one row and becomes one permission,
@@ -120,18 +121,113 @@ The "Service account" column is not a role: a service account is an API token, a
   otherwise). Without `--scope` the token gets `read`, written out explicitly. `emctl tokens
   list` shows each token's scopes, `read` for old lines.
 
-### 4. External Auditor: no access to any route yet
-FR-ADM-05 says External Auditor access "MUST be pack-scoped and expire automatically (default 30
-days)", with "audit entries for every view". None of the three can be built honestly today:
-- there are no stored server-side packs to scope to (ADR-0012 slice 2);
-- there is no grant object with an expiry;
-- there is no tamper-evident audit log (FR-ADM-03).
+### 4. External Auditor: run-scoped, expiring grants (amended 2026-12-16)
+**As first decided:** FR-ADM-05 says External Auditor access "MUST be pack-scoped and expire
+automatically (default 30 days)", with "audit entries for every view". There were no server-side
+packs, no grant object and no tamper-evident audit log. Giving the role `read` would have exposed
+the whole run store to a person meant to see one pack, so the role granted nothing: `/me` only,
+403 everywhere else.
 
-Giving the role `read` would expose the whole run store, every stream and every drift issue, to
-a person meant to see one pack. That is the opposite of pack-scoped. So the role is recognised in
-the roles file but grants no permission. Its holder can sign in and call `GET /api/v1/me`, which
-shows the role and an empty permission list; every other route answers 403. Pack-scoped,
-expiring grants come with server-side packs and the audit log.
+**Amendment (F-ADM-08, the part that can be built now):** grants exist. The role still has no
+permission. An active **grant** lets one auditor read the runs it names, and nothing else.
+
+- **What a grant is.** One line of a grants file (`emserver --auditor-grants FILE`), JSON Lines:
+
+  ```json
+  {"name":"firm-x","sha256":"…","runs":["run_…"],"created":"2026-12-16T09:00:00Z","expires":"2027-01-15T09:00:00Z"}
+  ```
+
+  - `name`: 1–64 of `A-Z a-z 0-9 . _ -`, unique; it names the grant in logs, `/me` and
+    `emctl grants revoke`, and stays taken after revocation.
+  - **Holder**, exactly one of:
+    - `subject`: the ID token's `sub`, exact;
+    - `email`: ASCII case-insensitive, and only when the ID token said `email_verified: true`;
+    - `sha256`: the SHA-256 of a grant token.
+  - `runs`: 1–200 run IDs, sorted, unique.
+  - `created`, `expires` (required), `revoked` (set by `emctl grants revoke`).
+  - Parsing is strict, like the token file: unknown fields, a missing expiry, an expiry more
+    than 365 days after creation, unsorted or repeated runs, duplicate names or hashes make the
+    whole file invalid.
+- **Who writes it.** `emctl grants new|list|revoke` on the server host (`internal/grant`):
+  - mode 0600, atomic rewrite;
+  - `new --store DIR` checks that the store's verified ledger records every run.
+
+  There is no HTTP route: creating a grant is a write, and write endpoints wait for CSRF
+  protection, idempotency keys and the audit log (Consequences). `auditors:grant` stays
+  reserved for that route.
+- **Scope: runs, and four routes.** A grant opens `GET` (and `HEAD`) of exactly these routes, for
+  a `runId` it names (`grantRoutes` in `internal/api/authorize.go`, pinned by
+  `TestGrantRoutesPinned`):
+  - `/api/v1/runs/{runId}`;
+  - `/api/v1/runs/{runId}/report`;
+  - `/api/v1/runs/{runId}/report.pdf`;
+  - `/api/v1/runs/{runId}/pack`.
+
+  Each of these routes still declares `read`: the grant is an alternative to the permission, so
+  every other caller is unaffected. Every other route answers 403 to a grant holder: the
+  lists, streams, drift, gaps, the pack preview, heads, fixtures, changes, feeds, the weekly
+  report and alerts. Each of those shows runs or streams that the grant does not name.
+  `api.New` refuses a grant route that is not a `GET` of one run needing `read`.
+- **Why runs and not period packs.**
+  - The server stores no period packs (ADR-0012 slice 2), so there is nothing to name.
+  - The pack preview lists every stream of the ledger (`leftOut`), so opening it would disclose
+    streams outside the grant.
+
+  To share a period today, name its runs, or hand over the period pack built with
+  `emctl bundle`. When server-side packs exist, a grant should name a pack and open its
+  download.
+- **Holders.**
+  - **A signed-in person.** The grant counts only while the roles file gives the person the
+    role `External Auditor`. A grant never adds to another role. A person the roles file does
+    not name gets nothing from a grant. Without `--roles`, person grants never apply (emserver
+    logs a warning).
+  - **A grant token.**
+    - Format: `ema_` and 43 base64url characters (32 bytes from `crypto/rand`). The prefix
+      differs from API tokens (`emt_`), so neither is checked against the other's file.
+    - It is printed once by `emctl grants new --token`; the file holds its SHA-256.
+    - The presented token's hash is compared with every token grant's hash using
+      `crypto/subtle.ConstantTimeCompare`, without stopping at a match.
+    - It needs neither OIDC nor a roles file: a grants file alone enables authentication.
+- **Expiry.**
+  - Every grant expires. The default is 30 days (FR-ADM-05). The maximum is 365 days: this is
+    this ADR's choice, because the PRD sets no maximum and a grant should never be effectively
+    permanent. `never` is refused.
+  - Expiry and revocation are checked on every request against the server's clock
+    (`api.Options.Now`, injected in tests).
+  - An expired or revoked **grant token** answers 401, like an expired API token.
+  - A **signed-in auditor** whose grants expired answers 403 ("you have none"): the session is
+    still valid, and `/me` shows an empty `grants` list.
+- **Revocation.** `emctl grants revoke` records the time and keeps the line, so `emctl grants
+  list` still shows the grant as `revoked`. A running server refuses it on the next request.
+- **Fail closed.** An invalid grants file at start stops `emserver` (exit 2). A file that
+  becomes unreadable or invalid while running honours no grant (tokens 401, auditors 403) and is
+  logged; fixing it restores access on the next request.
+- **Answers.**
+  - **403:** problem `forbidden`. The detail says that the grant does not cover this run, or
+    that auditor access covers only the four routes. It never names other grants or people. A
+    grant token's 403 also carries `WWW-Authenticate: Bearer error="insufficient_scope"`, with
+    no `scope` because no scope would open the resource (RFC 6750 §3.1).
+  - **`/me`:** `method: grant`, `subject: grant:<name>`, `grantName`, `expiresAt` and
+    `grants` for a token. A signed-in External Auditor on a server with a grants file also gets
+    `grants` (possibly empty). Each entry lists the grant's name, runs and expiry.
+- **Logs.**
+  - Each request a grant opens is logged at info: `auditor grant used`, with the grant, subject,
+    run, method and path.
+  - Refusals are logged as `permission denied`, with one of the reasons `run not in the auditor
+    grant`, `route not open to auditor grants`, `no active auditor grant` or `grants file
+    unavailable`; rejected tokens with `grant expired`, `grant revoked`, `unknown grant token`
+    or `malformed grant token`.
+  - Token values are never logged (tested).
+- **Not built, and why:**
+  - **An audit entry for every view** (FR-ADM-05 acceptance). It needs the tamper-evident audit
+    log (FR-ADM-03), which waits on a founder decision. The `auditor grant used` slog line
+    records each view, but it is not tamper-evident.
+  - **Granting from the web app or the API** (`auditors:grant`): a write endpoint (see above).
+  - **Period-pack grants:** no server-side packs.
+  - Telling the auditor that access was granted, or will expire soon.
+- **Disclosed to a grant holder beyond the run.** The run detail carries `ledger` (`entries`,
+  `headHash`, `sha256`): how many entries the whole ledger has and its head hash, not their
+  content. The report and the pack are built from the run's own pack only.
 
 ### 5. Where a person's role comes from: a server-side roles file
 - **Flag:** `emserver --roles FILE`. It needs `--oidc-issuer`: roles are for signed-in people,
@@ -200,6 +296,8 @@ expiring grants come with server-side packs and the audit log.
 | Signed-in person | `--roles` given, person not listed | **none** (403 everywhere but `/me`) |
 | Signed-in person | `--roles` given, file unreadable or invalid | **none** |
 | Signed-in person | no `--roles` | `read`: today's behaviour, so existing deployments keep working; no role is reported |
+| Signed-in External Auditor | `--roles` and `--auditor-grants` | none; the runs of their active grants on the four grant routes (§4) |
+| Grant token (`ema_…`) | `--auditor-grants` | none; the runs of its grant on the four grant routes, until it expires or is revoked (§4) |
 | Anyone | no authentication configured (loopback, or `--no-auth-behind-proxy`) | `read` only. A future write permission is never granted to an unauthenticated caller, even behind a proxy |
 | Anyone | authentication configured, no valid session or token | 401 (ADR-0010) before any permission check |
 
@@ -220,10 +318,10 @@ server's operator to give you one".
 | `GET /api/v1/me` | any authenticated caller (no permission) |
 | `GET /api/v1/streams` | `read` |
 | `GET /api/v1/runs` | `read` |
-| `GET /api/v1/runs/{runId}` | `read` |
-| `GET /api/v1/runs/{runId}/report` | `read` |
-| `GET /api/v1/runs/{runId}/report.pdf` | `read` |
-| `GET /api/v1/runs/{runId}/pack` | `read` |
+| `GET /api/v1/runs/{runId}` | `read`, or an active auditor grant naming `{runId}` (§4) |
+| `GET /api/v1/runs/{runId}/report` | `read`, or an active auditor grant naming `{runId}` (§4) |
+| `GET /api/v1/runs/{runId}/report.pdf` | `read`, or an active auditor grant naming `{runId}` (§4) |
+| `GET /api/v1/runs/{runId}/pack` | `read`, or an active auditor grant naming `{runId}` (§4) |
 | `GET /api/v1/drift/events` | `read` |
 | `GET /api/v1/drift/issues` | `read` |
 | `GET /api/v1/drift/issues/detail` | `read` |
@@ -346,7 +444,8 @@ considered and not chosen: registering a fixture set produces no pack.
   - managing roles and tokens from the web app (UJ-6; F-WEB-06): both files are edited on the
     server host, so whoever can write them holds every right, and they belong with the
     operator's configuration (THREAT_MODEL §3.8c);
-  - pack-scoped External Auditor grants (FR-ADM-05);
+  - the audit entry for every External Auditor view (FR-ADM-05; needs the audit log), granting
+    from the app, and grants of server-side period packs (§4);
   - identity-provider group claims (§5, `UNVERIFIED`);
   - organisations (FR-ADM-04): one store, one organisation.
 - FR-ADM-02's acceptance criterion "UI hides disallowed actions" has nothing to hide yet: there
