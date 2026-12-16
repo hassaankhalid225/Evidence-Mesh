@@ -185,6 +185,37 @@ func NewTracker(p Policy) (*Tracker, error) {
 	return &Tracker{Policy: p, Issues: map[string]map[string]*Issue{}, Runs: map[string]int{}, LastConfig: map[string]map[string]string{}}, nil
 }
 
+// Clone returns a deep copy of the tracker: observing on the copy never changes t.
+func (t *Tracker) Clone() *Tracker {
+	c := &Tracker{Policy: t.Policy, Issues: make(map[string]map[string]*Issue, len(t.Issues)),
+		Runs: make(map[string]int, len(t.Runs)), LastConfig: make(map[string]map[string]string, len(t.LastConfig))}
+	for stream, iss := range t.Issues {
+		m := make(map[string]*Issue, len(iss))
+		for s, i := range iss {
+			cp := *i
+			if i.Window != nil {
+				cp.Window = append([]bool(nil), i.Window...)
+			}
+			m[s] = &cp
+		}
+		c.Issues[stream] = m
+	}
+	for k, v := range t.Runs {
+		c.Runs[k] = v
+	}
+	for stream, cfg := range t.LastConfig {
+		var m map[string]string
+		if cfg != nil {
+			m = make(map[string]string, len(cfg))
+			for k, v := range cfg {
+				m[k] = v
+			}
+		}
+		c.LastConfig[stream] = m
+	}
+	return c
+}
+
 // Observe applies one run and returns the resulting transitions in a stable order.
 func (t *Tracker) Observe(o Observation) []Event {
 	if o.Gap != nil || o.Verdict == reconcile.Inconclusive {

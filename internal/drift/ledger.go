@@ -154,10 +154,26 @@ func (l *Ledger) WriteJSONL(w io.Writer) error {
 // ReadJSONL reads a ledger and verifies it completely: hash chain, sequence numbers, policy,
 // and that replaying the observations reproduces exactly the recorded events.
 func ReadJSONL(r io.Reader) (*Ledger, error) {
+	l, err := readEntries(nil, r, 0)
+	if err != nil {
+		return nil, err
+	}
+	if l == nil {
+		return NewLedger(DefaultPolicy)
+	}
+	return l, nil
+}
+
+// readEntries verifies the ledger lines in r as the continuation of l and appends them to l; l nil
+// means r starts the ledger (its first entry's policy creates it, and nil is returned for no
+// entries). line is the number of lines before r, for messages. ReadJSONL is readEntries from
+// nil, and the lines are checked one at a time in order, each only against the state the lines
+// before it left. So for a prefix that ends with a newline, reading the prefix and then the rest
+// into the same ledger is exactly ReadJSONL of the whole: LedgerFile's incremental verification
+// relies on this. On an error l may hold some of r's entries and must be discarded.
+func readEntries(l *Ledger, r io.Reader, line int) (*Ledger, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
-	var l *Ledger
-	line := 0
 	for sc.Scan() {
 		line++
 		raw := bytes.TrimSpace(sc.Bytes())
@@ -194,9 +210,6 @@ func ReadJSONL(r io.Reader) (*Ledger, error) {
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
-	if l == nil {
-		return NewLedger(DefaultPolicy)
-	}
 	return l, nil
 }
 
@@ -222,15 +235,23 @@ func (l *Ledger) SaveFile(path string) error {
 	if err := l.WriteJSONL(&buf); err != nil {
 		return err
 	}
+	return writeFileAtomic(path, buf.Bytes())
+}
+
+// writeFileAtomic writes the concatenation of parts to a new temporary file next to path (a
+// unique name), syncs it and renames it over path.
+func writeFileAtomic(path string, parts ...[]byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
 	}
 	tmp := f.Name()
 	defer func() { _ = os.Remove(tmp) }() // no-op after a successful rename
-	if _, err := f.Write(buf.Bytes()); err != nil {
-		_ = f.Close()
-		return err
+	for _, p := range parts {
+		if _, err := f.Write(p); err != nil {
+			_ = f.Close()
+			return err
+		}
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()

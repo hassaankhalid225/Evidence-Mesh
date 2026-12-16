@@ -55,12 +55,30 @@ func benchLedger(b *testing.B, n int) string {
 }
 
 // BenchmarkLedgerFileAppend5000 measures one locked append (lock, check, append, atomic save) to
-// a ledger that already holds 5,000 entries. Run: go test -run '^$' -bench LedgerFileAppend ./internal/drift
+// a ledger that already holds 5,000 entries:
+//   - incremental: what LedgerFile does (hash the cached prefix, verify only new bytes);
+//   - full: the cache is dropped before every append, so each append verifies and replays the
+//     whole file and re-serialises it, as every append did before incremental verification.
+//
+// Run: go test -run '^$' -bench LedgerFile ./internal/drift
 func BenchmarkLedgerFileAppend5000(b *testing.B) {
+	for _, mode := range []string{"incremental", "full"} {
+		b.Run(mode, func(b *testing.B) { benchAppend(b, 5000, mode == "full") })
+	}
+}
+
+// BenchmarkLedgerFileAppendIncremental shows how the remaining per-append work (reading, hashing
+// and copying the file's bytes) grows with the ledger.
+func BenchmarkLedgerFileAppendIncremental(b *testing.B) {
+	for _, n := range []int{1000, 5000, 20000} {
+		b.Run(fmt.Sprintf("entries=%d", n), func(b *testing.B) { benchAppend(b, n, false) })
+	}
+}
+
+func benchAppend(b *testing.B, n int, full bool) {
 	if !filelock.Supported {
 		b.Skip("no flock(2)")
 	}
-	const n = 5000
 	path := benchLedger(b, n)
 	f, _, err := OpenLedgerFile(path, DefaultPolicy)
 	if err != nil {
@@ -72,10 +90,36 @@ func BenchmarkLedgerFileAppend5000(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		if full {
+			f.cache = nil
+		}
 		if _, err := f.Append(benchObs(n + i)); err != nil {
 			b.Fatal(err)
 		}
 	}
 	b.StopTimer()
 	b.ReportMetric(float64(st.Size())/1e6, "MB-ledger") // size before the timed appends
+}
+
+// BenchmarkOpenLedgerFile5000 measures the first read of a 5,000-entry ledger (always a full
+// verification) by a new LedgerFile, against ReadJSONL alone.
+func BenchmarkOpenLedgerFile5000(b *testing.B) {
+	if !filelock.Supported {
+		b.Skip("no flock(2)")
+	}
+	path := benchLedger(b, 5000)
+	b.Run("OpenLedgerFile", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if _, _, err := OpenLedgerFile(path, DefaultPolicy); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("LoadFile", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if _, err := LoadFile(path, DefaultPolicy); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
