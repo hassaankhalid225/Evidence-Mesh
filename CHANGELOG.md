@@ -9,6 +9,22 @@ versioning: [SemVer](https://semver.org/).
   report time (`generatedAt`, section A `reportDate`) so two reports of the same pack are
   byte-identical. UTC with a `Z` suffix and whole seconds only; anything else exits 2. Default
   stays the current time. PERIOD_PACKS.md §3.
+- Endpoint allow-list for every provider integration (PRD FR-REC-02): `provider.AllowList` with
+  one entry per documented endpoint (role collect, seed, verify or auth; method; path template;
+  documentation link) for Microsoft 365, Gmail, Slack and the simulator. Every request, including
+  server-returned nextLinks and file URLs, is checked before a token is requested; a request off
+  the list, or on it for another role (a seeding write from the collector), fails with an
+  allow-list error. `internal/provider/endpointscan` fails the build when provider source builds a
+  path that is not on the list or names a URL off the listed origins. Rule set unchanged
+  (`rs-1.1.0`): no verdict depends on it.
+- Fixture loader error codes (PRD FR-FIX-02): every refused fixture file fails with a stable code
+  (`FDL-ANCHOR`, `FDL-ALIAS`, `FDL-CUSTOM-TAG`, `FDL-FLOAT`, `FDL-UNKNOWN-FIELD`,
+  `FDL-DUPLICATE-KEY`, `FDL-MULTIPLE-DOCS`, `FDL-TYPE`, `FDL-SYNTAX`) before expansion; negative
+  fixture files for each code in `internal/fixture/testdata/invalid`. FIXTURE_LANGUAGE.md §1.1.
+- `sizes` fixture generator (PRD F-FIX-02): content exactly at, below or above a size threshold
+  declared, with its source, in the provider's kind catalogue (`model.SizeThreshold`). The
+  Microsoft 365 `mail.attachment` kind declares the single-request upload limit ("under 3 MB").
+  FIXTURE_LANGUAGE.md §6.1.
 - Alert delivery retries and delivery history (PRD FR-ALR-03, ALERTS.md §2). Each alert to each
   destination is a delivery with a stable ID, sent by the signed webhook as `Idempotency-Key`.
   Within a dispatch a failing delivery is retried up to 4 times with exponential backoff and
@@ -368,6 +384,9 @@ versioning: [SemVer](https://semver.org/).
     `seed-item-lost` (`emctl demo --drift seed-item-lost`).
 
 ### Changed
+- Fixture files with an unquoted float (`1.5`, `1e3`, `.inf`, `.nan`, `!!float`) are now refused
+  by the loader (`FDL-FLOAT`); FDL v1 never had a float type, but such a value used to reach a
+  string field as its text. Quote it if it is text. All shipped fixture sets load unchanged.
 - Verifier checks V11 and V12 also require the number of ground-truth and collected items to
   equal the signed counts (`plan.groundTruthItems`, `manifest.evidence.collectionItems`), which
   item proofs use as tree sizes. Packs written by EvidenceMesh always had matching counts.

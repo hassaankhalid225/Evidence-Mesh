@@ -118,6 +118,7 @@ service, **E**levation of privilege. Impact: H/M/L.
 | T | Throttling/5xx cause apparent data loss | M | XPORT-001; verdict INCONCLUSIVE when failing findings coincide with degraded transport (`reconcile.verdict`) | Drift confirmation before alerting |
 | I | Tenant credentials leak (logs, packs, CI) | H | No real credentials exist yet; endpoints recorded without credentials | Secrets manager, least-privilege scopes (NFR-SEC-03), quarterly access review |
 | E | Over-broad API scopes let a compromised worker reach beyond the test tenant | H | — | Least-privilege app registrations; separate tenants per provider |
+| T/E | A collector (through a bug, a changed nextLink or a tampered response) calls an undocumented endpoint, or the collection code path performs a seeding write that alters the data under test | H | **Built** (PRD FR-REC-02): per-provider allow-list of documented endpoints with a role each (`provider.AllowList`, `m365/gmail/slack/sim.Endpoints()`); every request, server-returned URLs included, is checked before a token is requested (`TestEndpointAllowListRuntime`); the build fails when source builds an unlisted path or names a URL off the listed origins (`TestEndpointAllowListStatic`, `internal/provider/endpointscan`). Query parameters are not part of the list | Record the allow-list hash in the configuration fingerprint |
 | R | Provider ToS breach (production monitoring in dev sandboxes) | H | — | Paid tenants; `docs/legal/OPEN_QUESTIONS.md` resolved before production monitoring (NFR-LEG-01) |
 
 ### 3.5 Capture store

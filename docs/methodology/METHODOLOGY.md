@@ -44,12 +44,20 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
    (`docs/architecture/FIXTURE_LANGUAGE.md`) declares every item, field, lifecycle event (edit,
    delete, restore, move, reaction, version), and how each field must be compared. Fixtures
    include edge cases: Unicode (combining marks, right-to-left text, emoji, zero-width characters),
-   daylight-saving boundaries, empty and large content, and items placed exactly on page boundaries.
+   daylight-saving boundaries, empty and large content, content just below, at and above a
+   documented size threshold (the threshold and its source are declared in the provider's kind
+   catalogue), and items placed exactly on page boundaries.
    Every item carries a unique marker (`EM1-<hash>-<key>`) so it can be matched even if the
-   provider changes its IDs.
+   provider changes its IDs. The fixture loader refuses YAML features that would make the file
+   read differently from what is expanded (anchors and aliases, custom tags, floats, unknown or
+   duplicate keys, several documents), each with a stable error code (FIXTURE_LANGUAGE.md §1.1).
 2. **Seeding** uses only the provider's official, documented API in a tenant that holds only
    synthetic data. Every seeding response is captured and hashed. Values that only the server
-   decides (IDs, server timestamps) are recorded as *captured* values.
+   decides (IDs, server timestamps) are recorded as *captured* values. Seeder, seed verifier and
+   collector may call only the endpoints on the provider's allow-list, each entry taken from the
+   provider's official documentation and tied to one role (PRD FR-REC-02). A request off the list,
+   or on it for another role (for example a write from the collector), is refused before it is
+   sent, and a static test fails the build if the source builds a path that is not on the list.
 3. **Pre-registration.** Before collection starts, a test plan is signed and time-stamped. It
    fixes the expected dataset (Merkle root), the collection recipe, the rule set (with its hash),
    the known limitations and the acceptance criteria. FSR Code 24.8.1 says acceptance criteria

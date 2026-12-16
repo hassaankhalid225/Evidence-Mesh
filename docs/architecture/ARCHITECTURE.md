@@ -106,7 +106,8 @@ flowchart TB
 | `internal/detrand` | Deterministic PRNG: `block_i = SHA-256(seed ‖ uint64_be(i))` | `NewFromStrings`, `IntN`, `Pick` | Built |
 | `internal/model` | Provider-neutral evidence model: items, field types, expectation modes, observability, catalogue | `Item`, `KindSpec`, `SortItems`, `FormatTime`, `ParseTime` | Built |
 | `internal/fixture` | Fixture language v1: strict YAML loader, validation, expansion into expected state + seeding steps | `LoadFile`, `LoadDir`, `Parse`, `Expand` | Built |
-| `internal/provider` | Plugin interfaces and shared records | `Provider`, `Seeder`, `Collector`, `Recipe`, `GroundTruth`, `Collection` | Built |
+| `internal/provider` | Plugin interfaces and shared records; per-provider endpoint allow-list with roles (collect, seed, verify, auth) checked before every request (PRD FR-REC-02) | `Provider`, `Seeder`, `Collector`, `Recipe`, `GroundTruth`, `Collection`, `AllowList`, `Endpoint` | Built |
+| `internal/provider/endpointscan` | Static half of FR-REC-02: parses a provider package and fails its test when the source builds a request path, or names a URL, that is not on the allow-list | `Scan`, `Check`, `Builder` | Built |
 | `internal/provider/sim` | In-memory SaaS tenant with a REST API + seeder/collector client; behaviour profiles emulate provider changes | `NewServer`, `Provider`, `NamedProfiles` | Built |
 | `internal/capture` | Content-addressed raw response store | `Store`, `Memory`, `Dir` | Built |
 | `internal/normalize` | Named, versioned normalisers (`text/v1`, `html-text/v1`) | `Get` | Built |

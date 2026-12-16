@@ -131,6 +131,14 @@ Facts the code relies on (all from ref/ pages or Discovery):
   media (guides/uploads). That guide describes simple uploads as for "5 MB or less", so the
   seeder caps each message at 5 MiB.
 
+**Allow-list (PRD FR-REC-02).** The table above is enforced in code: `gmail.Endpoints()` lists
+each request with its role (collect, seed, auth) and its reference page. Every request is checked
+against it before a token is requested; anything else (for example a seeding write from the
+collector, `messages.delete`, or `messages.import`) fails with an allow-list error.
+`TestEndpointAllowListStatic` fails the build when the source builds a path that is not on the
+list (`internal/provider/endpointscan`). The token request (`POST /token` on the token service) is
+on the list too.
+
 ## 3. Scopes (least privilege) and domain-wide delegation
 
 Use **two service accounts**, so the collector can never change evidence.

@@ -74,6 +74,14 @@ toRecipients, sentDateTime, receivedDateTime, internetMessageId, isDraft, parent
 hasAttachments`. The list page recommends `$select` because large pages "may trigger the gateway
 timeout (HTTP 504)".
 
+**Allow-list (PRD FR-REC-02).** The table above is enforced in code: `m365.Endpoints()` lists
+each request with its role (collect, seed, auth) and its documentation page. Every request, every
+`@odata.nextLink` included, is checked against it before a token is requested; anything else, such
+as a seeding write from the collector or a nextLink to another path, fails the run with an
+allow-list error. `TestEndpointAllowListStatic` fails the build when the source builds a path that
+is not on the list (`internal/provider/endpointscan`). The token request
+(`POST /{tenant}/oauth2/v2.0/token` on the authority) is on the list too.
+
 ## 3. Permissions (least privilege) and scoping
 
 Use **two app registrations**, so the collector can never change evidence:

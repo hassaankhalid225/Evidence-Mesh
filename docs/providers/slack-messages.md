@@ -106,6 +106,14 @@ Why these arguments:
   message, not the one asked for. The seeder sets both `oldest` and `latest` to the `ts` with
   `inclusive=true`, which selects exactly one message under either reading.
 
+**Allow-list (PRD FR-REC-02).** The methods above are enforced in code: `slack.Endpoints()`
+lists each Web API method with its role (collect, seed) and its reference page. Every call is
+checked against it before a token is requested; anything else (for example `chat.postMessage` from
+the collector, or `conversations.history` by POST) fails with an allow-list error. File URLs are
+checked twice: the host against `FileHosts`, then the role (the collector may only GET from a file
+host, the seeder may only POST an upload). `TestEndpointAllowListStatic` fails the build when the
+source names a method that is not on the list (`internal/provider/endpointscan`).
+
 ## 3. Scopes (least privilege) and tokens
 
 Use **two tokens**, so the collector can never change evidence. Tokens come from an injected
