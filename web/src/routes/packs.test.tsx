@@ -42,7 +42,7 @@ describe("Packs", () => {
       await screen.findByRole("heading", { level: 1, name: /period validation evidence pack/i }),
     ).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(within(nav).getByRole("link", { name: "Packs" })).toHaveAttribute("href", "/packs");
+    expect(within(nav).getByRole("link", { name: "Period packs" })).toHaveAttribute("href", "/packs");
     expect(screen.getByText(/choose the first and the last day/i)).toBeInTheDocument();
     expect(await screen.findByRole("checkbox", { name: /sim\/chat\/sim-chat-core/ })).toBeInTheDocument();
     expect(previewCalls(fetchMock)).toEqual([]);

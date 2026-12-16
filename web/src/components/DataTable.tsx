@@ -1,0 +1,314 @@
+// A list table the user controls: search over the loaded rows, sortable column headers, columns
+// shown or hidden (remembered per table in this browser), CSV export of exactly the rows and
+// columns on screen. Search and sort are kept in the URL by the page (shareable, survive a
+// reload). Everything here works on the rows the page loaded: the server's own filters (stream,
+// verdict, dates, page size) are applied by the page before the rows arrive.
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { setHiddenColumns, useHiddenColumns } from "../lib/columns";
+import { csvFileName, downloadText, toCsv } from "../lib/csv";
+import { formatSort, matchesQuery, nextSort, parseSort, sortRows, type SortValue } from "../lib/table";
+import { toast } from "../lib/toast";
+import { ColumnsIcon, DownloadIcon, SearchIcon, SortIcon } from "./icons";
+import { Popover } from "./Popover";
+import { Empty, TableRegion, td, th, toolButtonClass } from "./Page";
+
+export interface Column<R> {
+  id: string;
+  /** Header text: column header, column chooser and CSV header. */
+  header: string;
+  /** What the header shows, when not just the text. */
+  headerContent?: ReactNode;
+  cell: (r: R) => ReactNode;
+  /** The value used to sort, search and export. No value: not sortable, exported as "". */
+  value?: (r: R) => SortValue;
+  /** The CSV text when it differs from value. */
+  csv?: (r: R) => string | number | null | undefined;
+  numeric?: boolean;
+  /** Always shown (the row's name); cannot be hidden. */
+  rowHeader?: boolean;
+  hiddenByDefault?: boolean;
+  sortable?: boolean;
+  /** false: a control column (a checkbox), left out of the CSV export. */
+  exported?: boolean;
+  /** Extra classes of the cells. */
+  className?: string;
+}
+
+export interface TableControl {
+  q: string | undefined;
+  sort: string | undefined;
+  setQ: (q: string | undefined) => void;
+  setSort: (sort: string | undefined) => void;
+}
+
+/** A search field kept in step with the URL: typing updates it after a short pause. */
+export function SearchField({
+  value,
+  onChange,
+  label,
+  placeholder,
+}: {
+  value: string | undefined;
+  onChange: (v: string | undefined) => void;
+  label: string;
+  placeholder: string;
+}) {
+  const [text, setText] = useState(value ?? "");
+  const [synced, setSynced] = useState(value);
+  const timer = useRef<number | undefined>(undefined);
+  // The URL changed from elsewhere (a saved view, "Clear"): show it.
+  if (synced !== value) {
+    setSynced(value);
+    setText(value ?? "");
+  }
+  return (
+    <label className="relative flex min-w-0 flex-1 items-center sm:max-w-sm">
+      <span className="sr-only">{label}</span>
+      <SearchIcon className="pointer-events-none absolute left-2.5 h-4 w-4 text-muted" />
+      <input
+        type="search"
+        data-page-search
+        value={text}
+        maxLength={200}
+        placeholder={placeholder}
+        onChange={(e) => {
+          const v = e.target.value;
+          setText(v);
+          window.clearTimeout(timer.current);
+          timer.current = window.setTimeout(() => onChange(v.trim() || undefined), 250);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            window.clearTimeout(timer.current);
+            onChange(text.trim() || undefined);
+          }
+        }}
+        className="min-h-8 w-full rounded-md border border-border-strong bg-bg py-1 pr-2 pl-8 text-sm text-fg placeholder:text-muted"
+      />
+    </label>
+  );
+}
+
+export function DataTable<R>({
+  id,
+  label,
+  caption,
+  rows,
+  rowKey,
+  columns,
+  control,
+  empty,
+  noun = ["row", "rows"],
+  searchPlaceholder = "Search the rows below…",
+  toolbar,
+  rowLabel,
+}: {
+  /** Names the table's remembered columns and the CSV file. */
+  id: string;
+  /** The region's name: "Runs" gives "Runs (table)". */
+  label: string;
+  caption: string;
+  rows: readonly R[];
+  rowKey: (r: R) => string;
+  columns: Column<R>[];
+  control: TableControl;
+  /** Shown instead of the table when the server returned no rows. */
+  empty: ReactNode;
+  noun?: [string, string];
+  searchPlaceholder?: string;
+  /** More toolbar controls (saved views, page size), placed after the search. */
+  toolbar?: ReactNode;
+  /** An accessible name for a row (for screen readers reading the table by rows). */
+  rowLabel?: (r: R) => string;
+}) {
+  const hidden = useHiddenColumns(
+    id,
+    columns.filter((c) => c.hiddenByDefault).map((c) => c.id),
+  );
+  const visible = columns.filter((c) => c.rowHeader || !hidden.includes(c.id));
+  const sort = parseSort(control.sort);
+  const sortCol = sort ? columns.find((c) => c.id === sort.column && c.value) : undefined;
+
+  const shown = useMemo(() => {
+    const searchable = columns.filter((c) => c.value || c.csv);
+    const text = (r: R) => searchable.map((c) => (c.csv ? c.csv(r) : c.value?.(r)) ?? null);
+    const filtered = control.q ? rows.filter((r) => matchesQuery(text(r), control.q)) : [...rows];
+    return sortCol?.value && sort ? sortRows(filtered, sortCol.value, sort.dir) : filtered;
+  }, [rows, columns, control.q, sortCol, sort]);
+
+  const [one, many] = noun;
+  const exportCsv = () => {
+    const cols = visible.filter((c) => c.exported !== false);
+    const header = cols.map((c) => c.header);
+    const data = shown.map((r) => cols.map((c) => (c.csv ? c.csv(r) : (c.value?.(r) ?? ""))));
+    const name = csvFileName(id);
+    downloadText(name, toCsv(header, data));
+    toast(`Exported ${shown.length} ${shown.length === 1 ? one : many} to ${name}.`);
+  };
+
+  if (rows.length === 0) return <>{empty}</>;
+
+  return (
+    <div className="space-y-2">
+      <div
+        className="em-no-print flex flex-wrap items-center gap-2"
+        role="toolbar"
+        aria-label={`${label}: search, columns and export`}
+      >
+        <SearchField
+          value={control.q}
+          onChange={control.setQ}
+          label={`Search ${label.toLowerCase()}`}
+          placeholder={searchPlaceholder}
+        />
+        {toolbar}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Popover
+            label="Columns"
+            icon={<ColumnsIcon />}
+            buttonClassName={toolButtonClass}
+            panelLabel={`Columns of ${label.toLowerCase()}`}
+          >
+            {() => (
+              <fieldset>
+                <legend className="mb-2 text-xs font-semibold text-muted uppercase">Show columns</legend>
+                <ul className="space-y-1">
+                  {columns.map((c) => (
+                    <li key={c.id}>
+                      <label className="flex min-h-7 items-center gap-2">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 accent-accent"
+                          checked={c.rowHeader || !hidden.includes(c.id)}
+                          disabled={c.rowHeader}
+                          onChange={(e) =>
+                            setHiddenColumns(
+                              id,
+                              e.target.checked ? hidden.filter((h) => h !== c.id) : [...hidden, c.id],
+                            )
+                          }
+                        />
+                        <span>
+                          {c.header}
+                          {c.rowHeader ? (
+                            <>
+                              {" "}
+                              <span className="text-muted">(always shown)</span>
+                            </>
+                          ) : null}
+                        </span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  className="mt-2 text-sm text-accent underline"
+                  onClick={() =>
+                    setHiddenColumns(
+                      id,
+                      columns.filter((c) => c.hiddenByDefault).map((c) => c.id),
+                    )
+                  }
+                >
+                  Reset columns
+                </button>
+              </fieldset>
+            )}
+          </Popover>
+          <button type="button" onClick={exportCsv} className={toolButtonClass} disabled={shown.length === 0}>
+            <DownloadIcon />
+            Export CSV
+          </button>
+        </div>
+      </div>
+      <p className="text-xs text-muted" aria-live="polite">
+        {control.q
+          ? `${shown.length} of ${rows.length} loaded ${rows.length === 1 ? one : many} match “${control.q}”.`
+          : `${rows.length} ${rows.length === 1 ? one : many} loaded.`}
+        {sortCol && sort ? ` Sorted by ${sortCol.header}, ${sort.dir === "asc" ? "ascending" : "descending"}.` : ""}
+        {control.q || sortCol ? (
+          <>
+            {" "}
+            <button
+              type="button"
+              className="em-no-print text-accent underline"
+              onClick={() => {
+                control.setQ(undefined);
+                control.setSort(undefined);
+              }}
+            >
+              Clear search and sort
+            </button>
+          </>
+        ) : null}
+      </p>
+      {shown.length === 0 ? (
+        <Empty title="No loaded row matches the search.">
+          Nothing on this page contains every word of “{control.q}”. Clear the search, or change the filters above to
+          ask the server for other {many}.
+        </Empty>
+      ) : (
+        <TableRegion label={label}>
+          <table className="w-full border-collapse">
+            <caption className="sr-only">{caption}</caption>
+            <thead>
+              <tr>
+                {visible.map((c) => {
+                  const sortable = c.sortable ?? Boolean(c.value);
+                  const dir = sort && sortCol?.id === c.id ? sort.dir : null;
+                  const cls = c.numeric ? `${th} text-right` : th;
+                  return (
+                    <th
+                      key={c.id}
+                      scope="col"
+                      className={cls}
+                      aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : undefined}
+                    >
+                      {sortable ? (
+                        <button
+                          type="button"
+                          onClick={() => control.setSort(formatSort(nextSort(sort, c.id)))}
+                          className={`-mx-1 inline-flex min-h-6 items-center gap-1 rounded px-1 font-semibold tracking-wide uppercase hover:bg-surface-2 hover:text-fg ${
+                            c.numeric ? "flex-row-reverse" : ""
+                          } ${dir ? "text-fg" : ""}`}
+                          title={`Sort by ${c.header.toLowerCase()}`}
+                        >
+                          {c.headerContent ?? c.header}
+                          <SortIcon dir={dir} className={`h-3.5 w-3.5 ${dir ? "" : "opacity-60"}`} />
+                        </button>
+                      ) : (
+                        (c.headerContent ?? c.header)
+                      )}
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((r) => (
+                <tr key={rowKey(r)} aria-label={rowLabel?.(r)}>
+                  {visible.map((c) =>
+                    c.rowHeader ? (
+                      <th key={c.id} scope="row" className={`${td} text-left font-normal ${c.className ?? ""}`}>
+                        {c.cell(r)}
+                      </th>
+                    ) : (
+                      <td
+                        key={c.id}
+                        className={`${td} ${c.numeric ? "text-right tabular-nums" : ""} ${c.className ?? ""}`}
+                      >
+                        {c.cell(r)}
+                      </td>
+                    ),
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableRegion>
+      )}
+    </div>
+  );
+}

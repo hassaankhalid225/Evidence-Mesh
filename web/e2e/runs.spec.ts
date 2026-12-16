@@ -29,7 +29,7 @@ test.describe("Runs (FR-WEB-03)", () => {
 
     const fails = await allRuns(request, "verdict=FAIL");
     expect(fails.length).toBe(4); // three chat runs during the drift, one mail run
-    await page.getByLabel("Verdict").selectOption("FAIL");
+    await page.getByLabel("Verdict", { exact: true }).selectOption("FAIL");
     await page.getByRole("button", { name: "Apply filters" }).click();
     await expect(page).toHaveURL(/verdict=FAIL/);
     await expect(table.getByRole("link", { name: /^run_[0-9a-f]{32}$/ })).toHaveCount(fails.length);

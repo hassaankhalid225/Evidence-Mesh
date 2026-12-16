@@ -8,17 +8,17 @@ import { flattenPages, LoadMore, PagedError } from "../components/Paged";
 import {
   buttonClass,
   Empty,
+  filterBarClass,
   inputClass,
   PageHeader,
   secondaryButtonClass,
   Section,
-  TableRegion,
-  td,
-  tdNum,
-  th,
-  thNum,
 } from "../components/Page";
+import { HelpTip } from "../components/HelpTip";
 import { QueryView } from "../components/QueryView";
+import { DataTable, type Column } from "../components/DataTable";
+import { SavedViews } from "../components/ListControls";
+import { useTableControl } from "../lib/listParams";
 import { field, StreamFilter } from "../components/StreamFilter";
 import { Time } from "../components/Time";
 import { ISSUE_STATUSES, type DriftSearch } from "../router";
@@ -74,162 +74,132 @@ function Signature({ stream, value }: { stream: string; value: string }) {
   );
 }
 
-function IssuesTable({ issues }: { issues: DriftIssue[] }) {
-  if (issues.length === 0) return <Empty>No drift issues match these filters.</Empty>;
-  return (
-    <TableRegion label="Drift issues">
-      <table className="w-full border-collapse">
-        <caption className="sr-only">Tracked drift issues, sorted by stream then signature</caption>
-        <thead>
-          <tr>
-            <th scope="col" className={th}>
-              Status
-            </th>
-            <th scope="col" className={th}>
-              Stream
-            </th>
-            <th scope="col" className={th}>
-              Rule
-            </th>
-            <th scope="col" className={th}>
-              Signature
-            </th>
-            <th scope="col" className={th}>
-              Runs (first seen, last seen, confirmed in)
-            </th>
-            <th scope="col" className={thNum}>
-              Consecutive runs
-            </th>
-            <th scope="col" className={th}>
-              Recent conclusive runs (oldest first)
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {issues.map((i) => (
-            <tr key={`${i.stream}|${i.signature}`}>
-              <td className={td}>
-                <DriftStatusBadge status={i.status} />
-              </td>
-              <td className={td}>
-                <code className="inline-block min-w-48 font-mono text-xs break-all">{i.stream}</code>
-              </td>
-              <td className={`${td} font-mono text-xs whitespace-nowrap`}>{i.rule}</td>
-              <td className={td}>
-                <Signature stream={i.stream} value={i.signature} />
-              </td>
-              <td className={td}>
-                <dl className="grid grid-cols-[max-content_auto] gap-x-2 gap-y-1 text-xs leading-6">
-                  <dt className="text-muted">first</dt>
-                  <dd>
-                    <RunLink id={i.firstSeen} />
-                  </dd>
-                  <dt className="text-muted">last</dt>
-                  <dd>
-                    <RunLink id={i.lastSeen} />
-                  </dd>
-                  <dt className="text-muted">confirmed</dt>
-                  <dd>
-                    <RunLink id={i.confirmedIn} />
-                  </dd>
-                </dl>
-              </td>
-              <td className={tdNum}>{i.consecutive}</td>
-              <td className={td}>
-                <Window window={i.window} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </TableRegion>
-  );
-}
+const issueColumns: Column<DriftIssue>[] = [
+  {
+    id: "status",
+    header: "Status",
+    value: (i) => i.status,
+    cell: (i) => <DriftStatusBadge status={i.status} />,
+  },
+  {
+    id: "stream",
+    header: "Stream",
+    value: (i) => i.stream,
+    cell: (i) => <code className="inline-block min-w-48 font-mono text-xs break-all">{i.stream}</code>,
+  },
+  {
+    id: "rule",
+    header: "Rule",
+    value: (i) => i.rule,
+    cell: (i) => i.rule,
+    className: "font-mono text-xs whitespace-nowrap",
+  },
+  {
+    id: "signature",
+    header: "Signature",
+    value: (i) => i.signature,
+    cell: (i) => <Signature stream={i.stream} value={i.signature} />,
+  },
+  {
+    id: "runs",
+    header: "Runs (first seen, last seen, confirmed in)",
+    csv: (i) => `first ${i.firstSeen || "none"}; last ${i.lastSeen || "none"}; confirmed ${i.confirmedIn || "none"}`,
+    sortable: false,
+    cell: (i) => (
+      <dl className="grid grid-cols-[max-content_auto] gap-x-2 gap-y-1 text-xs leading-6">
+        <dt className="text-muted">first</dt>
+        <dd>
+          <RunLink id={i.firstSeen} />
+        </dd>
+        <dt className="text-muted">last</dt>
+        <dd>
+          <RunLink id={i.lastSeen} />
+        </dd>
+        <dt className="text-muted">confirmed</dt>
+        <dd>
+          <RunLink id={i.confirmedIn} />
+        </dd>
+      </dl>
+    ),
+  },
+  {
+    id: "consecutive",
+    header: "Consecutive runs",
+    numeric: true,
+    value: (i) => i.consecutive,
+    cell: (i) => i.consecutive,
+  },
+  {
+    id: "window",
+    header: "Recent conclusive runs (oldest first)",
+    value: (i) => i.window.filter(Boolean).length,
+    csv: (i) => `present in ${i.window.filter(Boolean).length} of the last ${i.window.length}`,
+    cell: (i) => <Window window={i.window} />,
+  },
+];
 
-function EventsTable({ events }: { events: DriftEvent[] }) {
-  if (events.length === 0) return <Empty>No drift events are recorded for this selection.</Empty>;
-  return (
-    <TableRegion label="Drift events">
-      <table className="w-full border-collapse">
-        <caption className="sr-only">Drift status transitions in ledger order</caption>
-        <thead>
-          <tr>
-            <th scope="col" className={thNum}>
-              Ledger entry
-            </th>
-            <th scope="col" className={th}>
-              Time
-            </th>
-            <th scope="col" className={th}>
-              Transition
-            </th>
-            <th scope="col" className={th}>
-              Stream
-            </th>
-            <th scope="col" className={th}>
-              Rule
-            </th>
-            <th scope="col" className={th}>
-              Signature
-            </th>
-            <th scope="col" className={th}>
-              Run
-            </th>
-            <th scope="col" className={th}>
-              Our configuration changed
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {events.map((e, idx) => (
-            <tr key={`${e.seq}-${e.signature}-${idx}`}>
-              <td className={tdNum}>{e.seq}</td>
-              <td className={td}>
-                <Time iso={e.at} />
-              </td>
-              <td className={td}>
-                <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                  {e.from ? <DriftStatusBadge status={e.from} /> : <span className="text-xs text-muted">new</span>}
-                  <span aria-hidden="true">→</span>
-                  <span className="sr-only">to</span>
-                  <DriftStatusBadge status={e.to} />
-                </span>
-              </td>
-              <td className={td}>
-                <code className="font-mono text-xs break-all">{e.stream}</code>
-              </td>
-              <td className={`${td} font-mono text-xs whitespace-nowrap`}>{e.rule}</td>
-              <td className={td}>
-                <Signature stream={e.stream} value={e.signature} />
-              </td>
-              <td className={td}>
-                <RunLink id={e.runId} />
-              </td>
-              <td className={`${td} text-xs`}>
-                {e.configChanged.length === 0 ? (
-                  <span>none</span>
-                ) : (
-                  <ul className="list-disc pl-4">
-                    {e.configChanged.map((c) => (
-                      <li key={c} className="font-mono">
-                        {c}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </td>
-            </tr>
+const eventColumns: Column<DriftEvent>[] = [
+  { id: "seq", header: "Ledger entry", numeric: true, value: (e) => e.seq, cell: (e) => e.seq },
+  { id: "at", header: "Time", value: (e) => e.at, cell: (e) => <Time iso={e.at} /> },
+  {
+    id: "transition",
+    header: "Transition",
+    value: (e) => `${e.from || "new"} to ${e.to}`,
+    cell: (e) => (
+      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+        {e.from ? <DriftStatusBadge status={e.from} /> : <span className="text-xs text-muted">new</span>}
+        <span aria-hidden="true">→</span>
+        <span className="sr-only">to</span>
+        <DriftStatusBadge status={e.to} />
+      </span>
+    ),
+  },
+  {
+    id: "stream",
+    header: "Stream",
+    value: (e) => e.stream,
+    cell: (e) => <code className="font-mono text-xs break-all">{e.stream}</code>,
+  },
+  {
+    id: "rule",
+    header: "Rule",
+    value: (e) => e.rule,
+    cell: (e) => e.rule,
+    className: "font-mono text-xs whitespace-nowrap",
+  },
+  {
+    id: "signature",
+    header: "Signature",
+    value: (e) => e.signature,
+    cell: (e) => <Signature stream={e.stream} value={e.signature} />,
+  },
+  { id: "run", header: "Run", value: (e) => e.runId, cell: (e) => <RunLink id={e.runId} /> },
+  {
+    id: "config",
+    header: "Our configuration changed",
+    value: (e) => e.configChanged.join(", ") || "none",
+    className: "text-xs",
+    cell: (e) =>
+      e.configChanged.length === 0 ? (
+        <span>none</span>
+      ) : (
+        <ul className="list-disc pl-4">
+          {e.configChanged.map((c) => (
+            <li key={c} className="font-mono">
+              {c}
+            </li>
           ))}
-        </tbody>
-      </table>
-    </TableRegion>
-  );
-}
+        </ul>
+      ),
+  },
+];
 
 export function DriftPage() {
   const search = route.useSearch();
   const navigate = useNavigate();
   const status = search.status ?? "open";
+  const issueControl = useTableControl();
+  const eventControl = useTableControl("e");
   const streamQ = search.stream ? { stream: search.stream } : {};
   const issuesOptions = driftIssuesQuery({ status, ...streamQ });
   const eventsOptions = driftEventsQuery(streamQ);
@@ -239,52 +209,61 @@ export function DriftPage() {
 
   return (
     <>
-      <PageHeader title="Drift">
+      <PageHeader title="Drift" summary="Findings that appeared, repeated or went away across the runs of a stream.">
         Drift detected across runs of the same test stream, replayed from the verified ledger with fixed rules: a
         finding signature is suspected when it first appears, confirmed when it persists, resolved when it disappears,
         and flaky when its presence keeps flipping. These are test results, not statements about the provider.
       </PageHeader>
-      <form
-        role="search"
-        aria-label="Filter drift"
-        className="mb-6 flex flex-wrap items-end gap-3 rounded-md border border-border bg-surface p-3"
-        key={`${search.stream ?? ""}|${search.status ?? ""}`}
-        onSubmit={(e) => {
-          e.preventDefault();
-          const stream = field(e.currentTarget, "stream");
-          const st = field(e.currentTarget, "status");
-          const next: DriftSearch = {
-            stream: stream || undefined,
-            status:
-              st && st !== "open" && (ISSUE_STATUSES as readonly string[]).includes(st)
-                ? (st as DriftSearch["status"])
-                : undefined,
-          };
-          void navigate({ to: "/drift", search: next });
-        }}
-      >
-        <div className="flex flex-col gap-1">
-          <label htmlFor="filter-status" className="text-xs font-semibold">
-            Issue status
-          </label>
-          <select id="filter-status" name="status" defaultValue={status} className={inputClass}>
-            {ISSUE_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {statusLabel[s]}
-              </option>
-            ))}
-          </select>
+      <div className={filterBarClass}>
+        <form
+          role="search"
+          aria-label="Filter drift"
+          className="flex flex-wrap items-end gap-3"
+          key={`${search.stream ?? ""}|${search.status ?? ""}`}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const stream = field(e.currentTarget, "stream");
+            const st = field(e.currentTarget, "status");
+            const next: DriftSearch = {
+              ...search,
+              stream: stream || undefined,
+              status:
+                st && st !== "open" && (ISSUE_STATUSES as readonly string[]).includes(st)
+                  ? (st as DriftSearch["status"])
+                  : undefined,
+            };
+            void navigate({ to: "/drift", search: next });
+          }}
+        >
+          <div className="flex flex-col gap-1">
+            <span className="flex items-center gap-1">
+              <label htmlFor="filter-status" className="text-xs font-semibold">
+                Issue status
+              </label>
+              <HelpTip term="driftStatus" label="a drift status" />
+            </span>
+            <select id="filter-status" name="status" defaultValue={status} className={inputClass}>
+              {ISSUE_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {statusLabel[s]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <StreamFilter value={search.stream} />
+          <button type="submit" className={buttonClass}>
+            Apply filters
+          </button>
+          {filtered ? (
+            <Link to="/drift" search={{}} className={secondaryButtonClass}>
+              Clear filters
+            </Link>
+          ) : null}
+        </form>
+        <div className="ml-auto flex flex-wrap items-center gap-2 self-center">
+          <SavedViews page="/drift" />
         </div>
-        <StreamFilter value={search.stream} />
-        <button type="submit" className={buttonClass}>
-          Apply filters
-        </button>
-        {filtered ? (
-          <Link to="/drift" search={{}} className={secondaryButtonClass}>
-            Clear filters
-          </Link>
-        ) : null}
-      </form>
+      </div>
 
       <Section title={`Issues: ${statusLabel[status]}`} id="issues-heading">
         <QueryView
@@ -297,7 +276,33 @@ export function DriftPage() {
             return (
               <div className="space-y-3">
                 {last ? <LedgerPanel ledger={last.ledger} compact /> : null}
-                <IssuesTable issues={items} />
+                <DataTable
+                  id="drift-issues"
+                  label="Drift issues"
+                  caption="Tracked drift issues, sorted by stream then signature"
+                  rows={items}
+                  rowKey={(i) => `${i.stream}|${i.signature}`}
+                  columns={issueColumns}
+                  control={issueControl}
+                  noun={["issue", "issues"]}
+                  searchPlaceholder="Search stream, rule, signature or status…"
+                  empty={
+                    <Empty
+                      title="No drift issues match these filters."
+                      action={
+                        status !== "all" ? (
+                          <Link to="/drift" search={{ ...search, status: "all" }} className={secondaryButtonClass}>
+                            Show all issues, resolved included
+                          </Link>
+                        ) : undefined
+                      }
+                    >
+                      {status === "open"
+                        ? "No drift is open: every finding signature seen so far has resolved, or none has appeared."
+                        : "No issue is in this state for this selection."}
+                    </Empty>
+                  }
+                />
                 {items.length > 0 ? (
                   <LoadMore
                     shown={items.length}
@@ -330,7 +335,18 @@ export function DriftPage() {
             return (
               <div className="space-y-3">
                 {last ? <LedgerPanel ledger={last.ledger} compact /> : null}
-                <EventsTable events={items} />
+                <DataTable
+                  id="drift-events"
+                  label="Drift events"
+                  caption="Drift status transitions in ledger order"
+                  rows={items}
+                  rowKey={(e) => `${e.seq}|${e.signature}|${e.to}`}
+                  columns={eventColumns}
+                  control={eventControl}
+                  noun={["event", "events"]}
+                  searchPlaceholder="Search events…"
+                  empty={<Empty>No drift events are recorded for this selection.</Empty>}
+                />
                 {items.length > 0 ? (
                   <LoadMore
                     shown={items.length}

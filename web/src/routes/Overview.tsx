@@ -3,14 +3,17 @@ import { Link } from "@tanstack/react-router";
 import { ApiError, type HeadList, type StreamSummary } from "../api/client";
 import { headsQuery, streamsQuery } from "../api/queries";
 import { Badge, VerdictBadge } from "../components/Badge";
+import { DataTable, type Column } from "../components/DataTable";
 import { Hash } from "../components/Hash";
 import { GapIcon } from "../components/icons";
 import { LedgerPanel } from "../components/LedgerPanel";
-import { Empty, PageHeader, Section, TableRegion, td, tdNum, th, thNum } from "../components/Page";
+import { Empty, PageHeader, Section, TableRegion, td, tdNum, th, thNum, Tiles } from "../components/Page";
 import { ProblemAlert } from "../components/Problem";
+import { HelpTip } from "../components/HelpTip";
 import { QueryView } from "../components/QueryView";
 import { Time } from "../components/Time";
 import { splitStream } from "../lib/format";
+import { useTableControl } from "../lib/listParams";
 import { buildMatrix, cellKey, matrixRules, type CellStatus, type MatrixCell } from "../lib/matrix";
 
 function StreamName({ stream }: { stream: string }) {
@@ -33,145 +36,145 @@ function Totals({ streams }: { streams: StreamSummary[] }) {
   const lastFailed = streams.filter((s) => s.lastRun?.verdict === "FAIL").length;
   const open = streams.reduce((n, s) => n + s.openIssues, 0);
   const gaps = streams.reduce((n, s) => n + s.gapSlots, 0);
-  const tiles: { label: string; value: number }[] = [
-    { label: "Test streams", value: streams.length },
-    { label: "Runs recorded", value: runs },
-    { label: "Streams whose last run is FAIL", value: lastFailed },
-    { label: "Open drift issues", value: open },
-    { label: "Scheduled slots with no run", value: gaps },
-  ];
   return (
-    <dl className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-      {tiles.map((t) => (
-        <div key={t.label} className="rounded-md border border-border bg-surface p-3">
-          <dt className="text-xs font-medium text-muted">{t.label}</dt>
-          <dd className="text-2xl font-bold tabular-nums">{t.value}</dd>
-        </div>
-      ))}
-    </dl>
+    <Tiles
+      tiles={[
+        { label: "Test streams", value: streams.length },
+        { label: "Runs recorded", value: runs },
+        {
+          label: "Streams whose last run is FAIL",
+          value: lastFailed,
+          ...(lastFailed > 0 ? { tone: "fail" as const } : {}),
+        },
+        { label: "Open drift issues", value: open, ...(open > 0 ? { tone: "warn" as const } : {}) },
+        { label: "Scheduled slots with no run", value: gaps, ...(gaps > 0 ? { tone: "warn" as const } : {}) },
+      ]}
+    />
   );
 }
 
+const num = (id: string, header: string, v: (s: StreamSummary) => number): Column<StreamSummary> => ({
+  id,
+  header,
+  numeric: true,
+  value: v,
+  cell: v,
+});
+
+const streamColumns: Column<StreamSummary>[] = [
+  {
+    id: "stream",
+    header: "Stream",
+    rowHeader: true,
+    value: (s) => s.stream,
+    cell: (s) => (
+      <>
+        <StreamName stream={s.stream} />
+        <Link to="/runs" search={{ stream: s.stream }} className="text-xs">
+          All runs of this stream
+        </Link>
+      </>
+    ),
+  },
+  num("runs", "Runs", (s) => s.runs),
+  num("pass", "PASS", (s) => s.pass),
+  num("warn", "WARN", (s) => s.warn),
+  num("fail", "FAIL", (s) => s.fail),
+  num("inconclusive", "INCONCLUSIVE", (s) => s.inconclusive),
+  {
+    id: "lastRun",
+    header: "Last run",
+    value: (s) => s.lastRun?.at ?? null,
+    csv: (s) => (s.lastRun ? `${s.lastRun.verdict} ${s.lastRun.at} ${s.lastRun.runId}` : "no run recorded"),
+    cell: (s) =>
+      s.lastRun ? (
+        <div className="space-y-1">
+          <VerdictBadge verdict={s.lastRun.verdict} />
+          <div className="text-xs">
+            <Time iso={s.lastRun.at} />
+          </div>
+          <Link to="/runs/$runId" params={{ runId: s.lastRun.runId }} className="text-xs">
+            Run details<span className="sr-only"> for {s.stream}</span>
+          </Link>
+        </div>
+      ) : (
+        <span className="text-muted">no run recorded</span>
+      ),
+  },
+  {
+    id: "lastPass",
+    header: "Last PASS",
+    value: (s) => s.lastPass?.at ?? null,
+    csv: (s) => (s.lastPass ? `${s.lastPass.at} ${s.lastPass.runId}` : "never passed"),
+    className: "text-xs",
+    cell: (s) =>
+      s.lastPass ? (
+        <div className="space-y-1">
+          <Time iso={s.lastPass.at} />
+          {s.lastPass.runId !== s.lastRun?.runId ? (
+            <div>
+              <Link to="/runs/$runId" params={{ runId: s.lastPass.runId }}>
+                PASS run<span className="sr-only"> for {s.stream}</span>
+              </Link>
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <span className="text-muted">never passed</span>
+      ),
+  },
+  {
+    id: "firstRun",
+    header: "First run",
+    value: (s) => s.firstRunAt,
+    className: "text-xs",
+    cell: (s) => <Time iso={s.firstRunAt} />,
+  },
+  {
+    id: "openIssues",
+    header: "Open drift issues",
+    value: (s) => s.openIssues,
+    cell: (s) =>
+      s.openIssues > 0 ? (
+        <Link to="/drift" search={{ stream: s.stream }} className="no-underline">
+          <Badge tone="warn">{s.openIssues} open</Badge>
+        </Link>
+      ) : (
+        <span className="tabular-nums">0</span>
+      ),
+  },
+  {
+    id: "gapSlots",
+    header: "Gap slots",
+    value: (s) => s.gapSlots,
+    cell: (s) =>
+      s.gapSlots > 0 ? (
+        <Link to="/gaps" search={{ stream: s.stream }} className="no-underline">
+          <Badge tone="warn" icon={<GapIcon />}>
+            {s.gapSlots} {s.gapSlots === 1 ? "slot" : "slots"}
+          </Badge>
+        </Link>
+      ) : (
+        <span className="tabular-nums">0</span>
+      ),
+  },
+];
+
 function StreamsTable({ streams }: { streams: StreamSummary[] }) {
-  if (streams.length === 0) {
-    return <Empty>The ledger records no test streams yet.</Empty>;
-  }
+  const control = useTableControl();
   return (
-    <TableRegion label="Test streams">
-      <table className="w-full border-collapse">
-        <caption className="sr-only">
-          Test results per stream: verdict counts, first and last run, open drift issues and gap slots
-        </caption>
-        <thead>
-          <tr>
-            <th scope="col" className={th}>
-              Stream
-            </th>
-            <th scope="col" className={thNum}>
-              Runs
-            </th>
-            <th scope="col" className={thNum}>
-              PASS
-            </th>
-            <th scope="col" className={thNum}>
-              WARN
-            </th>
-            <th scope="col" className={thNum}>
-              FAIL
-            </th>
-            <th scope="col" className={thNum}>
-              INCONCLUSIVE
-            </th>
-            <th scope="col" className={th}>
-              Last run
-            </th>
-            <th scope="col" className={th}>
-              Last PASS
-            </th>
-            <th scope="col" className={th}>
-              First run
-            </th>
-            <th scope="col" className={th}>
-              Open drift issues
-            </th>
-            <th scope="col" className={th}>
-              Gap slots
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {streams.map((s) => (
-            <tr key={s.stream}>
-              <th scope="row" className={`${td} text-left font-normal`}>
-                <StreamName stream={s.stream} />
-                <Link to="/runs" search={{ stream: s.stream }} className="text-xs">
-                  All runs of this stream
-                </Link>
-              </th>
-              <td className={tdNum}>{s.runs}</td>
-              <td className={tdNum}>{s.pass}</td>
-              <td className={tdNum}>{s.warn}</td>
-              <td className={tdNum}>{s.fail}</td>
-              <td className={tdNum}>{s.inconclusive}</td>
-              <td className={td}>
-                {s.lastRun ? (
-                  <div className="space-y-1">
-                    <VerdictBadge verdict={s.lastRun.verdict} />
-                    <div className="text-xs">
-                      <Time iso={s.lastRun.at} />
-                    </div>
-                    <Link to="/runs/$runId" params={{ runId: s.lastRun.runId }} className="text-xs">
-                      Run details<span className="sr-only"> for {s.stream}</span>
-                    </Link>
-                  </div>
-                ) : (
-                  <span className="text-muted">no run recorded</span>
-                )}
-              </td>
-              <td className={`${td} text-xs`}>
-                {s.lastPass ? (
-                  <div className="space-y-1">
-                    <Time iso={s.lastPass.at} />
-                    {s.lastPass.runId !== s.lastRun?.runId ? (
-                      <div>
-                        <Link to="/runs/$runId" params={{ runId: s.lastPass.runId }}>
-                          PASS run<span className="sr-only"> for {s.stream}</span>
-                        </Link>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : (
-                  <span className="text-muted">never passed</span>
-                )}
-              </td>
-              <td className={`${td} text-xs`}>
-                <Time iso={s.firstRunAt} />
-              </td>
-              <td className={td}>
-                {s.openIssues > 0 ? (
-                  <Link to="/drift" search={{ stream: s.stream }} className="no-underline">
-                    <Badge tone="warn">{s.openIssues} open</Badge>
-                  </Link>
-                ) : (
-                  <span className="tabular-nums">0</span>
-                )}
-              </td>
-              <td className={td}>
-                {s.gapSlots > 0 ? (
-                  <Link to="/gaps" search={{ stream: s.stream }} className="no-underline">
-                    <Badge tone="warn" icon={<GapIcon />}>
-                      {s.gapSlots} {s.gapSlots === 1 ? "slot" : "slots"}
-                    </Badge>
-                  </Link>
-                ) : (
-                  <span className="tabular-nums">0</span>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </TableRegion>
+    <DataTable
+      id="streams"
+      label="Test streams"
+      caption="Test results per stream: verdict counts, first and last run, open drift issues and gap slots"
+      rows={streams}
+      rowKey={(s) => s.stream}
+      columns={streamColumns}
+      control={control}
+      noun={["stream", "streams"]}
+      searchPlaceholder="Search streams…"
+      empty={<Empty>The ledger records no test streams yet.</Empty>}
+    />
   );
 }
 
@@ -388,11 +391,11 @@ function HeadsBody({ data }: { data: HeadList }) {
                     <Time iso={h.timestampedAt} />
                   </td>
                   <td className={td}>
-                    <Hash value={h.keyId} />
+                    <Hash value={h.keyId} what="key ID" />
                   </td>
                   <td className={td}>{h.inLedger ? <Badge tone="pass">yes</Badge> : <Badge tone="fail">no</Badge>}</td>
                   <td className={td}>
-                    <Hash value={h.headHash} />
+                    <Hash value={h.headHash} what="published head hash" />
                   </td>
                 </tr>
               ))}
@@ -417,14 +420,18 @@ export function OverviewPage() {
   const ledgerBroken = streams.error instanceof ApiError && streams.error.problemName === "ledger-unverified";
   return (
     <>
-      <PageHeader title="Overview">
+      <PageHeader title="Overview" summary="The latest test result for every provider and evidence type.">
         Test results per test stream, computed from the drift ledger after it verified completely on this request.
       </PageHeader>
       <QueryView query={streams} label="stream summaries">
         {(data) => (
           <>
             <Totals streams={data.streams} />
-            <Section title="Provider × evidence type" id="matrix-heading">
+            <Section
+              title="Provider × evidence type"
+              id="matrix-heading"
+              help={<HelpTip term="verdict" label="a verdict" />}
+            >
               <MatrixTable streams={data.streams} />
             </Section>
             <Section title="Test streams" id="streams-heading">

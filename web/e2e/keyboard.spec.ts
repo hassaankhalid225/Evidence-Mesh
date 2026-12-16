@@ -24,7 +24,7 @@ test.describe("Keyboard-only journeys (FR-WEB-07)", () => {
   test("UJ-3: filter runs by verdict, open a run, download its evidence pack", async ({ page }) => {
     await page.goto("/runs");
     await pageReady(page, "Runs");
-    const verdict = page.getByLabel("Verdict");
+    const verdict = page.getByLabel("Verdict", { exact: true });
     await tabTo(page, verdict);
     await page.keyboard.type("FAIL"); // type-ahead selects the option
     await expect(verdict).toHaveValue("FAIL");

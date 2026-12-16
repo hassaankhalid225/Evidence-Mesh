@@ -4,23 +4,39 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /*
- * Design tokens. Every colour pair used for text was chosen for WCAG 2.2 AA contrast
- * (>= 4.5:1 for text, >= 3:1 for borders and focus indicators) in both themes; see README.md.
- * Verdict and status colours are never the only signal: badges always carry text and an icon.
+ * Design tokens (docs/product/03-DESIGN-SYSTEM.md). Every colour pair used for text was chosen for
+ * WCAG 2.2 AA contrast (>= 4.5:1 for text, >= 3:1 for borders, icons and focus indicators) in both
+ * themes; the pairs are listed in the design system document and checked with axe-core in the E2E
+ * tests. Verdict and status colours are never the only signal: badges always carry text and an icon.
+ * The public methodology and limitations pages (internal/publicpages/page.css) use the same values
+ * for the tokens they share; a Go test keeps them equal.
  */
 :root {
   color-scheme: light;
+  /* Neutrals: content surfaces, text and borders. */
   --em-bg: #ffffff;
-  --em-surface: #f6f7f9;
-  --em-surface-2: #eceff3;
-  --em-fg: #111827;
-  --em-muted: #4b5563;
-  --em-border: #c9ced6;
-  --em-border-strong: #6b7280;
+  --em-canvas: #f4f6f9;
+  --em-surface: #f7f8fa;
+  --em-surface-2: #eceff4;
+  --em-fg: #0f172a;
+  --em-muted: #475569;
+  --em-border: #d5dbe3;
+  --em-border-strong: #64748b;
+  /* Accent: links, primary buttons, focus, the current page. */
   --em-accent: #1d4ed8;
   --em-accent-fg: #ffffff;
+  --em-accent-soft: #e8efff;
   --em-focus: #1d4ed8;
+  /* Navigation frame (sidebar), dark in both themes. */
+  --em-nav-bg: #0f1e36;
+  --em-nav-fg: #e2e8f0;
+  --em-nav-muted: #9fb0c8;
+  --em-nav-active-bg: #1f3a68;
+  --em-nav-hover: #182b4b;
+  --em-nav-focus: #93c5fd;
+  --em-nav-border: #22365a;
 
+  /* Status (always paired with text and an icon). */
   --em-pass-fg: #14532d;
   --em-pass-bg: #dcfce7;
   --em-pass-border: #15803d;
@@ -36,20 +52,43 @@
   --em-neutral-fg: #1f2937;
   --em-neutral-bg: #e5e7eb;
   --em-neutral-border: #6b7280;
+
+  /* Shape and elevation. */
+  --em-radius-sm: 4px;
+  --em-radius-md: 6px;
+  --em-radius-lg: 10px;
+  --em-shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06), 0 1px 1px rgb(15 23 42 / 0.04);
+  --em-shadow-md: 0 4px 14px rgb(15 23 42 / 0.1), 0 1px 3px rgb(15 23 42 / 0.06);
+  --em-shadow-lg: 0 18px 48px rgb(15 23 42 / 0.22), 0 4px 12px rgb(15 23 42 / 0.1);
+  --em-backdrop: rgb(15 23 42 / 0.5);
+
+  /* Density (Settings: comfortable or compact). */
+  --em-cell-py: 0.625rem;
+  --em-cell-px: 0.75rem;
+  --em-gap: 1.5rem;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --em-bg: #0b0f17;
-  --em-surface: #121926;
-  --em-surface-2: #1a2333;
-  --em-fg: #e5e7eb;
-  --em-muted: #a3acb9;
-  --em-border: #2e3a4d;
-  --em-border-strong: #8b95a5;
+  --em-bg: #0f1623;
+  --em-canvas: #0a0f18;
+  --em-surface: #141c2b;
+  --em-surface-2: #1c2638;
+  --em-fg: #e6eaf0;
+  --em-muted: #a3aec0;
+  --em-border: #2a3548;
+  --em-border-strong: #8592a6;
   --em-accent: #93c5fd;
   --em-accent-fg: #0b0f17;
+  --em-accent-soft: #18294a;
   --em-focus: #93c5fd;
+  --em-nav-bg: #070c15;
+  --em-nav-fg: #e2e8f0;
+  --em-nav-muted: #9fb0c8;
+  --em-nav-active-bg: #1a2e50;
+  --em-nav-hover: #121d31;
+  --em-nav-focus: #93c5fd;
+  --em-nav-border: #1a2638;
 
   --em-pass-fg: #bbf7d0;
   --em-pass-bg: #0f2e1c;
@@ -66,10 +105,22 @@
   --em-neutral-fg: #e5e7eb;
   --em-neutral-bg: #253041;
   --em-neutral-border: #8b95a5;
+
+  --em-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --em-shadow-md: 0 4px 14px rgb(0 0 0 / 0.45);
+  --em-shadow-lg: 0 18px 48px rgb(0 0 0 / 0.6);
+  --em-backdrop: rgb(0 0 0 / 0.6);
+}
+
+:root[data-density="compact"] {
+  --em-cell-py: 0.3125rem;
+  --em-cell-px: 0.625rem;
+  --em-gap: 1rem;
 }
 
 @theme inline {
   --color-bg: var(--em-bg);
+  --color-canvas: var(--em-canvas);
   --color-surface: var(--em-surface);
   --color-surface-2: var(--em-surface-2);
   --color-fg: var(--em-fg);
@@ -78,7 +129,15 @@
   --color-border-strong: var(--em-border-strong);
   --color-accent: var(--em-accent);
   --color-accent-fg: var(--em-accent-fg);
+  --color-accent-soft: var(--em-accent-soft);
   --color-focus: var(--em-focus);
+  --color-nav-bg: var(--em-nav-bg);
+  --color-nav-fg: var(--em-nav-fg);
+  --color-nav-muted: var(--em-nav-muted);
+  --color-nav-active-bg: var(--em-nav-active-bg);
+  --color-nav-hover: var(--em-nav-hover);
+  --color-nav-focus: var(--em-nav-focus);
+  --color-nav-border: var(--em-nav-border);
   --color-pass-fg: var(--em-pass-fg);
   --color-pass-bg: var(--em-pass-bg);
   --color-pass-border: var(--em-pass-border);
@@ -94,15 +153,23 @@
   --color-neutral-fg: var(--em-neutral-fg);
   --color-neutral-bg: var(--em-neutral-bg);
   --color-neutral-border: var(--em-neutral-border);
+  --radius-sm: var(--em-radius-sm);
+  --radius-md: var(--em-radius-md);
+  --radius-lg: var(--em-radius-lg);
+  --shadow-card: var(--em-shadow-sm);
+  --shadow-pop: var(--em-shadow-md);
+  --shadow-modal: var(--em-shadow-lg);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 
 @layer base {
   html {
-    background-color: var(--em-bg);
+    background-color: var(--em-canvas);
     color: var(--em-fg);
   }
   body {
-    @apply min-h-screen bg-bg text-fg antialiased;
+    @apply min-h-screen bg-canvas font-sans text-fg antialiased;
   }
   a {
     @apply text-accent underline underline-offset-2;
@@ -110,15 +177,26 @@
   a:hover {
     @apply decoration-2;
   }
-  /* Visible focus for every interactive element (WCAG 2.4.7 / 2.4.11). */
+  /* Visible focus for every interactive element (WCAG 2.4.7 / 2.4.11 / 2.4.13). */
   :focus-visible {
     outline: 3px solid var(--em-focus);
     outline-offset: 2px;
     border-radius: 2px;
   }
+  /* The navigation frame is dark in both themes: its focus ring uses the light accent. */
+  .em-nav :focus-visible {
+    outline-color: var(--em-nav-focus);
+  }
   code,
   .font-mono {
     font-variant-ligatures: none;
+  }
+  dialog::backdrop {
+    background: var(--em-backdrop);
+  }
+  /* Tables: density-aware cell padding (Settings). */
+  .em-cell {
+    padding: var(--em-cell-py) var(--em-cell-px);
   }
 }
 
@@ -127,6 +205,104 @@
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+/* Reduced motion chosen in Settings, whatever the system says. */
+:root[data-motion="reduce"] *,
+:root[data-motion="reduce"] *::before,
+:root[data-motion="reduce"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Loading skeletons: a slow, low-contrast pulse (stopped by reduced motion). */
+@keyframes em-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+.em-skeleton {
+  background: var(--em-surface-2);
+  border-radius: var(--em-radius-sm);
+  animation: em-pulse 1.6s ease-in-out infinite;
+}
+
+/*
+ * Print (report-like pages: run detail, drift issue, weekly report, pack preview, compare): no
+ * navigation frame, toolbars or buttons; light colours; tables unclipped; URLs of links shown.
+ */
+@media print {
+  :root,
+  :root[data-theme="dark"] {
+    color-scheme: light;
+    --em-bg: #ffffff;
+    --em-canvas: #ffffff;
+    --em-surface: #ffffff;
+    --em-surface-2: #f1f3f6;
+    --em-fg: #000000;
+    --em-muted: #333333;
+    --em-border: #999999;
+    --em-border-strong: #555555;
+    --em-accent: #000000;
+    --em-pass-fg: #000000;
+    --em-warn-fg: #000000;
+    --em-fail-fg: #000000;
+    --em-info-fg: #000000;
+    --em-neutral-fg: #000000;
+    --em-pass-bg: #ffffff;
+    --em-warn-bg: #ffffff;
+    --em-fail-bg: #ffffff;
+    --em-info-bg: #ffffff;
+    --em-neutral-bg: #ffffff;
+    --em-shadow-sm: none;
+    --em-shadow-md: none;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+  }
+  .em-no-print,
+  .em-nav,
+  [data-print="hide"] {
+    display: none !important;
+  }
+  .em-print-full {
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+  }
+  [role="region"][tabindex] {
+    overflow: visible !important;
+  }
+  table {
+    page-break-inside: auto;
+  }
+  tr,
+  td,
+  th {
+    page-break-inside: avoid;
+  }
+  h1,
+  h2,
+  h3 {
+    page-break-after: avoid;
+  }
+  a {
+    color: #000000;
+    text-decoration: underline;
+  }
+  a[href^="http"]::after {
+    content: " (" attr(href) ")";
+    font-size: 0.75em;
+    overflow-wrap: anywhere;
   }
 }

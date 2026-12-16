@@ -158,7 +158,7 @@ describe("Alert deliveries", () => {
     // The navigation entry stays marked on the detail page.
     expect(
       within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Alert deliveries" }),
-    ).toHaveClass("underline");
+    ).toHaveAttribute("aria-current", "page");
     await expectNoAxeViolations(container);
   });
 

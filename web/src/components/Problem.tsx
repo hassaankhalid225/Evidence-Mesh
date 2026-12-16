@@ -107,8 +107,8 @@ function explain(err: ApiError): Explanation {
         tone: "info",
         body: (
           <p>
-            You are signed in, but your role on this server does not allow this. The detail below says which
-            permission is missing; ask the server&apos;s operator if you need it.
+            You are signed in, but your role on this server does not allow this. The detail below says which permission
+            is missing; ask the server&apos;s operator if you need it.
           </p>
         ),
       };
@@ -182,6 +182,14 @@ export function ProblemAlert({ error, title }: { error: unknown; title?: string 
                 <dd className="break-words">{err.message}</dd>
               </>
             )}
+            {err.requestId ? (
+              <>
+                <dt className="font-semibold">Request ID</dt>
+                <dd>
+                  <code className="font-mono break-all">{err.requestId}</code>
+                </dd>
+              </>
+            ) : null}
             {err.path ? (
               <>
                 <dt className="font-semibold">Request</dt>

@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
 import {
   packUrl,
   reportPdfUrl,
@@ -11,11 +10,15 @@ import {
 } from "../api/client";
 import { runQuery } from "../api/queries";
 import { Badge, VerdictBadge } from "../components/Badge";
+import { CopyButton } from "../components/CopyButton";
 import { Hash } from "../components/Hash";
+import { HelpTip } from "../components/HelpTip";
 import { ExternalIcon } from "../components/icons";
 import { LedgerPanel } from "../components/LedgerPanel";
 import {
   Empty,
+  Field,
+  Fields,
   PageHeader,
   Section,
   TableRegion,
@@ -29,22 +32,7 @@ import { Time } from "../components/Time";
 
 const route = getRouteApi("/runs/$runId");
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="font-semibold">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
-  );
-}
 
-function Fields({ children }: { children: ReactNode }) {
-  return (
-    <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">
-      {children}
-    </dl>
-  );
-}
 
 function CheckResult({ c }: { c: Check }) {
   if (!c.ok) return <Badge tone="fail">FAIL</Badge>;
@@ -284,7 +272,11 @@ function RunBody({ d }: { d: RunDetail }) {
       </div>
       <VerifyHint d={d} />
 
-      <Section title="Verification" id="verification-heading">
+      <Section
+        title="Verification"
+        id="verification-heading"
+        help={<HelpTip term="verifier" label="a verifier check" />}
+      >
         <div className="space-y-3">
           <VerificationSummary d={d} />
           <TableRegion label="Verifier checks">
@@ -336,7 +328,11 @@ function RunBody({ d }: { d: RunDetail }) {
         </div>
       </Section>
 
-      <Section title="Ledger record" id="ledger-record-heading">
+      <Section
+        title="Ledger record"
+        id="ledger-record-heading"
+        help={<HelpTip term="ledger" label="the drift ledger" />}
+      >
         <Fields>
           <Field label="Stream">
             <code className="font-mono break-all">{d.run.stream}</code>
@@ -346,7 +342,7 @@ function RunBody({ d }: { d: RunDetail }) {
           </Field>
           <Field label="Ledger entry">{d.run.seq}</Field>
           <Field label="Manifest SHA-256 (ledger)">
-            <Hash value={d.run.manifestSha256} />
+            <Hash value={d.run.manifestSha256} what="manifest SHA-256" />
           </Field>
           <Field label="Drift signatures">{d.run.driftSignatures}</Field>
           <Field label="Drift events caused">{d.run.driftEvents}</Field>
@@ -363,7 +359,7 @@ function RunBody({ d }: { d: RunDetail }) {
             )}
           </Field>
           <Field label="Manifest SHA-256 (disk)">
-            <Hash value={d.pack.manifestSha256} empty="(no manifest)" />
+            <Hash value={d.pack.manifestSha256} empty="(no manifest)" what="pack manifest SHA-256" />
           </Field>
           <Field label="Matches the ledger">
             {d.pack.matchesLedger ? (
@@ -459,10 +455,17 @@ function RunBody({ d }: { d: RunDetail }) {
                 )}
               </Field>
               <Field label="Result hash">
-                <Hash value={m.resultHash} />
+                <Hash value={m.resultHash} what="result hash" />
               </Field>
-              <Field label="Configuration fingerprint">
-                <Hash value={m.configurationFingerprint} />{" "}
+              <Field
+                label={
+                  <>
+                    Configuration fingerprint{" "}
+                    <HelpTip term="fingerprint" label="a configuration fingerprint" />
+                  </>
+                }
+              >
+                <Hash value={m.configurationFingerprint} what="configuration fingerprint" />{" "}
                 <span className="text-muted">
                   ({m.configurationComponents.length} components)
                 </span>{" "}
@@ -602,6 +605,8 @@ export function RunPage() {
             Run <span className="font-mono text-xl break-all">{runId}</span>
           </>
         }
+        summary="This run's verdict, findings, verifier checks and downloads."
+        actions={<CopyButton value={runId} what="run ID" className="h-8 w-8 border border-border-strong" />}
       >
         The ledger&apos;s record of this run, a summary of its signed manifest,
         and the offline verifier&apos;s checks, computed by the server on this

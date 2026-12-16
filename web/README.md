@@ -9,18 +9,20 @@ the server did not serve on the current page visit. Stack decision: ADR-0005.
 
 | Route | API | What it shows |
 |---|---|---|
-| `/` | `GET /api/v1/streams`, `GET /api/v1/heads` | Totals; the provider × evidence-type matrix (FR-WEB-01, UJ-1; `src/lib/matrix.ts`): rows are providers, columns evidence types, grouped from the stream names `provider/evidenceType/fixture/recipe`; each cell shows the most severe latest verdict of its streams as text and icon, the last run and the last PASS (the oldest of the streams' latest PASS, so every stream passed at or after it) with links, open drift issues and gap slots with links to the filtered Drift and Gaps pages; a combination without a test stream, or with no run, says "not tested"; the status rules are printed under the table. Per-stream verdict counts, last run, open drift issues, gap slots; the verified ledger state; published ledger heads and whether the served ledger contains each (`consistent: false` is shown as an alert). |
-| `/runs?stream=&verdict=&cursor=` | `GET /api/v1/runs` | Runs newest first, filters, cursor paging ("Next page", "First page"). A "Compare" checkbox per run: with exactly two ticked (kept across pages and filters), "Compare selected runs" opens `/runs/compare` with the run recorded first in the ledger as run A. |
+| `/?q=&sort=` | `GET /api/v1/streams`, `GET /api/v1/heads` | Totals; the provider × evidence-type matrix (FR-WEB-01, UJ-1; `src/lib/matrix.ts`): rows are providers, columns evidence types, grouped from the stream names `provider/evidenceType/fixture/recipe`; each cell shows the most severe latest verdict of its streams as text and icon, the last run and the last PASS (the oldest of the streams' latest PASS, so every stream passed at or after it) with links, open drift issues and gap slots with links to the filtered Drift and Gaps pages; a combination without a test stream, or with no run, says "not tested"; the status rules are printed under the table. Per-stream verdict counts, last run, open drift issues, gap slots (a `DataTable`: search, sort, columns, CSV); the verified ledger state; published ledger heads and whether the served ledger contains each (`consistent: false` is shown as an alert). |
+| `/runs?stream=&verdict=&from=&to=&provider=&limit=&cursor=&q=&sort=&sel=` | `GET /api/v1/runs` | Runs newest first. Server filters: stream, verdict, first and last UTC day (`from`/`to`, both included), page size (`limit`, 25/50/100/200, default from Settings); `provider` narrows the loaded page by the stream name's provider and says so. Search, sort, columns and CSV export over the loaded rows (`DataTable`). Cursor paging ("Next page", "First page"). A "Compare" checkbox per run: with exactly two ticked, "Compare selected runs" opens `/runs/compare` with the run recorded first in the ledger as run A; the ticks are kept in the URL (`sel=run_…~ledgerEntry`), so they survive pages, filters and a reload. |
 | `/runs/compare?a=&b=` | `GET /api/v1/runs/{runId}` (twice) | Compares the configuration fingerprints of any two runs (PRD FR-EVD-04): both runs with their stream, time, ledger verdict, pack verification and fingerprint SHA-256; every component of either run with its hash on each side and its result (`same`, `changed`, `only in run A/B`, so a component one run lacks is shown, not dropped); for each differing component, its value in each run as a line diff of key-sorted JSON (the drift issue page's diff table, `src/components/LineDiff.tsx`). Values come from the API's `configurationComponents`, given only when the server checked they hash to the recorded component hash; a component the server cannot describe (for example one added to the engine later) is compared by name and hash only. The comparison is computed in the browser (`src/lib/fingerprint.ts`) and decides nothing: "Configuration changed" or "Same configuration", never a verdict. A form takes two run IDs (a malformed one is reported next to its field, nothing is fetched); "Swap A and B". Linked from each run page ("Compare with another run") and from a drift issue's "Our configuration" (its baseline and first-seen runs). |
 | `/runs/:runId` | `GET /api/v1/runs/{runId}` | Ledger verdict vs the verifier's recomputed verdict, all verifier checks, pack state, trust sources, signed manifest summary, link to the HTML report (`/api/v1/runs/{runId}/report`, new tab, never framed). When the pack verifies: "Download report (PDF)" (`/api/v1/runs/{runId}/report.pdf`) and "Download evidence pack (ZIP)" (`/api/v1/runs/{runId}/pack`), plain `<a href download>` links, and the `emverify` command for the unzipped pack. |
-| `/drift?status=&stream=` | `GET /api/v1/drift/issues`, `GET /api/v1/drift/events` | Issues (default `open`) and status transitions, each a cursor-paged list with "Load more" (`useInfiniteQuery`). |
+| `/drift?status=&stream=&q=&sort=&eq=&esort=` | `GET /api/v1/drift/issues`, `GET /api/v1/drift/events` | Issues (default `open`) and status transitions, each a cursor-paged list with "Load more" (`useInfiniteQuery`), each with its own search and sort (`q`/`sort` for issues, `eq`/`esort` for events), columns and CSV export. |
 | `/drift/issue?stream=&signature=` | `GET /api/v1/drift/issues/detail` | One drift issue (UJ-2), linked from the Drift page's issues and events and the Weekly page's open issues. Header (status, rule, severity, class, error category, open since with its age at the time of the response, or resolved at; first/last seen; stream; signature). "What changed": the rule's catalogue text, the runs compared (baseline = last PASS before the issue first appeared, first and latest run that saw it) with each pack's state, the findings and the affected items. "Before / after": each item's canonical record side by side as a line diff of key-sorted JSON (`src/lib/diff.ts`, LCS, no dependency); changed lines carry `-`/`+` as text and "removed:"/"added:" for screen readers, never colour alone; the recorded request of each side. "Our configuration": says plainly whether any fingerprint component changed between baseline and first failing run, with the per-component hashes. "State history": the issue's transitions. Anything the server could not back (no baseline, a pack that does not verify, no item key) is stated, not filled in. |
-| `/gaps?stream=` | `GET /api/v1/gaps` | Scheduled slots with no run, with the reason in words; cursor-paged with "Load more". |
+| `/gaps?stream=&q=&sort=` | `GET /api/v1/gaps` | Scheduled slots with no run, with the reason in words; cursor-paged with "Load more"; search, sort, columns, CSV export. |
 | `/weekly?week=YYYY-Www` | `GET /api/v1/weekly` | Weekly Drift Report: week picker (previous / next started week / last complete week, the server's default), summary tiles, per-stream status (text + icon), provider changes flagged as drift candidates, the note and `statusRules` verbatim, link to `/api/v1/weekly/report?week=` (new tab), "Download PDF" (`/api/v1/weekly/report.pdf?week=`, `<a href download>`). |
 | `/packs?from=YYYY-MM-DD&to=YYYY-MM-DD&streams=` | `GET /api/v1/packs/preview`, `GET /api/v1/streams` | Period pack preview (UJ-4, F-WEB-04, ADR-0012 slice 1). Form: first and last day (UTC, both included) and stream checkboxes (none ticked = every stream; a text field when the stream list is unavailable). The days are sent as `from=<first>T00:00:00Z&to=<day after last>T00:00:00Z`, both inclusive as in `emctl bundle`, so consecutive periods leave no instant uncovered (`src/lib/period.ts`). Shows the statement that failing, INCONCLUSIVE and flaky runs cannot be excluded and that only the period and streams narrow the pack; totals; blockers (`role="alert"`); the `emctl bundle` and `emverify` commands with Copy buttons (the result, "Copied." or "Copy failed", is announced in a `role="status"`) and the variables they use; every run with a verdict badge, a flaky badge and "Included, cannot be excluded" (lock icon and text) for every run that did not pass or is flaky; no checkbox or button in the run list; per-stream counts (a stream with no run is listed), gaps, drift events, open issues at the period end, plan versions, configuration fingerprints, the limitations registry version and hash. |
-| `/alerts?state=` | `GET /api/v1/alerts/deliveries` | Alert delivery history (PRD FR-ALR-03, ALERTS.md §2), read only. Totals by state over the whole history (tiles); a state filter (delivered, pending, failed; "Apply filter"); a table of deliveries, newest last attempt first: state badge (text + icon), delivery ID linking to the detail page, destination kind and host, alert kind and ledger entry, attempts, first and last attempt (UTC), last outcome with HTTP status, error class and redacted error. Says when the store has no delivery history (`recorded: false`), when more deliveries match than the server's default limit of 100 (`truncated`), and how many history lines could not be read. A 403 (the route needs `alerts:admin`; a server without sign-in grants `read` only) is shown as "This page needs the alerts:admin permission", with the server's detail and `emctl alerts history` as the alternative; no redirect. |
+| `/alerts?state=&q=&sort=` | `GET /api/v1/alerts/deliveries` | Alert delivery history (PRD FR-ALR-03, ALERTS.md §2), read only. Totals by state over the whole history (tiles); a state filter (delivered, pending, failed; "Apply filter"); a table of deliveries (search, sort, columns, CSV export), newest last attempt first: state badge (text + icon), delivery ID linking to the detail page, destination kind and host, alert kind and ledger entry, attempts, first and last attempt (UTC), last outcome with HTTP status, error class and redacted error. Says when the store has no delivery history (`recorded: false`), when more deliveries match than the server's default limit of 100 (`truncated`), and how many history lines could not be read. A 403 (the route needs `alerts:admin`; a server without sign-in grants `read` only) is shown as "This page needs the alerts:admin permission", with the server's detail and `emctl alerts history` as the alternative; no redirect. |
 | `/alerts/:deliveryId` | `GET /api/v1/alerts/deliveries?deliveryId=` | One delivery: state, destination, alert, attempts, first and last attempt, and every attempt oldest first (time, destination kind and host, attempt number, outcome with its meaning, HTTP status, error class, redacted error, retry wait or `notBefore`), plus the `emctl alerts redeliver` command for it. 404 (unknown delivery) and 403 are shown as on the list page. |
-| `/changes?candidates=true&source=&before=` | `GET /api/v1/changes` | Provider change log, drift candidates, spec diffs, `nextBefore` paging. A 404 means "no change watcher configured". Links to `/api/v1/feed.atom`. |
+| `/changes?candidates=true&source=&before=&limit=&q=` | `GET /api/v1/changes` | Provider change log, drift candidates, spec diffs, `nextBefore` paging, page size. Search within the loaded entries (`q`, not sent to the server) and CSV export of the entries shown. A 404 means "no change watcher configured". Links to `/api/v1/feed.atom`. |
+| `/help` | none | Getting started: the usual path through the app, a glossary of the terms it uses (`src/lib/glossary.ts`, the same text as the inline `?` help buttons), keyboard and search tips, and what the results are and are not. Static; open to every caller, an External Auditor included. |
+| `/settings` | none | Preferences kept in this browser only (see "User control"): theme, table density, motion, time display (UTC or the browser's zone with its offset), default page size, auto-refresh, single-key shortcuts, saved views; "Reset to defaults". Open to every caller. |
 
 ## Honest-data rules (enforced in code and tests)
 
@@ -36,7 +38,11 @@ the server did not serve on the current page visit. Stack decision: ADR-0005.
   the pages loaded so far are hidden and the list can be loaded again from the first page.
 - Problem documents (RFC 9457) are shown with status, type, title and the server's detail. Problems
   are not retried; only network failures are (twice).
-- Timestamps are shown in UTC with an explicit zone. Hashes and IDs are shown in full.
+- Timestamps are shown in UTC with an explicit zone; Settings can show them in the browser's time zone,
+  always with the UTC offset written out and the UTC time in the tooltip. CSV exports keep the API's UTC
+  timestamps. Hashes and IDs are shown in full.
+- Search, sort and CSV export work on the rows the server returned for the page, and the page says
+  so ("3 of 50 loaded runs match"); they never stand in for the server's filters.
 - External links from the change log are rendered only for `http:`/`https:` URLs.
 - Wording rules (CLAUDE.md rule 6) are checked by `src/wording.test.ts`.
 
@@ -66,11 +72,44 @@ app never sees a token (`src/lib/auth.ts`).
 - No inline scripts, no inline styles (ESLint forbids `style=` and `dangerouslySetInnerHTML`), no
   `eval`, no third-party CDNs, fonts or analytics. The theme is applied before first paint by
   `public/theme-init.js`, an external file, because the CSP forbids inline scripts.
-- Only the theme preference (`em-theme`) is stored in `localStorage`; the time of the last login
-  redirect (loop guard) in `sessionStorage`. Nothing sensitive is stored.
+- `localStorage` holds only display preferences: `em-theme` (theme), `em-prefs` (density, motion, time
+  display, page size, auto-refresh, shortcuts, sidebar collapsed), `em-views` (saved views: page path,
+  name and URL search parameters) and `em-columns` (hidden columns per table); every value is
+  validated on read. The time of the last login redirect (loop guard) is in `sessionStorage`. Nothing
+  sensitive is stored, and nothing of it is sent to the server.
 - The production bundle runs under this policy (`vite preview` sends it; checked with Playwright,
   zero violations):
   `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
+
+## User control
+
+No UI framework or new dependency was added for this; the pieces are small modules over React and
+TanStack Router/Query (stores via `useSyncExternalStore`, no providers).
+
+- **App shell** (`src/components/Layout.tsx`): sidebar with grouped navigation and icons
+  (`src/lib/nav.ts`, shared by the sidebar, breadcrumbs, command palette and `g` shortcuts),
+  collapsible to icons and remembered; a drawer under 1024 px (focus moved in and back, the page
+  `inert`, Escape closes it); a top bar with breadcrumbs, the organisation name or switcher
+  (ADR-0018), "Search or jump to…" (Ctrl/Cmd+K), Refresh with the last-updated time and optional
+  auto-refresh, keyboard shortcuts (`?`), theme and the signed-in user.
+- **Command palette** (`CommandPalette.tsx`): pages, actions, streams, the latest 200 runs, drift
+  issues, a pasted run ID or ISO week; a native modal `<dialog>` with a combobox and listbox.
+- **Keyboard shortcuts** (`src/lib/shortcuts.ts`): Ctrl/Cmd+K, `?`, `/` (search the page), `r`
+  (refresh), `[` (sidebar), `g` then a page key. Single-key shortcuts can be turned off in Settings
+  (WCAG 2.1.4) and never fire while typing or inside a dialog.
+- **Tables** (`DataTable.tsx`): search over the loaded rows, sortable headers (`aria-sort`; ascending,
+  descending, off), column chooser (remembered per table), CSV export of exactly the rows and
+  columns on screen (`src/lib/csv.ts`: RFC 4180, UTF-8 BOM, a leading `=`, `+`, `-`, `@`, tab or CR is
+  prefixed with `'` so no field runs as a spreadsheet formula), a toast confirming the file name.
+- **URL state** (`src/lib/listParams.ts`): filters, search, sort, page size and ticked runs live in the
+  URL (validated per route in `src/router.tsx`), so a reload, the back button or a shared link
+  restores them. **Saved views** (`ListControls.tsx`, `src/lib/views.ts`) store a page's URL
+  parameters under a name.
+- **Copy buttons** next to run IDs and hashes (`CopyButton.tsx`, `Hash.tsx`), announced by a toast.
+- **Help**: `/help` (Getting started) and `HelpTip` toggletips next to technical terms.
+- **Loading and errors**: placeholder bars with a "Loading …" status; errors keep the problem
+  document and add "Try again" and, when the server sends `X-Request-Id`, the request ID (the
+  server sends none today).
 
 ## Accessibility (WCAG 2.2 AA target)
 
@@ -79,8 +118,9 @@ after client-side navigation, visible 3 px focus outlines, keyboard-focusable sc
 tables, `th scope`, table captions, form labels, filter forms with an explicit "Apply" button (no
 change of context on input). Verdicts and statuses always carry text and an icon with a distinct
 shape; colour is never the only signal. Colour tokens (`src/index.css`) are checked with axe-core
-in Chromium by the E2E tests on every page in the light theme and on the Overview in the dark
-theme (no serious or critical violation, contrast included);
+in Chromium by the E2E tests on every page in the light theme and on the Overview, Compare,
+Settings and Getting started pages in the dark theme, and with the command palette, the mobile
+drawer and an inline help panel open (no serious or critical violation, contrast included);
 unit tests run axe-core in jsdom (contrast disabled there because jsdom cannot compute colours).
 
 ## Commands
@@ -141,7 +181,9 @@ server address the script sets (`EM_E2E_BASE_URL`).
 | `pages.spec.ts` | | Gaps (3 missed slots, reason in words); Weekly Drift Report for the week of the runs (status text and icon per stream, rules, PDF download); provider changes (candidate flag, filter, external links in a new tab); alert deliveries answer 403 on a server without sign-in and the page explains `alerts:admin`. |
 | `public.spec.ts` | F-WEB-08 | The public methodology and known-limitations pages (static files from `emctl public`, ADR-0016, opened from disk): one h1, scope note, navigation between them, no console or CSP errors, the style applied under the page's own CSP, axe in light and dark, skip link and visible focus, the methodology contents list, and a source link with an access date for every limitation and provider cap. |
 | `auditor.spec.ts` | F-ADM-08, FR-ADM-05 (part) | A browser sending the grant token sees "Your auditor access" with the granted run and no main navigation (axe); the run page opens and the pack fetched with the token **verifies with `emverify`**; another run shows the 403 explanation; over the API the granted run's detail, report and pack answer 200, another run, the run list, the streams and the feed 403; without the token 401. The browser sends the token as a header (a real auditor browser uses a session cookie; OIDC is not exercised here). |
-| `a11y.spec.ts`, `keyboard.spec.ts` | FR-WEB-07 (part) | Dark theme chosen, kept across reload, axe in dark; system theme follows the browser; skip link; every main navigation link reached with Tab in order, visible focus outline, Enter opens it and focus moves to the page heading; keyboard-only journeys UJ-1→UJ-2 (to the Change Event download), UJ-3 (filter, open run, pack download), UJ-4 (type the period, preview). |
+| `shell.spec.ts` | FR-WEB-07 (part) | Command palette (Ctrl+K, part of a run ID, Enter opens the run, focus on the heading, Escape returns focus); `?` shortcuts and `g d`; the sidebar collapses and stays collapsed after a reload; on a 390 x 844 phone the navigation is a drawer (opened, page inert, Escape, focus back, a link closes it); Getting started and an inline help toggletip from the keyboard, axe in light and dark. |
+| `control.spec.ts` | | Runs: verdict filter, search, sort and two ticked runs survive a reload; Export CSV downloads exactly the rows on screen (header and run IDs checked against the API); Settings: dark theme, compact density and local time kept across a reload, local times show their offset, Reset to defaults; a saved view of the Drift page reopened from Settings. |
+| `a11y.spec.ts`, `keyboard.spec.ts` | FR-WEB-07 (part) | Dark theme chosen, kept across reload, axe in dark; system theme follows the browser; skip link; every main navigation link (Getting started and Settings included) reached with Tab in order, visible focus outline, Enter opens it and focus moves to the page heading; keyboard-only journeys UJ-1→UJ-2 (to the Change Event download), UJ-3 (filter, open run, pack download), UJ-4 (type the period, preview). |
 
 Not covered by E2E, because the product does not have it yet: FR-WEB-02's "from an alert link"
 (alerts carry no link to the web app; the test starts from the Overview), FR-WEB-05 (alert

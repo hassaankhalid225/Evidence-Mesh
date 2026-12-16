@@ -24,6 +24,7 @@ import {
   th,
   thNum,
 } from "../components/Page";
+import { HelpTip } from "../components/HelpTip";
 import { QueryView } from "../components/QueryView";
 import { field } from "../components/StreamFilter";
 import { Time } from "../components/Time";
@@ -136,7 +137,7 @@ function PeriodForm({ search }: { search: PacksSearch }) {
   return (
     <form
       aria-labelledby="pack-form-heading"
-      className="mb-6 space-y-4 rounded-md border border-border bg-surface p-4"
+      className="em-no-print mb-6 space-y-4 rounded-lg border border-border bg-bg p-4 shadow-card"
       onSubmit={(e) => {
         e.preventDefault();
         const form = e.currentTarget;
@@ -204,9 +205,9 @@ function Tiles({ p }: { p: PackPreview }) {
   return (
     <dl className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
       {tiles.map((t) => (
-        <div key={t.label} className="rounded-md border border-border bg-surface p-3">
+        <div key={t.label} className="rounded-lg border border-border bg-bg p-4 shadow-card">
           <dt className="text-xs font-medium text-muted">{t.label}</dt>
-          <dd className="text-2xl font-bold tabular-nums">{t.value}</dd>
+          <dd className="mt-1 text-2xl font-semibold text-fg tabular-nums">{t.value}</dd>
         </div>
       ))}
     </dl>
@@ -319,7 +320,7 @@ function RunsTable({ p }: { p: PackPreview }) {
               </td>
               <td className={td}>
                 {r.configurationFingerprint ? (
-                  <Hash value={r.configurationFingerprint} />
+                  <Hash value={r.configurationFingerprint} copy={false} />
                 ) : (
                   <span className="text-xs text-muted">not recorded</span>
                 )}
@@ -497,7 +498,7 @@ function PlanVersions({ p }: { p: PackPreview }) {
           {p.configurations.map((c, i) => (
             <li key={i}>
               {c.recorded ? (
-                <Hash value={c.sha256} />
+                <Hash value={c.sha256} what="SHA-256" />
               ) : (
                 <span className="text-muted">not recorded (older ledger entries)</span>
               )}
@@ -583,8 +584,8 @@ function PreviewBody({ p }: { p: PackPreview }) {
       <Section title="Known-limitations registry" id="pack-limits-heading">
         <p className="text-sm">
           Registry <code className="font-mono">{p.limitationsRegistry.version}</code>, hash{" "}
-          <Hash value={p.limitationsRegistry.hash} empty="not available" />. Each run&apos;s signed plan lists the
-          limitations that run applied.
+          <Hash value={p.limitationsRegistry.hash} empty="not available" what="limitations registry hash" />. Each
+          run&apos;s signed plan lists the limitations that run applied.
         </p>
       </Section>
       <blockquote className="mb-6 border-l-4 border-border-strong pl-3 text-sm">{p.wording}</blockquote>
@@ -614,7 +615,11 @@ export function PacksPage() {
   const search = route.useSearch();
   return (
     <>
-      <PageHeader title="Period Validation Evidence Pack">
+      <PageHeader
+        title="Period Validation Evidence Pack"
+        summary="Preview the validation evidence of a period before it is built."
+        help={<HelpTip term="periodPack" label="a period pack" />}
+      >
         Preview what a period pack would contain: every run of the chosen days and streams, with its verdict, and the
         commands that build and check the pack. The server only reads; the pack is built and signed by{" "}
         <code className="font-mono">emctl bundle</code> on a machine that holds the publisher&apos;s signing key.

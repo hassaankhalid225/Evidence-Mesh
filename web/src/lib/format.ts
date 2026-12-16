@@ -14,6 +14,52 @@ export function formatUTC(iso: string | null | undefined): string {
   );
 }
 
+/** The browser's IANA time zone ("Asia/Karachi"); "UTC" when it cannot be read. */
+export function browserTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+/**
+ * "2026-12-01 14:00:02 UTC+05:00" in the given IANA time zone (the browser's by default): the
+ * same fixed format as formatUTC, with the zone's offset at that instant written out, so a local
+ * time is never ambiguous. The input unchanged when it is not a valid date.
+ */
+export function formatLocal(iso: string | null | undefined, timeZone = browserTimeZone()): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+      timeZoneName: "longOffset",
+    }).formatToParts(d);
+  } catch {
+    return formatUTC(iso);
+  }
+  const get = (t: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === t)?.value ?? "";
+  const zone = get("timeZoneName").replace(/^GMT/, "UTC");
+  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")} ${
+    zone === "UTC" ? "UTC+00:00" : zone
+  }`;
+}
+
+/** The offset of a time zone now, as "UTC+05:00". */
+export function zoneOffsetNow(timeZone = browserTimeZone(), nowMs = Date.now()): string {
+  return formatLocal(new Date(nowMs).toISOString(), timeZone).split(" ")[2] ?? "UTC+00:00";
+}
+
 export interface StreamParts {
   provider: string;
   evidenceType: string;

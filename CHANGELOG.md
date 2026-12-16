@@ -695,6 +695,23 @@ versioning: [SemVer](https://semver.org/).
     list can be filtered by `SEED_INCOMPLETE`, and the run report has a seed verification section;
   - simulator fault knobs `lostItemsPerContainer` and `lostItemId`, and the named profile
     `seed-item-lost` (`emctl demo --drift seed-item-lost`).
+- **Web app redesign: a professional, user-controlled dashboard** (no new dependency; no new API
+  endpoint, nothing written to the server).
+  - Design system refresh (`docs/product/03-DESIGN-SYSTEM.md`): new light and dark tokens with the
+    checked WCAG 2.2 AA contrast pairs, density, elevation and print styles; the public pages use
+    the same tokens.
+  - App shell: grouped sidebar with icons (collapsible, remembered; a drawer on phones), top bar
+    with breadcrumbs, the organisation name or switcher, Refresh with last-updated time and
+    optional auto-refresh, a command palette (Ctrl/Cmd+K: pages, streams, runs, drift issues) and
+    keyboard shortcuts (`?`, `g` then a page key; single-key shortcuts can be turned off).
+  - User control: Settings page (theme, density, motion, UTC or local time with its offset,
+    default page size, auto-refresh, shortcuts, saved views; this browser only); every list can be
+    searched, sorted, narrowed to chosen columns and exported as CSV (formula-injection guard);
+    filters, search, sort, page size and the runs ticked for comparison live in the URL, so a
+    reload or a shared link keeps them; saved views; copy buttons for run IDs and hashes.
+  - Help: a Getting started page with the usual path and a glossary, inline `?` help next to
+    technical terms, one-line page summaries, loading placeholders, Try again on errors (with the
+    server's request ID when it sends one), clearer empty states, print styles for report pages.
 
 ### Changed
 - Drift attribution ("the provider changed" or "we changed", FR-DRF-06): a changed `build` or
