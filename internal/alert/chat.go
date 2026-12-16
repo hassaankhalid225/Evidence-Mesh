@@ -175,8 +175,11 @@ func facts(a Alert) [][2]string {
 			out = append(out, [2]string{"Detail", clip(g.Detail)})
 		}
 	}
-	return append(out, [2]string{"Alert ID", a.ID}, [2]string{"Ledger entry", strconv.Itoa(a.LedgerSeq)},
-		[2]string{"At", a.At})
+	out = append(out, [2]string{"Alert ID", a.ID})
+	if a.LedgerSeq >= 0 { // a delivery test comes from no ledger entry
+		out = append(out, [2]string{"Ledger entry", strconv.Itoa(a.LedgerSeq)})
+	}
+	return append(out, [2]string{"At", a.At})
 }
 
 // slackEscape replaces Slack's control characters with HTML entities.

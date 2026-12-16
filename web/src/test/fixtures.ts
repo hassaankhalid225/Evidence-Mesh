@@ -254,3 +254,158 @@ export const weekly: S["WeeklyReport"] = {
   providerChanges: [],
   changeWatcher: false,
 };
+
+export const RUN_BASE = "run_0a3b5c7d9e1f20304050607080901a2b";
+const SIG = "MEAN-002|general|m-edited||edited";
+const STREAM = "sim/chat/sim-chat-core/sim-list-all";
+const components = (collector: string): Record<string, string> => ({
+  api: "a1".repeat(32),
+  collector,
+  engine: "e1".repeat(32),
+  environment: "e2".repeat(32),
+  fixture: "f1".repeat(32),
+  normalizers: "n1".repeat(32),
+  recipe: "r1".repeat(32),
+  ruleSet: "r2".repeat(32),
+  tenant: "t1".repeat(32),
+});
+const record = (edited: boolean, postedAt: string): S["CanonicalItem"] => ({
+  kind: "chat.message",
+  container: "general",
+  providerId: "i_f4fb0fde6c08f96a",
+  marker: "EM1-ae843708-m-edited",
+  fields: { author: "carol", postedAt, text: "Meeting cancelled. [EM1-ae843708-m-edited]" },
+  deleted: false,
+  edited,
+  rawRef: "93".repeat(32),
+  position: 2,
+});
+const finding: S["IssueFinding"] = {
+  rule: "MEAN-002",
+  class: "meaning",
+  severity: "critical",
+  container: "general",
+  key: "m-edited",
+  childKey: "",
+  field: "edited",
+  providerId: "i_f4fb0fde6c08f96a",
+  expected: "true",
+  observed: "false",
+  rawRef: "93".repeat(32),
+  explanation: "Item was edited after creation, but the collection does not show it as edited.",
+  annotations: [],
+  limitation: "",
+};
+const verifiedPack = {
+  state: "verified",
+  detail: "all checks of the offline verifier passed on this request",
+} as const;
+
+/** An open (confirmed) issue whose baseline and first failing run both verify; nothing on our side changed. */
+export function issueDetail(): S["DriftIssueDetail"] {
+  return {
+    ledger,
+    issue: {
+      stream: STREAM,
+      signature: SIG,
+      rule: "MEAN-002",
+      status: "confirmed",
+      firstSeen: RUN_FAIL,
+      lastSeen: RUN_FAIL,
+      confirmedIn: RUN_FAIL,
+      consecutive: 2,
+      window: [false, true, true],
+    },
+    rule: {
+      id: "MEAN-002",
+      name: "Edit state or history lost",
+      firesWhen: "The edit flag or prior versions the provider is declared to expose are missing or wrong.",
+      class: "meaning",
+      severity: "critical",
+      category: "misinterpretation",
+      ruleSet: "rs-1.0.0",
+    },
+    firstSeenAt: "2026-12-15T22:51:59Z",
+    openSince: "2026-12-15T22:51:59Z",
+    resolvedAt: null,
+    events: [
+      {
+        seq: 12,
+        stream: STREAM,
+        signature: SIG,
+        rule: "MEAN-002",
+        from: "",
+        to: "suspected",
+        runId: RUN_FAIL,
+        at: "2026-12-15T22:51:59Z",
+        configChanged: [],
+      },
+      {
+        seq: 13,
+        stream: STREAM,
+        signature: SIG,
+        rule: "MEAN-002",
+        from: "suspected",
+        to: "confirmed",
+        runId: RUN_FAIL,
+        at: "2026-12-15T23:51:59Z",
+        configChanged: [],
+      },
+    ],
+    baseline: {
+      runId: RUN_BASE,
+      seq: 11,
+      at: "2026-12-15T21:51:59Z",
+      verdict: "PASS",
+      pack: verifiedPack,
+      findings: [],
+    },
+    firstSeenRun: {
+      runId: RUN_FAIL,
+      seq: 12,
+      at: "2026-12-15T22:51:59Z",
+      verdict: "FAIL",
+      pack: verifiedPack,
+      findings: [finding],
+    },
+    lastSeenRun: {
+      runId: RUN_FAIL,
+      seq: 12,
+      at: "2026-12-15T22:51:59Z",
+      verdict: "FAIL",
+      pack: verifiedPack,
+      findings: [finding],
+    },
+    items: [
+      {
+        key: "m-edited",
+        kind: "chat.message",
+        container: "general",
+        marker: "EM1-ae843708-m-edited",
+        before: {
+          runId: RUN_BASE,
+          record: record(true, "2026-12-15T21:52:00Z"),
+          matches: 1,
+          request: {
+            seq: 0,
+            method: "GET",
+            endpoint: "/api/containers/c_1/items?limit=10",
+            status: 200,
+            page: 0,
+            startedAt: "2026-12-15T21:52:01Z",
+            durationMillis: 1,
+            headers: { "content-type": "application/json", "x-sim-api-version": "sim-2026-01" },
+          },
+        },
+        after: { runId: RUN_FAIL, record: record(false, "2026-12-15T22:52:00Z"), matches: 1, request: null },
+      },
+    ],
+    itemsOmitted: 0,
+    configuration: {
+      baseline: { runId: RUN_BASE, recorded: true, sha256: "c5".repeat(32), components: components("c0".repeat(32)) },
+      firstSeen: { runId: RUN_FAIL, recorded: true, sha256: "c5".repeat(32), components: components("c0".repeat(32)) },
+      compared: true,
+      changed: [],
+    },
+  };
+}

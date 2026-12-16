@@ -60,8 +60,18 @@ function Window({ window }: { window: boolean[] }) {
   );
 }
 
-function Signature({ value }: { value: string }) {
-  return <code className="inline-block min-w-56 font-mono text-xs break-all">{value}</code>;
+/** The signature, linked to the issue's detail page (what changed, before / after, our configuration). */
+function Signature({ stream, value }: { stream: string; value: string }) {
+  return (
+    <Link
+      to="/drift/issue"
+      search={{ stream, signature: value }}
+      className="inline-block min-w-56 font-mono text-xs break-all"
+      title="Open the issue detail"
+    >
+      {value}
+    </Link>
+  );
 }
 
 function IssuesTable({ issues }: { issues: DriftIssue[] }) {
@@ -106,7 +116,7 @@ function IssuesTable({ issues }: { issues: DriftIssue[] }) {
               </td>
               <td className={`${td} font-mono text-xs whitespace-nowrap`}>{i.rule}</td>
               <td className={td}>
-                <Signature value={i.signature} />
+                <Signature stream={i.stream} value={i.signature} />
               </td>
               <td className={td}>
                 <dl className="grid grid-cols-[max-content_auto] gap-x-2 gap-y-1 text-xs leading-6">
@@ -190,7 +200,7 @@ function EventsTable({ events }: { events: DriftEvent[] }) {
               </td>
               <td className={`${td} font-mono text-xs whitespace-nowrap`}>{e.rule}</td>
               <td className={td}>
-                <Signature value={e.signature} />
+                <Signature stream={e.stream} value={e.signature} />
               </td>
               <td className={td}>
                 <RunLink id={e.runId} />

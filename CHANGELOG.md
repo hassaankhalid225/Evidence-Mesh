@@ -136,6 +136,9 @@ versioning: [SemVer](https://semver.org/).
   provider, evidence type, stream pattern, kind, drift state and severity. The file names
   environment variables for credentials and is checked before anything is sent.
   `emctl alerts --dry-run` shows which routes each pending alert would go to.
+- `emctl alerts --test`: one delivery-test alert (kind `test`, no ledger entry, no test result) to
+  every destination, routes included whatever their filter; reports each and exits 1 on any
+  failure (PRD FR-WEB-05 test-send).
 - Customer templates (FR-EVD-10, F-EVD-09, F-DRF-07): `emctl templates` writes four separate,
   editable, unsigned documents as DOCX and Markdown, marked "To be completed and signed by the
   customer": end-user requirements, statement of validation/verification completion (FSR Code
@@ -147,6 +150,17 @@ versioning: [SemVer](https://semver.org/).
   authorisation field, and a validity-language lint extends the forbidden-terms lint. Output is
   byte-identical for the same inputs. `internal/templates`, `docs/user-guide/TEMPLATES.md`;
   demo step 9.
+- Drift issue detail (PRD F-WEB-02, UJ-2): `GET /api/v1/drift/issues/detail?stream=&signature=`
+  returns one issue with its transitions, open since / resolved at, the rule's catalogue
+  description, the findings of its signature in the first and last runs that saw it, the
+  affected item's canonical record before (last PASS run before the issue appeared) and after
+  (first run that saw it) with the recorded request, and the configuration fingerprint
+  comparison. Packs are verified on the request; one that is missing, mismatched or unverified
+  contributes nothing and says why. `ETag`/`304` like the lists. Web app: `/drift/issue` page
+  (header, what changed, side-by-side JSON line diff marked with -/+ text, our configuration,
+  state history), linked from the Drift page's issues and events and the Weekly page's open
+  issues. Not yet: raw response bodies, page tokens, linked provider changes, recommended action
+  and change-event export.
 
 ### Changed
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots

@@ -19,7 +19,8 @@ Every alert is derived from one drift-ledger entry (`internal/drift`):
 | Gap `missed` or `failed` | `gap` | medium |
 | Gap `skipped` | `gap` | low |
 
-A run without transitions yields no alert. The mapping is fixed; alerts decide nothing
+A run without transitions yields no alert. A third kind, `test`, comes from no ledger entry (see
+"Delivery test" below). The mapping is fixed; alerts decide nothing
 (ground rule 5). A `drift` alert says whether **our own configuration** changed between the runs
 (`drift.configChanged`); if it did, check that before blaming the provider.
 
@@ -115,6 +116,16 @@ routes:
 - `emctl alerts --routes FILE --dry-run` prints each pending alert with the routes it would go to
   (or `(no route)`), sends nothing and leaves the cursor where it is.
 
+### Delivery test
+
+`emctl alerts --test` (with the same destination flags and `--routes`) sends one alert of kind
+`test`, severity `info`, to every destination: each sink and each route's destination whatever its
+filter. It prints `ok` or `FAILED: <error>` per destination, tries them all, and exits 1 if any
+failed. It reads no ledger and does not touch the cursor. The test alert's `stream` is
+`(delivery test)`, its `ledgerSeq` is -1 (chat and email omit the ledger entry), its summary says
+it carries no test result, and its ID is derived from the send time, so each test is a new alert
+for receivers that deduplicate by ID. Receivers should accept and ignore kind `test`.
+
 
 
 | | Slack incoming webhook | Microsoft Teams Workflows webhook |
@@ -179,7 +190,7 @@ def verify(secret: bytes, ts: str, sig: str, body: bytes, tolerance=300) -> bool
 
 | Field | Meaning |
 |---|---|
-| `schema`, `id`, `kind` (`drift` / `gap`), `severity` | as above |
+| `schema`, `id`, `kind` (`drift` / `gap` / `test`), `severity` | as above |
 | `stream` | `provider/evidenceType/fixture/recipe` |
 | `summary` | one plain-English line |
 | `ledgerSeq`, `entryHash`, `at` | the source ledger entry and its time |
@@ -192,6 +203,6 @@ never customer data (there is none in v1) and never credentials.
 
 ## 5. Not built yet
 
-Alert digests, routes managed from the web app (an alerts page, M7) and a test-send of one route.
+Alert digests and routes managed from the web app (an alerts page, M7).
 The weekly summary of the same ledger is the Weekly Drift Report (`WEEKLY_REPORT.md`); it can be
 emailed (`WEEKLY_REPORT.md` §6). Delivery from `emserver` (when the scheduler role moves there) will use the same cursor.

@@ -7,6 +7,7 @@ import {
   api,
   type ChangesQuery,
   type DriftEventsQuery,
+  type DriftIssueQuery,
   type DriftIssuesQuery,
   type GapsQuery,
   type PageFilters,
@@ -21,6 +22,7 @@ export const keys = {
   runs: (q: RunsQuery) => ["ledger", "runs", q] as const,
   run: (id: string) => ["ledger", "run", id] as const,
   driftIssues: (q: PageFilters<DriftIssuesQuery>) => ["ledger", "drift", "issues", q] as const,
+  driftIssue: (q: DriftIssueQuery) => ["ledger", "drift", "issue", q] as const,
   driftEvents: (q: PageFilters<DriftEventsQuery>) => ["ledger", "drift", "events", q] as const,
   gaps: (q: PageFilters<GapsQuery>) => ["ledger", "gaps", q] as const,
   heads: ["ledger", "heads"] as const,
@@ -65,6 +67,8 @@ export const gapsQuery = (q: PageFilters<GapsQuery>) =>
     initialPageParam: null as string | null,
     getNextPageParam: nextCursor,
   });
+export const driftIssueQuery = (q: DriftIssueQuery) =>
+  queryOptions({ queryKey: keys.driftIssue(q), queryFn: ({ signal }) => api.driftIssue(q, signal) });
 export const headsQuery = () => queryOptions({ queryKey: keys.heads, queryFn: ({ signal }) => api.heads(signal) });
 export const changesQuery = (q: ChangesQuery) =>
   queryOptions({ queryKey: keys.changes(q), queryFn: ({ signal }) => api.changes(q, signal) });

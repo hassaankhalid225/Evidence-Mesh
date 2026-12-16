@@ -325,6 +325,55 @@ paths:
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "503": {$ref: "#/components/responses/LedgerUnverified"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/drift/issues/detail:
+    get:
+      operationId: getDriftIssue
+      tags: [drift]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: One drift issue in detail (what changed, since when)
+      description: |
+        One tracked issue (as in `GET /api/v1/drift/issues`) with its status transitions, the
+        rule's description from this server's rule catalogue, the findings of its signature in
+        the run that first saw it and in the run that last saw it, the affected item's canonical
+        record in the baseline run (the stream's last PASS run before the issue first appeared)
+        and in the first run that saw it, and the configuration fingerprints of those two runs.
+        Stream and signature are query parameters because signatures contain `|` and streams `/`.
+
+        The issue, events and fingerprints come from the verified ledger. Findings and records
+        come from the run packs, each verified on this request (the same checks as
+        `GET /api/v1/runs/{runId}`); a pack that is missing, does not match the ledger or does
+        not verify contributes nothing, and its `pack.state` says why. Nothing is inferred: no
+        recommended action, no provider change links and no raw response bodies.
+      parameters:
+        - name: stream
+          in: query
+          required: true
+          description: The issue's stream (exact match).
+          schema: {type: string, maxLength: 512}
+        - name: signature
+          in: query
+          required: true
+          description: The issue's signature, `rule|container|key|childKey|field` (exact match).
+          schema: {type: string, maxLength: 512}
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: The issue and what the verified ledger and packs hold about it.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DriftIssueDetail"}
+        "304": {$ref: "#/components/responses/NotModified"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "404":
+          description: The ledger has no such stream, or tracks no issue with this signature in it.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        default: {$ref: "#/components/responses/Error"}
   /api/v1/gaps:
     get:
       operationId: listGaps
@@ -1004,6 +1053,204 @@ components:
           type: array
           items: {$ref: "#/components/schemas/DriftIssue"}
         nextCursor: {type: [string, "null"], maxLength: 512, description: "Cursor of the next page; null on the last page."}
+    RuleInfo:
+      description: A rule of this server's reconciliation rule catalogue (the source of the generated table in RULES.md and `emctl rules`).
+      type: object
+      additionalProperties: false
+      required: [id, name, firesWhen, class, severity, category, ruleSet]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        firesWhen: {type: string, description: "When the rule fires, in plain language."}
+        class: {type: string, enum: [completeness, meaning, structure, identity, cosmetic, transport, expected]}
+        severity: {type: string, enum: [critical, major, minor, info]}
+        category: {type: string, description: "SWGDE 12-Q-001 / FSR-G-218 error category, or none."}
+        ruleSet: {type: string, description: "The catalogue version the description comes from."}
+    IssueFinding:
+      description: A finding with the issue's signature, as recorded in a verified pack (empty strings for fields the finding does not set).
+      type: object
+      additionalProperties: false
+      required: [rule, class, severity, container, key, childKey, field, providerId, expected, observed, rawRef, explanation, annotations, limitation]
+      properties:
+        rule: {type: string}
+        class: {type: string}
+        severity: {type: string}
+        container: {type: string}
+        key: {type: string, description: "Fixture item key."}
+        childKey: {type: string}
+        field: {type: string}
+        providerId: {type: string}
+        expected: {type: string}
+        observed: {type: string}
+        rawRef: {type: string, description: "SHA-256 of the raw capture the item came from."}
+        explanation: {type: string}
+        annotations:
+          type: array
+          items: {type: string}
+        limitation: {type: string, description: "Known-limitation ID when the finding is expected."}
+    IssuePack:
+      description: |
+        Whether a run's pack could be used. `verified`: every verifier check passed on this
+        request. `missing`: no pack in the store. `mismatch`: manifest.json differs from the hash
+        in the ledger. `unverified`: a check failed. `unreadable`: a data file could not be read
+        as verified. Only a `verified` pack contributes findings and item records.
+      type: object
+      additionalProperties: false
+      required: [state, detail]
+      properties:
+        state: {type: string, enum: [verified, missing, mismatch, unverified, unreadable]}
+        detail: {type: string}
+    IssueRun:
+      type: object
+      additionalProperties: false
+      required: [runId, seq, at, verdict, pack, findings]
+      properties:
+        runId: {$ref: "#/components/schemas/RunId"}
+        seq: {type: integer, minimum: 0}
+        at: {type: string, format: date-time}
+        verdict: {$ref: "#/components/schemas/Verdict"}
+        pack: {$ref: "#/components/schemas/IssuePack"}
+        findings:
+          description: Findings of this run with the issue's signature; empty unless the pack is verified.
+          type: array
+          items: {$ref: "#/components/schemas/IssueFinding"}
+    CanonicalItem:
+      description: An evidence item in EvidenceMesh's canonical form (internal/model.Item), as the pack's collection.json holds it.
+      type: object
+      additionalProperties: false
+      required: [kind, fields, deleted, edited, position]
+      properties:
+        key: {type: string}
+        kind: {type: string}
+        container: {type: string}
+        parent: {type: string}
+        providerId: {type: string}
+        marker: {type: string}
+        fields:
+          type: [object, "null"]
+          additionalProperties: {type: string}
+        expect:
+          type: object
+          additionalProperties: {type: string}
+        deleted: {type: boolean}
+        edited: {type: boolean}
+        history:
+          type: array
+          items:
+            type: [object, "null"]
+            additionalProperties: {type: string}
+        children:
+          type: array
+          items: {$ref: "#/components/schemas/CanonicalItem"}
+        rawRef: {type: string}
+        position: {type: integer}
+    ItemRequest:
+      description: The recorded HTTP exchange whose raw capture produced the item (allow-listed response headers only; request headers are never recorded).
+      type: object
+      additionalProperties: false
+      required: [seq, method, endpoint, status, page, startedAt, durationMillis, headers]
+      properties:
+        seq: {type: integer}
+        method: {type: string}
+        endpoint: {type: string, description: "Path and query, never credentials."}
+        status: {type: integer}
+        page: {type: integer}
+        startedAt: {type: string}
+        durationMillis: {type: integer}
+        headers:
+          type: object
+          additionalProperties: {type: string}
+    ItemSnapshot:
+      type: object
+      additionalProperties: false
+      required: [runId, record, matches, request]
+      properties:
+        runId: {$ref: "#/components/schemas/RunId"}
+        record:
+          description: The collected item; null when the collection returned no item matching it.
+          oneOf:
+            - {$ref: "#/components/schemas/CanonicalItem"}
+            - {type: "null"}
+        matches: {type: integer, minimum: 0, description: "Collected items that matched (more than 1 is a duplicate)."}
+        request:
+          oneOf:
+            - {$ref: "#/components/schemas/ItemRequest"}
+            - {type: "null"}
+    AffectedItem:
+      type: object
+      additionalProperties: false
+      required: [key, kind, container, marker, before, after]
+      properties:
+        key: {type: string, description: "Fixture key; empty for a collected item that matches no fixture item."}
+        kind: {type: string}
+        container: {type: string}
+        marker: {type: string}
+        before:
+          description: The item in the baseline run; null when there is no baseline, its pack is not verified, or the item has no counterpart there.
+          oneOf:
+            - {$ref: "#/components/schemas/ItemSnapshot"}
+            - {type: "null"}
+        after:
+          description: The item in the run that first saw the issue; null when that pack is not verified.
+          oneOf:
+            - {$ref: "#/components/schemas/ItemSnapshot"}
+            - {type: "null"}
+    ConfigSide:
+      type: object
+      additionalProperties: false
+      required: [runId, recorded, sha256, components]
+      properties:
+        runId: {$ref: "#/components/schemas/RunId"}
+        recorded: {type: boolean, description: "False for ledger entries written before fingerprints were recorded."}
+        sha256: {type: string, pattern: "^([0-9a-f]{64})?$", description: "SHA-256 of the components (the manifest's configurationFingerprint); empty when not recorded."}
+        components:
+          type: object
+          additionalProperties: {type: string}
+    DriftIssueDetail:
+      type: object
+      additionalProperties: false
+      required: [ledger, issue, rule, firstSeenAt, openSince, resolvedAt, events, baseline, firstSeenRun, lastSeenRun, items, itemsOmitted, configuration]
+      properties:
+        ledger: {$ref: "#/components/schemas/LedgerState"}
+        issue: {$ref: "#/components/schemas/DriftIssue"}
+        rule:
+          description: Null when this server's rule catalogue has no rule with the issue's ID.
+          oneOf:
+            - {$ref: "#/components/schemas/RuleInfo"}
+            - {type: "null"}
+        firstSeenAt: {type: string, format: date-time, description: "Time of the run that first saw the signature."}
+        openSince: {type: [string, "null"], format: date-time, description: "Time of the run that opened the current episode; null while resolved."}
+        resolvedAt: {type: [string, "null"], format: date-time, description: "Time of the run that resolved the issue; null unless resolved."}
+        events:
+          description: This issue's status transitions, in ledger order.
+          type: array
+          items: {$ref: "#/components/schemas/DriftEvent"}
+        baseline:
+          description: The stream's last PASS run before the issue first appeared; null when there is none.
+          oneOf:
+            - {$ref: "#/components/schemas/IssueRun"}
+            - {type: "null"}
+        firstSeenRun: {$ref: "#/components/schemas/IssueRun"}
+        lastSeenRun: {$ref: "#/components/schemas/IssueRun"}
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/AffectedItem"}
+        itemsOmitted: {type: integer, minimum: 0, description: "Affected items beyond the response's limit of 25."}
+        configuration:
+          type: object
+          additionalProperties: false
+          required: [baseline, firstSeen, compared, changed]
+          properties:
+            baseline:
+              oneOf:
+                - {$ref: "#/components/schemas/ConfigSide"}
+                - {type: "null"}
+            firstSeen: {$ref: "#/components/schemas/ConfigSide"}
+            compared: {type: boolean, description: "Both sides have a recorded fingerprint."}
+            changed:
+              description: Components that differ between the baseline and the first run that saw the issue; empty = nothing on our side changed (or not compared).
+              type: array
+              items: {type: string}
     Gap:
       type: object
       additionalProperties: false

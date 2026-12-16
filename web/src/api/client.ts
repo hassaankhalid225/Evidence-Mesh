@@ -18,6 +18,13 @@ export type DriftEventList = Schemas["DriftEventList"];
 export type DriftEvent = Schemas["DriftEvent"];
 export type DriftIssueList = Schemas["DriftIssueList"];
 export type DriftIssue = Schemas["DriftIssue"];
+export type DriftIssueDetail = Schemas["DriftIssueDetail"];
+export type IssueRun = Schemas["IssueRun"];
+export type IssueFinding = Schemas["IssueFinding"];
+export type AffectedItem = Schemas["AffectedItem"];
+export type ItemSnapshot = Schemas["ItemSnapshot"];
+export type ConfigSide = Schemas["ConfigSide"];
+export type RuleInfo = Schemas["RuleInfo"];
 export type GapList = Schemas["GapList"];
 export type Gap = Schemas["Gap"];
 export type ChangeList = Schemas["ChangeList"];
@@ -38,6 +45,7 @@ export type RunsQuery = QueryOf<"listRuns">;
 export type DriftIssuesQuery = QueryOf<"listDriftIssues">;
 export type DriftEventsQuery = QueryOf<"listDriftEvents">;
 export type GapsQuery = QueryOf<"listGaps">;
+export type DriftIssueQuery = QueryOf<"getDriftIssue">;
 /** The filters of a paginated list: its query without the page parameters (limit and cursor). */
 export type PageFilters<Q> = Omit<Q, "limit" | "cursor">;
 export type ChangesQuery = QueryOf<"listChanges">;
@@ -159,6 +167,8 @@ export const api = {
     getJSON<RunDetail>(apiUrl(`/runs/${encodeURIComponent(runId)}`), signal),
   driftIssues: (q: DriftIssuesQuery, signal?: AbortSignal) =>
     getJSON<DriftIssueList>(apiUrl("/drift/issues", q), signal),
+  driftIssue: (q: DriftIssueQuery, signal?: AbortSignal) =>
+    getJSON<DriftIssueDetail>(apiUrl("/drift/issues/detail", q), signal),
   driftEvents: (q: DriftEventsQuery, signal?: AbortSignal) =>
     getJSON<DriftEventList>(apiUrl("/drift/events", q), signal),
   gaps: (q: GapsQuery, signal?: AbortSignal) => getJSON<GapList>(apiUrl("/gaps", q), signal),

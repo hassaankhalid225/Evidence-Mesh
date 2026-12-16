@@ -184,7 +184,13 @@ function StreamsTable({ streams }: { streams: WeeklyStream[] }) {
                     {s.openIssues.map((o) => (
                       <li key={o.signature}>
                         <DriftStatusBadge status={o.status} />{" "}
-                        <code className="font-mono break-all">{o.signature}</code>
+                        <Link
+                          to="/drift/issue"
+                          search={{ stream: s.stream, signature: o.signature }}
+                          className="font-mono break-all"
+                        >
+                          {o.signature}
+                        </Link>
                         <div className="text-muted">
                           first seen <RunLink id={o.firstSeen} />
                         </div>

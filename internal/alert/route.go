@@ -258,6 +258,9 @@ func (r *Routed) Name() string { return "route " + r.name + " (" + r.sink.Name()
 // Matches reports whether the route would deliver a.
 func (r *Routed) Matches(a Alert) bool { return r.m.matches(a) }
 
+// Destination returns the route's sink without the filter (for delivery tests).
+func (r *Routed) Destination() Sink { return r.sink }
+
 // Send implements Sink.
 func (r *Routed) Send(ctx context.Context, a Alert) error {
 	if !r.m.matches(a) {

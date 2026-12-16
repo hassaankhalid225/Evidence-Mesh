@@ -129,3 +129,22 @@ routes:
 		t.Error("missing file accepted")
 	}
 }
+
+func TestTestAlert(t *testing.T) {
+	now := mailNow
+	a := TestAlert(now)
+	if a.Kind != KindTest || a.Level() != Info || a.LedgerSeq != -1 || a.ID == TestAlert(now.Add(1)).ID || a.ID != TestAlert(now).ID {
+		t.Fatalf("%+v", a)
+	}
+	for _, f := range facts(a) {
+		if f[0] == "Ledger entry" {
+			t.Error("a delivery test names a ledger entry")
+		}
+	}
+	// A route filter would drop it; the destination takes it.
+	sink := &memSink{}
+	r, _ := NewRouted("r", Match{Kinds: []string{KindDrift}}, sink)
+	if r.Matches(a) || r.Destination() != sink {
+		t.Error("route and destination")
+	}
+}

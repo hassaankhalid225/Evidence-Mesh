@@ -85,6 +85,12 @@ describe("Weekly", () => {
     const table = await screen.findByRole("table", { name: /status of each test stream/i });
     expect(within(table).getByText("drift detected")).toBeInTheDocument();
     expect(within(table).getByText("PASS 4")).toBeInTheDocument();
+    // Open issues link to their detail page.
+    const issue = within(table).getByRole("link", { name: "MEAN-002|general|m-edited||edited" });
+    const href = new URL(issue.getAttribute("href") ?? "", "http://localhost");
+    expect(href.pathname).toBe("/drift/issue");
+    expect(href.searchParams.get("signature")).toBe("MEAN-002|general|m-edited||edited");
+    expect(href.searchParams.get("stream")).toBe("sim/chat/sim-chat-core/sim-list-all");
     expect(screen.getByText("drift-detected: a drift issue was confirmed or flaky.")).toBeInTheDocument();
     expect(screen.getByText(fx.weekly.note)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /printable weekly drift report/i })).toHaveAttribute(
