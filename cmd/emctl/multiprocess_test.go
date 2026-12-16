@@ -186,6 +186,7 @@ func TestScheduleWorkerNeedsSharedQueueAndNoSideTasks(t *testing.T) {
 		{[]string{"--queue-dsn-env", "EM_X", "--alerts"}, "runs jobs only"},
 		{[]string{"--queue-dsn-env", "EM_X", "--weekly-out", dir}, "runs jobs only"},
 		{[]string{"--queue-dsn-env", "EM_X", "--watch-sources", "x.yaml"}, "runs jobs only"},
+		{[]string{"--queue-dsn-env", "EM_X", "--changelog-out", dir}, "runs jobs only"},
 	}
 	for _, c := range cases {
 		if code, _, e := runCLI(append(base, c.extra...)...); code != 1 || !strings.Contains(e, c.want) {
