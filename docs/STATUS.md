@@ -297,6 +297,21 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   output are locked or uniquely named too. Uses `flock(2)` from the standard library: Linux and
   macOS only. On Windows the commands that write a store now refuse to run (`emverify` and
   read-only commands still work); whether `flock` holds over NFS/SMB is `UNVERIFIED`.
+- **Change Event export** (F-DRF-07, FR-DRF-08, F-WEB-02; `docs/user-guide/CHANGE_EVENTS.md`):
+  `change-event/v1` JSON (with a JSON Schema) and HTML for one drift issue, from a verified
+  ledger and verified run packs only: what changed, state history, our-configuration comparison,
+  linked provider changes, a non-prescriptive recommended action per rule, and eight
+  customer-decision fields that are always empty. `emctl changeevent`,
+  `GET /api/v1/drift/issues/change-event` (permission `read`, ADR-0013 §7a; the founder may
+  prefer `pack:generate`, see the PRD matrix), and an "Export Change Event" section on the web
+  Drift issue page.
+- **Period report, complete** (FR-EVD-05/06, F-ENG-08): every FR-EVD-05 section A–P in HTML and
+  PDF with clause tags, including performance characteristics per stream (item and
+  child-object completeness, repeatability over the N conclusive runs; formulas in
+  METHODOLOGY.md §8). Values only from the verified period pack; pack format unchanged.
+- **`emverify` verifies a pack ZIP directly** (FR-CLI-02, UJ-7): run and period packs, read in
+  memory under strict archive rules and caps (no extraction), new check Z01; the server's pack
+  download and the reader share one layout rule (`internal/packzip`).
 - **Public demo on Vercel** (ADR-0015, `scripts/vercel-demo.sh`, `deploy/vercel/`): the real
   API and web app over a simulated run store (a week of runs, one drift suspected → confirmed →
   resolved), public keys only, a "simulated data" banner on every page; the demo server refuses
