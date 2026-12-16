@@ -145,15 +145,15 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 		rep.add("V11", "Ground truth integrity", false, "ground-truth.json is not valid JSON")
 	} else if gtBytes != nil {
 		root, _ := ItemsRoot(gt.Items)
-		rep.add("V11", "Ground truth integrity", sha256Hex(gtBytes) == man.GroundTruthSHA256 && root == man.GroundTruthRoot && isCanonical(gtBytes),
-			fmt.Sprintf("sha256 %s, merkle root %s, %d items", short(sha256Hex(gtBytes)), short(root), len(gt.Items)))
+		rep.add("V11", "Ground truth integrity", sha256Hex(gtBytes) == man.GroundTruthSHA256 && root == man.GroundTruthRoot && len(gt.Items) == plan.GroundTruthItems && isCanonical(gtBytes),
+			fmt.Sprintf("sha256 %s, merkle root %s, %d items (plan groundTruthItems %d)", short(sha256Hex(gtBytes)), short(root), len(gt.Items), plan.GroundTruthItems))
 	}
 	if colBytes != nil && json.Unmarshal(colBytes, &col) != nil {
 		rep.add("V12", "Collection integrity", false, "collection.json is not valid JSON")
 	} else if colBytes != nil {
 		root, _ := ItemsRoot(col.Items)
-		rep.add("V12", "Collection integrity", sha256Hex(colBytes) == man.Evidence.CollectionSHA256 && root == man.Evidence.CollectionRoot && isCanonical(colBytes),
-			fmt.Sprintf("sha256 %s, merkle root %s, %d items", short(sha256Hex(colBytes)), short(root), len(col.Items)))
+		rep.add("V12", "Collection integrity", sha256Hex(colBytes) == man.Evidence.CollectionSHA256 && root == man.Evidence.CollectionRoot && len(col.Items) == man.Evidence.CollectionItems && isCanonical(colBytes),
+			fmt.Sprintf("sha256 %s, merkle root %s, %d items (manifest collectionItems %d)", short(sha256Hex(colBytes)), short(root), len(col.Items), man.Evidence.CollectionItems))
 	}
 
 	// 6. Captures: every file hashes to its name; set root matches; every reference resolves.
