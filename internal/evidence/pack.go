@@ -156,6 +156,8 @@ type SealInput struct {
 	EngineVersion     string
 	CollectorVersion  string
 	TenantSettings    map[string]string
+	// Scopes is the run's scope record (NewScopeRecord); nil when the provider declares none.
+	Scopes            *ScopeRecord
 	CollectionStarted time.Time
 	CollectionEnded   time.Time
 }
@@ -239,6 +241,7 @@ func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
 		Configuration: Configuration{
 			APIMeta: nonNil(in.Collection.Telemetry.APIMeta), ProviderMeta: nonNil(in.GroundTruth.Meta),
 			TenantSettings: settings, Environment: map[string]string{"os": runtime.GOOS, "arch": runtime.GOARCH},
+			Scopes: in.Scopes,
 		},
 		CollectionStarted: model.FormatTime(in.CollectionStarted), CollectionEnded: model.FormatTime(in.CollectionEnded),
 		Counts: Counts{ExpectedItems: in.Result.Stats.ExpectedItems, CollectedItems: len(in.Collection.Items),

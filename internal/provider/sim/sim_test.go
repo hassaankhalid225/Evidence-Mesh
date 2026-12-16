@@ -274,7 +274,7 @@ func TestProfileKnobs(t *testing.T) {
 			p := DefaultProfile()
 			tc.mutate(&p)
 			tn.srv.SetProfile(p) // the provider "ships a change" after seeding
-			if tn.srv.Profile() != p {
+			if !reflect.DeepEqual(tn.srv.Profile(), p) {
 				t.Fatal("profile not applied")
 			}
 			tc.check(t, tn, mail, chat)

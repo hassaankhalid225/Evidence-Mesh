@@ -130,6 +130,9 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 		rep.add("V16", "Configuration fingerprint", reflect.DeepEqual(fp, man.Fingerprint),
 			fmt.Sprintf("recomputed %s, recorded %s", short(fp.SHA256), short(man.Fingerprint.SHA256)))
 	}
+	// V19: the scope record (PRD FR-SEED-04) is consistent; configuration-level, so it does not
+	// depend on the rule set.
+	checkScopes(rep, &man)
 
 	// 5. Ground truth and collection files.
 	var gt provider.GroundTruth
@@ -604,6 +607,10 @@ func (r *Report) Text() string {
 				fmt.Fprintf(&b, "Stability re-read: %d of %d item(s) the collection missed were also absent or changed on a direct read after collection (%s): %s, not provider drift.\n",
 					st.Items-st.Verified, st.Items, strings.Join(st.IncompleteKeys(), ", "), reconcile.TenantInstabilitySuspected)
 			}
+		}
+		if sc := r.Manifest.Configuration.Scopes; sc != nil && len(sc.Warnings) > 0 {
+			fmt.Fprintf(&b, "Scope check: %s. The identities held more than the declared least-privilege scopes; "+
+				"this is a configuration warning, the findings and the verdict do not depend on it.\n", warningsText(sc.Warnings))
 		}
 	} else {
 		b.WriteString("\n")

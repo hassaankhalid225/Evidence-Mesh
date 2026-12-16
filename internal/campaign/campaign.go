@@ -132,10 +132,22 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 		}
 		res = reconcile.Reconcile(c.GroundTruth, col, opts)
 	}
+	// Scope manifest (PRD FR-SEED-04): record the declared least-privilege scopes and the scopes
+	// the identities were granted; SCOPE_EXCESS is a configuration warning, never a finding.
+	var scopes *evidence.ScopeRecord
+	if sr, ok := c.Provider.(provider.ScopeReporter); ok {
+		granted, err := sr.GrantedScopes(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("campaign: granted scopes: %w", err)
+		}
+		if scopes, err = evidence.NewScopeRecord(sr.ScopeManifest(), granted); err != nil {
+			return nil, fmt.Errorf("campaign: scope manifest: %w", err)
+		}
+	}
 	m, err := w.Seal(ctx, evidence.SealInput{
 		Plan: plan, PlanPayloadSHA256: planHash, GroundTruth: c.GroundTruth, Collection: col, Result: res,
 		Store: c.Store, EngineVersion: version.Version, CollectorVersion: c.Provider.Name() + "/" + version.Version,
-		TenantSettings: c.TenantSettings, CollectionStarted: started, CollectionEnded: ended,
+		TenantSettings: c.TenantSettings, Scopes: scopes, CollectionStarted: started, CollectionEnded: ended,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("campaign: seal: %w", err)

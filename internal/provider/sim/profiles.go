@@ -38,6 +38,11 @@ func NamedProfiles() map[string]Profile {
 		// usual; beyond it the run is SEED_INCOMPLETE.
 		mk("visibility-lag-within-settle", func(p *Profile) { p.VisibilityDelay = time.Second }),
 		mk("visibility-lag-beyond-settle", func(p *Profile) { p.VisibilityDelay = time.Hour }),
+		// Not a provider regression: the collection identity holds more than it declares (a write
+		// scope). The run records a SCOPE_EXCESS warning (PRD FR-SEED-04); the verdict is unchanged.
+		mk("scope-excess", func(p *Profile) {
+			p.ExtraScopes = map[string][]string{"collect": {ScopeItemsWrite, ScopeContainersWrite}}
+		}),
 	}
 	out := make(map[string]Profile, len(ps))
 	for _, p := range ps {
