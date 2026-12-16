@@ -36,6 +36,19 @@ type MeResponse struct {
 	// grant; for a signed-in External Auditor every active grant naming them (possibly none).
 	// Absent for every other caller.
 	Grants *[]MeGrant `json:"grants,omitempty"`
+	// Organisation is the organisation the caller's credential belongs to, on a server with
+	// several organisations (ADR-0017). Absent on a single-store server.
+	Organisation *MeOrganisation `json:"organisation,omitempty"`
+	// Organisations are, for a signed-in person on a server with several organisations, the
+	// organisations whose roles files name them (configuration order, the current one included):
+	// the ones they may switch to by signing in with /auth/login?org=<id>. Absent otherwise.
+	Organisations *[]MeOrganisation `json:"organisations,omitempty"`
+}
+
+// MeOrganisation is one organisation: its ID (used in /auth/login?org=) and display name.
+type MeOrganisation struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // MeGrant is one active External Auditor grant of the caller: the runs it may read (detail,

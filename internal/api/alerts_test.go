@@ -62,7 +62,7 @@ func TestAlertDeliveries(t *testing.T) {
 	}
 
 	authed, readTok := tokenServer(t, root)
-	adminTok, err := apitoken.AddScoped(authed.auth.tokens.Path(), "alerts", fixedNow, time.Time{}, []string{"alerts:admin"})
+	adminTok, err := apitoken.AddScoped(authed.orgs[0].creds.tokens.Path(), "alerts", fixedNow, time.Time{}, []string{"alerts:admin"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,15 +97,15 @@ func TestAlertDeliveries(t *testing.T) {
 	}
 	// A store without a delivery history.
 	empty, _ := tokenServer(t, ts.root)
-	tok, _ := apitoken.AddScoped(empty.auth.tokens.Path(), "alerts", fixedNow, time.Time{}, []string{"alerts:admin"})
+	tok, _ := apitoken.AddScoped(empty.orgs[0].creds.tokens.Path(), "alerts", fixedNow, time.Time{}, []string{"alerts:admin"})
 	got = decode[AlertDeliveriesResponse](t, do(t, empty, http.MethodGet, "/api/v1/alerts/deliveries", "Authorization", "Bearer "+tok))
 	if got.Recorded || len(got.Items) != 0 {
 		t.Errorf("no history: %+v", got)
 	}
 	// A history larger than the server reads is an error, not a partial answer.
 	small, _ := tokenServer(t, root)
-	small.opts.MaxLedgerBytes = 100
-	tok, _ = apitoken.AddScoped(small.auth.tokens.Path(), "alerts", fixedNow, time.Time{}, []string{"alerts:admin"})
+	small.orgs[0].opts.MaxLedgerBytes = 100
+	tok, _ = apitoken.AddScoped(small.orgs[0].creds.tokens.Path(), "alerts", fixedNow, time.Time{}, []string{"alerts:admin"})
 	if rec := do(t, small, http.MethodGet, "/api/v1/alerts/deliveries", "Authorization", "Bearer "+tok); rec.Code != http.StatusInternalServerError {
 		t.Errorf("too large: %d", rec.Code)
 	}

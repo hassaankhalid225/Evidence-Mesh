@@ -149,6 +149,12 @@ paths:
         permission, so a caller who gets `403` elsewhere can still see who the server thinks it
         is. A web client can call this first and, on `401`, send the browser to
         `/auth/login?next=<current path>`.
+
+        On a server with several organisations (`emserver --orgs`, ADR-0017) every caller also
+        gets `organisation`: the one its credential belongs to, which is the only organisation
+        whose data it can read. A signed-in person also gets `organisations`: every organisation
+        whose roles file names them, the current one included; signing in again with
+        `/auth/login?org=<id>` switches to another. A single-store server omits both.
       responses:
         "200":
           description: The caller.
@@ -1353,6 +1359,11 @@ components:
               description: Only for an External Auditor on a server with a grants file. The person's active grants; empty when none is active.
               type: array
               items: {$ref: "#/components/schemas/MeGrant"}
+            organisation: {$ref: "#/components/schemas/MeOrganisation"}
+            organisations:
+              description: Only on a server with several organisations (ADR-0017). The organisations whose roles files name the person, in the server's configuration order, the current one included.
+              type: array
+              items: {$ref: "#/components/schemas/MeOrganisation"}
         - type: object
           description: An API token.
           additionalProperties: false
@@ -1366,6 +1377,7 @@ components:
               type: array
               items: {type: string, enum: [read, "pack:generate", "alerts:admin"]}
             permissions: {$ref: "#/components/schemas/Permissions"}
+            organisation: {$ref: "#/components/schemas/MeOrganisation"}
         - type: object
           description: An External Auditor grant token (ADR-0013 §4). It has no permission; it reads only the runs its grant names.
           additionalProperties: false
@@ -1386,6 +1398,7 @@ components:
               type: array
               maxItems: 0
               items: {type: string}
+            organisation: {$ref: "#/components/schemas/MeOrganisation"}
         - type: object
           description: The server has no authentication configured; such a caller has `read` only.
           additionalProperties: false
@@ -1393,6 +1406,21 @@ components:
           properties:
             method: {type: string, enum: [none]}
             permissions: {$ref: "#/components/schemas/Permissions"}
+    MeOrganisation:
+      description: |
+        An organisation of a server with several organisations (ADR-0017). Present in `Me` only
+        there. For `organisation`, the one the caller's credential belongs to: an API token or
+        grant token belongs to the organisation whose file holds it, a session to the one it was
+        signed in to.
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id:
+          description: The organisation's ID, as used in `/auth/login?org=<id>`.
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+        name: {type: string, maxLength: 400, description: "Display name: 1-100 characters."}
     MeGrant:
       description: One active External Auditor grant of the caller (ADR-0013 §4).
       type: object

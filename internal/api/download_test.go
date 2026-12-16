@@ -300,7 +300,7 @@ func TestReportPDF(t *testing.T) {
 	target := "/api/v1/runs/" + run + "/report.pdf"
 	body := checkDownload(t, get(t, s, target), mediaPDF, run+"-report.pdf")
 	// The same data as the HTML report: report.Build with the server's trust inputs and clock.
-	opts, _, p := s.verifyOptions()
+	opts, _, p := s.orgs[0].verifyOptions()
 	if p != nil {
 		t.Fatal(p)
 	}
