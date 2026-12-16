@@ -984,6 +984,8 @@ export interface components {
             seedCheck: components["schemas"]["SeedCheck"] | null;
             /** @description Assessment of compliance with the per-assertion acceptance criteria pre-registered in the plan (PRD FR-EVD-03), recomputed offline by check V20; null when the plan pre-registers none (packs sealed before criteria version ac-1.0.0). */
             criteriaAssessment: components["schemas"]["CriteriaAssessment"] | null;
+            /** @description Per-path and cross-path outcome of a dual official-path run (ADR-0017, rule sets from rs-1.5.0; PRD FR-REC-05), recomputed offline by check V14; null for a single-path run. The run's verdict is the worst of the two path verdicts and the cross-path verdict. */
+            dualPath: components["schemas"]["DualPath"] | null;
             resultHash: string;
             /** @description SHA-256 of the configuration fingerprint components. */
             configurationFingerprint: string;
@@ -996,6 +998,46 @@ export interface components {
             /** @description Time-stamp authority as observed in the plan's RFC 3161 token (configuration.tsaIdentity; PRD FR-EVD-04), fingerprint component tsa, derived again from plan.tsr by V16; null when the pack records none. */
             tsaIdentity: components["schemas"]["TSAIdentity"] | null;
             wording: string;
+        };
+        /** @description Two official paths of one run, each reconciled against the same ground truth, and compared with each other. Top-level counts of the manifest are path A's; its findings and findingsByRule cover both paths and the cross-path findings. */
+        DualPath: {
+            /** @description Path A (the plan's recipe), then path B (plan.pathB). */
+            paths: components["schemas"]["PathResult"][];
+            crossPath: components["schemas"]["CrossPath"];
+        };
+        /** @description One path reconciled against the ground truth by the run's rule set. */
+        PathResult: {
+            /** @enum {string} */
+            path: "A" | "B";
+            recipe: string;
+            /** @description Collection method of the path's recipe, e.g. list or list-raw. */
+            method: string;
+            verdict: components["schemas"]["Verdict"];
+            expectedItems: number;
+            collectedItems: number;
+            matchedItems: number;
+            findings: number;
+            findingsByRule: {
+                rule: string;
+                count: number;
+            }[];
+            /** @description Drift signatures of the path's findings outside documented known limitations (ending in |A or |B), sorted. */
+            signatures: string[];
+        };
+        /** @description The two paths compared with each other (rules XPATH-001 and XPATH-002). */
+        CrossPath: {
+            /** @description Ground-truth items in scope. */
+            itemsCompared: number;
+            inBoth: number;
+            onlyA: number;
+            onlyB: number;
+            childrenCompared: number;
+            valuesCompared: number;
+            /** @description Cross-path findings outside documented known limitations. */
+            disagreements: number;
+            verdict: components["schemas"]["Verdict"];
+            /** @description Drift signatures of the cross-path findings outside documented known limitations, sorted. */
+            signatures: string[];
         };
         /** @description Go build information of the sealing binary (runtime/debug.BuildInfo) and the SHA-256 of its executable. */
         BuildSummary: {

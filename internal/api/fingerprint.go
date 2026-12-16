@@ -68,6 +68,10 @@ func componentDetails(m *evidence.Manifest) map[string]any {
 	if t := m.Configuration.TSAIdentity; t != nil {
 		d["tsa"] = t
 	}
+	// The second path's recipe of a dual-path run (ADR-0017).
+	if m.PathB != nil {
+		d["pathB"] = m.PathB.Recipe
+	}
 	return d
 }
 

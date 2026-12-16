@@ -217,6 +217,7 @@ export function runDetail(ok = true): S["RunDetail"] {
         notAssessed: 0,
         notMetIds: ["AC-COMP-004"],
       },
+      dualPath: null,
       resultHash: "3c2b50bef75c482c96f0881e1c591613c4f6698af79d13e63d51dd176cbc4380",
       configurationFingerprint: "75be91cecad12ae3de930f91c1135a2525cd76f433d6f3bae1c69674808500e3",
       configurationComponents: componentsA,

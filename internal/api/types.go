@@ -154,8 +154,11 @@ type ManifestSummary struct {
 	// per-assertion acceptance criteria (PRD FR-EVD-03, check V20); nil when none were
 	// pre-registered.
 	CriteriaAssessment *CriteriaSummary `json:"criteriaAssessment"`
-	ResultHash         string           `json:"resultHash"`
-	FingerprintSHA256  string           `json:"configurationFingerprint"`
+	// DualPath is the per-path and cross-path outcome of a dual-path run (ADR-0017, rule sets
+	// from rs-1.5.0; PRD FR-REC-05); nil for a single-path run.
+	DualPath          *DualPathSummary `json:"dualPath"`
+	ResultHash        string           `json:"resultHash"`
+	FingerprintSHA256 string           `json:"configurationFingerprint"`
 	// FingerprintComponents are the fingerprint's components with their hashes and, where this
 	// server can show it, the value each one hashes (see FingerprintComponent).
 	FingerprintComponents []FingerprintComponent `json:"configurationComponents"`
@@ -167,6 +170,44 @@ type ManifestSummary struct {
 	// FR-EVD-04); nil when the pack records none.
 	TSAIdentity *TSAIdentity `json:"tsaIdentity"`
 	Wording     string       `json:"wording"`
+}
+
+// DualPathSummary is the outcome of a dual-path run (reconcile.Result.Paths and CrossPath): each
+// path reconciled against the same ground truth, and the two paths compared with each other.
+type DualPathSummary struct {
+	Paths     []PathSummary    `json:"paths"`
+	CrossPath CrossPathSummary `json:"crossPath"`
+}
+
+// PathSummary is one path's reconciliation against the ground truth (reconcile.PathResult).
+type PathSummary struct {
+	Path           string      `json:"path"`
+	Recipe         string      `json:"recipe"`
+	Method         string      `json:"method"`
+	Verdict        string      `json:"verdict"`
+	ExpectedItems  int         `json:"expectedItems"`
+	CollectedItems int         `json:"collectedItems"`
+	MatchedItems   int         `json:"matchedItems"`
+	Findings       int         `json:"findings"`
+	FindingsByRule []RuleCount `json:"findingsByRule"`
+	// Signatures are the drift signatures of the path's findings outside documented known
+	// limitations, sorted and unique.
+	Signatures []string `json:"signatures"`
+}
+
+// CrossPathSummary is the comparison of the two paths with each other (reconcile.CrossPathSummary).
+type CrossPathSummary struct {
+	ItemsCompared    int    `json:"itemsCompared"`
+	InBoth           int    `json:"inBoth"`
+	OnlyA            int    `json:"onlyA"`
+	OnlyB            int    `json:"onlyB"`
+	ChildrenCompared int    `json:"childrenCompared"`
+	ValuesCompared   int    `json:"valuesCompared"`
+	Disagreements    int    `json:"disagreements"`
+	Verdict          string `json:"verdict"`
+	// Signatures are the drift signatures of the cross-path findings (XPATH-*) outside documented
+	// known limitations, sorted and unique.
+	Signatures []string `json:"signatures"`
 }
 
 // BuildSummary is a manifest's build record (evidence.BuildRecord).

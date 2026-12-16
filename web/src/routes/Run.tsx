@@ -1,13 +1,29 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { packUrl, reportPdfUrl, reportUrl, type Check, type RunDetail, type TrustSource } from "../api/client";
+import {
+  packUrl,
+  reportPdfUrl,
+  reportUrl,
+  type Check,
+  type RunDetail,
+  type TrustSource,
+} from "../api/client";
 import { runQuery } from "../api/queries";
 import { Badge, VerdictBadge } from "../components/Badge";
 import { Hash } from "../components/Hash";
 import { ExternalIcon } from "../components/icons";
 import { LedgerPanel } from "../components/LedgerPanel";
-import { Empty, PageHeader, Section, TableRegion, td, tdNum, th, thNum } from "../components/Page";
+import {
+  Empty,
+  PageHeader,
+  Section,
+  TableRegion,
+  td,
+  tdNum,
+  th,
+  thNum,
+} from "../components/Page";
 import { QueryView } from "../components/QueryView";
 import { Time } from "../components/Time";
 
@@ -23,7 +39,11 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function Fields({ children }: { children: ReactNode }) {
-  return <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">{children}</dl>;
+  return (
+    <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">
+      {children}
+    </dl>
+  );
 }
 
 function CheckResult({ c }: { c: Check }) {
@@ -41,18 +61,23 @@ function VerificationSummary({ d }: { d: RunDetail }) {
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Badge tone="pass">Pack verifies</Badge>
         <span>
-          All {v.checks.length} checks of the offline verifier passed on this request
+          All {v.checks.length} checks of the offline verifier passed on this
+          request
           {caveats > 0 ? `, ${caveats} with a caveat` : ""}.
         </span>
       </div>
     );
   }
   return (
-    <div role="alert" className="rounded-md border-2 border-l-8 border-fail-border bg-fail-bg p-4 text-fail-fg">
+    <div
+      role="alert"
+      className="rounded-md border-2 border-l-8 border-fail-border bg-fail-bg p-4 text-fail-fg"
+    >
       <p className="text-lg font-bold">The pack does not verify.</p>
       <p className="text-sm">
-        {failed} of {v.checks.length} checks failed on this request. The ledger&apos;s record of this run is shown
-        below, but the pack on disk is not the evidence the ledger recorded, or it has been changed.
+        {failed} of {v.checks.length} checks failed on this request. The
+        ledger&apos;s record of this run is shown below, but the pack on disk is
+        not the evidence the ledger recorded, or it has been changed.
       </p>
     </div>
   );
@@ -83,9 +108,10 @@ function TrustList({ trust }: { trust: RunDetail["trust"] }) {
       </Fields>
       {!independent ? (
         <p className="text-sm text-muted">
-          Only operator-supplied trust is independent of the store: someone who can write the store can also replace its
-          keys. For independent verification, run <code className="font-mono">emverify</code> with a pinned key and TSA
-          root.
+          Only operator-supplied trust is independent of the store: someone who
+          can write the store can also replace its keys. For independent
+          verification, run <code className="font-mono">emverify</code> with a
+          pinned key and TSA root.
         </p>
       ) : null}
     </div>
@@ -97,8 +123,9 @@ function ReportLink({ d }: { d: RunDetail }) {
   if (!available) {
     return (
       <p className="text-sm">
-        No report and no evidence pack download: the server produces them only for a pack that is present, matches the
-        ledger&apos;s manifest hash and verifies.
+        No report and no evidence pack download: the server produces them only
+        for a pack that is present, matches the ledger&apos;s manifest hash and
+        verifies.
       </p>
     );
   }
@@ -124,14 +151,116 @@ function ReportLink({ d }: { d: RunDetail }) {
 }
 
 function VerifyHint({ d }: { d: RunDetail }) {
-  if (!(d.pack.present && d.pack.matchesLedger && d.verification.ok)) return null;
+  if (!(d.pack.present && d.pack.matchesLedger && d.verification.ok))
+    return null;
   return (
     <p className="mb-6 max-w-3xl text-sm text-muted">
-      The server checks the pack again before each download and refuses one that no longer verifies. To check the
-      evidence pack yourself, unzip it and run{" "}
-      <code className="font-mono break-all">emverify --key root.pub.pem --tsa-root tsa-root.pem {d.run.runId}</code>{" "}
+      The server checks the pack again before each download and refuses one that
+      no longer verifies. To check the evidence pack yourself, unzip it and run{" "}
+      <code className="font-mono break-all">
+        emverify --key root.pub.pem --tsa-root tsa-root.pem {d.run.runId}
+      </code>{" "}
       with a publisher key and TSA root you obtained independently.
     </p>
+  );
+}
+
+type DualPath = NonNullable<NonNullable<RunDetail["manifest"]>["dualPath"]>;
+
+function Signatures({ sigs }: { sigs: string[] }) {
+  if (sigs.length === 0) return <span className="text-muted">none</span>;
+  return (
+    <ul className="space-y-1">
+      {sigs.map((s) => (
+        <li key={s}>
+          <code className="font-mono break-all text-xs">{s}</code>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// DualPathResults shows a dual official-path run (ADR-0017, PRD FR-REC-05): each path reconciled
+// against the same ground truth, and the two paths compared with each other.
+function DualPathResults({ dp }: { dp: DualPath }) {
+  const x = dp.crossPath;
+  return (
+    <div className="space-y-3">
+      <h3 className="font-semibold">Dual official-path results</h3>
+      <p className="text-sm">
+        Both paths were reconciled against the same ground truth and compared
+        with each other. The signed verdict is the worst of the two path
+        verdicts and the cross-path verdict.
+      </p>
+      <TableRegion label="Per-path results">
+        <table className="w-full border-collapse">
+          <caption className="sr-only">
+            Each path reconciled against the ground truth
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col" className={th}>
+                Path
+              </th>
+              <th scope="col" className={th}>
+                Recipe (method)
+              </th>
+              <th scope="col" className={th}>
+                Verdict
+              </th>
+              <th scope="col" className={thNum}>
+                Expected
+              </th>
+              <th scope="col" className={thNum}>
+                Collected
+              </th>
+              <th scope="col" className={thNum}>
+                Matched
+              </th>
+              <th scope="col" className={thNum}>
+                Findings
+              </th>
+              <th scope="col" className={th}>
+                Divergent signatures
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {dp.paths.map((p) => (
+              <tr key={p.path}>
+                <th scope="row" className={`${td} text-left font-mono`}>
+                  {p.path}
+                </th>
+                <td className={td}>
+                  <code className="font-mono">{p.recipe}</code> ({p.method})
+                </td>
+                <td className={td}>
+                  <VerdictBadge verdict={p.verdict} />
+                </td>
+                <td className={tdNum}>{p.expectedItems}</td>
+                <td className={tdNum}>{p.collectedItems}</td>
+                <td className={tdNum}>{p.matchedItems}</td>
+                <td className={tdNum}>{p.findings}</td>
+                <td className={td}>
+                  <Signatures sigs={p.signatures} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableRegion>
+      <Fields>
+        <Field label="Paths compared">
+          <VerdictBadge verdict={x.verdict} /> {x.inBoth} of {x.itemsCompared}{" "}
+          items in scope returned by both paths, {x.onlyA} only by path A,{" "}
+          {x.onlyB} only by path B; {x.valuesCompared} values compared;{" "}
+          {x.disagreements} disagreement(s)
+        </Field>
+        <Field label="Cross-path signatures">
+          <Signatures sigs={x.signatures} />
+        </Field>
+      </Fields>
+    </div>
   );
 }
 
@@ -161,7 +290,8 @@ function RunBody({ d }: { d: RunDetail }) {
           <TableRegion label="Verifier checks">
             <table className="w-full border-collapse">
               <caption className="sr-only">
-                Checks of the offline verifier, as run by the server on this request
+                Checks of the offline verifier, as run by the server on this
+                request
               </caption>
               <thead>
                 <tr>
@@ -226,13 +356,21 @@ function RunBody({ d }: { d: RunDetail }) {
       <Section title="Pack on disk" id="pack-heading">
         <Fields>
           <Field label="Present">
-            {d.pack.present ? <Badge tone="pass">yes</Badge> : <Badge tone="fail">no</Badge>}
+            {d.pack.present ? (
+              <Badge tone="pass">yes</Badge>
+            ) : (
+              <Badge tone="fail">no</Badge>
+            )}
           </Field>
           <Field label="Manifest SHA-256 (disk)">
             <Hash value={d.pack.manifestSha256} empty="(no manifest)" />
           </Field>
           <Field label="Matches the ledger">
-            {d.pack.matchesLedger ? <Badge tone="pass">yes</Badge> : <Badge tone="fail">no</Badge>}
+            {d.pack.matchesLedger ? (
+              <Badge tone="pass">yes</Badge>
+            ) : (
+              <Badge tone="fail">no</Badge>
+            )}
           </Field>
         </Fields>
       </Section>
@@ -243,7 +381,10 @@ function RunBody({ d }: { d: RunDetail }) {
 
       <Section title="Signed manifest" id="manifest-heading">
         {m === null ? (
-          <Empty>The manifest signature does not verify, so the server does not show its contents.</Empty>
+          <Empty>
+            The manifest signature does not verify, so the server does not show
+            its contents.
+          </Empty>
         ) : (
           <div className="space-y-4">
             <Fields>
@@ -252,7 +393,8 @@ function RunBody({ d }: { d: RunDetail }) {
               </Field>
               <Field label="Tenant (pseudonymous)">{m.tenant}</Field>
               <Field label="Fixture">
-                <code className="font-mono">{m.fixture.name}</code> version {m.fixture.version}
+                <code className="font-mono">{m.fixture.name}</code> version{" "}
+                {m.fixture.version}
               </Field>
               <Field label="Recipe">
                 <code className="font-mono">{m.recipe}</code>
@@ -264,7 +406,8 @@ function RunBody({ d }: { d: RunDetail }) {
                 {m.engineVersion} / {m.collectorVersion}
               </Field>
               <Field label="Collection">
-                <Time iso={m.collectionStarted} /> to <Time iso={m.collectionEnded} />
+                <Time iso={m.collectionStarted} /> to{" "}
+                <Time iso={m.collectionEnded} />
               </Field>
               <Field label="Verdict (signed)">
                 <VerdictBadge verdict={m.verdict} />
@@ -275,29 +418,43 @@ function RunBody({ d }: { d: RunDetail }) {
                   <span className="text-muted">not performed</span>
                 ) : (
                   <>
-                    {m.seedCheck.complete ? <Badge tone="pass">complete</Badge> : <Badge tone="fail">incomplete</Badge>}{" "}
-                    {m.seedCheck.verified} of {m.seedCheck.items} seeded items read back as planted
+                    {m.seedCheck.complete ? (
+                      <Badge tone="pass">complete</Badge>
+                    ) : (
+                      <Badge tone="fail">incomplete</Badge>
+                    )}{" "}
+                    {m.seedCheck.verified} of {m.seedCheck.items} seeded items
+                    read back as planted
                   </>
                 )}
               </Field>
               <Field label="Acceptance criteria">
                 {m.criteriaAssessment === null ? (
-                  <span className="text-muted">none pre-registered (plan sealed before per-assertion criteria)</span>
+                  <span className="text-muted">
+                    none pre-registered (plan sealed before per-assertion
+                    criteria)
+                  </span>
                 ) : m.criteriaAssessment.outcome === "not-assessed" ? (
                   <>
-                    <Badge tone="neutral">not assessed</Badge> {m.criteriaAssessment.criteria} criteria: seeded ground truth not
-                    proven intact
+                    <Badge tone="neutral">not assessed</Badge>{" "}
+                    {m.criteriaAssessment.criteria} criteria: seeded ground
+                    truth not proven intact
                   </>
                 ) : m.criteriaAssessment.notMet === 0 ? (
                   <>
-                    <Badge tone="pass">all met</Badge> {m.criteriaAssessment.met} of {m.criteriaAssessment.criteria}{" "}
-                    pre-registered criteria met
+                    <Badge tone="pass">all met</Badge>{" "}
+                    {m.criteriaAssessment.met} of{" "}
+                    {m.criteriaAssessment.criteria} pre-registered criteria met
                   </>
                 ) : (
                   <>
-                    <Badge tone="fail">not met</Badge> {m.criteriaAssessment.notMet} of {m.criteriaAssessment.criteria}{" "}
-                    pre-registered criteria not met:{" "}
-                    <code className="font-mono">{m.criteriaAssessment.notMetIds.join(", ")}</code>
+                    <Badge tone="fail">not met</Badge>{" "}
+                    {m.criteriaAssessment.notMet} of{" "}
+                    {m.criteriaAssessment.criteria} pre-registered criteria not
+                    met:{" "}
+                    <code className="font-mono">
+                      {m.criteriaAssessment.notMetIds.join(", ")}
+                    </code>
                   </>
                 )}
               </Field>
@@ -306,7 +463,9 @@ function RunBody({ d }: { d: RunDetail }) {
               </Field>
               <Field label="Configuration fingerprint">
                 <Hash value={m.configurationFingerprint} />{" "}
-                <span className="text-muted">({m.configurationComponents.length} components)</span>{" "}
+                <span className="text-muted">
+                  ({m.configurationComponents.length} components)
+                </span>{" "}
                 <Link to="/runs/compare" search={{ a: d.run.runId }}>
                   Compare with another run
                 </Link>
@@ -317,27 +476,37 @@ function RunBody({ d }: { d: RunDetail }) {
               </Field>
             </Fields>
             {m.seedCheck !== null && !m.seedCheck.complete ? (
-              <div role="note" className="rounded border border-border-strong p-3 text-sm">
+              <div
+                role="note"
+                className="rounded border border-border-strong p-3 text-sm"
+              >
                 <p className="mb-1 font-semibold">
-                  Seeded ground truth not proven intact (SEED_INCOMPLETE): this run gives no PASS or FAIL and does not
-                  change drift state.
+                  Seeded ground truth not proven intact (SEED_INCOMPLETE): this
+                  run gives no PASS or FAIL and does not change drift state.
                 </p>
                 {m.seedCheck.missing.length > 0 ? (
                   <p>
-                    Not read back: <code className="font-mono">{m.seedCheck.missing.join(", ")}</code>
+                    Not read back:{" "}
+                    <code className="font-mono">
+                      {m.seedCheck.missing.join(", ")}
+                    </code>
                   </p>
                 ) : null}
                 {m.seedCheck.mismatched.length > 0 ? (
                   <p>
                     Read back with a different identity:{" "}
-                    <code className="font-mono">{m.seedCheck.mismatched.join(", ")}</code>
+                    <code className="font-mono">
+                      {m.seedCheck.mismatched.join(", ")}
+                    </code>
                   </p>
                 ) : null}
               </div>
             ) : null}
             <TableRegion label="Item counts">
               <table className="w-full border-collapse">
-                <caption className="sr-only">Item and request counts from the signed manifest</caption>
+                <caption className="sr-only">
+                  Item and request counts from the signed manifest
+                </caption>
                 <thead>
                   <tr>
                     <th scope="col" className={thNum}>
@@ -368,10 +537,13 @@ function RunBody({ d }: { d: RunDetail }) {
                 </tbody>
               </table>
             </TableRegion>
+            {m.dualPath !== null ? <DualPathResults dp={m.dualPath} /> : null}
             {m.findingsByRule.length > 0 ? (
               <TableRegion label="Findings by rule">
                 <table className="w-full border-collapse">
-                  <caption className="sr-only">Findings by reconciliation rule</caption>
+                  <caption className="sr-only">
+                    Findings by reconciliation rule
+                  </caption>
                   <thead>
                     <tr>
                       <th scope="col" className={th}>
@@ -385,7 +557,10 @@ function RunBody({ d }: { d: RunDetail }) {
                   <tbody>
                     {m.findingsByRule.map((f) => (
                       <tr key={f.rule}>
-                        <th scope="row" className={`${td} text-left font-mono font-normal`}>
+                        <th
+                          scope="row"
+                          className={`${td} text-left font-mono font-normal`}
+                        >
                           {f.rule}
                         </th>
                         <td className={tdNum}>{f.count}</td>
@@ -399,7 +574,9 @@ function RunBody({ d }: { d: RunDetail }) {
             )}
             {m.wording ? (
               <blockquote className="border-l-4 border-border-strong pl-3 text-sm">
-                <p className="mb-1 text-xs font-semibold text-muted">Statement in the signed manifest</p>
+                <p className="mb-1 text-xs font-semibold text-muted">
+                  Statement in the signed manifest
+                </p>
                 {m.wording}
               </blockquote>
             ) : null}
@@ -426,8 +603,9 @@ export function RunPage() {
           </>
         }
       >
-        The ledger&apos;s record of this run, a summary of its signed manifest, and the offline verifier&apos;s checks,
-        computed by the server on this request.
+        The ledger&apos;s record of this run, a summary of its signed manifest,
+        and the offline verifier&apos;s checks, computed by the server on this
+        request.
       </PageHeader>
       <QueryView query={run} label="the run">
         {(d) => <RunBody d={d} />}
