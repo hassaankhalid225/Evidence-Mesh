@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { Link, Outlet, useRouter } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { healthQuery, meQuery } from "../api/queries";
 import { signOut } from "../lib/auth";
@@ -55,18 +55,22 @@ function ThemeSelect() {
   );
 }
 
-/** Moves focus to the page heading after client-side navigation (not on first load). */
+/**
+ * Moves focus to the page heading after client-side navigation to another path (not on first
+ * load, not when only the search changes). It waits for the router's onRendered event: when the
+ * pathname changes, the previous page (and its heading, with the same id) is still rendered, and
+ * focusing it would leave focus on <body> once that page unmounts (found by the E2E keyboard test).
+ */
 function useFocusHeadingOnNavigate() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    const h = document.getElementById("page-title");
-    h?.focus();
-  }, [pathname]);
+  const router = useRouter();
+  useEffect(
+    () =>
+      router.subscribe("onRendered", (e) => {
+        if (!e.fromLocation || !e.pathChanged) return;
+        document.getElementById("page-title")?.focus();
+      }),
+    [router],
+  );
 }
 
 /** The signed-in user and a sign-out button; nothing when the server has no authentication. */

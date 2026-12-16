@@ -283,6 +283,16 @@ drift. When a live workspace shows a caveat firing a rule, it will be added with
 | Invalid `limit` values "are currently magically adjusted" | pagination guide | The collector never sends a limit outside 1–999. |
 | Cursors expire (`invalid_cursor`) | pagination guide | The listing fails with the error code; it is re-run, not excused. |
 
+### 7a. Settle window and stability re-read (FR-SEED-02, FR-SEED-05)
+
+**Not configured.** This connector does not implement seed verification (`provider.SeedVerifier`)
+yet, so its plans pre-register no seed read-back, no settle window (`plan.seedSettle`) and no
+stability re-read (`plan.stabilityReRead`); its COMP-001 drift is confirmed without a re-read
+(METHODOLOGY §3b, point 4). When it does, the direct read would be `conversations.history` / `conversations.replies` with a single-message window. A settle window will be
+set only from the Slack Web API official documentation stating how soon a written message can be read back that
+way (URL and access date). None has been cited: **UNVERIFIED** whether such a statement exists.
+No value is assumed meanwhile.
+
 ## 8. What needs the founder
 
 1. **A Slack workspace used only for testing**, holding no real data. Research notes: a Free

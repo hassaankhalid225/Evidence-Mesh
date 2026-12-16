@@ -193,13 +193,15 @@ Built by `evidence.BuildPlan` after seeding and committed by `Writer.CommitPlan`
 | `groundTruthItems` | integer | Number of top-level ground-truth items. |
 | `groundTruthSha256` | string (hex) | SHA-256 of JCS(ground truth) at plan time. Covers items **and** catalogue, seed log and container IDs. |
 | `recipe` | object `Recipe` | The collection method under test. See below. |
-| `ruleSet` | string | Rule-set version the results are computed under: a released rule set (§10). New packs use `rs-1.1.0` (`reconcile.RuleSetVersion`). |
+| `ruleSet` | string | Rule-set version the results are computed under: a released rule set (§10). New packs use `rs-1.2.0` (`reconcile.RuleSetVersion`). |
 | `ruleCatalogueHash` | string (hex) | `RuleCatalogueHash()` (§8.3) of that rule set's catalogue. |
 | `limitations` | array of `Limitation` | Documented provider limitations that reclassify findings to class `expected`. Always an array (empty `[]` when none). |
 | `engineVersion` | string | Build version of the engine (`internal/version.Version`; `dev` for unversioned builds). |
 | `acceptanceCriteria` | array of string | The verdict policy, verbatim `evidence.DefaultAcceptance` (5 sentences: SEED_INCOMPLETE, FAIL, INCONCLUSIVE, WARN, PASS). |
 | `baselineSchema` | array of string, **optional** (`omitempty`) | Raw-response schema fingerprint (`"$.path:type"` strings, sorted) from an earlier run. When present, STRUCT-001 compares this run against it. |
 | `seedVerification` | string, **optional** (`omitempty`) | Pre-registers seed verification (PRD FR-SEED-02): `read-back-by-provider-id` when the provider implements `provider.SeedVerifier`. When present, the run must record a read-back in `collection.json` (`seedReadBack`), or every seeded item counts as not proven and the verdict is `SEED_INCOMPLETE`. |
+| `seedSettle` | object `SeedSettle`, **optional** (`omitempty`, since `rs-1.2.0`) | Pre-registers the provider's settle window for seed verification (PRD FR-SEED-02): `{windowMillis, firstBackoffMillis, maxBackoffMillis, source}` (integers in milliseconds; `source` names the documentation the window comes from). Present when the provider declares one (`provider.SeedSettler`; simulator: `{2000, 100, 500, …}`). The read-back must record following exactly this window (`seedReadBack.settle`), or no seeded item counts as proven. |
+| `stabilityReRead` | string, **optional** (`omitempty`, since `rs-1.2.0`) | Pre-registers the stability re-read (PRD FR-SEED-05): `re-read-missed-by-provider-id` when the provider implements `provider.SeedVerifier`. When present, every item of a COMP-001 finding not covered by a limitation must be re-read after collection (`collection.stabilityReadBack`), or it counts as not proven and the verdict is `SEED_INCOMPLETE`. |
 
 `FixtureRef`:
 
@@ -330,11 +332,12 @@ changed components (FR-DRF-06).
 
 | Field | Type | Meaning |
 |---|---|---|
-| `ruleSet` | string | Equals `plan.ruleSet` (`rs-1.1.0` for new packs). |
+| `ruleSet` | string | Equals `plan.ruleSet` (`rs-1.2.0` for new packs). |
 | `verdict` | string | `PASS`, `WARN`, `FAIL`, `INCONCLUSIVE` or, since `rs-1.1.0`, `SEED_INCOMPLETE` (policy in `plan.acceptanceCriteria`; code `reconcile.verdict` and `reconcile.CheckSeed`). |
 | `stats` | object | `expectedItems`, `collectedItems`, `matchedItems`, `expectedChildren`, `matchedChildren`, `fieldsCompared` (integers) and `findingsByRule` (map rule ID → integer). |
 | `findings` | array of `Finding` | Sorted by severity rank (critical first), then by signature string. `[]` when none. |
 | `seedCheck` | object `SeedCheck`, **optional** (`omitempty`) | Since `rs-1.1.0` (never present under `rs-1.0.0`). Seed verification outcome; present when the plan pre-registered seed verification or the collection records a read-back. Not complete ⇒ `verdict` is `SEED_INCOMPLETE`. |
+| `stabilityCheck` | object `StabilityCheck`, **optional** (`omitempty`, since `rs-1.2.0`) | Stability re-read outcome (PRD FR-SEED-05); present when the plan pre-registered the re-read and there is at least one COMP-001 finding not covered by a limitation, or the collection records a re-read. Not complete ⇒ `verdict` is `SEED_INCOMPLETE`. |
 
 `SeedCheck` (`reconcile.SeedCheck`, computed by `reconcile.CheckSeed(groundTruth, collection.seedReadBack)`):
 
@@ -351,11 +354,26 @@ changed components (FR-DRF-06).
 (HTTP status of the read), `rawRef`? (capture digest of the read's raw response), `explanation`
 (fixed text per outcome).
 
+`StabilityCheck` (`reconcile.StabilityCheck`, computed by `reconcile.CheckStability(groundTruth,
+StabilityKeys(findings), collection.stabilityReadBack)`): the `SeedCheck` fields above, restricted
+to the re-read items, plus `keys` (array of string: the item keys of the COMP-001 findings not
+reclassified as `expected`, sorted, unique) and `label` (string, optional: `tenant-instability-suspected`
+when not complete).
+
 `collection.json` (`provider.Collection`) carries the observations as `seedReadBack`
-(**optional**, omitted when the provider has no seed verifier): `{method, compared, items}` where
-each item is `{key, providerId, status, found, kind?, containerId?, parentId?, deleted,
-captureRef?}`, sorted by key. The campaign fills it in before collection; the collector under
-test never does.
+(**optional**, omitted when the provider has no seed verifier): `{method, compared, items,
+settle?}` where each item is `{key, providerId, status, found, kind?, containerId?, parentId?,
+deleted, captureRef?, round?, readAt?, earlierCaptureRefs?}`, sorted by key. `round` (omitted for
+the first round) and `readAt` (RFC 3339 UTC with nanoseconds, the start of that round) are set
+when the final read of the item was made in a later settle round; `earlierCaptureRefs` lists the
+capture digests of its earlier rounds' responses. `settle` (**optional**, since `rs-1.2.0`) is
+`{window, startedAt, deadline, rounds}`: the `SeedSettle` followed, the start of the first round,
+`startedAt` + window, and the number of rounds. The campaign fills it in before collection; the
+collector under test never does.
+
+`stabilityReadBack` (**optional**, since `rs-1.2.0`) has the same shape (never `settle`, `round` or
+`readAt`): the re-read, after collection, of the items of the COMP-001 findings not covered by a
+limitation. Omitted when the provider has no seed verifier or there was nothing to re-read.
 
 `Finding`:
 
@@ -437,8 +455,9 @@ root     = MTH over those leaves (same tree as §8.1, leaf prefix 0x00 applied t
 ```
 
 At seal time `digests` is the set of digests **referenced** by `ground-truth.json` (`log[].captureRef`),
-and by `collection.json` (`telemetry.requests[].captureRef`, every item's or child's `rawRef`, and
-`seedReadBack.items[].captureRef`).
+and by `collection.json` (`telemetry.requests[].captureRef`, every item's or child's `rawRef`,
+`seedReadBack.items[].captureRef` and `.earlierCaptureRefs[]`, and
+`stabilityReadBack.items[].captureRef`).
 At verification time V13 recomputes the root over the digests **found in `captures/`** and also
 requires every referenced digest to be present, so the two sets must be equal.
 
@@ -489,7 +508,7 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V11 | Ground truth integrity | File parses as JSON (else FAIL); `SHA-256(ground-truth.json) == manifest.groundTruthSha256`, `ItemsRoot == manifest.groundTruthRoot`, number of items `== plan.groundTruthItems`, file is canonical. |
 | V12 | Collection integrity | File parses as JSON (else FAIL); `SHA-256(collection.json) == evidence.collectionSha256`, `ItemsRoot == evidence.collectionRoot`, number of items `== evidence.collectionItems`, file is canonical. |
 | V13 | Raw captures integrity | Every capture file is named by 64 lowercase hex characters under its two-character shard and hashes to its name; every referenced digest is present; no files outside the §2 layout; `CapturesRoot == evidence.capturesRoot`; file count `== evidence.captureCount`. |
-| V14 | Results recomputed independently | Under the pack's rule set (V10; unknown rule set ⇒ FAIL, not recomputed), `reconcile.ReconcileUnder(ruleSet, groundTruth, collection, {plan.limitations, plan.baselineSchema vs. fingerprint of shipped captures, seedVerification: plan.seedVerification != ""})` (which, for a rule set with seed verification, includes the seed check from `collection.seedReadBack`) gives a result whose `ResultHash == manifest.resultHash`; also `ResultHash(manifest.results) == manifest.resultHash` and the recomputed verdict equals `manifest.results.verdict`. |
+| V14 | Results recomputed independently | Under the pack's rule set (V10; unknown rule set ⇒ FAIL, not recomputed), `reconcile.ReconcileUnder(ruleSet, groundTruth, collection, {plan.limitations, plan.baselineSchema vs. fingerprint of shipped captures, seedVerification: plan.seedVerification != "", seedSettle: plan.seedSettle, stabilityReRead: plan.stabilityReRead != ""})` gives a result whose `ResultHash == manifest.resultHash`; also `ResultHash(manifest.results) == manifest.resultHash` and the recomputed verdict equals `manifest.results.verdict`. The seed check from `collection.seedReadBack` is part of the recomputation from `rs-1.1.0`; the settle window and the stability check from `collection.stabilityReadBack` from `rs-1.2.0`. Under an earlier rule set these inputs are ignored (and their presence fails V10). |
 | V15 | Readable copies match | `plan.json` and `manifest.json` are byte-identical to the signed payloads. |
 | V16 | Configuration fingerprint | Recomputing `configurationFingerprint` from the manifest fields gives exactly the recorded value. |
 | V17 | Signing key valid at signing time | With a key history (supplied via `VerifyOptions.KeyHistory`, else `keys/history.jsonl`): the history chains to a supplied root key and the plan and manifest signers are valid at their V05/V06 times (ADR-0007). No history: warning. |
@@ -523,7 +542,7 @@ Still by design: V07 allows equal timestamps; with one-second TSA resolution, pl
 | Manifest schema | `https://evidencemesh.io/schemas/run-manifest/v1` | Any field added, removed or re-typed in `evidence.Manifest` or the types it embeds. |
 | DSSE payload types | `…; version=1` | Bumped together with the schema identifier of the same document. |
 | Item proof | `https://evidencemesh.io/schemas/item-proof/v1` (§14) | Any field added, removed or re-typed in `evidence.ItemProof`, a new tree, or a change to the leaf or audit-path rules. The proof is unsigned; it carries signed files and is verified against them. |
-| Rule set | `rs-1.1.0` for new packs (+ `ruleCatalogueHash`); released: `rs-1.0.0`, `rs-1.1.0` | Any change in rule behaviour, verdict policy or catalogue text. `rs-1.1.0` added the `SEED_INCOMPLETE` verdict; the catalogue (and its hash) is unchanged from `rs-1.0.0`. |
+| Rule set | `rs-1.2.0` for new packs (+ `ruleCatalogueHash`); released: `rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0` | Any change in rule behaviour, verdict policy or catalogue text. `rs-1.1.0` added the `SEED_INCOMPLETE` verdict; `rs-1.2.0` added its settle-window and stability re-read conditions. The catalogue (and its hash) is unchanged from `rs-1.0.0`. |
 | Fixture language | `apiVersion: evidencemesh.io/v1` | Breaking change to the fixture format. |
 | Marker format | `EM1-<sourceHash[0:8]>-<key>` | Change of marker layout. |
 | Normalisers | named and versioned (`text/v1`, `html-text/v1`) | A new version gets a new name; old names never change meaning. |
@@ -536,9 +555,14 @@ Rules:
    and payload-type version.
    _Pre-release note:_ no pack has been published yet, so optional fields have been added within
    v1 without a new identifier (`configurationFingerprint`; `plan.seedVerification`,
-   `results.seedCheck` and `collection.seedReadBack` for seed verification). A verifier that does
-   not know the seed-verification semantics is stopped by V10 (it does not have rule set
-   `rs-1.1.0`), not by the schema identifier. The first published pack freezes v1; from then on rule 2 applies strictly.
+   `results.seedCheck` and `collection.seedReadBack` for seed verification; `plan.seedSettle`,
+   `plan.stabilityReRead`, `results.stabilityCheck`, `collection.stabilityReadBack`,
+   `seedReadBack.settle` and the per-read `round`, `readAt`, `earlierCaptureRefs` for the settle
+   window and the stability re-read). A verifier that does not know these semantics is stopped by
+   V10 (it does not have rule set `rs-1.1.0`, or `rs-1.2.0`), not by the schema identifier. The drift ledger
+   (`ledger.jsonl`, §12.3) likewise gained optional `observation.tenantInstability`,
+   `observation.stabilityVerified` and `events[].stabilityVerified` within its v1 format; entries
+   without them hash and replay exactly as before. The first published pack freezes v1; from then on rule 2 applies strictly.
 3. A verifier MUST select its parsing rules by `schema` and `payloadType`, and MUST reject a type it
    does not know rather than guessing.
 4. **Rule-set compatibility.** To keep packs verifiable for decades (NFR-LTV-01), a verifier
@@ -547,7 +571,7 @@ Rules:
    one. The released rule sets are an append-only registry, `released` in
    `internal/reconcile/rulesets.go`: per rule set its ID, frozen catalogue and catalogue hash, the
    verdicts it can give, and switches for behaviour that differs between rule sets (today
-   `SeedCheck`, on from `rs-1.1.0`). `emverify --rule-sets` lists them. A pack naming a rule set
+   `SeedCheck` from `rs-1.1.0`, `SettleWindow` and `StabilityReRead` from `rs-1.2.0`). `emverify --rule-sets` lists them. A pack naming a rule set
    the verifier does not have fails V10 with the reason ("newer than this verifier": use a
    verifier release that lists it; or "not a released rule set") and V14 fails without a
    recomputation; such a pack never verifies. A pack whose contents contradict its rule set (for
@@ -557,14 +581,18 @@ Rules:
    | Rule set | Catalogue | Verdicts | Behaviour |
    |---|---|---|---|
    | `rs-1.0.0` | 20 rules, `36431f61…f226d` | PASS, WARN, FAIL, INCONCLUSIVE | Verdict from findings only; no seed verification. |
-   | `rs-1.1.0` | same as `rs-1.0.0` | + SEED_INCOMPLETE | Seed verification (`results.seedCheck`); an incomplete check makes the verdict `SEED_INCOMPLETE`, which takes precedence. |
+   | `rs-1.1.0` | same as `rs-1.0.0` | + SEED_INCOMPLETE | Seed verification (`results.seedCheck`), without a settle window; an incomplete check makes the verdict `SEED_INCOMPLETE`, which takes precedence. |
+   | `rs-1.2.0` | same as `rs-1.0.0` | as `rs-1.1.0` | Settle window of the seed read-back (`plan.seedSettle`) and stability re-read (`results.stabilityCheck`); an incomplete stability check also makes the verdict `SEED_INCOMPLETE`. |
 
    The behaviour of `rs-1.0.0` is that of the engine at commit `3f2f8cf`, the last whose builds
    sealed `rs-1.0.0` packs. Earlier development builds also labelled their packs `rs-1.0.0`
    while some rules were still being corrected (for example the page-size and listing-order
    fixes); no pack was published from them, and a pack from such a build may not recompute
-   identically. Committed test packs sealed by the `rs-1.0.0` and `rs-1.1.0` builds
-   (`internal/evidence/testdata/rulesets/`) must keep verifying.
+   identically. Committed test packs sealed by the `rs-1.0.0`, `rs-1.1.0` and `rs-1.2.0` builds
+   (`internal/evidence/testdata/rulesets/`) must keep verifying. Likewise `rs-1.1.0` is the
+   behaviour at commit `c581c4f` and `rs-1.2.0` that at commit `3e66a31`. A pack contradicting
+   its rule set fails V10: for example a settle window, settle rounds or a stability re-read in
+   an `rs-1.1.0` pack.
 
    **Adding a rule set** (for example `rs-1.2.0`). Every step is local to the files named:
    1. In `internal/reconcile/rules.go`, if the catalogue text changes: copy the current `rules`
@@ -605,7 +633,8 @@ Rules:
 | FR-EVD-01 #16 retention/hold settings at **seed and collection** time | One operator-supplied `tenantSettings` map. |
 | FR-EVD-05/07 multi-run Validation Evidence Pack | Built: period pack (§12), `internal/bundle`, `emctl bundle`, `emverify` P01–P09, cross-pack continuity P10 (`--previous`). Daily published ledger heads planned. |
 | FR-EVD-01 #17 drift-state transitions; #18 personnel/roles; #7 settle window; #8 counts per container | Not in the manifest. |
-| FR-SEED-02 seed verification after a **settle window** via an independent read path | Read-back by provider ID before collection (simulated provider only; `results.seedCheck`, `SEED_INCOMPLETE`). No settle-window wait yet; M365, Slack and Gmail connectors do not implement `provider.SeedVerifier` yet. |
+| FR-SEED-02 seed verification after a **settle window** via an independent read path | Built for the simulated provider: read-back by provider ID before collection with the pre-registered settle window (`plan.seedSettle`, `seedReadBack.settle`, `results.seedCheck`, `SEED_INCOMPLETE`). M365, Slack and Gmail connectors implement neither `provider.SeedVerifier` nor a settle window yet; no real provider's window is configured (none cited from official documentation). |
+| FR-SEED-05 stability re-read before a drift is confirmed | Built for the simulated provider (`plan.stabilityReRead`, `collection.stabilityReadBack`, `results.stabilityCheck`, ledger `tenantInstability` / `stabilityVerified`). Only COMP-001 triggers a re-read; providers without seed verification have none. |
 | FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; no build digests, no scopes/SKU/region yet. |
 | FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Built: `keys/history.jsonl` (ADR-0007), check V17 (and P02 for period packs); `emverify --key-history` for an independently obtained copy. |
 | FR-EVD-13 per-item inclusion proofs (`emverify --item`) | Built (§14): proofs are exported **on request** with `emctl proof` for any item of any v1 pack and checked with `emverify --proof FILE [--item KEY]`. Packs do not ship pre-computed proofs: a proof is computed from the pack on request (about 19 KB for one message of the 209-item demo mail run, most of it the signed plan and manifest), so the "evidence types selected by the user" become a per-request choice of item and tree. |

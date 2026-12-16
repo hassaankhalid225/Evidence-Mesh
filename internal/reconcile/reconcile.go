@@ -80,6 +80,12 @@ type Result struct {
 	// SeedCheck is the seed verification outcome; absent when none was performed. When it is
 	// not complete the verdict is SEED_INCOMPLETE. Findings are still listed, never dropped.
 	SeedCheck *SeedCheck `json:"seedCheck,omitempty"`
+	// StabilityCheck is the stability re-read outcome (PRD FR-SEED-05): whether the items the
+	// collection missed (COMP-001) still read back as planted after collection. Absent when no
+	// re-read was pre-registered or recorded, or when it was pre-registered and the collection
+	// missed nothing. When it is not complete the verdict is SEED_INCOMPLETE and the items are
+	// labelled tenant-instability-suspected.
+	StabilityCheck *StabilityCheck `json:"stabilityCheck,omitempty"`
 }
 
 // Limitation is a documented provider behaviour that would otherwise fire a rule. Matching
@@ -105,6 +111,12 @@ type Options struct {
 	// without a read-back then leaves every seeded item unproven (SEED_INCOMPLETE). A recorded
 	// read-back is checked whether or not this is set.
 	SeedVerification bool
+	// SeedSettle is the settle window the plan pre-registered for seed verification (nil: none).
+	SeedSettle *provider.SeedSettle
+	// StabilityReRead is set when the plan pre-registered the stability re-read: then every
+	// COMP-001 item must have been re-read after collection, or it counts as not proven. A
+	// recorded re-read is checked whether or not this is set.
+	StabilityReRead bool
 }
 
 type engine struct {
@@ -744,14 +756,61 @@ func (e *engine) result() *Result {
 		rb = e.col.SeedReadBack
 	}
 	// Seed verification is part of the rule set since rs-1.1.0; under an earlier rule set a
-	// read-back is not part of the method, so it changes nothing.
+	// read-back is not part of the method, so it changes nothing. The settle window is part of it
+	// since rs-1.2.0; under rs-1.1.0 a read-back is checked without one, as that engine did.
 	if e.rs.SeedCheck && (e.opts.SeedVerification || rb != nil) {
-		res.SeedCheck = CheckSeed(e.gt, rb)
+		settle := e.opts.SeedSettle
+		if !e.rs.SettleWindow {
+			settle, rb = nil, withoutSettle(rb)
+		}
+		res.SeedCheck = CheckSeed(e.gt, rb, settle)
 		if !res.SeedCheck.Complete() {
 			res.Verdict = SeedIncomplete
 		}
 	}
+	var srb *provider.SeedReadBack
+	if e.col != nil {
+		srb = e.col.StabilityReadBack
+	}
+	// The stability re-read is part of the rule set since rs-1.2.0.
+	if keys := StabilityKeys(e.findings); e.rs.StabilityReRead && ((e.opts.StabilityReRead && len(keys) > 0) || srb != nil) {
+		res.StabilityCheck = CheckStability(e.gt, keys, srb)
+		if !res.StabilityCheck.Complete() {
+			res.Verdict = SeedIncomplete
+		}
+	}
 	return res
+}
+
+// withoutSettle returns rb as an engine before rs-1.2.0 read it: without the settle record and the
+// per-read settle rounds, which did not exist then.
+func withoutSettle(rb *provider.SeedReadBack) *provider.SeedReadBack {
+	if rb == nil {
+		return nil
+	}
+	c := *rb
+	c.Settle = nil
+	c.Items = make([]provider.SeedRead, len(rb.Items))
+	for i, r := range rb.Items {
+		r.Round, r.ReadAt, r.EarlierCaptureRefs = 0, "", nil
+		c.Items[i] = r
+	}
+	return &c
+}
+
+// StabilityKeys returns the sorted, unique item keys of the COMP-001 findings that are not
+// documented limitations: the items the stability re-read (PRD FR-SEED-05) must read back.
+func StabilityKeys(findings []Finding) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, f := range findings {
+		if f.Rule == "COMP-001" && f.Class != Expected && f.Key != "" && !seen[f.Key] {
+			seen[f.Key] = true
+			out = append(out, f.Key)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (e *engine) verdict() Verdict {

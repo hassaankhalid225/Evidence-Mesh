@@ -196,7 +196,8 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 		rep.finish()
 		return rep
 	}
-	opt := reconcile.Options{Limitations: plan.Limitations, SeedVerification: plan.SeedVerification != ""}
+	opt := reconcile.Options{Limitations: plan.Limitations, SeedVerification: plan.SeedVerification != "",
+		SeedSettle: plan.SeedSettle, StabilityReRead: plan.StabilityReRead != ""}
 	if len(plan.BaselineSchema) > 0 {
 		cur, err := reconcile.Fingerprint(&col, store)
 		if err != nil {
@@ -246,10 +247,45 @@ func ruleSetProblems(rs reconcile.RuleSet, plan *Plan, man *Manifest, col *provi
 	if !rs.SeedCheck && col.SeedReadBack != nil {
 		out = append(out, fmt.Sprintf("collection.json has a seedReadBack, but seed verification is not part of %s", rs.ID))
 	}
+	if !rs.SettleWindow {
+		if plan.SeedSettle != nil {
+			out = append(out, fmt.Sprintf("plan.seedSettle is set, but the settle window is not part of %s", rs.ID))
+		}
+		if settleRecorded(col.SeedReadBack) {
+			out = append(out, fmt.Sprintf("collection.json records a seed settle window or settle rounds, which are not part of %s", rs.ID))
+		}
+	}
+	if !rs.StabilityReRead {
+		if plan.StabilityReRead != "" {
+			out = append(out, fmt.Sprintf("plan.stabilityReRead is set, but the stability re-read is not part of %s", rs.ID))
+		}
+		if man.Results.StabilityCheck != nil {
+			out = append(out, fmt.Sprintf("results.stabilityCheck is present, but the stability re-read is not part of %s", rs.ID))
+		}
+		if col.StabilityReadBack != nil {
+			out = append(out, fmt.Sprintf("collection.json has a stabilityReadBack, but the stability re-read is not part of %s", rs.ID))
+		}
+	}
 	if man.Results.RuleSet != plan.RuleSet {
 		out = append(out, fmt.Sprintf("results.ruleSet %q differs from plan.ruleSet %q", man.Results.RuleSet, plan.RuleSet))
 	}
 	return out
+}
+
+// settleRecorded reports whether a seed read-back carries settle-window data (rs-1.2.0 and later).
+func settleRecorded(rb *provider.SeedReadBack) bool {
+	if rb == nil {
+		return false
+	}
+	if rb.Settle != nil {
+		return true
+	}
+	for _, r := range rb.Items {
+		if r.Round != 0 || r.ReadAt != "" || len(r.EarlierCaptureRefs) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func ruleSetDetail(rs reconcile.RuleSet, plan *Plan, problems []string) string {
@@ -498,6 +534,14 @@ func (r *Report) Text() string {
 			fmt.Fprintf(&b, "Seed verification: %d of %d seeded items not proven present as planted (%s); "+
 				"the ground truth is not proven intact, so the run gives no PASS or FAIL.\n",
 				sc.Items-sc.Verified, sc.Items, strings.Join(sc.IncompleteKeys(), ", "))
+		}
+		if st := r.Manifest.Results.StabilityCheck; st != nil {
+			if st.Complete() {
+				fmt.Fprintf(&b, "Stability re-read: all %d item(s) the collection missed still read back by their recorded provider ID after collection, so the tenant still held them.\n", st.Items)
+			} else {
+				fmt.Fprintf(&b, "Stability re-read: %d of %d item(s) the collection missed were also absent or changed on a direct read after collection (%s): %s, not provider drift.\n",
+					st.Items-st.Verified, st.Items, strings.Join(st.IncompleteKeys(), ", "), reconcile.TenantInstabilitySuspected)
+			}
 		}
 	} else {
 		b.WriteString("\n")

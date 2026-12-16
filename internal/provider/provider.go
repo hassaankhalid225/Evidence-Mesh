@@ -12,6 +12,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -140,11 +141,63 @@ type Collection struct {
 	// seeded item read back by the provider ID recorded at seed time. Absent when the provider
 	// has no SeedVerifier. The campaign fills it in, never the collector under test.
 	SeedReadBack *SeedReadBack `json:"seedReadBack,omitempty"`
+	// StabilityReadBack is the stability re-read done after this collection (PRD FR-SEED-05):
+	// every seeded item the collection missed (a COMP-001 finding) read back again by its
+	// recorded provider ID, so an item the tenant lost is not confirmed as provider drift.
+	// Absent when the provider has no SeedVerifier or the collection missed nothing. The campaign
+	// fills it in, never the collector under test.
+	StabilityReadBack *SeedReadBack `json:"stabilityReadBack,omitempty"`
 }
 
 // SeedVerificationReadBack is the seed verification method a plan pre-registers: every seeded
 // item read back by the provider ID recorded at seed time (SeedVerifier).
 const SeedVerificationReadBack = "read-back-by-provider-id"
+
+// StabilityReReadByID is the stability re-read method a plan pre-registers (PRD FR-SEED-05):
+// after collection, every seeded item the collection missed (COMP-001) is read back again by the
+// provider ID recorded at seed time (SeedVerifier).
+const StabilityReReadByID = "re-read-missed-by-provider-id"
+
+// SeedSettle is a provider-specific settle window for seed verification (PRD FR-SEED-02): how
+// long, from the start of the read-back, items that cannot yet be read back as planted are
+// polled again before they count as not proven, so eventual consistency is not mistaken for a
+// lost item. A plan pre-registers it (plan.seedSettle), so it cannot be changed after the fact.
+// Durations are whole milliseconds (canonical JSON has no floats).
+type SeedSettle struct {
+	// WindowMillis is the settle window. Re-read rounds start no later than the read-back start
+	// plus this window.
+	WindowMillis int64 `json:"windowMillis"`
+	// FirstBackoffMillis is the wait before the second round; each further wait doubles, capped
+	// at MaxBackoffMillis and at the time left in the window.
+	FirstBackoffMillis int64 `json:"firstBackoffMillis"`
+	MaxBackoffMillis   int64 `json:"maxBackoffMillis"`
+	// Source names the documentation the window comes from. A real provider's window is set only
+	// from its official documentation (URL and access date); none is configured without one.
+	Source string `json:"source"`
+}
+
+// Validate checks the settle parameters are usable.
+func (s SeedSettle) Validate() error {
+	if s.WindowMillis <= 0 || s.FirstBackoffMillis <= 0 || s.MaxBackoffMillis < s.FirstBackoffMillis || s.Source == "" {
+		return fmt.Errorf("provider: invalid seed settle window %+v", s)
+	}
+	return nil
+}
+
+// SeedSettleRecord records how a seed read-back followed its settle window. The rounds' timing is
+// self-asserted wall-clock time, like collectionStarted; it is evidence metadata that
+// reconcile.CheckSeed checks for consistency with the pre-registered window.
+type SeedSettleRecord struct {
+	// Window is the settle window followed; it must equal the plan's seedSettle.
+	Window SeedSettle `json:"window"`
+	// StartedAt is when the first read round started, RFC 3339 UTC with nanoseconds.
+	StartedAt string `json:"startedAt"`
+	// Deadline is StartedAt plus the window: no re-read round starts after it.
+	Deadline string `json:"deadline"`
+	// Rounds is the number of read rounds made (1: every item read back as planted at once, or
+	// the window had no time left).
+	Rounds int `json:"rounds"`
+}
 
 // Identity fields a seed read-back can report (SeedReadBack.Compared).
 const (
@@ -165,6 +218,9 @@ type SeedReadBack struct {
 	Compared []string `json:"compared"`
 	// Items holds one read per ground-truth item, sorted by key then provider ID.
 	Items []SeedRead `json:"items"`
+	// Settle records the settle window the read-back followed (PRD FR-SEED-02); absent when the
+	// plan pre-registered none.
+	Settle *SeedSettleRecord `json:"settle,omitempty"`
 }
 
 // SeedRead is the read-back of one seeded item.
@@ -182,6 +238,14 @@ type SeedRead struct {
 	Deleted     bool   `json:"deleted"`
 	// CaptureRef is the capture digest of the raw response of the last attempt.
 	CaptureRef string `json:"captureRef,omitempty"`
+	// Round is the settle round (1-based) of this read when it is not the first (omitted: 1),
+	// and ReadAt is when that round started (RFC 3339 UTC with nanoseconds; set from round 2 on).
+	// A read in a later round counts only if its round started by the settle deadline.
+	Round  int    `json:"round,omitempty"`
+	ReadAt string `json:"readAt,omitempty"`
+	// EarlierCaptureRefs are the capture digests of this item's reads in earlier settle rounds,
+	// unique, in round order, so every raw response of the read-back ships in the pack.
+	EarlierCaptureRefs []string `json:"earlierCaptureRefs,omitempty"`
 }
 
 // Seeder creates fixtures in a test tenant.
@@ -200,6 +264,12 @@ type Collector interface {
 // verification itself could not be carried out.
 type SeedVerifier interface {
 	VerifySeed(ctx context.Context, gt *GroundTruth, store capture.Store) (*SeedReadBack, error)
+}
+
+// SeedSettler is implemented by a SeedVerifier whose provider documents a settle window for its
+// read path. SeedSettleWindow returns nil when no window is documented; then none is used.
+type SeedSettler interface {
+	SeedSettleWindow() *SeedSettle
 }
 
 // Provider bundles the parts of one provider integration.

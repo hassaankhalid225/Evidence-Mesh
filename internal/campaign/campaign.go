@@ -6,6 +6,7 @@ package campaign
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
@@ -46,6 +47,9 @@ type Config struct {
 	// Baseline raw-schema fingerprint from a previous run (optional) for STRUCT-001.
 	BaselineSchema []string
 	Now            func() time.Time
+	// Sleep waits during the seed read-back's settle window (default: a real wait that ends early
+	// when ctx is done). Tests inject one that advances their clock.
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
 // Outcome of a run.
@@ -53,16 +57,22 @@ type Outcome struct {
 	Manifest *evidence.Manifest
 	Result   *reconcile.Result
 	Schema   []string // raw-schema fingerprint of this run (store as next baseline)
-	PackDir  string
+	// Collection is the collection as sealed, with the seed read-back and stability re-read.
+	Collection *provider.Collection
+	PackDir    string
 }
 
-// Run executes plan → seed verification → collect → reconcile → seal. Seed verification runs
-// when the provider implements provider.SeedVerifier; when it finds a seeded item missing or
-// changed, the run still collects and reconciles (findings are evidence too) but its verdict is
+// Run executes plan → seed verification (within the provider's settle window) → collect →
+// reconcile → stability re-read → seal. Seed verification and the stability re-read run when the
+// provider implements provider.SeedVerifier; when either finds a seeded item missing or changed,
+// the run still collects and reconciles (findings are evidence too) but its verdict is
 // SEED_INCOMPLETE.
 func Run(ctx context.Context, c Config) (*Outcome, error) {
 	if c.Now == nil {
 		c.Now = time.Now
+	}
+	if c.Sleep == nil {
+		c.Sleep = sleep
 	}
 	w := &evidence.Writer{Dir: c.PackDir, Signer: c.Signer, TSA: c.TSA, TSARootPEM: c.TSARootPEM, KeyHistory: c.KeyHistory}
 	plan, err := evidence.BuildPlan(c.GroundTruth, c.Recipe, c.Limitations, version.Version, c.Now())
@@ -73,6 +83,16 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 	sv, verifies := c.Provider.(provider.SeedVerifier)
 	if verifies {
 		plan.SeedVerification = provider.SeedVerificationReadBack
+		plan.StabilityReRead = provider.StabilityReReadByID
+		if st, ok := c.Provider.(provider.SeedSettler); ok {
+			if w := st.SeedSettleWindow(); w != nil {
+				if err := w.Validate(); err != nil {
+					return nil, fmt.Errorf("campaign: %w", err)
+				}
+				cp := *w
+				plan.SeedSettle = &cp
+			}
+		}
 	}
 	planHash, err := w.CommitPlan(ctx, plan)
 	if err != nil {
@@ -80,7 +100,7 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 	}
 	var readBack *provider.SeedReadBack
 	if verifies {
-		if readBack, err = sv.VerifySeed(ctx, c.GroundTruth, c.Store); err != nil {
+		if readBack, err = verifySeedSettled(ctx, sv, c.GroundTruth, c.Store, plan.SeedSettle, c.Now, c.Sleep); err != nil {
 			return nil, fmt.Errorf("campaign: seed verification: %w", err)
 		}
 	}
@@ -95,10 +115,20 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 	if err != nil {
 		return nil, err
 	}
-	res := reconcile.Reconcile(c.GroundTruth, col, reconcile.Options{
+	opts := reconcile.Options{
 		Limitations: plan.Limitations, BaselineSchema: plan.BaselineSchema, CurrentSchema: schemaIf(plan.BaselineSchema, schema),
-		SeedVerification: plan.SeedVerification != "",
-	})
+		SeedVerification: plan.SeedVerification != "", SeedSettle: plan.SeedSettle, StabilityReRead: plan.StabilityReRead != "",
+	}
+	res := reconcile.Reconcile(c.GroundTruth, col, opts)
+	// Stability re-read (PRD FR-SEED-05): read every item the collection missed back again by its
+	// recorded provider ID, so an item the tenant lost is not confirmed as provider drift. The
+	// keys come from the deterministic result, so the verifier derives the same set.
+	if keys := reconcile.StabilityKeys(res.Findings); verifies && len(keys) > 0 {
+		if col.StabilityReadBack, err = sv.VerifySeed(ctx, subGroundTruth(c.GroundTruth, keys), c.Store); err != nil {
+			return nil, fmt.Errorf("campaign: stability re-read: %w", err)
+		}
+		res = reconcile.Reconcile(c.GroundTruth, col, opts)
+	}
 	m, err := w.Seal(ctx, evidence.SealInput{
 		Plan: plan, PlanPayloadSHA256: planHash, GroundTruth: c.GroundTruth, Collection: col, Result: res,
 		Store: c.Store, EngineVersion: version.Version, CollectorVersion: c.Provider.Name() + "/" + version.Version,
@@ -107,7 +137,7 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 	if err != nil {
 		return nil, fmt.Errorf("campaign: seal: %w", err)
 	}
-	return &Outcome{Manifest: m, Result: res, Schema: schema, PackDir: c.PackDir}, nil
+	return &Outcome{Manifest: m, Result: res, Schema: schema, PackDir: c.PackDir, Collection: col}, nil
 }
 
 // schemaIf returns cur only when a baseline exists (so STRUCT-001 compares like with like).
@@ -116,4 +146,115 @@ func schemaIf(base, cur []string) []string {
 		return nil
 	}
 	return cur
+}
+
+// sleep waits d or until ctx is done.
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// subGroundTruth returns a copy of gt holding only the items with the given keys (the rest of the
+// ground truth, such as container IDs, is shared).
+func subGroundTruth(gt *provider.GroundTruth, keys []string) *provider.GroundTruth {
+	want := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	sub := *gt
+	sub.Items = nil
+	for _, it := range gt.Items {
+		if want[it.Key] {
+			sub.Items = append(sub.Items, it)
+		}
+	}
+	return &sub
+}
+
+// verifySeedSettled runs the seed read-back (PRD FR-SEED-02). With a settle window it then
+// re-reads the items not yet read back as planted, with doubling backoff, until every item is
+// proven or the window (counted from the start of the first round) leaves no time for another
+// round; no round starts after the deadline. Every round's raw responses stay referenced. The
+// read-back records the window it followed (Settle) so reconcile.CheckSeed can check it against
+// the plan. The function decides nothing: the verdict comes from reconcile.CheckSeed alone.
+func verifySeedSettled(ctx context.Context, sv provider.SeedVerifier, gt *provider.GroundTruth, store capture.Store,
+	settle *provider.SeedSettle, now func() time.Time, sleepFn func(context.Context, time.Duration) error) (*provider.SeedReadBack, error) {
+	var start time.Time
+	if settle != nil {
+		start = now().UTC()
+	}
+	rb, err := sv.VerifySeed(ctx, gt, store)
+	if err != nil || settle == nil {
+		return rb, err
+	}
+	window := time.Duration(settle.WindowMillis) * time.Millisecond
+	deadline := start.Add(window)
+	rec := &provider.SeedSettleRecord{Window: *settle, StartedAt: start.Format(time.RFC3339Nano),
+		Deadline: deadline.Format(time.RFC3339Nano), Rounds: 1}
+	rb.Settle = rec
+	backoff := time.Duration(settle.FirstBackoffMillis) * time.Millisecond
+	maxBackoff := time.Duration(settle.MaxBackoffMillis) * time.Millisecond
+	for {
+		pending := pendingKeys(gt, rb, settle)
+		if len(pending) == 0 {
+			return rb, nil
+		}
+		left := deadline.Sub(now())
+		if left <= 0 {
+			return rb, nil
+		}
+		if err := sleepFn(ctx, min(backoff, left)); err != nil {
+			return nil, err
+		}
+		backoff = min(2*backoff, maxBackoff)
+		at := now().UTC()
+		if at.After(deadline) {
+			return rb, nil
+		}
+		again, err := sv.VerifySeed(ctx, subGroundTruth(gt, pending), store)
+		if err != nil {
+			return nil, err
+		}
+		rec.Rounds++
+		byKey := make(map[string]provider.SeedRead, len(again.Items))
+		for _, r := range again.Items {
+			byKey[r.Key] = r
+		}
+		for i, old := range rb.Items {
+			r, ok := byKey[old.Key]
+			if !ok {
+				continue
+			}
+			r.Round, r.ReadAt = rec.Rounds, at.Format(time.RFC3339Nano)
+			r.EarlierCaptureRefs = old.EarlierCaptureRefs
+			if old.CaptureRef != "" && !slices.Contains(r.EarlierCaptureRefs, old.CaptureRef) {
+				r.EarlierCaptureRefs = append(append([]string(nil), r.EarlierCaptureRefs...), old.CaptureRef)
+			}
+			rb.Items[i] = r
+		}
+	}
+}
+
+// pendingKeys returns the keys of the items not yet read back as planted that another round could
+// change: items with a recorded provider ID that are missing or mismatched.
+func pendingKeys(gt *provider.GroundTruth, rb *provider.SeedReadBack, settle *provider.SeedSettle) []string {
+	hasPID := map[string]bool{}
+	for _, it := range gt.Items {
+		if it.ProviderID != "" {
+			hasPID[it.Key] = true
+		}
+	}
+	var out []string
+	for _, k := range reconcile.CheckSeed(gt, rb, settle).IncompleteKeys() {
+		if hasPID[k] {
+			out = append(out, k)
+		}
+	}
+	return out
 }

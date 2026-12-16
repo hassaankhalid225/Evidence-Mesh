@@ -59,6 +59,10 @@ build-full: web-build ## Binaries with the web app embedded in emserver (needs N
 web-dev: ## Web app dev server on :5173, proxying /api and /auth to emserver on :8080
 	cd web && npm run dev
 
+.PHONY: e2e
+e2e: ## Browser E2E tests: emserver with the web app on a simulated store, Playwright + Chromium (Node 22.12+)
+	./scripts/e2e.sh
+
 .PHONY: defects
 defects: build ## Run the seeded defect suite and print detection metrics
 	$(BIN)/emctl defects --fixtures fixtures/sim --out .em/defects

@@ -46,6 +46,16 @@ type Profile struct {
 	// order in the container the item was created in); LostItemID loses exactly that item.
 	LostItemsPerContainer int    `json:"lostItemsPerContainer,omitempty"`
 	LostItemID            string `json:"lostItemId,omitempty"`
+	// LostAtFirstListing loses the first N items created in each container from the tenant when
+	// the first listing request for the container they are in arrives: the items are still there
+	// for the seed read-back before collection and gone during and after it. It exercises the stability re-read (PRD
+	// FR-SEED-05, tenant-instability-suspected).
+	LostAtFirstListing int `json:"lostAtFirstListing,omitempty"`
+	// VisibilityDelay hides each new item from reads by ID and from listings until this long
+	// after it was created, by the server's visibility clock (SetVisibilityClock; default the
+	// wall clock). It emulates eventual consistency for the seed read-back's settle window
+	// (PRD FR-SEED-02). Writes to the item work at once. Zero: items are visible at once.
+	VisibilityDelay time.Duration `json:"visibilityDelay,omitempty"`
 }
 
 // DefaultProfile is the "correct" behaviour baseline.
@@ -64,7 +74,9 @@ type Server struct {
 	clock   time.Time
 	seq     int
 	writes  int
-	reqs    int // every API request, reads included (drives eventual-consistency emulation)
+	reqs    int              // every API request, reads included (drives eventual-consistency emulation)
+	listed  map[string]bool  // container IDs a listing request has been served for (LostAtFirstListing)
+	wallNow func() time.Time // visibility clock (VisibilityDelay)
 	conts   map[string]*container
 	items   map[string]*item
 	blobs   map[string][]byte
@@ -89,6 +101,8 @@ type item struct {
 	DeletedAt time.Time
 	CreatedAt time.Time
 	VisibleAt int // request counter at which the item becomes listable
+	// CreatedWall is the visibility-clock time of creation (VisibilityDelay).
+	CreatedWall time.Time
 	// CreatedIndex is the item's zero-based creation index in the container it was created in.
 	CreatedIndex int
 	Children     []*child
@@ -104,8 +118,21 @@ type child struct {
 func NewServer(tenant string, p Profile, start time.Time) *Server {
 	return &Server{
 		profile: p, tenant: tenant, clock: start.UTC(),
-		conts: map[string]*container{}, items: map[string]*item{}, blobs: map[string][]byte{},
+		conts: map[string]*container{}, items: map[string]*item{}, blobs: map[string][]byte{}, wallNow: time.Now,
+		listed: map[string]bool{},
 	}
+}
+
+// SetVisibilityClock sets the clock VisibilityDelay is measured with (tests inject a fake one).
+func (s *Server) SetVisibilityClock(now func() time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.wallNow = now
+}
+
+// settling reports whether the item is still hidden by VisibilityDelay.
+func (s *Server) settling(it *item) bool {
+	return s.profile.VisibilityDelay > 0 && s.wallNow().Before(it.CreatedWall.Add(s.profile.VisibilityDelay))
 }
 
 // SetProfile changes behaviour (simulates the provider shipping a change).
@@ -239,7 +266,7 @@ func (s *Server) createItem(w http.ResponseWriter, r *http.Request, cid string) 
 	it := &item{
 		ID: s.newID("i"), Kind: req.Kind, Container: cid, ParentID: req.ParentID,
 		Fields: copyFields(req.Fields), CreatedAt: now, VisibleAt: s.reqs + s.profile.SettleOps,
-		CreatedIndex: c.created,
+		CreatedIndex: c.created, CreatedWall: s.wallNow(),
 	}
 	c.created++
 	if req.Content != nil {
@@ -264,7 +291,8 @@ func (s *Server) createItem(w http.ResponseWriter, r *http.Request, cid string) 
 
 // lost reports whether the profile says the item was lost from the tenant after seeding.
 func (s *Server) lost(it *item) bool {
-	return it.CreatedIndex < s.profile.LostItemsPerContainer || (s.profile.LostItemID != "" && it.ID == s.profile.LostItemID)
+	return it.CreatedIndex < s.profile.LostItemsPerContainer || (s.profile.LostItemID != "" && it.ID == s.profile.LostItemID) ||
+		(s.listed[it.Container] && it.CreatedIndex < s.profile.LostAtFirstListing)
 }
 
 // readBack is the response of GET /api/items/{id}: the item as listings render it, plus the ID of
@@ -283,7 +311,12 @@ func (s *Server) itemOp(w http.ResponseWriter, r *http.Request, p []string) {
 	switch {
 	case r.Method == http.MethodGet && len(p) == 1:
 		// A read by ID is a different path from listing: deleted items are returned (flagged)
-		// whatever DeletedVisible says, and items still settling are returned too.
+		// whatever DeletedVisible says, and items still settling by SettleOps are returned too.
+		// Items hidden by VisibilityDelay are not (eventual consistency of the whole tenant).
+		if s.settling(it) {
+			httpErr(w, http.StatusNotFound, "no item")
+			return
+		}
 		_ = json.NewEncoder(w).Encode(readBack{wireItem: s.render(it, true), ContainerID: it.Container})
 		return
 	case r.Method == http.MethodPatch && len(p) == 1:
@@ -457,11 +490,12 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request, cid string) {
 	}
 	includeDeleted := q.Get("includeDeleted") == "true" && s.profile.DeletedVisible
 	includeHistory := q.Get("includeHistory") == "true"
+	s.listed[cid] = true
 
 	var visible []*item
 	for _, id := range c.order {
 		it := s.items[id]
-		if it.VisibleAt > s.reqs || s.lost(it) {
+		if it.VisibleAt > s.reqs || s.lost(it) || s.settling(it) {
 			continue
 		}
 		if it.Deleted && !includeDeleted {

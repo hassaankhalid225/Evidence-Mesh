@@ -47,7 +47,7 @@ func issueKeysOf(xs []SeedIssue) []string {
 
 func TestCheckSeedComplete(t *testing.T) {
 	gt := groundTruth()
-	c := CheckSeed(gt, readBackFor(gt))
+	c := CheckSeed(gt, readBackFor(gt), nil)
 	if !c.Complete() || c.Items != len(gt.Items) || c.Verified != len(gt.Items) {
 		t.Fatalf("complete read-back: %+v", c)
 	}
@@ -116,7 +116,7 @@ func TestCheckSeedIncomplete(t *testing.T) {
 			if tc.nilRB {
 				rb = nil
 			}
-			c := CheckSeed(gt, rb)
+			c := CheckSeed(gt, rb, nil)
 			if c.Complete() {
 				t.Fatal("check is complete")
 			}
@@ -149,11 +149,11 @@ func TestCheckSeedComparesOnlyDeclaredFields(t *testing.T) {
 	rb.Compared = []string{provider.SeedFieldKind}
 	readOf(rb, "c2").ContainerID = "cid-inbox" // not compared
 	readOf(rb, "c5").Deleted = false           // not compared
-	if c := CheckSeed(gt, rb); !c.Complete() {
+	if c := CheckSeed(gt, rb, nil); !c.Complete() {
 		t.Fatalf("undeclared fields compared: %+v", c.Mismatched)
 	}
 	readOf(rb, "c2").Kind = "mail.message"
-	if c := CheckSeed(gt, rb); c.Complete() || len(c.Mismatched) != 1 {
+	if c := CheckSeed(gt, rb, nil); c.Complete() || len(c.Mismatched) != 1 {
 		t.Fatalf("declared field not compared: %+v", c.Mismatched)
 	}
 }

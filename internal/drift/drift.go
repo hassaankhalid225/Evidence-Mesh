@@ -17,6 +17,7 @@ package drift
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
@@ -67,6 +68,16 @@ type Observation struct {
 	// SeedIncomplete lists, for a SEED_INCOMPLETE run, the keys of the seeded items that seed
 	// verification could not prove present as planted (sorted). It feeds the ops alert.
 	SeedIncomplete []string `json:"seedIncomplete,omitempty"`
+	// TenantInstability lists the keys of the items the collection missed (COMP-001) that were
+	// also absent, or changed, on the stability re-read after collection (PRD FR-SEED-05,
+	// label tenant-instability-suspected), sorted. Such a run is SEED_INCOMPLETE, so it confirms
+	// nothing; the items stay unconfirmed until a later run reads them back (after a re-seed).
+	TenantInstability []string `json:"tenantInstability,omitempty"`
+	// StabilityVerified lists the keys of the items the collection missed (COMP-001) that the
+	// stability re-read found still present as planted, sorted: for those, the tenant held the
+	// item and only the collection missed it. Events on their COMP-001 signatures carry
+	// stabilityVerified.
+	StabilityVerified []string `json:"stabilityVerified,omitempty"`
 	// Gap, when set, makes this entry a record of scheduled slots with no run instead of a run
 	// (FR-DRF-07, NFR-REL-01). A gap has no run ID, verdict, manifest or signatures, and changes
 	// no drift state; it is kept so that missing days are visible and cannot be removed later.
@@ -102,7 +113,7 @@ func GapObservation(stream, at string, g Gap) Observation {
 func validGap(o Observation) error {
 	g := o.Gap
 	if o.RunID != "" || o.Verdict != "" || o.ManifestSHA256 != "" || len(o.Signatures) > 0 || len(o.Rules) > 0 || o.Config != nil ||
-		len(o.SeedIncomplete) > 0 {
+		len(o.SeedIncomplete) > 0 || len(o.TenantInstability) > 0 || len(o.StabilityVerified) > 0 {
 		return fmt.Errorf("drift: a gap entry carries run data")
 	}
 	if g.Reason != GapMissed && g.Reason != GapSkipped && g.Reason != GapFailed {
@@ -120,7 +131,11 @@ func validGap(o Observation) error {
 func ObservationFromResult(stream, runID, at, manifestSHA256 string, r *reconcile.Result) Observation {
 	o := Observation{Stream: stream, RunID: runID, At: at, Verdict: r.Verdict, ManifestSHA256: manifestSHA256, Rules: map[string]string{}}
 	if r.Verdict == reconcile.SeedIncomplete {
-		o.SeedIncomplete = r.SeedCheck.IncompleteKeys()
+		o.SeedIncomplete = union(r.SeedCheck.IncompleteKeys(), r.StabilityCheck.IncompleteKeys())
+	}
+	if st := r.StabilityCheck; st != nil {
+		o.TenantInstability = st.IncompleteKeys()
+		o.StabilityVerified = st.VerifiedKeys()
 	}
 	seen := map[string]bool{}
 	for _, f := range r.Findings {
@@ -138,6 +153,22 @@ func ObservationFromResult(stream, runID, at, manifestSHA256 string, r *reconcil
 	return o
 }
 
+// union returns the sorted, unique strings of a and b (nil when both are empty).
+func union(a, b []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, xs := range [][]string{a, b} {
+		for _, x := range xs {
+			if !seen[x] {
+				seen[x] = true
+				out = append(out, x)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Event is a status transition.
 type Event struct {
 	Stream    string `json:"stream"`
@@ -150,6 +181,11 @@ type Event struct {
 	// ConfigChanged lists our configuration components that changed since the stream's previous
 	// conclusive run (empty = only the provider side can explain the transition).
 	ConfigChanged []string `json:"configChanged,omitempty"`
+	// StabilityVerified is set on a COMP-001 event when the run's stability re-read (PRD
+	// FR-SEED-05) found the item still present as planted, so the tenant, not only the
+	// collection, was checked before the transition. Unset when no re-read covered the item
+	// (for example a provider without seed verification, or a ledger entry from before it).
+	StabilityVerified bool `json:"stabilityVerified,omitempty"`
 }
 
 // Issue is the tracked state of one signature in one stream.
@@ -246,12 +282,17 @@ func (t *Tracker) Observe(o Observation) []Event {
 	for _, s := range o.Signatures {
 		present[s] = true
 	}
+	stable := map[string]bool{}
+	for _, k := range o.StabilityVerified {
+		stable[k] = true
+	}
 	var events []Event
 	emit := func(i *Issue, to Status) {
 		if i.Status == to {
 			return
 		}
-		events = append(events, Event{Stream: o.Stream, Signature: i.Signature, Rule: i.Rule, From: i.Status, To: to, RunID: o.RunID, At: o.At, ConfigChanged: changed})
+		events = append(events, Event{Stream: o.Stream, Signature: i.Signature, Rule: i.Rule, From: i.Status, To: to, RunID: o.RunID, At: o.At, ConfigChanged: changed,
+			StabilityVerified: present[i.Signature] && i.Rule == "COMP-001" && stable[signatureKey(i.Signature)]})
 		i.Status = to
 		if to == Confirmed && i.ConfirmedIn == "" {
 			i.ConfirmedIn = o.RunID
@@ -294,6 +335,15 @@ func (t *Tracker) Observe(o Observation) []Event {
 		}
 	}
 	return events
+}
+
+// signatureKey returns the item key of a finding signature (rule|container|key|childKey|field).
+func signatureKey(sig string) string {
+	parts := strings.SplitN(sig, "|", 4)
+	if len(parts) < 3 {
+		return ""
+	}
+	return parts[2]
 }
 
 func diffKeys(a, b map[string]string) []string {

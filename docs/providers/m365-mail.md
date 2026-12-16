@@ -237,6 +237,16 @@ Documented caveats **not** encoded as limitations, and why:
 | Unsafe HTML is removed from HTML bodies unless `Prefer: outlook.allow-unsafe-html` | https://learn.microsoft.com/graph/outlook-create-send-messages | Bodies are seeded and read as text. |
 | Message MIME (`/$value`) is generated, not stored | docs/research/02-provider-apis.md [M9] | MIME is not collected by this recipe. |
 
+### 7a. Settle window and stability re-read (FR-SEED-02, FR-SEED-05)
+
+**Not configured.** This connector does not implement seed verification (`provider.SeedVerifier`)
+yet, so its plans pre-register no seed read-back, no settle window (`plan.seedSettle`) and no
+stability re-read (`plan.stabilityReRead`); its COMP-001 drift is confirmed without a re-read
+(METHODOLOGY §3b, point 4). When it does, the direct read would be `GET /users/{u}/messages/{id}`. A settle window will be
+set only from Microsoft Graph official documentation stating how soon a written message can be read back that
+way (URL and access date). None has been cited: **UNVERIFIED** whether such a statement exists.
+No value is assumed meanwhile.
+
 ## 8. What needs the founder
 
 1. **A Microsoft 365 tenant** (research recommends Business Basic; see

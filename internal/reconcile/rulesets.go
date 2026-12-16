@@ -31,6 +31,13 @@ type RuleSet struct {
 	// SeedCheck: seed verification is part of the rule set (results.seedCheck, the
 	// SEED_INCOMPLETE verdict, plan.seedVerification). Since rs-1.1.0.
 	SeedCheck bool
+	// SettleWindow: seed verification follows the settle window pre-registered in the plan
+	// (plan.seedSettle, seedReadBack.settle, per-read settle rounds; PRD FR-SEED-02). Since rs-1.2.0.
+	SettleWindow bool
+	// StabilityReRead: the items the collection missed are re-read after collection
+	// (plan.stabilityReRead, collection.stabilityReadBack, results.stabilityCheck; PRD FR-SEED-05);
+	// absent there makes the verdict SEED_INCOMPLETE. Since rs-1.2.0.
+	StabilityReRead bool
 	// Summary says, in one sentence, what the rule set is or what it changed.
 	Summary string
 
@@ -71,7 +78,7 @@ func CatalogueSHA256(catalogue []Rule) (string, error) {
 	return hex.EncodeToString(s[:]), nil
 }
 
-// catalogueRS1SHA256 is the hash of the 20-rule catalogue shared by rs-1.0.0 and rs-1.1.0. It is
+// catalogueRS1SHA256 is the hash of the 20-rule catalogue shared by rs-1.0.0 to rs-1.2.0. It is
 // the plan.ruleCatalogueHash of packs sealed by the builds that used those rule sets.
 const catalogueRS1SHA256 = "36431f61edcd9ad511b896fa8ad06652af0da68e29ed58615a94cdc7b03f226d"
 
@@ -95,6 +102,13 @@ var released = []RuleSet{
 		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}, SeedCheck: true,
 		Summary: "rs-1.0.0 plus seed verification (results.seedCheck): SEED_INCOMPLETE, which takes precedence over " +
 			"every other verdict, when a seeded item is not proven present as planted. Same 20 rules and catalogue hash.",
+	},
+	{
+		ID: "rs-1.2.0", CatalogueSHA256: catalogueRS1SHA256, catalogue: rules,
+		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}, SeedCheck: true, SettleWindow: true, StabilityReRead: true,
+		Summary: "rs-1.1.0 plus the pre-registered settle window of seed verification (plan.seedSettle) and the stability " +
+			"re-read of the items the collection missed (results.stabilityCheck; absent there: SEED_INCOMPLETE, " +
+			"tenant-instability-suspected). Same 20 rules and catalogue hash.",
 	},
 }
 

@@ -103,6 +103,25 @@ jobs:
         run: go build -tags webui -o /tmp/emserver ./cmd/emserver && go vet -tags webui ./internal/webui
       - name: npm audit (runtime dependencies)
         run: npm audit --omit=dev --audit-level=high
+  e2e:
+    # Browser end-to-end tests (web/e2e, Playwright + Chromium) against emserver with the web app
+    # embedded, on a simulated store written by scripts/e2e.sh (PRD FR-WEB-01..04, FR-WEB-07 in part).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Chromium for the pinned Playwright version (web/package-lock.json)
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+      - name: E2E tests (build, simulated store, emserver, Playwright)
+        run: ./scripts/e2e.sh
   secrets:
     runs-on: ubuntu-latest
     permissions:

@@ -225,6 +225,58 @@ func TestLimitationsCommand(t *testing.T) {
 	}
 }
 
+// PRD FR-SEED-05 through emctl: a provider regression that drops items from the listing is
+// suspected, then confirmed, and its ledger entries and confirmed alert show the stability
+// re-read found the items still present; a run in between that loses seeded items during
+// collection is labelled tenant-instability-suspected, is SEED_INCOMPLETE and changes no drift
+// state; the alert says so.
+func TestDemoStabilityReRead(t *testing.T) {
+	dir := t.TempDir()
+	store := filepath.Join(dir, "store")
+	fx := filepath.Join(dir, "fixtures")
+	src, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "sim", "sim-chat-core.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(fx, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fx, "sim-chat-core.yaml"), src, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var outs []string
+	for _, p := range []string{"page-off-by-one", "seed-item-lost-during-collection", "page-off-by-one"} {
+		code, out, e := runCLI("demo", "--fixtures", fx, "--out", filepath.Join(dir, "out"), "--store", store, "--drift", p)
+		if code != 0 {
+			t.Fatalf("demo %s: %s", p, e)
+		}
+		outs = append(outs, out)
+	}
+	if !strings.Contains(outs[0], "still present") || !strings.Contains(outs[0], "new        -> suspected") {
+		t.Errorf("first run:\n%s", outs[0])
+	}
+	if !strings.Contains(outs[1], "verdict SEED_INCOMPLETE") || !strings.Contains(outs[1], "tenant-instability-suspected") ||
+		strings.Contains(outs[1], "drift ") {
+		t.Errorf("tenant-instability run:\n%s", outs[1])
+	}
+	if !strings.Contains(outs[2], "suspected  -> confirmed") {
+		t.Errorf("third run should confirm:\n%s", outs[2])
+	}
+	raw, err := os.ReadFile(filepath.Join(store, "ledger.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], `"stabilityVerified":[`) || !strings.Contains(lines[1], `"tenantInstability":[`) ||
+		!strings.Contains(lines[2], `"stabilityVerified":true`) {
+		t.Errorf("ledger lacks the stability re-read evidence:\n%s", raw)
+	}
+	code, out, e := runCLI("alerts", "--store", store, "--min-severity", "medium")
+	if code != 0 || !strings.Contains(out, "tenant-instability-suspected") || !strings.Contains(out, "stability re-read") {
+		t.Errorf("alerts: %d %s %s", code, out, e)
+	}
+}
+
 // A seeded item lost from the tenant after seeding: the run is SEED_INCOMPLETE (never FAIL), its
 // pack verifies, the drift state is neither advanced nor reset (FR-DRF-03), an ops alert names
 // the lost items, and the period pack counts the run as inconclusive.

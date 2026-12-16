@@ -12,10 +12,49 @@ versioning: [SemVer](https://semver.org/).
   under `rs-1.0.0` verify again. V10 ("Rule set released and known to this verifier") fails with
   the reason for an unknown rule set ("newer than this verifier" or "not a released rule set"),
   and for a pack that contradicts its rule set (for example `SEED_INCOMPLETE`, a seed check or a
-  seed read-back in an `rs-1.0.0` pack); V14 then fails without a recomputation. `emverify
-  --rule-sets` lists the rule sets a build has. Real packs sealed by the `rs-1.0.0` and `rs-1.1.0`
-  builds are committed as test data and must keep verifying. Procedure for adding a rule set:
+  seed read-back in an `rs-1.0.0` pack, or a settle window or stability re-read in an `rs-1.1.0`
+  pack); V14 then fails without a recomputation. `emverify
+  --rule-sets` lists the rule sets a build has. Real packs sealed by the `rs-1.0.0`, `rs-1.1.0` and
+  `rs-1.2.0` builds are committed as test data and must keep verifying. Procedure for adding a rule set:
   EVIDENCE_PACK_SPEC §10.
+- Browser end-to-end tests of the web app against the real server (PRD FR-WEB-01..04, FR-WEB-07
+  in part): `make e2e` / `scripts/e2e.sh` builds `emserver` with the app embedded, writes a
+  simulated store with fixed scheduler clocks (a missed day, a confirmed and resolved drift, an
+  open drift, a polled local change feed linked to an issue), starts the server on a free loopback
+  port and runs Playwright in Chromium (`web/e2e`, 28 tests): the Overview matrix with status text
+  and icon and axe-core in light and dark themes; run filters and the evidence pack ZIP download
+  verified by `emverify` (a changed copy fails); a Change Event download 3 clicks from the
+  Overview; the pack preview refusing to exclude a FAIL run (app and API); gaps, weekly, provider
+  changes, the alerts:admin 403 explanation, the CSP, the theme and keyboard-only journeys. CI job
+  `e2e`. Dev dependencies `@playwright/test` and `playwright-core` 1.63.0, `@axe-core/playwright`
+  4.14.1. web/README.md, "E2E tests", lists what is not covered yet and why.
+- Settle window before the seed read-back (PRD FR-SEED-02). A seed verifier may declare a
+  provider-specific window (`provider.SeedSettler`); the plan pre-registers it
+  (`plan.seedSettle`: window, first and maximum backoff in milliseconds, source), so it cannot be
+  changed after the results are known. Items not yet read back as planted are re-read with
+  doubling backoff until all are proven or the window, counted from the first round, ends; no
+  round starts after the deadline; every round's raw responses ship in the pack. The read-back
+  records the window it followed (`seedReadBack.settle`, per-read `round`, `readAt`,
+  `earlierCaptureRefs`); `reconcile.CheckSeed` proves nothing when the record does not match the
+  plan and ignores a read from a round after the deadline. Simulator: documented window 2 s,
+  knob `Profile.VisibilityDelay` with an injectable clock, profiles
+  `visibility-lag-within-settle` (scored as usual) and `visibility-lag-beyond-settle`
+  (SEED_INCOMPLETE). Microsoft 365, Gmail and Slack: not configured, because no official
+  documentation stating a read-after-write delay has been cited (UNVERIFIED) and they do not
+  implement seed verification yet.
+- Stability re-read before a drift is confirmed (PRD FR-SEED-05). After collection, every item
+  of a COMP-001 finding not covered by a limitation is read back again by provider ID
+  (`collection.stabilityReadBack`, pre-registered as `plan.stabilityReRead`);
+  `reconcile.CheckStability` records `results.stabilityCheck`. An item absent or changed on the
+  re-read is labelled `tenant-instability-suspected` and the run is SEED_INCOMPLETE, so it is
+  never confirmed as provider drift; a pre-registered re-read that is missing leaves the items
+  unproven. The drift ledger records `tenantInstability` and `stabilityVerified` per run and
+  `stabilityVerified` on COMP-001 events; the `seed-incomplete` alert lists the items as tenant
+  instability and a COMP-001 drift alert says the item was still present on a direct read;
+  `emctl demo` and `emctl schedule` print `settle` and `stability` lines; `emverify` prints the
+  re-read. Simulator knob `Profile.LostAtFirstListing`, profile
+  `seed-item-lost-during-collection`. `scripts/demo.sh` step 5c. METHODOLOGY §3a and §3b,
+  RULES.md, EVIDENCE_PACK_SPEC §5, §6.1, §10, §11.
 - `emctl report --as-of RFC3339` (with `--period` or `--pack`, HTML, JSON and PDF): fixes the
   report time (`generatedAt`, section A `reportDate`) so two reports of the same pack are
   byte-identical. UTC with a `Z` suffix and whole seconds only; anything else exits 2. Default
@@ -408,6 +447,13 @@ versioning: [SemVer](https://semver.org/).
     `seed-item-lost` (`emctl demo --drift seed-item-lost`).
 
 ### Changed
+- Rule set `rs-1.2.0`: SEED_INCOMPLETE also when the read-back does not follow the plan's settle
+  window and when the stability re-read does not find an item the collection missed; the 20 rules
+  and the rule catalogue hash are unchanged. Packs and plans gained optional fields within v1
+  (`plan.seedSettle`, `plan.stabilityReRead`, `results.stabilityCheck`,
+  `collection.stabilityReadBack`, `seedReadBack.settle`); the drift ledger gained optional
+  `observation.tenantInstability`, `observation.stabilityVerified` and `events[].stabilityVerified`
+  (older entries replay unchanged). A verifier built for `rs-1.1.0` stops at V10 on new packs.
 - Fixture files with an unquoted float (`1.5`, `1e3`, `.inf`, `.nan`, `!!float`) are now refused
   by the loader (`FDL-FLOAT`); FDL v1 never had a float type, but such a value used to reach a
   string field as its text. Quote it if it is text. All shipped fixture sets load unchanged.
@@ -443,6 +489,11 @@ versioning: [SemVer](https://semver.org/).
 - CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.
 
 ### Fixed
+- Web app: after client-side navigation, focus went to `<body>` instead of the new page's
+  heading (the previous page's heading was focused just before it unmounted); found by the E2E
+  keyboard test. Focus now moves on the router's `onRendered` event.
+- Web app: the Packs page's stream checkboxes were smaller than 24 px and closer than 24 px
+  apart (axe `target-size`, WCAG 2.2 2.5.8); found by the E2E axe check. They are now spaced.
 - Two processes writing one run store (`emctl schedule` and `emctl demo --store`, or two of
   either) silently lost ledger entries: each saved its own copy of the ledger and the last save
   won, leaving a valid but shorter chain. They could also delete each other's half-written pack

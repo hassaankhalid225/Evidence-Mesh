@@ -108,7 +108,8 @@ function StreamChoices({ selected }: { selected: string[] }) {
     );
   }
   return (
-    <fieldset className="flex flex-col gap-1">
+    // gap-2: the checkboxes are smaller than 24 px, so they are spaced at least 24 px apart (WCAG 2.5.8).
+    <fieldset className="flex flex-col gap-2">
       <legend className="text-xs font-semibold">Streams (none ticked: every stream)</legend>
       {names.length === 0 ? <p className="text-sm text-muted">The ledger records no stream yet.</p> : null}
       {names.map((n, i) => (
@@ -119,6 +120,7 @@ function StreamChoices({ selected }: { selected: string[] }) {
             name="stream"
             value={n}
             defaultChecked={selected.includes(n)}
+            className="h-4 w-4 accent-accent"
           />
           <code className="font-mono text-[0.8125rem] break-all">{n}</code>
         </label>

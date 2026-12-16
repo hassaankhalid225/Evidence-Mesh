@@ -225,6 +225,19 @@ describe("Overview", () => {
   });
 });
 
+describe("Navigation", () => {
+  it("moves focus to the new page's heading after client-side navigation, not on first load", async () => {
+    mockApi(defaultRoutes);
+    renderApp("/");
+    const overview = await screen.findByRole("heading", { level: 1, name: "Overview" });
+    expect(overview).not.toHaveFocus();
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    fireEvent.click(within(nav).getByRole("link", { name: "Gaps" }));
+    const gaps = await screen.findByRole("heading", { level: 1, name: "Gaps" });
+    await waitFor(() => expect(gaps).toHaveFocus());
+  });
+});
+
 describe("Runs", () => {
   it("lists runs, pages with the cursor and applies filters", async () => {
     const fetchMock = mockApi(defaultRoutes);

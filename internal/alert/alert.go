@@ -105,6 +105,9 @@ type SeedAlert struct {
 	RunID string `json:"runId"`
 	// Items are the keys of the seeded items not proven present as planted, sorted.
 	Items []string `json:"items"`
+	// TenantInstability are those of Items the collection missed that were also absent on the
+	// stability re-read after collection (PRD FR-SEED-05, tenant-instability-suspected), sorted.
+	TenantInstability []string `json:"tenantInstability,omitempty"`
 }
 
 // FromEntry returns the alerts of one ledger entry: one per drift transition, in the entry's
@@ -126,6 +129,9 @@ func FromEntry(e drift.Entry) []Alert {
 	if o := e.Observation; o.Verdict == reconcile.SeedIncomplete {
 		a := mk(len(e.Events), KindSeed, Medium, seedSummary(o))
 		a.Seed = &SeedAlert{RunID: o.RunID, Items: append([]string{}, o.SeedIncomplete...)}
+		if len(o.TenantInstability) > 0 {
+			a.Seed.TenantInstability = append([]string{}, o.TenantInstability...)
+		}
 		out = append(out, a)
 	}
 	for i, ev := range e.Events {
@@ -176,6 +182,9 @@ func driftSummary(ev drift.Event) string {
 		verb = "drift state " + string(ev.To)
 	}
 	s := fmt.Sprintf("%s: %s on %s in run %s", verb, ev.Rule, ev.Signature, ev.RunID)
+	if ev.StabilityVerified {
+		s += "; the item was still present on a direct read by ID after collection (stability re-read), so the tenant held it"
+	}
 	if len(ev.ConfigChanged) > 0 {
 		s += "; our own configuration changed (" + strings.Join(ev.ConfigChanged, ", ") + "), check that first"
 	} else {
@@ -198,8 +207,13 @@ func seedSummary(o drift.Observation) string {
 	if len(keys) > show {
 		list += fmt.Sprintf(" and %d more", len(keys)-show)
 	}
-	return fmt.Sprintf("run %s is SEED_INCOMPLETE: %d seeded item(s) not proven present as planted (%s); "+
+	s := fmt.Sprintf("run %s is SEED_INCOMPLETE: %d seeded item(s) not proven present as planted (%s); "+
 		"no PASS/FAIL was given and drift state did not change; re-seed the fixture", o.RunID, len(keys), list)
+	if n := len(o.TenantInstability); n > 0 {
+		s += fmt.Sprintf("; %d of them the collection missed and a direct read after collection did not find either (%s), "+
+			"so they are not confirmed as provider drift", n, reconcile.TenantInstabilitySuspected)
+	}
+	return s
 }
 
 func gapSummary(g *drift.Gap) string {

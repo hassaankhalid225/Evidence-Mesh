@@ -26,6 +26,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
 
 // simEnv is a simulated tenant served on a loopback port for the lifetime of a command.
@@ -293,6 +294,7 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 	if !rep.OK {
 		return nil, errors.New("freshly written pack failed verification:\n" + rep.Text())
 	}
+	printSeedChecks(stdout, name, o)
 	res := &setResult{Outcome: o, Dir: dir, Report: rep}
 	if r.Ledger != nil {
 		if res.Events, err = recordRun(r.Ledger, dir, o, rep, stdout); err != nil {
@@ -300,6 +302,25 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 		}
 	}
 	return res, nil
+}
+
+// printSeedChecks prints, when they did anything, the settle rounds of the seed read-back (PRD
+// FR-SEED-02) and the stability re-read of the items the collection missed (FR-SEED-05).
+func printSeedChecks(stdout io.Writer, name string, o *campaign.Outcome) {
+	if o.Collection != nil && o.Collection.SeedReadBack != nil {
+		if st := o.Collection.SeedReadBack.Settle; st != nil && st.Rounds > 1 {
+			fmt.Fprintf(stdout, "settle   %-18s seed read-back took %d rounds within the %d ms settle window (until %s)\n",
+				name, st.Rounds, st.Window.WindowMillis, st.Deadline)
+		}
+	}
+	if sc := o.Result.StabilityCheck; sc != nil {
+		line := fmt.Sprintf("stability %-17s %d item(s) the collection missed re-read by ID after collection: %d still present",
+			name, sc.Items, sc.Verified)
+		if bad := sc.IncompleteKeys(); len(bad) > 0 {
+			line += fmt.Sprintf(", %d absent or changed (%s: %s)", len(bad), reconcile.TenantInstabilitySuspected, strings.Join(bad, ", "))
+		}
+		fmt.Fprintln(stdout, line)
+	}
 }
 
 // mkdirUnique creates a new directory parent/prefix<random hex> (mode 0750, like run

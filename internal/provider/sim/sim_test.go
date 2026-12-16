@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -548,5 +549,67 @@ func TestVerifySeedRetriesServerErrors(t *testing.T) {
 		if r := rb.Items[0]; r.Found != tc.found || r.Status != tc.status {
 			t.Errorf("%d failure(s), %d retries: found %v status %d", tc.fails, tc.retries, r.Found, r.Status)
 		}
+	}
+}
+
+// VisibilityDelay hides a new item from reads by ID and listings until the delay has passed on
+// the visibility clock; writes to it work at once. It applies after a profile switch too.
+func TestVisibilityDelay(t *testing.T) {
+	var offset atomic.Int64 // nanoseconds after t0; read by the server's goroutine
+	tn := newTenant(t, DefaultProfile())
+	tn.srv.SetVisibilityClock(func() time.Time { return t0.Add(time.Duration(offset.Load())) })
+	cid := tn.container("mail.folder")
+	it := tn.create(cid, "mail.message", map[string]string{"subject": "lag"})
+	p := DefaultProfile()
+	p.VisibilityDelay = time.Second
+	tn.srv.SetProfile(p)
+	read := func() int { s, _, _ := tn.do(http.MethodGet, "/api/items/"+it.ID, nil); return s }
+	if s := read(); s != http.StatusNotFound || len(tn.list(cid, "").Items) != 0 {
+		t.Fatalf("settling item visible: HTTP %d", s)
+	}
+	if s, _, _ := tn.do(http.MethodPatch, "/api/items/"+it.ID, map[string]any{"fields": map[string]string{"subject": "x"}}); s != http.StatusOK {
+		t.Errorf("write to a settling item: HTTP %d", s)
+	}
+	offset.Store(int64(999 * time.Millisecond))
+	if read() != http.StatusNotFound {
+		t.Error("visible before the delay")
+	}
+	offset.Store(int64(time.Second))
+	if s := read(); s != http.StatusOK || len(tn.list(cid, "").Items) != 1 {
+		t.Errorf("not visible at the delay: HTTP %d", s)
+	}
+}
+
+// LostAtFirstListing: the first item of a container reads back until that container is listed,
+// and is gone from then on; other containers are unaffected until they are listed.
+func TestLostAtFirstListing(t *testing.T) {
+	p := DefaultProfile()
+	p.LostAtFirstListing = 1
+	tn := newTenant(t, p)
+	c1, c2 := tn.container("mail.folder"), tn.container("mail.folder")
+	a := tn.create(c1, "mail.message", map[string]string{"subject": "a"})
+	tn.create(c1, "mail.message", map[string]string{"subject": "b"})
+	c := tn.create(c2, "mail.message", map[string]string{"subject": "c"})
+	read := func(id string) int { s, _, _ := tn.do(http.MethodGet, "/api/items/"+id, nil); return s }
+	if read(a.ID) != http.StatusOK || read(c.ID) != http.StatusOK {
+		t.Fatal("items lost before any listing")
+	}
+	if n := len(tn.list(c1, "").Items); n != 1 {
+		t.Errorf("first listing returned %d items, want 1", n)
+	}
+	if read(a.ID) != http.StatusNotFound || read(c.ID) != http.StatusOK {
+		t.Errorf("after listing c1: a HTTP %d (want 404), c HTTP %d (want 200)", read(a.ID), read(c.ID))
+	}
+}
+
+// The simulator declares its settle window, and it is valid.
+func TestSeedSettleWindow(t *testing.T) {
+	w := (&Provider{}).SeedSettleWindow()
+	if w == nil || *w != SeedSettle || w.Validate() != nil {
+		t.Fatalf("settle window %+v", w)
+	}
+	w.WindowMillis = 1 // a copy: the declared value cannot be changed through it
+	if SeedSettle.WindowMillis != 2000 {
+		t.Error("declared window changed through the returned copy")
 	}
 }

@@ -1,7 +1,8 @@
 # EvidenceMesh test methodology (v1)
 
-_Status: public, versioned with the rule set (`rs-1.1.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
-verdict; the 20 rules are unchanged). Last reviewed 2026-12-16.
+_Status: public, versioned with the rule set (`rs-1.2.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
+verdict, its settle window and the stability re-read; the 20 rules are unchanged). Last reviewed
+2026-12-16.
 This is the document a quality manager, examiner, opposing expert or court-appointed reviewer
 reads to understand exactly what an EvidenceMesh test proves and what it does not._
 
@@ -31,11 +32,15 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
                                                   ▼
             pre-registered test plan ──sign + RFC 3161 time-stamp──▶ (before collection)
                                                   │
-         seed verification: read every seeded item back by ID ──▶ SEED_INCOMPLETE if any is not
-                                                  │                 proven present as planted
+         seed verification: read every seeded item back by ID, ──▶ SEED_INCOMPLETE if any is not
+         re-reading within the pre-registered settle window          proven present as planted
+                                                  │
          collect with the method under test ──▶ collected records + every raw response
                                                   │
-              deterministic reconciliation rules (rs-1.1.0) ──▶ findings + verdict
+              deterministic reconciliation rules (rs-1.2.0) ──▶ findings + verdict
+                                                  │
+         stability re-read: every item the collection missed ──▶ SEED_INCOMPLETE
+         read back by ID again (absent = tenant instability)      if any is absent
                                                   │
                signed, time-stamped manifest ──▶ Validation Evidence Pack ──▶ emverify (offline)
 ```
@@ -65,12 +70,17 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
    seeing the results without the change showing.
 4. **Seed verification** (PRD FR-SEED-02). Before collection, every seeded item is read back by
    the provider ID recorded when it was planted, through a read path that is not the collector
-   under test (§3a). If any item cannot be read back as planted, the run is **SEED_INCOMPLETE**:
-   it still collects and records its findings, but gives no PASS, WARN or FAIL.
+   under test (§3a). Items not yet readable are read again, with backoff, until the provider's
+   documented **settle window** (fixed in the signed plan) ends, so eventual consistency is not
+   mistaken for a lost item. If any item still cannot be read back as planted, the run is
+   **SEED_INCOMPLETE**: it still collects and records its findings, but gives no PASS, WARN or FAIL.
 5. **Collection** runs the method under test. Every raw response is stored, addressed by its own
    SHA-256.
 6. **Reconciliation** compares the collected records with the expected dataset using explicit
    rules (§3). **No machine learning or language model decides any result.**
+6a. **Stability re-read** (PRD FR-SEED-05, §3b). Every item the collection missed (a COMP-001
+   finding) is read back again by its provider ID. If the tenant no longer holds it, the miss is
+   *tenant instability suspected*, not provider drift, and the run is SEED_INCOMPLETE.
 7. **Sealing.** A manifest records hashes of everything (ground truth, collection, raw responses),
    the configuration fingerprint (API version headers, tenant settings such as retention and holds,
    software versions), the findings and the verdict. It is signed and time-stamped.
@@ -93,7 +103,7 @@ cosmetic, transport), a severity, and an error category based on the SWGDE/FSR e
 
 | Verdict | Meaning |
 |---|---|
-| **SEED_INCOMPLETE** | Seed verification could not prove that every seeded item still exists as planted. The ground truth is not proven intact, so no PASS, WARN or FAIL is given. Takes precedence over every other verdict. |
+| **SEED_INCOMPLETE** | Seed verification could not prove, within the pre-registered settle window, that every seeded item still exists as planted; or an item the collection missed was also absent on the stability re-read after collection (*tenant-instability-suspected*). The ground truth is not proven intact, so no PASS, WARN or FAIL is given. Takes precedence over every other verdict. |
 | **FAIL** | At least one completeness or meaning finding of severity major or above, not covered by a documented known limitation. |
 | **INCONCLUSIVE** | FAIL conditions coincided with degraded transport (throttling/server errors); the run is repeated. |
 | **WARN** | Only structure/identity findings, minor findings, or cosmetic findings such as reduced timestamp precision. |
@@ -109,8 +119,12 @@ truth, so any disagreement is reported. Nothing is averaged away.
 
 **Drift.** A finding that was not present in the previous run is a *suspected* drift. It becomes
 *confirmed* when it repeats (default: in 2 consecutive runs, or on an immediate re-collection).
-Findings that come and go are tracked as *flaky*, never silently dropped. _(Cross-run drift
-tracking is planned for M4; single-run tests are implemented now.)_
+Findings that come and go are tracked as *flaky*, never silently dropped. Before a missed item
+(COMP-001) can count towards a suspicion or a confirmation, the run's stability re-read must have
+found that item still present in the tenant (§3b); the ledger records this for every run
+(`stabilityVerified`, `tenantInstability`) and each COMP-001 transition says whether it was
+checked (`stabilityVerified`). Cross-run tracking is in `internal/drift` (`docs/architecture/RULES.md`,
+"Drift").
 
 ## 3a. Seed verification: what it proves and what it does not
 
@@ -124,6 +138,23 @@ the collector uses). 429 and 5xx responses are retried like collection requests.
 response is captured and shipped in the pack; the observations are recorded in
 `collection.json` (`seedReadBack`). A pure function (`reconcile.CheckSeed`) then compares them
 with the ground truth and records `results.seedCheck`; the offline verifier recomputes it (V14).
+
+**Settle window** (PRD FR-SEED-02). A provider may need time after a write before a direct read
+returns the item (eventual consistency). When the provider documents such a window, the plan
+pre-registers it (`plan.seedSettle`: window, first and maximum backoff, source), so it is fixed
+before collection and cannot be changed after the results are known. The read-back then reads
+again, in rounds, every item not yet read back as planted, waiting 100 ms, 200 ms, 400 ms, … (as
+pre-registered) between rounds, until every item is proven or the window, counted from the
+start of the first round, ends. No round starts after that deadline. Each later read records its
+round and start time, every round's raw response stays in the pack, and the read-back records
+the window it followed (`seedReadBack.settle`). `reconcile.CheckSeed` proves nothing when that
+record does not match the plan, and ignores a read from a round that started after the deadline.
+The waiting is done by the engine; whether an item counts is decided only by these rules.
+
+| Provider | Settle window | Source |
+|---|---|---|
+| Simulated provider | 2 s; backoff 100, 200, 400, then 500 ms | Our own simulator (`sim.SeedSettle`, knob `Profile.VisibilityDelay`). Not a statement about any real provider. |
+| Microsoft 365 mail, Gmail, Slack | **Not configured** | No official documentation stating a read-after-write delay for the direct read has been cited; a value is set only from the provider's official documentation (URL and access date). These connectors do not implement seed verification yet. |
 
 **What it proves**, for each seeded item, at the time of the read:
 
@@ -141,13 +172,19 @@ with the ground truth and records `results.seedCheck`; the offline verifier reco
    tells "the data is gone" apart from "the listing misses it" only as far as the two paths differ.
 4. **State between the read-back and the collection.** The read-back happens just before
    collection; a change in the seconds between the two is not covered.
-5. **Settle windows.** The read-back is not delayed by a provider-specific settle window yet
-   (FR-SEED-02 asks for one). A provider whose direct reads lag behind writes needs that window
-   before its runs can be trusted; this is recorded as planned work.
+5. **Settle windows beyond the documented one.** An item that becomes readable only after the
+   pre-registered window is reported as not proven (SEED_INCOMPLETE), even if the provider would
+   have returned it later. A window is only as good as its source: for the simulator it is our own
+   design, and no real provider's window is configured yet. Round times are the engine's own clock,
+   recorded like the collection start and end times, not time-stamped by a third party.
 6. **Real providers.** Only the simulated provider implements seed verification so far. Runs on
    providers without it carry no `seedCheck` and their plan does not pre-register one.
 
 **Conservative choices** (where the PRD leaves the detail open):
+
+- The window is counted from the start of the read-back, not from the seeding time, so an item
+  always gets the full window; a really lost item costs one window of waiting per run.
+- Items with no provider ID recorded are never re-read (no round could change them).
 
 - Anything short of a successful read is *not proven*: a 404, a 5xx after retries, a malformed
   response, a read of a different ID, or no provider ID recorded at seed time.
@@ -158,6 +195,45 @@ with the ground truth and records `results.seedCheck`; the offline verifier reco
   the verdict is SEED_INCOMPLETE whatever they say.
 - A transport error that stops the read-back altogether (no HTTP response) fails the run with an
   error instead of producing a verdict; the scheduler records it as a `failed` gap.
+
+## 3b. Stability re-read: what it proves and what it does not
+
+PRD FR-SEED-05: "before a drift is confirmed, the seeded item MUST be re-read via a second path
+(e.g. direct GET by captured ID)", and an item the collection missed that is "also absent on direct
+read" is labelled `tenant-instability-suspected` and "not confirmed as provider drift until
+resolved by re-seed".
+
+**What is done.** After collection and reconciliation, the engine takes every COMP-001 finding
+(missing item) that is not covered by a documented limitation and reads those items back again
+through the seed verifier's direct read by ID (`collection.stabilityReadBack`; pre-registered as
+`plan.stabilityReRead`). `reconcile.CheckStability` compares the reads with the ground truth like
+the seed check (identity fields only) and records `results.stabilityCheck`. The set of items to
+re-read comes from the deterministic findings, so the verifier derives the same set (V14).
+
+- Every missed item still present as planted: the collection, not the tenant, lost it. The
+  verdict is unchanged (normally FAIL), and the run's ledger entry lists the items
+  (`stabilityVerified`); COMP-001 drift events on them carry `stabilityVerified`.
+- Any missed item absent or changed on the re-read: `stabilityCheck.label` is
+  `tenant-instability-suspected` and the verdict is **SEED_INCOMPLETE**. Like any SEED_INCOMPLETE
+  run, it neither advances nor resets drift state, and the `seed-incomplete` ops alert names the
+  items as tenant instability. The issue cannot be confirmed by that run; a later run (on the
+  simulator every scheduled run re-seeds) must read the item back first.
+- A pre-registered re-read that is not recorded leaves the missed items unproven (SEED_INCOMPLETE),
+  so removing the re-read from a pack cannot turn a SEED_INCOMPLETE run into a FAIL
+  (`TestStrippedStabilityReReadIsCaught`).
+
+**What it does not prove:**
+
+1. **Other rules.** Only COMP-001 (a missing item) triggers a re-read, as the PRD says. Missing
+   children (COMP-004), wrong content and the other rules are not re-read.
+2. **Independence of the two paths.** As for seed verification (§3a, point 3).
+3. **The moment of collection.** The re-read happens after collection. An item that was absent
+   during collection and back again by the re-read reads as present, so the miss is attributed
+   to the collection.
+4. **Providers without seed verification.** Their plans pre-register no re-read; their COMP-001
+   drift is confirmed without one and their events carry no `stabilityVerified`.
+5. **Re-seeding.** The engine does not re-seed by itself. The scheduled simulator runs seed a
+   fresh tenant every run; for a long-lived tenant the operator re-seeds after the alert.
 
 ## 4. How we test the tester (error rates)
 
@@ -176,7 +252,14 @@ using two suites that run on every code change:
   items hidden, an off-by-one error at page boundaries, truncated bodies, a time-zone offset bug,
   reduced timestamp precision, and a page-size cap.
 
-Seed verification has its own tests: a seeded item lost from the simulated tenant after seeding
+Seed verification has its own tests: items readable only 1 s after they were written
+(`--drift visibility-lag-within-settle`) are waited for inside the 2 s settle window and scored
+as usual, while items readable later than the window (`visibility-lag-beyond-settle`) give
+SEED_INCOMPLETE, with an exact boundary test on a fake clock; seeded items lost during collection
+(`seed-item-lost-during-collection`) are labelled tenant-instability-suspected by the stability
+re-read (SEED_INCOMPLETE), while items a provider regression drops from the listing
+(`page-off-by-one`) are found present on the re-read and stay FAIL; a seeded item lost from the
+simulated tenant after seeding
 (`emctl demo --drift seed-item-lost`) gives SEED_INCOMPLETE naming that item, never FAIL; with
 every item present, seed verification is complete under each provider-change profile tested
 (baseline, edit flag removed, reactions dropped, deleted items hidden, body truncated, time-zone
@@ -212,7 +295,8 @@ Read these limits alongside any result:
 5. **Known limitations.** Documented provider limits are listed in each plan and classed as
    `expected`, not hidden. The versioned registry and its rules are in `LIMITATIONS.md`. A PASS with known limitations is still a PASS *only within them*.
 6. **Seeding honesty.** The publisher seeds the tenant. Raw seeding responses are in the pack, and
-   so are the raw seed read-back responses taken just before collection (§3a), so a reviewer can
+   so are the raw seed read-back responses taken just before collection (§3a) and the stability
+   re-read responses taken after it (§3b), so a reviewer can
    check that the tenant held what the ground truth says. The methodology and rules
    are public.
 7. **Not legal advice.** Whether a result supports a particular use in a particular case is for
@@ -233,8 +317,8 @@ Read these limits alongside any result:
 
 The rule set, fixture language and pack format are versioned. Any change that could alter a
 verdict gets a new rule-set version; a change to the rule catalogue text also gets a new
-rule-catalogue hash (`rs-1.1.0` changed the verdict policy, not the catalogue, so it kept the
-`rs-1.0.0` hash). Every released rule set stays in the verifier: a pack's results are recomputed
+rule-catalogue hash (`rs-1.1.0` and `rs-1.2.0` changed the verdict policy, not the catalogue, so
+they kept the `rs-1.0.0` hash). Every released rule set stays in the verifier: a pack's results are recomputed
 under the rule set the pack names, never a newer one, so older packs remain verifiable
 (`emverify --rule-sets` lists the rule sets a verifier has; EVIDENCE_PACK_SPEC §10). A pack naming
 a rule set the verifier does not have fails verification with that reason; it never passes.

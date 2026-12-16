@@ -553,7 +553,10 @@ func TestGroundTruthCatalogueChangedAfterPlanIsCaught(t *testing.T) {
 	var col provider.Collection
 	craw, _ := os.ReadFile(filepath.Join(dir, evidence.FileCollection))
 	_ = json.Unmarshal(craw, &col)
-	res := reconcile.Reconcile(&gt, &col, reconcile.Options{})
+	var plan evidence.Plan
+	praw, _ := os.ReadFile(filepath.Join(dir, evidence.FilePlan))
+	_ = json.Unmarshal(praw, &plan)
+	res := reconcile.Reconcile(&gt, &col, reconcile.Options{SeedSettle: plan.SeedSettle})
 	if res.Verdict != reconcile.Pass {
 		t.Fatalf("precondition: relaxed catalogue should PASS, got %s", res.Verdict)
 	}
