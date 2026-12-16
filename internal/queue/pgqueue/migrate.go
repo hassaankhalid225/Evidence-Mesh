@@ -90,7 +90,7 @@ func (q *Queue) Migrate(ctx context.Context) error {
 		// Only create schema_version when it is missing, so that a role without CREATE privilege
 		// can run an already migrated queue.
 		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('schema_version') IS NOT NULL`).Scan(&exists); err != nil {
+		if err := tx.QueryRowContext(ctx, schemaVersionExists).Scan(&exists); err != nil {
 			return err
 		}
 		if !exists {
@@ -123,3 +123,12 @@ func (q *Queue) Migrate(ctx context.Context) error {
 	})
 	return q.wrap("migrate", err)
 }
+
+// schemaVersionExists reports whether a schema_version table is on the search path. It reads
+// pg_class with the statement's snapshot rather than calling to_regclass: to_regclass looks the
+// name up in the backend's catalog cache, which a transaction that waited on the advisory lock
+// may not have refreshed since another session created the table, so it could answer false and
+// the CREATE TABLE would then fail with 42P07 (seen with concurrent Migrate calls).
+const schemaVersionExists = `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class c
+	JOIN unnest(current_schemas(false)) AS s(name) ON c.relnamespace = s.name::regnamespace
+	WHERE c.relname = 'schema_version')`

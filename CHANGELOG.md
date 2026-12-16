@@ -602,6 +602,10 @@ versioning: [SemVer](https://semver.org/).
 - CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.
 
 ### Fixed
+- PostgreSQL migrations: concurrent `Migrate` calls (job queue with job queue, or with the
+  fixture registry) failed about once in ten with `42P07 relation "schema_version" already
+  exists`, because `to_regclass` answered from a catalog cache not refreshed after the advisory
+  lock wait. The check now reads `pg_class` with the statement's snapshot.
 - Web app: after client-side navigation, focus went to `<body>` instead of the new page's
   heading (the previous page's heading was focused just before it unmounted); found by the E2E
   keyboard test. Focus now moves on the router's `onRendered` event.

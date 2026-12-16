@@ -231,7 +231,7 @@ func migrate(ctx context.Context, tx *sql.Tx, ms []Migration) error {
 		return err
 	}
 	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('schema_version') IS NOT NULL`).Scan(&exists); err != nil {
+	if err := tx.QueryRowContext(ctx, schemaVersionExists).Scan(&exists); err != nil {
 		return err
 	}
 	if !exists {
@@ -292,3 +292,10 @@ func (r *Registry) wrap(op string, err error) error {
 	}
 	return redact(fmt.Errorf("pgregistry: %s: %w", op, err), r.secrets)
 }
+
+// schemaVersionExists is the job queue's check (internal/queue/pgqueue): it reads pg_class with
+// the statement's snapshot, because to_regclass can answer from a catalog cache not yet refreshed
+// after the advisory lock wait, and the CREATE TABLE would then fail with 42P07.
+const schemaVersionExists = `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class c
+	JOIN unnest(current_schemas(false)) AS s(name) ON c.relnamespace = s.name::regnamespace
+	WHERE c.relname = 'schema_version')`
