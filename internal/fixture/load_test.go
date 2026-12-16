@@ -44,35 +44,96 @@ func TestParseValid(t *testing.T) {
 
 func TestParseRejects(t *testing.T) {
 	cases := []struct {
-		name, yaml, want string
+		name, yaml, code, want string
 	}{
-		{"unknown top-level field", validYAML + "colour: red\n", "field colour not found"},
-		{"unknown metadata field", strings.Replace(validYAML, "  provider: sim\n", "  provider: sim\n  owner: bob\n", 1), "field owner not found"},
-		{"unknown item field", strings.Replace(validYAML, "      container: general\n", "      container: general\n      colour: red\n", 1), "field colour not found"},
-		{"unknown op field", validYAML + "      lifecycle: [{op: edit, fields: {text: x}, when: now}]\n", "field when not found"},
-		{"anchor", strings.Replace(validYAML, "    - {key: general", "    - &g {key: general", 1), "anchors and aliases"},
-		{"anchor on a scalar", strings.Replace(validYAML, "  seed: 42\n", "  seed: &s 42\n", 1), "anchors and aliases"},
-		{"anchor and alias", strings.Replace(validYAML, "{text: hello, author: alice}", "{text: &t hello, author: *t}", 1), "anchors and aliases"},
-		{"custom tag", strings.Replace(validYAML, "text: hello", "text: !secret hello", 1), "custom tag \"!secret\""},
-		{"multiple documents", validYAML + "---\n" + validYAML, "multiple documents"},
-		{"empty second document", validYAML + "---\n", "multiple documents"},
-		{"malformed second document", validYAML + "---\n: : [\n", "later document"},
-		{"duplicate mapping key", strings.Replace(validYAML, "  version: 1.0.0\n", "  version: 1.0.0\n  version: 2.0.0\n", 1), "already defined"},
-		{"duplicate key inside flow mapping", strings.Replace(validYAML, "{text: hello, author: alice}", "{text: hello, text: bye}", 1), "already defined"},
-		{"syntax error", "apiVersion: [\n", "yaml"},
-		{"wrong scalar type", strings.Replace(validYAML, "seed: 42", "seed: forty-two", 1), "cannot unmarshal"},
-		{"not a mapping", "- a\n- b\n", "cannot unmarshal"},
+		{"unknown top-level field", validYAML + "colour: red\n", fixture.CodeUnknownField, "field colour not found"},
+		{"unknown metadata field", strings.Replace(validYAML, "  provider: sim\n", "  provider: sim\n  owner: bob\n", 1), fixture.CodeUnknownField, "field owner not found"},
+		{"unknown item field", strings.Replace(validYAML, "      container: general\n", "      container: general\n      colour: red\n", 1), fixture.CodeUnknownField, "field colour not found"},
+		{"unknown op field", validYAML + "      lifecycle: [{op: edit, fields: {text: x}, when: now}]\n", fixture.CodeUnknownField, "field when not found"},
+		{"anchor", strings.Replace(validYAML, "    - {key: general", "    - &g {key: general", 1), fixture.CodeAnchor, "anchors are not allowed"},
+		{"anchor on a scalar", strings.Replace(validYAML, "  seed: 42\n", "  seed: &s 42\n", 1), fixture.CodeAnchor, "line 10"},
+		{"anchor and alias", strings.Replace(validYAML, "{text: hello, author: alice}", "{text: &t hello, author: *t}", 1), fixture.CodeAnchor, "anchors are not allowed"},
+		{"custom tag", strings.Replace(validYAML, "text: hello", "text: !secret hello", 1), fixture.CodeCustomTag, "custom tag \"!secret\""},
+		{"float field value", strings.Replace(validYAML, "text: hello", "text: 1.50", 1), fixture.CodeFloat, "float \"1.50\""},
+		{"float exponent", strings.Replace(validYAML, "author: alice", "author: 1e3", 1), fixture.CodeFloat, "float"},
+		{"float infinity", strings.Replace(validYAML, "author: alice", "author: .inf", 1), fixture.CodeFloat, "float"},
+		{"float not a number", strings.Replace(validYAML, "author: alice", "author: .NaN", 1), fixture.CodeFloat, "float"},
+		{"explicit float tag", strings.Replace(validYAML, "author: alice", "author: !!float 3", 1), fixture.CodeFloat, "float"},
+		{"float seed", strings.Replace(validYAML, "seed: 42", "seed: 42.0", 1), fixture.CodeFloat, "line 10"},
+		{"multiple documents", validYAML + "---\n" + validYAML, fixture.CodeMultipleDocuments, "multiple documents"},
+		{"empty second document", validYAML + "---\n", fixture.CodeMultipleDocuments, "multiple documents"},
+		{"malformed second document", validYAML + "---\n: : [\n", fixture.CodeMultipleDocuments, "later document"},
+		{"duplicate mapping key", strings.Replace(validYAML, "  version: 1.0.0\n", "  version: 1.0.0\n  version: 2.0.0\n", 1), fixture.CodeDuplicateKey, "already defined"},
+		{"duplicate key inside flow mapping", strings.Replace(validYAML, "{text: hello, author: alice}", "{text: hello, text: bye}", 1), fixture.CodeDuplicateKey, "already defined"},
+		{"syntax error", "apiVersion: [\n", fixture.CodeSyntax, "did not find expected node content"},
+		{"wrong scalar type", strings.Replace(validYAML, "seed: 42", "seed: forty-two", 1), fixture.CodeType, "cannot unmarshal"},
+		{"not a mapping", "- a\n- b\n", fixture.CodeType, "cannot unmarshal"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := fixture.Parse([]byte(tc.yaml))
-			if err == nil {
-				t.Fatal("accepted")
+			s, err := fixture.Parse([]byte(tc.yaml))
+			if err == nil || s != nil {
+				t.Fatalf("accepted (set %v, err %v)", s, err)
 			}
-			if !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("error %q does not mention %q", err, tc.want)
+			if got := fixture.LoadErrorCode(err); got != tc.code {
+				t.Errorf("code %q, want %q (%v)", got, tc.code, err)
+			}
+			if !strings.HasPrefix(err.Error(), tc.code+": ") || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error %q does not start with %q and mention %q", err, tc.code, tc.want)
 			}
 		})
+	}
+}
+
+// A quoted float-looking value is a string, not a float, and is accepted.
+func TestParseAcceptsQuotedFloatText(t *testing.T) {
+	s, err := fixture.Parse([]byte(strings.Replace(validYAML, "text: hello", `text: "1.50"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Spec.Items[0].Fields["text"]; got != "1.50" {
+		t.Errorf("text %#v", got)
+	}
+}
+
+// Negative fixture files (PRD FR-FIX-02): every file in testdata/invalid is refused by the loader
+// with the code named in its file name ("<code>.<case>.yaml"), and no file there yields a Set, so
+// none reaches expansion. Each FR-FIX-02 case (anchors, custom tags, floats, unknown fields) has
+// at least one file.
+func TestNegativeFixtureFiles(t *testing.T) {
+	dir := filepath.Join("testdata", "invalid")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, e := range entries {
+		code, _, ok := strings.Cut(e.Name(), ".")
+		if !ok || !strings.HasSuffix(e.Name(), ".yaml") {
+			t.Errorf("%s: name must be <code>.<case>.yaml", e.Name())
+			continue
+		}
+		seen[code] = true
+		s, err := fixture.LoadFile(filepath.Join(dir, e.Name()))
+		if s != nil || err == nil {
+			t.Errorf("%s: loaded; a negative fixture must be refused", e.Name())
+			continue
+		}
+		if got := fixture.LoadErrorCode(err); got != code {
+			t.Errorf("%s: code %q, want %q (%v)", e.Name(), got, code, err)
+		}
+		if !strings.Contains(err.Error(), e.Name()) {
+			t.Errorf("%s: error does not name the file: %v", e.Name(), err)
+		}
+	}
+	for _, code := range []string{fixture.CodeAnchor, fixture.CodeAlias, fixture.CodeCustomTag, fixture.CodeFloat, fixture.CodeUnknownField} {
+		if !seen[code] {
+			t.Errorf("no negative fixture for %s", code)
+		}
+	}
+	// The same files, as a directory, stop LoadDir at the first one.
+	if sets, err := fixture.LoadDir(dir); err == nil || sets != nil {
+		t.Errorf("LoadDir of negative fixtures: %d sets, %v", len(sets), err)
 	}
 }
 

@@ -556,7 +556,7 @@ spec:
 			t.Errorf("lit %v", it.Fields)
 		}
 	}
-	for _, bad := range []string{"{flag: yes-please}", "{ratio: 1}", "{n: 1.5}"} {
+	for _, bad := range []string{"{flag: yes-please}", "{ratio: 1}", "{n: \"1.5\"}"} {
 		s, err := fixture.Parse([]byte(strings.Replace(y, "{flag: false, n: -7}", bad, 1)))
 		if err != nil {
 			t.Fatal(err)
@@ -564,6 +564,10 @@ spec:
 		if _, err := fixture.Expand(s, cat); err == nil {
 			t.Errorf("%s accepted", bad)
 		}
+	}
+	// An unquoted float never reaches expansion: the loader refuses it (FR-FIX-02).
+	if _, err := fixture.Parse([]byte(strings.Replace(y, "{flag: false, n: -7}", "{n: 1.5}", 1))); fixture.LoadErrorCode(err) != fixture.CodeFloat {
+		t.Errorf("{n: 1.5}: %v", err)
 	}
 }
 

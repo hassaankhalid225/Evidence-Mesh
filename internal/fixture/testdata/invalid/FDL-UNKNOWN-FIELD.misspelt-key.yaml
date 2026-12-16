@@ -1,0 +1,19 @@
+# Negative fixture (PRD FR-FIX-02): the loader must refuse this file with code FDL-UNKNOWN-FIELD.
+# A misspelt key (lifecyle) would otherwise be silently ignored.
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: negative-unknown-field
+  version: 1.0.0
+  provider: sim
+  evidenceType: chat
+spec:
+  seed: 1
+  containers:
+    - {key: general, kind: chat.channel, name: general}
+  items:
+    - key: m1
+      kind: chat.message
+      container: general
+      fields: {text: hello, author: alice}
+      lifecyle: [{op: delete}]

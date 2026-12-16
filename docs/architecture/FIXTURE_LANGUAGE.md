@@ -20,10 +20,33 @@ Design goals:
 
 ## 1. File format
 
-YAML (a JSON-compatible subset; anchors, aliases, custom tags and multiple documents are
-rejected). Validation is strict and done in code (`internal/fixture`: unknown keys are errors, and
-every problem is reported at once). `emctl fixtures validate PATH` runs it. A JSON Schema
-for editor support is planned.
+YAML (a JSON-compatible subset; anchors, aliases, custom tags, floats, duplicate keys and
+multiple documents are rejected). Validation is strict and done in code (`internal/fixture`:
+unknown keys are errors, and every expansion problem is reported at once). `emctl fixtures
+validate PATH` runs it. A JSON Schema for editor support is planned.
+
+### 1.1 Loader error codes (PRD FR-FIX-02)
+
+The loader runs before expansion. A file it refuses yields no fixture set, so nothing in it
+reaches expansion, and the error starts with a stable code (tools match on the code, never on the
+message), e.g. `FDL-FLOAT: yaml line 18: float "1.50" not allowed`:
+
+| Code | Refused | Why |
+|---|---|---|
+| `FDL-ANCHOR` | an anchor (`&name`) on any node | one value reused elsewhere is invisible to a reader of that place |
+| `FDL-ALIAS` | an alias (`*name`) to no anchor (an alias to an anchor is refused at the anchor) | as above |
+| `FDL-CUSTOM-TAG` | any tag other than the YAML core `!!` tags (`!secret`, `!<tag:…>`) | the meaning of a value would depend on an undeclared interpretation |
+| `FDL-FLOAT` | a float scalar: `1.5`, `1e3`, `.inf`, `.nan`, or a `!!float` tag | FDL has no float type (§2); `1.50` and `1.5` are one float, so text written unquoted could change. Quote it (`"1.50"`) if it is text |
+| `FDL-UNKNOWN-FIELD` | a key the FDL v1 schema does not define | a misspelt key (`lifecyle:`) would otherwise be ignored silently |
+| `FDL-DUPLICATE-KEY` | the same key twice in one mapping | which value wins would be invisible |
+| `FDL-MULTIPLE-DOCS` | a second YAML document (`---`) | a reader stopping at the first would see a different set |
+| `FDL-TYPE` | a value of the wrong YAML type for its key (`seed: forty-two`) | |
+| `FDL-SYNTAX` | YAML that is not well formed | |
+
+Negative fixtures for every code are in `internal/fixture/testdata/invalid/` (file name
+`<code>.<case>.yaml`); `TestNegativeFixtureFiles` loads each and requires its code. Problems
+found later, during expansion (unknown kinds, wrong field types, bad references), are listed
+together in one `fixture invalid` error without codes.
 
 ```yaml
 apiVersion: evidencemesh.io/v1

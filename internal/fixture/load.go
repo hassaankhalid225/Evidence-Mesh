@@ -52,12 +52,14 @@ func LoadDir(dir string) ([]*Set, error) {
 	return out, nil
 }
 
-// Parse strictly decodes YAML: unknown fields, anchors/aliases, custom tags and multiple documents
-// are rejected so that what an auditor reads in the file is exactly what is expanded.
+// Parse strictly decodes YAML: unknown fields, anchors/aliases, custom tags, floats, duplicate
+// keys and multiple documents are rejected so that what an auditor reads in the file is exactly
+// what is expanded (PRD FR-FIX-02). Every rejection is a *LoadError with a stable Code; a rejected
+// file never yields a Set, so nothing it contains reaches expansion.
 func Parse(b []byte) (*Set, error) {
 	var root yaml.Node
 	if err := yaml.Unmarshal(b, &root); err != nil {
-		return nil, fmt.Errorf("yaml: %w", err)
+		return nil, decodeError(err)
 	}
 	if err := checkPlainYAML(&root); err != nil {
 		return nil, err
@@ -66,13 +68,13 @@ func Parse(b []byte) (*Set, error) {
 	dec.KnownFields(true)
 	var strict Set // decoded only to reject unknown fields
 	if err := dec.Decode(&strict); err != nil {
-		return nil, fmt.Errorf("yaml: %w", err)
+		return nil, decodeError(err)
 	}
 	var extra yaml.Node
 	if err := dec.Decode(&extra); err == nil {
-		return nil, errors.New("yaml: multiple documents in one fixture file are not allowed")
+		return nil, &LoadError{Code: CodeMultipleDocuments, Msg: "multiple documents in one fixture file are not allowed"}
 	} else if !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("yaml: later document: %w", err)
+		return nil, &LoadError{Code: CodeMultipleDocuments, Msg: "later document: " + err.Error()}
 	}
 	// Decode values from the node tree with implicit (untagged) timestamps kept as the literal
 	// text written in the file. Otherwise yaml.v3 turns an unquoted value such as 2026-01-01 into a
@@ -81,7 +83,7 @@ func Parse(b []byte) (*Set, error) {
 	keepTimestampLiterals(&root)
 	var s Set
 	if err := root.Decode(&s); err != nil {
-		return nil, fmt.Errorf("yaml: %w", err)
+		return nil, decodeError(err)
 	}
 	normaliseValues(&s)
 	return &s, nil
@@ -97,11 +99,21 @@ func keepTimestampLiterals(n *yaml.Node) {
 }
 
 func checkPlainYAML(n *yaml.Node) error {
-	if n.Kind == yaml.AliasNode || n.Anchor != "" {
-		return fmt.Errorf("yaml line %d: anchors and aliases are not allowed in fixtures", n.Line)
+	if n.Kind == yaml.AliasNode {
+		return &LoadError{Code: CodeAlias, Line: n.Line, Msg: "aliases are not allowed in fixtures"}
+	}
+	if n.Anchor != "" {
+		return &LoadError{Code: CodeAnchor, Line: n.Line, Msg: "anchors are not allowed in fixtures"}
 	}
 	if n.Tag != "" && !strings.HasPrefix(n.Tag, "!!") {
-		return fmt.Errorf("yaml line %d: custom tag %q not allowed", n.Line, n.Tag)
+		return &LoadError{Code: CodeCustomTag, Line: n.Line, Msg: fmt.Sprintf("custom tag %q not allowed", n.Tag)}
+	}
+	// FDL v1 has no float type (FIXTURE_LANGUAGE.md §2). A float written where a string is
+	// expected would otherwise be decoded silently as its text ("1.50" and "1.5" are one float).
+	// The tag is the one YAML resolved (1.5, 1e3, .inf, .nan) or one written (!!float); a quoted
+	// "1.5" is a string and accepted.
+	if n.Kind == yaml.ScalarNode && n.Tag == "!!float" {
+		return &LoadError{Code: CodeFloat, Line: n.Line, Msg: fmt.Sprintf("float %q not allowed (FDL v1 has no float type; quote it if it is text)", n.Value)}
 	}
 	for _, c := range n.Content {
 		if err := checkPlainYAML(c); err != nil {
