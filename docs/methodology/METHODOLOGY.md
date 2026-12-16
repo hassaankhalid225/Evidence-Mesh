@@ -130,7 +130,7 @@ Read these limits alongside any result:
 4. **Time.** A result describes the period of the run. Providers can change behaviour at any
    time, which is why tests repeat. The plan and manifest time-stamps bound when the test ran.
 5. **Known limitations.** Documented provider limits are listed in each plan and classed as
-   `expected`, not hidden. A PASS with known limitations is still a PASS *only within them*.
+   `expected`, not hidden. The versioned registry and its rules are in `LIMITATIONS.md`. A PASS with known limitations is still a PASS *only within them*.
 6. **Seeding honesty.** The publisher seeds the tenant. Raw seeding responses are in the pack, so
    a reviewer can check that the tenant holds what the ground truth says. The methodology and rules
    are public.

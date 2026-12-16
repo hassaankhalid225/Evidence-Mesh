@@ -188,6 +188,11 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   and the wording lint, and `qpdf --check` is clean. `emctl weekly` writes `.pdf` with `.html` and
   `.json`; `emctl report --pdf` for run and period reports. Not PDF/A: standard fonts are named,
   not embedded (ADR-0011 lists what PDF/A would need).
+- **Known-limitations registry** (F-ENG-04, `internal/limits`, `docs/methodology/LIMITATIONS.md`):
+  one versioned, hashed list of the providers' documented limitations (one entry today, for M365
+  immutable IDs; Gmail and Slack caveats are avoided by their recipes and recorded in their
+  provider documents). Entries are checked against the rule and kind catalogues; the document is
+  generated (`emctl limitations --write`).
 - **Customer templates** (FR-EVD-10, F-EVD-09, F-DRF-07, `internal/templates`,
   `docs/user-guide/TEMPLATES.md`): `emctl templates` writes four editable, unsigned documents
   (DOCX and Markdown) marked "To be completed and signed by the customer": end-user requirements,

@@ -136,6 +136,11 @@ versioning: [SemVer](https://semver.org/).
   provider, evidence type, stream pattern, kind, drift state and severity. The file names
   environment variables for credentials and is checked before anything is sent.
   `emctl alerts --dry-run` shows which routes each pending alert would go to.
+- Known-limitations registry (F-ENG-04, `internal/limits`): the providers' documented limitations
+  gathered under a version (`lr-1.0.0`) and a content hash pinned by a test; every entry is checked
+  (ID, rule in the rule set, a kind and field from the provider's catalogue, a reason, an https
+  provider source). `emctl limitations [--json | --write FILE]`;
+  `docs/methodology/LIMITATIONS.md` is generated from the code and a test keeps it current.
 - `emctl alerts --test`: one delivery-test alert (kind `test`, no ledger entry, no test result) to
   every destination, routes included whatever their filter; reports each and exits 1 on any
   failure (PRD FR-WEB-05 test-send).
