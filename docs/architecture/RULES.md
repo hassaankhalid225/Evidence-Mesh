@@ -1,4 +1,4 @@
-# Reconciliation & drift rule catalogue — rule set `rs-1.2.0`
+# Reconciliation & drift rule catalogue — rule set `rs-1.3.0`
 
 _Status: draft v1 · 2026-12-15_
 
@@ -40,10 +40,19 @@ container's kind (`groundTruth.containerKinds`) for container-level findings suc
 matched finding stays in the results, reclassified as `expected` with severity `info` and an
 annotation citing the provider documentation; limitations never remove findings.
 
+**Evidence links** (since `rs-1.3.0`, PRD FR-ENG-06, NFR-AUD-01). Every finding carries its rule ID, its rule's
+error-taxonomy `category`, the fixture key of its subject, and links to the evidence: `rawRef`
+(the raw capture of the collected item) and `requests` (the sequence numbers of the request rows in
+`collection.json`). The rows are chosen by a fixed rule, never by judgement: a throttled or
+server-error row for XPORT-001; every row that returned `rawRef` for a finding about a collected
+item; every row made for the container for a finding about something absent (COMP-001, COMP-005,
+COMP-006); the first row whose response shows a new path for STRUCT-001. Links change no verdict.
+Field definitions: `EVIDENCE_PACK_SPEC.md` §6.1; the verifier checks them (V18).
+
 ## Rules
 
 <!-- BEGIN GENERATED RULE TABLE (emctl rules) -->
-Rule set **`rs-1.2.0`**.
+Rule set **`rs-1.3.0`**.
 
 | ID | Name | Fires when | Class | Severity | Error category |
 |---|---|---|---|---|---|

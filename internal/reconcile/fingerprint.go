@@ -16,7 +16,15 @@ import (
 //
 // Only successful (HTTP 200) JSON responses are fingerprinted; binary downloads are skipped.
 func Fingerprint(col *provider.Collection, store capture.Store) ([]string, error) {
+	paths, _, err := FingerprintSources(col, store)
+	return paths, err
+}
+
+// FingerprintSources is Fingerprint that also returns, for each path, the sequence number of the
+// first request (in collection order) whose response shows it (Options.CurrentSchemaSources).
+func FingerprintSources(col *provider.Collection, store capture.Store) ([]string, map[string]int, error) {
 	seen := map[string]bool{}
+	first := map[string]int{}
 	done := map[string]bool{}
 	for _, r := range col.Telemetry.Requests {
 		if r.Status != 200 || r.CaptureRef == "" || done[r.CaptureRef] {
@@ -25,7 +33,7 @@ func Fingerprint(col *provider.Collection, store capture.Store) ([]string, error
 		done[r.CaptureRef] = true
 		b, err := store.Get(r.CaptureRef)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		dec := json.NewDecoder(bytes.NewReader(b))
 		dec.UseNumber()
@@ -33,14 +41,20 @@ func Fingerprint(col *provider.Collection, store capture.Store) ([]string, error
 		if err := dec.Decode(&v); err != nil {
 			continue // not JSON (e.g. attachment content)
 		}
-		walk("$", v, seen)
+		cur := map[string]bool{}
+		walk("$", v, cur)
+		for p := range cur {
+			if !seen[p] {
+				seen[p], first[p] = true, r.Seq
+			}
+		}
 	}
 	out := make([]string, 0, len(seen))
 	for p := range seen {
 		out = append(out, p)
 	}
 	sort.Strings(out)
-	return out, nil
+	return out, first, nil
 }
 
 func walk(path string, v any, seen map[string]bool) {

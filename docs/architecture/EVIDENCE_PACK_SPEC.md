@@ -193,7 +193,7 @@ Built by `evidence.BuildPlan` after seeding and committed by `Writer.CommitPlan`
 | `groundTruthItems` | integer | Number of top-level ground-truth items. |
 | `groundTruthSha256` | string (hex) | SHA-256 of JCS(ground truth) at plan time. Covers items **and** catalogue, seed log and container IDs. |
 | `recipe` | object `Recipe` | The collection method under test. See below. |
-| `ruleSet` | string | Rule-set version the results are computed under: a released rule set (§10). New packs use `rs-1.2.0` (`reconcile.RuleSetVersion`). |
+| `ruleSet` | string | Rule-set version the results are computed under: a released rule set (§10). New packs use `rs-1.3.0` (`reconcile.RuleSetVersion`). |
 | `ruleCatalogueHash` | string (hex) | `RuleCatalogueHash()` (§8.3) of that rule set's catalogue. |
 | `limitations` | array of `Limitation` | Documented provider limitations that reclassify findings to class `expected`. Always an array (empty `[]` when none). |
 | `engineVersion` | string | Build version of the engine (`internal/version.Version`; `dev` for unversioned builds). |
@@ -332,7 +332,7 @@ changed components (FR-DRF-06).
 
 | Field | Type | Meaning |
 |---|---|---|
-| `ruleSet` | string | Equals `plan.ruleSet` (`rs-1.2.0` for new packs). |
+| `ruleSet` | string | Equals `plan.ruleSet` (`rs-1.3.0` for new packs). |
 | `verdict` | string | `PASS`, `WARN`, `FAIL`, `INCONCLUSIVE` or, since `rs-1.1.0`, `SEED_INCOMPLETE` (policy in `plan.acceptanceCriteria`; code `reconcile.verdict` and `reconcile.CheckSeed`). |
 | `stats` | object | `expectedItems`, `collectedItems`, `matchedItems`, `expectedChildren`, `matchedChildren`, `fieldsCompared` (integers) and `findingsByRule` (map rule ID → integer). |
 | `findings` | array of `Finding` | Sorted by severity rank (critical first), then by signature string. `[]` when none. |
@@ -382,15 +382,21 @@ limitation. Omitted when the provider has no seed verifier or there was nothing 
 | `rule` | string | Rule ID (e.g. `COMP-001`). Exactly one rule per finding. |
 | `class` | string | `completeness`, `meaning`, `structure`, `identity`, `cosmetic`, `transport` or `expected`. |
 | `severity` | string | `critical`, `major`, `minor` or `info`. |
-| `container`, `key`, `childKey`, `field`, `providerId` | string, optional | Subject of the finding. |
+| `category` | string | Error-taxonomy category of the finding's rule (`incompleteness`, `inaccuracy:existence`, `inaccuracy:alteration`, `inaccuracy:association`, `inaccuracy:corruption`, `misinterpretation`, `none`); must equal the rule's `category` in the catalogue (§8.3, check V18). From rule set `rs-1.3.0` (PRD FR-ENG-06); absent before, and V10 rejects it in an older pack. |
+| `container`, `key`, `childKey`, `field`, `providerId` | string, optional | Subject of the finding (`key`, `childKey`: fixture keys). |
 | `expected`, `observed` | string, optional | Values compared (long values clipped to 512 bytes plus a length note). |
-| `rawRef` | string (hex), optional | Capture digest of the raw response that produced the observed item. |
+| `rawRef` | string (hex), optional | Capture digest of the raw response that produced the observed item (from `rs-1.3.0` also COMP-003: the first of the duplicates; ORDER-001: the item returned out of order; STRUCT-001 for a new path: the first response showing it). |
+| `requests` | array of integer, **optional** (`omitempty`) | Sequence numbers (`collection.json` → `telemetry.requests[].seq`) of the request rows whose responses are the evidence, ascending. Fixed per rule (`reconcile.linkRequests`): XPORT-001 → every 429/5xx row; a finding with `rawRef` → every row whose `captureRef` is `rawRef` (COMP-003 → the rows of every duplicate); a finding about something absent (COMP-001, COMP-005, COMP-006) → every row made for its `container`; STRUCT-001 for a new path → the first row whose response shows it (`reconcile.FingerprintSources`). Omitted when none applies: STRUCT-001 for a path absent from every response, or a container for which no request was made (the missing row is the evidence). From rule set `rs-1.3.0` (PRD FR-ENG-06, NFR-AUD-01); V10 rejects it in an older pack. |
 | `explanation` | string | Plain-English explanation. |
 | `annotations` | array of string, optional | Extra context, e.g. `known-limitation: <reason> (<source>)`. |
 | `limitation` | string, optional | Limitation ID when the finding was reclassified to `expected`. |
 
-The error-taxonomy category of a finding is not stored in the finding; it is the `category` of its
-rule in the rule catalogue (§8.3), which the plan commits to.
+Each finding links to its evidence (PRD FR-ENG-06, NFR-AUD-01): rule ID (`rule`), error category
+(`category`, the rule's category, which the plan commits to through `ruleCatalogueHash`, §8.3),
+fixture key (`key`, `childKey`), request rows (`requests`) and raw capture (`rawRef`), from rule set
+`rs-1.3.0`. Packs sealed under `rs-1.0.0` to `rs-1.2.0` have no `category` or `requests` in their
+findings (and COMP-003, ORDER-001 and STRUCT-001 findings no `rawRef`); readers fall back to the
+rule's category, and V18 does not apply to them.
 
 ---
 
@@ -508,10 +514,11 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V11 | Ground truth integrity | File parses as JSON (else FAIL); `SHA-256(ground-truth.json) == manifest.groundTruthSha256`, `ItemsRoot == manifest.groundTruthRoot`, number of items `== plan.groundTruthItems`, file is canonical. |
 | V12 | Collection integrity | File parses as JSON (else FAIL); `SHA-256(collection.json) == evidence.collectionSha256`, `ItemsRoot == evidence.collectionRoot`, number of items `== evidence.collectionItems`, file is canonical. |
 | V13 | Raw captures integrity | Every capture file is named by 64 lowercase hex characters under its two-character shard and hashes to its name; every referenced digest is present; no files outside the §2 layout; `CapturesRoot == evidence.capturesRoot`; file count `== evidence.captureCount`. |
-| V14 | Results recomputed independently | Under the pack's rule set (V10; unknown rule set ⇒ FAIL, not recomputed), `reconcile.ReconcileUnder(ruleSet, groundTruth, collection, {plan.limitations, plan.baselineSchema vs. fingerprint of shipped captures, seedVerification: plan.seedVerification != "", seedSettle: plan.seedSettle, stabilityReRead: plan.stabilityReRead != ""})` gives a result whose `ResultHash == manifest.resultHash`; also `ResultHash(manifest.results) == manifest.resultHash` and the recomputed verdict equals `manifest.results.verdict`. The seed check from `collection.seedReadBack` is part of the recomputation from `rs-1.1.0`; the settle window and the stability check from `collection.stabilityReadBack` from `rs-1.2.0`. Under an earlier rule set these inputs are ignored (and their presence fails V10). |
+| V14 | Results recomputed independently | Under the pack's rule set (V10; unknown rule set ⇒ FAIL, not recomputed), `reconcile.ReconcileUnder(ruleSet, groundTruth, collection, {plan.limitations, plan.baselineSchema vs. fingerprint of shipped captures, seedVerification: plan.seedVerification != "", seedSettle: plan.seedSettle, stabilityReRead: plan.stabilityReRead != ""})` gives a result whose `ResultHash == manifest.resultHash`; also `ResultHash(manifest.results) == manifest.resultHash` and the recomputed verdict equals `manifest.results.verdict`. The seed check from `collection.seedReadBack` is part of the recomputation from `rs-1.1.0`; the settle window and the stability check from `collection.stabilityReadBack` from `rs-1.2.0`; the findings' evidence links (`category`, `requests`, the first request showing a new schema path) from `rs-1.3.0`. Under an earlier rule set these inputs are ignored (and their presence fails V10). |
 | V15 | Readable copies match | `plan.json` and `manifest.json` are byte-identical to the signed payloads. |
 | V16 | Configuration fingerprint | Recomputing `configurationFingerprint` from the manifest fields gives exactly the recorded value. |
 | V17 | Signing key valid at signing time | With a key history (supplied via `VerifyOptions.KeyHistory`, else `keys/history.jsonl`): the history chains to a supplied root key and the plan and manifest signers are valid at their V05/V06 times (ADR-0007). No history: warning. |
+| V18 | Finding evidence links resolve | Rule set `rs-1.3.0` and later (earlier packs: passes as "not applicable"; V10 rejects links in them). For every finding in `manifest.results.findings`: `category` equals the verifier's catalogue category of `rule`; every `requests` entry is the `seq` of a row in `collection.json` → `telemetry.requests`, and that row's `captureRef` (if any) is a capture in the pack; `rawRef` (if any) is a capture in the pack (PRD FR-ENG-06, NFR-AUD-01). V14 already binds the links to the recomputation; V18 states, finding by finding, that each link resolves inside the pack. |
 
 Re-implementers SHOULD follow the order above. The step-by-step guide is
 `docs/methodology/VERIFYING_EVIDENCE.md`.
@@ -542,7 +549,7 @@ Still by design: V07 allows equal timestamps; with one-second TSA resolution, pl
 | Manifest schema | `https://evidencemesh.io/schemas/run-manifest/v1` | Any field added, removed or re-typed in `evidence.Manifest` or the types it embeds. |
 | DSSE payload types | `…; version=1` | Bumped together with the schema identifier of the same document. |
 | Item proof | `https://evidencemesh.io/schemas/item-proof/v1` (§14) | Any field added, removed or re-typed in `evidence.ItemProof`, a new tree, or a change to the leaf or audit-path rules. The proof is unsigned; it carries signed files and is verified against them. |
-| Rule set | `rs-1.2.0` for new packs (+ `ruleCatalogueHash`); released: `rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0` | Any change in rule behaviour, verdict policy or catalogue text. `rs-1.1.0` added the `SEED_INCOMPLETE` verdict; `rs-1.2.0` added its settle-window and stability re-read conditions. The catalogue (and its hash) is unchanged from `rs-1.0.0`. |
+| Rule set | `rs-1.3.0` for new packs (+ `ruleCatalogueHash`); released: `rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0` | Any change in rule behaviour, verdict policy, catalogue text or result content. `rs-1.1.0` added the `SEED_INCOMPLETE` verdict; `rs-1.2.0` added its settle-window and stability re-read conditions; `rs-1.3.0` added the findings' evidence links. The catalogue (and its hash) is unchanged from `rs-1.0.0`. |
 | Fixture language | `apiVersion: evidencemesh.io/v1` | Breaking change to the fixture format. |
 | Marker format | `EM1-<sourceHash[0:8]>-<key>` | Change of marker layout. |
 | Normalisers | named and versioned (`text/v1`, `html-text/v1`) | A new version gets a new name; old names never change meaning. |
@@ -558,8 +565,9 @@ Rules:
    `results.seedCheck` and `collection.seedReadBack` for seed verification; `plan.seedSettle`,
    `plan.stabilityReRead`, `results.stabilityCheck`, `collection.stabilityReadBack`,
    `seedReadBack.settle` and the per-read `round`, `readAt`, `earlierCaptureRefs` for the settle
-   window and the stability re-read). A verifier that does not know these semantics is stopped by
-   V10 (it does not have rule set `rs-1.1.0`, or `rs-1.2.0`), not by the schema identifier. The drift ledger
+   window and the stability re-read; `results.findings[].category` and `.requests` for finding
+   traceability). A verifier that does not know these semantics is stopped by
+   V10 (it does not have rule set `rs-1.1.0`, `rs-1.2.0` or `rs-1.3.0`), not by the schema identifier. The drift ledger
    (`ledger.jsonl`, §12.3) likewise gained optional `observation.tenantInstability`,
    `observation.stabilityVerified` and `events[].stabilityVerified` within its v1 format; entries
    without them hash and replay exactly as before. The first published pack freezes v1; from then on rule 2 applies strictly.
@@ -571,7 +579,7 @@ Rules:
    one. The released rule sets are an append-only registry, `released` in
    `internal/reconcile/rulesets.go`: per rule set its ID, frozen catalogue and catalogue hash, the
    verdicts it can give, and switches for behaviour that differs between rule sets (today
-   `SeedCheck` from `rs-1.1.0`, `SettleWindow` and `StabilityReRead` from `rs-1.2.0`). `emverify --rule-sets` lists them. A pack naming a rule set
+   `SeedCheck` from `rs-1.1.0`, `SettleWindow` and `StabilityReRead` from `rs-1.2.0`, `FindingTrace` from `rs-1.3.0`). `emverify --rule-sets` lists them. A pack naming a rule set
    the verifier does not have fails V10 with the reason ("newer than this verifier": use a
    verifier release that lists it; or "not a released rule set") and V14 fails without a
    recomputation; such a pack never verifies. A pack whose contents contradict its rule set (for
@@ -583,16 +591,17 @@ Rules:
    | `rs-1.0.0` | 20 rules, `36431f61…f226d` | PASS, WARN, FAIL, INCONCLUSIVE | Verdict from findings only; no seed verification. |
    | `rs-1.1.0` | same as `rs-1.0.0` | + SEED_INCOMPLETE | Seed verification (`results.seedCheck`), without a settle window; an incomplete check makes the verdict `SEED_INCOMPLETE`, which takes precedence. |
    | `rs-1.2.0` | same as `rs-1.0.0` | as `rs-1.1.0` | Settle window of the seed read-back (`plan.seedSettle`) and stability re-read (`results.stabilityCheck`); an incomplete stability check also makes the verdict `SEED_INCOMPLETE`. |
+   | `rs-1.3.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.2.0` plus finding evidence links (`results.findings[].category`, `.requests`, and a `rawRef` for COMP-003, ORDER-001 and a new STRUCT-001 path), checked by V18. No verdict changes. |
 
    The behaviour of `rs-1.0.0` is that of the engine at commit `3f2f8cf`, the last whose builds
    sealed `rs-1.0.0` packs. Earlier development builds also labelled their packs `rs-1.0.0`
    while some rules were still being corrected (for example the page-size and listing-order
    fixes); no pack was published from them, and a pack from such a build may not recompute
-   identically. Committed test packs sealed by the `rs-1.0.0`, `rs-1.1.0` and `rs-1.2.0` builds
+   identically. Committed test packs sealed by the `rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0` and `rs-1.3.0` builds
    (`internal/evidence/testdata/rulesets/`) must keep verifying. Likewise `rs-1.1.0` is the
    behaviour at commit `c581c4f` and `rs-1.2.0` that at commit `3e66a31`. A pack contradicting
    its rule set fails V10: for example a settle window, settle rounds or a stability re-read in
-   an `rs-1.1.0` pack.
+   an `rs-1.1.0` pack, or a finding `category` or `requests` in an `rs-1.2.0` pack.
 
    **Adding a rule set** (for example `rs-1.2.0`). Every step is local to the files named:
    1. In `internal/reconcile/rules.go`, if the catalogue text changes: copy the current `rules`
@@ -854,7 +863,7 @@ A collected item carries no `key`; its fixture key is the end of its marker
 `EM1-<plan.fixture.sourceHash[0:8]>-<key>` (`evidence.ItemKey`). `emctl proof --item KEY` selects
 by that key (key or marker), `--provider-id` by provider ID, `--index` by leaf index; criteria that
 match several leaves (a duplicated item) must be narrowed with `--index`. `emctl proof` verifies
-the pack first (V01–V17) and checks the proof before writing it; the export is deterministic.
+the pack first (V01–V18) and checks the proof before writing it; the export is deterministic.
 
 ### 14.3 Disclosure
 

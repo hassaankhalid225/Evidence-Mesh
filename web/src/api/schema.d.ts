@@ -845,7 +845,7 @@ export interface components {
             /** @description Null on the last page. */
             nextCursor: string | null;
         };
-        /** @description One check of the offline verifier (V01-V17, see docs/methodology/VERIFYING_EVIDENCE.md). */
+        /** @description One check of the offline verifier (V01-V18, see docs/methodology/VERIFYING_EVIDENCE.md). */
         Check: {
             id: string;
             title: string;
@@ -1009,9 +1009,12 @@ export interface components {
         };
         /** @description A finding with the issue's signature, as recorded in a verified pack (empty strings for fields the finding does not set). */
         IssueFinding: {
+            /** @description Rule ID (docs/architecture/RULES.md). */
             rule: string;
             class: string;
             severity: string;
+            /** @description Error-taxonomy category of the finding (SWGDE 12-Q-001 / FSR-G-218), as recorded in the pack; for a pack recorded before findings carried it, the rule's category. */
+            category: string;
             container: string;
             /** @description Fixture item key. */
             key: string;
@@ -1022,6 +1025,13 @@ export interface components {
             observed: string;
             /** @description SHA-256 of the raw capture the item came from. */
             rawRef: string;
+            /**
+             * @description Sequence numbers of the request rows of the pack's collection.json (telemetry.requests[].seq)
+             *     whose responses are the evidence for the finding, ascending (PRD FR-ENG-06). Empty when no
+             *     request row applies: a schema path absent from every response, or a container no request
+             *     was made for (EVIDENCE_PACK_SPEC.md §6.1).
+             */
+            requests: number[];
             explanation: string;
             annotations: string[];
             /** @description Known-limitation ID when the finding is expected. */

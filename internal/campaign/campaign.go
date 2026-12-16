@@ -111,13 +111,16 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 	}
 	ended := c.Now()
 	col.SeedReadBack = readBack
-	schema, err := reconcile.Fingerprint(col, c.Store)
+	schema, sources, err := reconcile.FingerprintSources(col, c.Store)
 	if err != nil {
 		return nil, err
 	}
 	opts := reconcile.Options{
 		Limitations: plan.Limitations, BaselineSchema: plan.BaselineSchema, CurrentSchema: schemaIf(plan.BaselineSchema, schema),
 		SeedVerification: plan.SeedVerification != "", SeedSettle: plan.SeedSettle, StabilityReRead: plan.StabilityReRead != "",
+	}
+	if opts.CurrentSchema != nil {
+		opts.CurrentSchemaSources = sources
 	}
 	res := reconcile.Reconcile(c.GroundTruth, col, opts)
 	// Stability re-read (PRD FR-SEED-05): read every item the collection missed back again by its

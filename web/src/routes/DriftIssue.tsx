@@ -188,6 +188,20 @@ function RunsTable({ d }: { d: DriftIssueDetail }) {
   );
 }
 
+// evidenceLinks names what a finding links in its pack (PRD FR-ENG-06): its error category, the
+// request rows of collection.json and the raw capture, e.g. "inaccuracy:alteration; requests 3, 4;
+// capture 1a2b3c4d5e6f…".
+function evidenceLinks(f: IssueFinding): string {
+  const parts = [f.category];
+  if (f.requests.length > 0) {
+    const shown = f.requests.slice(0, 6).join(", ");
+    const more = f.requests.length > 6 ? ` … (${f.requests.length} in all)` : "";
+    parts.push(`${f.requests.length === 1 ? "request" : "requests"} ${shown}${more}`);
+  }
+  if (f.rawRef !== "") parts.push(`capture ${f.rawRef.slice(0, 12)}…`);
+  return parts.join("; ");
+}
+
 function FindingsTable({ runs }: { runs: IssueRun[] }) {
   const rows: [IssueRun, IssueFinding, number][] = [];
   for (const r of runs) r.findings.forEach((f, k) => rows.push([r, f, k]));
@@ -218,6 +232,9 @@ function FindingsTable({ runs }: { runs: IssueRun[] }) {
             <th scope="col" className={th}>
               Explanation
             </th>
+            <th scope="col" className={th}>
+              Evidence
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -234,6 +251,7 @@ function FindingsTable({ runs }: { runs: IssueRun[] }) {
               <td className={`${td} font-mono text-xs break-all`}>{f.expected}</td>
               <td className={`${td} font-mono text-xs break-all`}>{f.observed}</td>
               <td className={`${td} text-xs`}>{f.explanation}</td>
+              <td className={`${td} font-mono text-xs break-all`}>{evidenceLinks(f)}</td>
             </tr>
           ))}
         </tbody>

@@ -144,26 +144,31 @@ func RenderPDF(d *Data) ([]byte, error) {
 	doc.Heading(pdf.Plain("Findings"))
 	if len(d.Findings) > 0 {
 		ft := pdf.Table{Columns: []pdf.Column{{Header: "Rule", Width: 1.25}, {Header: "Severity", Width: 0.9}, {Header: "Category", Width: 1.1},
-			{Header: "Subject", Width: 1.5}, {Header: "Expected", Width: 1.2}, {Header: "Observed", Width: 1.2}, {Header: "Explanation", Width: 2}}}
+			{Header: "Subject", Width: 1.5}, {Header: "Expected", Width: 1.2}, {Header: "Observed", Width: 1.2}, {Header: "Explanation", Width: 2},
+			{Header: "Evidence", Width: 1.3}}}
 		for _, f := range d.Findings {
 			rule := d.Rules[f.Rule]
 			ft.Rows = append(ft.Rows, []pdf.Text{
 				pdf.Line(pdf.T(f.Rule+"\n"), pdf.T(rule.Name).In(pdf.Muted)),
 				pdf.Line(severitySpan(f.Severity)),
-				pdf.Plain(string(rule.Category)),
+				pdf.Plain(category(f)),
 				pdf.Line(pdf.M(subject(f))), pdf.Line(pdf.M(f.Expected)), pdf.Line(pdf.M(f.Observed)),
 				pdf.Plain(f.Explanation),
+				pdf.Line(pdf.M(evidenceLinks(f))),
 			})
 		}
 		doc.Table(ft)
+		doc.Para(pdf.Plain("Evidence: the request rows of collection.json (by sequence number) and the raw provider response (captures/, by SHA-256) behind each finding. A missing item links every request made for its container."))
 	} else {
 		doc.Para(pdf.Plain("No findings: every expected item and child object was returned and matched under the declared comparison modes."))
 	}
 	doc.Heading(pdf.Plain("Findings covered by documented limitations"))
 	if len(d.Limited) > 0 {
-		lt := pdf.Table{Columns: []pdf.Column{{Header: "Rule", Width: 1}, {Header: "Limitation", Width: 1.2}, {Header: "Subject", Width: 1.8}, {Header: "Explanation", Width: 2.5}}}
+		lt := pdf.Table{Columns: []pdf.Column{{Header: "Rule", Width: 1}, {Header: "Limitation", Width: 1.2}, {Header: "Subject", Width: 1.8}, {Header: "Explanation", Width: 2.5},
+			{Header: "Evidence", Width: 1.3}}}
 		for _, f := range d.Limited {
-			lt.Rows = append(lt.Rows, []pdf.Text{pdf.Plain(f.Rule), pdf.Plain(f.Limitation), pdf.Line(pdf.M(subject(f))), pdf.Plain(f.Explanation)})
+			lt.Rows = append(lt.Rows, []pdf.Text{pdf.Plain(f.Rule), pdf.Plain(f.Limitation), pdf.Line(pdf.M(subject(f))), pdf.Plain(f.Explanation),
+				pdf.Line(pdf.M(evidenceLinks(f)))})
 		}
 		doc.Table(lt)
 	} else {

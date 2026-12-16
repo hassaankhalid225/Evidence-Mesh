@@ -92,12 +92,13 @@ Supply the publisher's key and a trusted TSA root to <code>emverify</code> to re
 {{if .Seed}}<h3>Seed verification</h3>
 <p>{{.Seed}}</p>{{if .SeedIssues}}<ul>{{range .SeedIssues}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
 <h3>Findings</h3>
-{{if .Findings}}<table><tr><th>Rule</th><th>Severity</th><th>Category</th><th>Subject</th><th>Expected</th><th>Observed</th><th>Explanation</th></tr>
-{{range .Findings}}<tr><td class="rule">{{.Rule}}<br><small>{{(index $.Rules .Rule).Name}}</small></td><td class="sev-{{.Severity}}">{{.Severity}}</td><td>{{(index $.Rules .Rule).Category}}</td><td class="mono">{{subject .}}</td><td class="mono">{{.Expected}}</td><td class="mono">{{.Observed}}</td><td>{{.Explanation}}</td></tr>{{end}}
-</table>{{else}}<p>No findings: every expected item and child object was returned and matched under the declared comparison modes.</p>{{end}}
+{{if .Findings}}<table><tr><th>Rule</th><th>Severity</th><th>Category</th><th>Subject</th><th>Expected</th><th>Observed</th><th>Explanation</th><th>Evidence</th></tr>
+{{range .Findings}}<tr><td class="rule">{{.Rule}}<br><small>{{(index $.Rules .Rule).Name}}</small></td><td class="sev-{{.Severity}}">{{.Severity}}</td><td>{{category .}}</td><td class="mono">{{subject .}}</td><td class="mono">{{.Expected}}</td><td class="mono">{{.Observed}}</td><td>{{.Explanation}}</td><td class="mono">{{evidence .}}</td></tr>{{end}}
+</table>
+<p><small>Evidence: the request rows of <code>collection.json</code> (by sequence number) and the raw provider response (<code>captures/</code>, by SHA-256) behind each finding. A missing item links every request made for its container.</small></p>{{else}}<p>No findings: every expected item and child object was returned and matched under the declared comparison modes.</p>{{end}}
 <h3>Findings covered by documented limitations</h3>
-{{if .Limited}}<table><tr><th>Rule</th><th>Limitation</th><th>Subject</th><th>Explanation</th></tr>
-{{range .Limited}}<tr><td>{{.Rule}}</td><td>{{.Limitation}}</td><td class="mono">{{subject .}}</td><td>{{.Explanation}}</td></tr>{{end}}</table>
+{{if .Limited}}<table><tr><th>Rule</th><th>Limitation</th><th>Subject</th><th>Explanation</th><th>Evidence</th></tr>
+{{range .Limited}}<tr><td>{{.Rule}}</td><td>{{.Limitation}}</td><td class="mono">{{subject .}}</td><td>{{.Explanation}}</td><td class="mono">{{evidence .}}</td></tr>{{end}}</table>
 {{else}}<p>None.</p>{{end}}
 </div><div class="clauses"><b>Clause map</b>FSR Code 24.12.2 g, i, j<br>ISO/IEC 17025 7.2.2.4 c<br>SWGDE 18-Q-001 §6</div></div>
 

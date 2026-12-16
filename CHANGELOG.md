@@ -5,6 +5,22 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- Finding traceability (PRD FR-ENG-06, NFR-AUD-01), rule set **`rs-1.3.0`** (switch
+  `FindingTrace`; same 20 rules and catalogue hash, no verdict changes): every finding carries
+  its rule's error-taxonomy `category` and `requests`, the sequence numbers of the request rows in
+  `collection.json` whose responses are its evidence, beside the fixture key, `rawRef` and rule ID
+  it already had. Rows are chosen by a fixed rule per finding (`reconcile.linkRequests`); a new
+  schema path (STRUCT-001) links the first response showing it (`reconcile.FingerprintSources`);
+  COMP-003, ORDER-001 and a new STRUCT-001 path also carry a `rawRef`. New verifier check **V18**
+  "Finding evidence links resolve": category matches the rule, every linked row is in
+  `collection.json`, every linked capture is in the pack. Packs of `rs-1.0.0` to `rs-1.2.0`
+  recompute exactly as before: their findings have no links, V18 passes as "not applicable", and
+  V10 fails if a finding in them carries `category` or `requests`. An `rs-1.3.0` test pack is
+  committed (`internal/evidence/testdata/rulesets/rs-1.3.0`). Shown in the run report (HTML and
+  PDF "Evidence" column), the API drift issue detail (`category`, `requests`; for an older pack
+  the category comes from the rule catalogue and `requests` is empty) and the web app's drift
+  issue page. Manifest schema stays v1 (optional fields, pre-release note in EVIDENCE_PACK_SPEC
+  §10).
 - Multi-rule-set verification (PRD F-ENG-07, EVIDENCE_PACK_SPEC §10 rule 4): a registry of
   released rule sets (`internal/reconcile/rulesets.go`) keeps, per rule set, its frozen catalogue
   and catalogue hash, the verdicts it can give and the behaviour that differs between rule sets.
@@ -12,10 +28,10 @@ versioning: [SemVer](https://semver.org/).
   under `rs-1.0.0` verify again. V10 ("Rule set released and known to this verifier") fails with
   the reason for an unknown rule set ("newer than this verifier" or "not a released rule set"),
   and for a pack that contradicts its rule set (for example `SEED_INCOMPLETE`, a seed check or a
-  seed read-back in an `rs-1.0.0` pack, or a settle window or stability re-read in an `rs-1.1.0`
-  pack); V14 then fails without a recomputation. `emverify
-  --rule-sets` lists the rule sets a build has. Real packs sealed by the `rs-1.0.0`, `rs-1.1.0` and
-  `rs-1.2.0` builds are committed as test data and must keep verifying. Procedure for adding a rule set:
+  seed read-back in an `rs-1.0.0` pack, a settle window or stability re-read in an `rs-1.1.0`
+  pack, or finding evidence links in an `rs-1.2.0` pack); V14 then fails without a recomputation. `emverify
+  --rule-sets` lists the rule sets a build has. Real packs sealed by the `rs-1.0.0`, `rs-1.1.0`,
+  `rs-1.2.0` and `rs-1.3.0` builds are committed as test data and must keep verifying. Procedure for adding a rule set:
   EVIDENCE_PACK_SPEC §10.
 - Browser end-to-end tests of the web app against the real server (PRD FR-WEB-01..04, FR-WEB-07
   in part): `make e2e` / `scripts/e2e.sh` builds `emserver` with the app embedded, writes a

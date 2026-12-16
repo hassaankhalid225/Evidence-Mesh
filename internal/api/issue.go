@@ -263,9 +263,15 @@ func compareConfig(baseline, firstSeen string, configs map[string]map[string]str
 }
 
 func toIssueFinding(f reconcile.Finding) IssueFinding {
-	return IssueFinding{Rule: f.Rule, Class: string(f.Class), Severity: string(f.Severity), Container: f.Container, Key: f.Key,
+	cat := string(f.Category)
+	if cat == "" { // a pack of a rule set before rs-1.3.0: its findings carry none; the rule's
+		r, _ := reconcile.RuleByID(f.Rule)
+		cat = string(r.Category)
+	}
+	reqs := append([]int{}, f.Requests...)
+	return IssueFinding{Rule: f.Rule, Class: string(f.Class), Severity: string(f.Severity), Category: cat, Container: f.Container, Key: f.Key,
 		ChildKey: f.ChildKey, Field: f.Field, ProviderID: f.ProviderID, Expected: f.Expected, Observed: f.Observed, RawRef: f.RawRef,
-		Explanation: f.Explanation, Annotations: nonNilStrings(f.Annotations), Limitation: f.Limitation}
+		Requests: reqs, Explanation: f.Explanation, Annotations: nonNilStrings(f.Annotations), Limitation: f.Limitation}
 }
 
 // readIssuePack verifies a run's pack and, when it verifies, reads its manifest, ground truth and

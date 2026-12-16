@@ -199,13 +199,13 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 	opt := reconcile.Options{Limitations: plan.Limitations, SeedVerification: plan.SeedVerification != "",
 		SeedSettle: plan.SeedSettle, StabilityReRead: plan.StabilityReRead != ""}
 	if len(plan.BaselineSchema) > 0 {
-		cur, err := reconcile.Fingerprint(&col, store)
+		cur, sources, err := reconcile.FingerprintSources(&col, store)
 		if err != nil {
 			rep.add("V14", "Results recomputed independently", false, "schema fingerprint: "+err.Error())
 			rep.finish()
 			return rep
 		}
-		opt.BaselineSchema, opt.CurrentSchema = plan.BaselineSchema, cur
+		opt.BaselineSchema, opt.CurrentSchema, opt.CurrentSchemaSources = plan.BaselineSchema, cur, sources
 	}
 	res := reconcile.ReconcileUnder(rs, &gt, &col, opt)
 	rep.Recomputed = res
@@ -216,6 +216,15 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 	rep.add("V14", "Results recomputed independently", rh == man.ResultHash && shown == man.ResultHash && res.Verdict == man.Results.Verdict,
 		fmt.Sprintf("recomputed under %s: verdict %s with %d findings; manifest shows %s; hashes recomputed %s, shown %s, recorded %s",
 			rs.ID, res.Verdict, len(res.Findings), man.Results.Verdict, short(rh), short(shown), short(man.ResultHash)))
+
+	// 8. Finding evidence links (PRD FR-ENG-06, NFR-AUD-01), from rs-1.3.0.
+	if rs.FindingTrace {
+		ok, detail := checkFindingLinks(rs, man.Results.Findings, &col, have)
+		rep.add("V18", "Finding evidence links resolve", ok, detail)
+	} else {
+		rep.add("V18", "Finding evidence links resolve", true,
+			"not applicable: findings carry no evidence links under "+rs.ID+" (from rs-1.3.0); V10 rejects any that are present")
+	}
 	rep.finish()
 	return rep
 }
@@ -266,6 +275,14 @@ func ruleSetProblems(rs reconcile.RuleSet, plan *Plan, man *Manifest, col *provi
 			out = append(out, fmt.Sprintf("collection.json has a stabilityReadBack, but the stability re-read is not part of %s", rs.ID))
 		}
 	}
+	if !rs.FindingTrace {
+		for _, f := range man.Results.Findings {
+			if f.Category != "" || f.Requests != nil {
+				out = append(out, fmt.Sprintf("results.findings carry evidence links (category, requests), which are not part of %s", rs.ID))
+				break
+			}
+		}
+	}
 	if man.Results.RuleSet != plan.RuleSet {
 		out = append(out, fmt.Sprintf("results.ruleSet %q differs from plan.ruleSet %q", man.Results.RuleSet, plan.RuleSet))
 	}
@@ -294,6 +311,51 @@ func ruleSetDetail(rs reconcile.RuleSet, plan *Plan, problems []string) string {
 	}
 	return fmt.Sprintf("%s, catalogue %s; results are recomputed under %s (this verifier knows %s)",
 		rs.ID, short(rs.CatalogueSHA256), rs.ID, strings.Join(reconcile.ReleasedRuleSetIDs(), ", "))
+}
+
+// checkFindingLinks checks that every finding shown in the manifest carries its rule's
+// error-taxonomy category in rule set rs, and that every request row it links is a row of collection.json whose
+// capture (if any) is shipped in the pack, as is the finding's own raw capture. have is the set of
+// capture digests in the pack.
+func checkFindingLinks(rs reconcile.RuleSet, findings []reconcile.Finding, col *provider.Collection, have map[string]bool) (bool, string) {
+	rows := map[int]provider.RequestRecord{}
+	for _, r := range col.Telemetry.Requests {
+		rows[r.Seq] = r
+	}
+	var bad []string
+	links := 0
+	for i, f := range findings {
+		where := fmt.Sprintf("finding %d (%s)", i, f.Rule)
+		if r, ok := rs.Rule(f.Rule); !ok || f.Category != r.Category {
+			bad = append(bad, where+": category does not match the rule")
+		}
+		if f.RawRef != "" {
+			links++
+			if !have[f.RawRef] {
+				bad = append(bad, where+": raw capture "+short(f.RawRef)+" not in the pack")
+			}
+		}
+		for _, s := range f.Requests {
+			links++
+			row, ok := rows[s]
+			switch {
+			case !ok:
+				bad = append(bad, fmt.Sprintf("%s: request %d is not a row of %s", where, s, FileCollection))
+			case row.CaptureRef != "" && !have[row.CaptureRef]:
+				bad = append(bad, fmt.Sprintf("%s: capture of request %d not in the pack", where, s))
+			}
+		}
+	}
+	detail := fmt.Sprintf("%d findings, %d request and capture links resolved", len(findings), links)
+	if len(bad) > 0 {
+		const maxShown = 5
+		shown := bad
+		if len(shown) > maxShown {
+			shown = shown[:maxShown]
+		}
+		detail = fmt.Sprintf("%d of %d links or categories do not resolve: %s", len(bad), links, strings.Join(shown, "; "))
+	}
+	return len(bad) == 0, detail
 }
 
 // signedCore is what verifySignedCore establishes: the verified plan and manifest payloads (nil

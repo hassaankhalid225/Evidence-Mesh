@@ -276,6 +276,7 @@ type IssueFinding struct {
 	Rule        string   `json:"rule"`
 	Class       string   `json:"class"`
 	Severity    string   `json:"severity"`
+	Category    string   `json:"category"`
 	Container   string   `json:"container"`
 	Key         string   `json:"key"`
 	ChildKey    string   `json:"childKey"`
@@ -284,6 +285,7 @@ type IssueFinding struct {
 	Expected    string   `json:"expected"`
 	Observed    string   `json:"observed"`
 	RawRef      string   `json:"rawRef"`
+	Requests    []int    `json:"requests"` // request rows of collection.json (seq), ascending
 	Explanation string   `json:"explanation"`
 	Annotations []string `json:"annotations"`
 	Limitation  string   `json:"limitation"`

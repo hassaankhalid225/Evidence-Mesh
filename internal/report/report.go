@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -208,10 +209,12 @@ func readJSON(path string, v any) error {
 // RenderHTML renders the report and refuses output that breaks the wording rules.
 func RenderHTML(d *Data) ([]byte, error) {
 	t, err := template.New("report.html.tmpl").Funcs(template.FuncMap{
-		"join":    strings.Join,
-		"lower":   strings.ToLower,
-		"short":   func(s string) string { return shorten(s, 16) },
-		"subject": subject,
+		"join":     strings.Join,
+		"lower":    strings.ToLower,
+		"short":    func(s string) string { return shorten(s, 16) },
+		"subject":  subject,
+		"category": category,
+		"evidence": evidenceLinks,
 	}).ParseFS(templates, "templates/report.html.tmpl", "templates/style.tmpl")
 	if err != nil {
 		return nil, err
@@ -243,6 +246,49 @@ func subject(f reconcile.Finding) string {
 		}
 	}
 	return strings.Join(parts, " / ")
+}
+
+// category is the finding's error-taxonomy category; a finding recorded before findings carried
+// their own falls back to its rule's.
+func category(f reconcile.Finding) string {
+	if f.Category != "" {
+		return string(f.Category)
+	}
+	r, _ := reconcile.RuleByID(f.Rule)
+	return string(r.Category)
+}
+
+// evidenceLinks names the evidence a finding links (PRD FR-ENG-06): the request rows of
+// collection.json (by sequence number) and the raw capture (SHA-256, shortened), e.g.
+// "requests 3, 4; capture 1a2b3c4d5e6f…". Long request lists show their first rows and a count.
+func evidenceLinks(f reconcile.Finding) string {
+	const maxRows = 6
+	var parts []string
+	if n := len(f.Requests); n > 0 {
+		rows := make([]string, 0, maxRows)
+		for i, s := range f.Requests {
+			if i == maxRows {
+				break
+			}
+			rows = append(rows, strconv.Itoa(s))
+		}
+		label := "request "
+		if n > 1 {
+			label = "requests "
+		}
+		r := label + strings.Join(rows, ", ")
+		if n > maxRows {
+			r += fmt.Sprintf(" … (%d in all)", n)
+		}
+		parts = append(parts, r)
+	}
+	if f.RawRef != "" {
+		parts = append(parts, "capture "+shorten(f.RawRef, 12))
+	}
+	if len(parts) == 0 {
+		return "none recorded"
+	}
+	return strings.Join(parts, "; ")
 }
 
 // utcDay shows an RFC 3339 UTC time as "2026-12-15 09:00:00 UTC".

@@ -1411,7 +1411,7 @@ components:
           items: {$ref: "#/components/schemas/RunSummary"}
         nextCursor: {type: [string, "null"], description: "Null on the last page."}
     Check:
-      description: One check of the offline verifier (V01-V17, see docs/methodology/VERIFYING_EVIDENCE.md).
+      description: One check of the offline verifier (V01-V18, see docs/methodology/VERIFYING_EVIDENCE.md).
       type: object
       additionalProperties: false
       required: [id, title, ok, warning, detail]
@@ -1617,11 +1617,12 @@ components:
       description: A finding with the issue's signature, as recorded in a verified pack (empty strings for fields the finding does not set).
       type: object
       additionalProperties: false
-      required: [rule, class, severity, container, key, childKey, field, providerId, expected, observed, rawRef, explanation, annotations, limitation]
+      required: [rule, class, severity, category, container, key, childKey, field, providerId, expected, observed, rawRef, requests, explanation, annotations, limitation]
       properties:
-        rule: {type: string}
+        rule: {type: string, description: "Rule ID (docs/architecture/RULES.md)."}
         class: {type: string}
         severity: {type: string}
+        category: {type: string, description: "Error-taxonomy category of the finding (SWGDE 12-Q-001 / FSR-G-218), as recorded in the pack; for a pack recorded before findings carried it, the rule's category."}
         container: {type: string}
         key: {type: string, description: "Fixture item key."}
         childKey: {type: string}
@@ -1630,6 +1631,14 @@ components:
         expected: {type: string}
         observed: {type: string}
         rawRef: {type: string, description: "SHA-256 of the raw capture the item came from."}
+        requests:
+          description: |
+            Sequence numbers of the request rows of the pack's collection.json (telemetry.requests[].seq)
+            whose responses are the evidence for the finding, ascending (PRD FR-ENG-06). Empty when no
+            request row applies: a schema path absent from every response, or a container no request
+            was made for (EVIDENCE_PACK_SPEC.md §6.1).
+          type: array
+          items: {type: integer, minimum: 0}
         explanation: {type: string}
         annotations:
           type: array

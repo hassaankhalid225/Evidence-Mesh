@@ -17,6 +17,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
 
 func makePack(t *testing.T, p sim.Profile) string {
@@ -67,8 +68,37 @@ func TestReportForFailingRun(t *testing.T) {
 			t.Errorf("report lacks %q", want)
 		}
 	}
+	// Each finding shows the evidence it links (FR-ENG-06): request rows and the raw capture.
+	if !strings.Contains(s, "<th>Evidence</th>") {
+		t.Error("findings table has no Evidence column")
+	}
+	for _, f := range d.Findings {
+		if len(f.Requests) == 0 || f.RawRef == "" || !strings.Contains(s, evidenceLinks(f)) {
+			t.Errorf("finding %s: evidence %q not shown", f.Signature(), evidenceLinks(f))
+		}
+	}
 	if os.Getenv("EM_REPORT_OUT") != "" {
 		_ = os.WriteFile(os.Getenv("EM_REPORT_OUT"), html, 0o600)
+	}
+}
+
+func TestEvidenceLinks(t *testing.T) {
+	raw := strings.Repeat("ab", 32)
+	for _, tc := range []struct {
+		f    reconcile.Finding
+		want string
+	}{
+		{reconcile.Finding{}, "none recorded"},
+		{reconcile.Finding{Requests: []int{7}}, "request 7"},
+		{reconcile.Finding{Requests: []int{3, 4}, RawRef: raw}, "requests 3, 4; capture abababababab…"},
+		{reconcile.Finding{Requests: []int{1, 2, 3, 4, 5, 6, 7, 8}}, "requests 1, 2, 3, 4, 5, 6 … (8 in all)"},
+	} {
+		if got := evidenceLinks(tc.f); got != tc.want {
+			t.Errorf("evidenceLinks(%+v) = %q, want %q", tc.f, got, tc.want)
+		}
+	}
+	if category(reconcile.Finding{Rule: "COMP-001"}) != "incompleteness" || category(reconcile.Finding{Rule: "COMP-001", Category: reconcile.Misinterpretation}) != "misinterpretation" {
+		t.Error("category fallback")
 	}
 }
 

@@ -211,7 +211,7 @@ needed. Milestones per brief §8.
 | F-ENG-02 | Rule set `rs-1` (20 rules) with specs and tests | Must | M2 | Built (`rs-1.1.0`; `RULES.md` generated) |
 | F-ENG-03 | Run verdicts PASS / WARN / FAIL / INCONCLUSIVE | Must | M2 | Built (plus `SEED_INCOMPLETE`) |
 | F-ENG-04 | Known-limitations registry (`expected` class), sourced and versioned | Must | M2 | Built (`internal/limits`, `lr-1.0.0`, 1 entry) |
-| F-ENG-05 | Error-taxonomy tag per assertion/finding (Incompleteness, Existence, Alteration, Association, Corruption, Misinterpretation) | Must | M2 | Built (category per rule in the catalogue; shown in reports) |
+| F-ENG-05 | Error-taxonomy tag per assertion/finding (Incompleteness, Existence, Alteration, Association, Corruption, Misinterpretation) | Must | M2 | Built (category on every finding from rule set `rs-1.3.0`, from its rule in the catalogue; checked by V18; shown in reports and the API) |
 | F-ENG-06 | Seeded defect suite (fault injection: transport + item mutators) | Must | M2 | Built (`internal/faults`, `emctl defects`) |
 | F-ENG-07 | Result hash and rule-set versioning | Must | M2 | Built (`resultHash`; registry of released rule sets; the verifier recomputes each pack under the rule set it names) |
 | F-ENG-08 | Performance characteristics per evidence type (completeness rate, repeatability over N runs) | Should | M4 | Built (period report section I) |
