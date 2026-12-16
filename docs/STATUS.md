@@ -326,6 +326,20 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   recomputes it. Rule set `rs-1.1.0` (same 20 rules). Try it: `emctl demo --drift seed-item-lost`.
   Not yet: a settle window before the read-back, and read-back for the M365, Slack and Gmail
   connectors (methodology §3a lists what it proves and does not).
+- **Period report as JSON** (FR-EVD-05/06): `emctl report --period DIR --format json` writes
+  `period-report/v1` (embedded JSON Schema): sections A–P in order, each with `clauseRefs` or a
+  `clauseNone` reason, from the same verified model as the HTML/PDF; golden-file tested.
+- **Item inclusion proofs** (F-EVD-11 / FR-EVD-13): `emctl proof --pack DIR|ZIP --item KEY`
+  exports a self-contained proof (`item-proof/v1`) that one item was part of a sealed run, without
+  the other items; `emverify --proof FILE` checks it offline (I01–I12) against the roots the signed
+  manifest already carries, so existing v1 packs can produce proofs. Merkle code checked against
+  the 98 transparency-dev/merkle reference probes (Apache-2.0 test data, attributed). Demo step 4b.
+- **Alert retries and delivery history** (FR-ALR-03): per-destination outbox, bounded retries with
+  exponential backoff and jitter, Retry-After honoured, no retry on permanent errors, a stable
+  `Idempotency-Key` per alert × destination, a terminal `failed` state after 24 h (ops alert,
+  `emctl alerts redeliver`), an append-only redacted history (`emctl alerts history`,
+  `GET /api/v1/alerts/deliveries`, permission `alerts:admin`). At-least-once, documented in
+  ALERTS.md §2. No web page for it yet.
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).
@@ -354,7 +368,8 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    a documented direct read by ID for each, cited) and a provider-specific settle window before
    the read-back (FR-SEED-02); then the FR-SEED-05 stability re-read before a drift is confirmed.
 7. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP,
-   veraPDF in CI); a first live Slack, Teams or email delivery. Feeds: run the three drift
+   veraPDF in CI); a first live Slack, Teams or email delivery; a web page for the alert
+   delivery history. Feeds: run the three drift
    feeds through an external validator (FR-FEED-02 acceptance; `UNVERIFIED` today). Change watcher: an OpenAPI YAML differ if ever needed.
 
 ## Founder actions (things only you can do)
