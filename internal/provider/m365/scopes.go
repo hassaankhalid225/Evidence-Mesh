@@ -13,7 +13,7 @@ const (
 )
 
 // ScopeManifestVersion names this provider's scope manifest.
-const ScopeManifestVersion = "m365-mail-scopes-1"
+const ScopeManifestVersion = "m365-mail-scopes-2"
 
 // ScopeManifest is the provider's declared least-privilege Graph application permissions per role
 // (PRD FR-SEED-04; docs/providers/m365-mail.md §3). Each permission is the least privileged one
@@ -37,8 +37,14 @@ func ScopeManifest() provider.ScopeManifest {
 						"accepts Mail.ReadBasic.All, which excludes the body and attachments (" + DocAppRBAC + ")",
 					Doc: DocListAttachments, Accessed: "2026-12-16",
 				}}},
-			{Role: provider.RoleVerify, Scopes: []provider.DeclaredScope{},
-				Note: "no seed verifier yet (docs/providers/m365-mail.md §7a): the role makes no call and has no identity"},
+			{Role: provider.RoleVerify, Identity: "the collector app registration: the campaign verifies with the provider instance it collects with, so verification adds no identity and no permission",
+				Scopes: []provider.DeclaredScope{{
+					Name: ScopeMailRead,
+					Why: "get message by ID ($select=id,parentFolderId) for the seed read-back and the stability re-read; the page lists " +
+						"Mail.ReadBasic.All and Mail.Read for application access. Mail.ReadBasic.All would suffice for these two " +
+						"properties but needs a third app registration; the collector's Mail.Read is reused instead",
+					Doc: DocGetMessage, Accessed: "2026-12-16",
+				}}},
 		},
 		Observation: "not observed: the client-credentials token response carries only token_type, expires_in and " +
 			"access_token, and Microsoft says not to read tokens for an API you don't own (" + DocClientCredentials +

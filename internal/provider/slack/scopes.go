@@ -24,13 +24,17 @@ const (
 )
 
 // ScopeManifestVersion names this provider's scope manifest.
-const ScopeManifestVersion = "slack-messages-scopes-1"
+// Version 2 adds the verify role (seed verification, verify.go).
+const ScopeManifestVersion = "slack-messages-scopes-2"
 
 // ScopeManifest is the provider's declared least-privilege scopes per role: one scope per Web API
 // method on the allow-list (Endpoints), each from the method's reference page ("Scopes").
 func ScopeManifest() provider.ScopeManifest {
 	sc := func(name, why, doc string) provider.DeclaredScope {
 		return provider.DeclaredScope{Name: name, Why: why, Doc: doc, Accessed: "2026-12-15"}
+	}
+	sc16 := func(name, why, doc string) provider.DeclaredScope {
+		return provider.DeclaredScope{Name: name, Why: why, Doc: doc, Accessed: "2026-12-16"}
 	}
 	return provider.ScopeManifest{
 		Provider: Name, Version: ScopeManifestVersion,
@@ -47,8 +51,12 @@ func ScopeManifest() provider.ScopeManifest {
 				sc(ScopeChannelsHistory, "conversations.history and conversations.replies", DocHistory),
 				sc(ScopeFilesRead, "file bytes from url_private with the bearer token", DocWorkingWithFiles),
 			}},
-			{Role: provider.RoleVerify, Scopes: []provider.DeclaredScope{},
-				Note: "no seed verifier yet (docs/providers/slack-messages.md §7a): the role makes no call and has no identity"},
+			// The campaign verifies with the provider instance it collects with, so the verify role
+			// uses the collection bot token: it declares that token's scopes and adds none.
+			{Role: provider.RoleVerify, Identity: "the collection bot token (xoxb-): the campaign verifies with the provider instance it collects with, so verification adds no token and no scope", Scopes: []provider.DeclaredScope{
+				sc16(ScopeChannelsHistory, "conversations.history and conversations.replies: read each seeded message back by channel and ts", DocHistory),
+				sc16(ScopeFilesRead, "not used by verification: held by the shared collection token for file downloads (collect role); declared so the verify role's token matches its declaration", DocWorkingWithFiles),
+			}},
 		},
 		Observation: "the x-oauth-scopes response header of the Web API calls each token made in this process (" +
 			DocInstallingOAuth + ", accessed 2026-12-16); a role that made no Web API call is not observed. UNVERIFIED " +

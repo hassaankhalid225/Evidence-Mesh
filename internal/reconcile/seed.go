@@ -27,6 +27,11 @@ type SeedCheck struct {
 	// back differently. Both are sorted by key, provider ID, then field.
 	Missing    []SeedIssue `json:"missing"`
 	Mismatched []SeedIssue `json:"mismatched"`
+	// NotObservable lists the deleted seeded items that are not required to read back because the
+	// provider's catalogue declares deleted items of their kind not visible
+	// (DeletedNotObservable), sorted by key then provider ID. They are not counted in Items. Rule
+	// sets from rs-1.6.0 only; absent when empty.
+	NotObservable []SeedIssue `json:"notObservable,omitempty"`
 }
 
 // SeedIssue is one seeded item that is not proven present as planted.
@@ -75,8 +80,27 @@ func (c *SeedCheck) IncompleteKeys() []string {
 // settle is the settle window the plan pre-registered (nil: none). The read-back must record that
 // it followed exactly this window (provider.SeedReadBack.Settle), or no item counts as proven; a
 // read made in a re-read round counts only if the round started by the recorded deadline.
+//
+// CheckSeed applies the current rule set (RuleSetVersion): a deleted item that the provider's
+// catalogue declares not visible is not required (DeletedNotObservable). The engine applies the
+// rule set a pack names (checkSeed).
 func CheckSeed(gt *provider.GroundTruth, rb *provider.SeedReadBack, settle *provider.SeedSettle) *SeedCheck {
-	return checkReadBack(gt, nil, rb, settle, seedTexts)
+	return checkSeed(gt, rb, settle, CurrentRuleSet().DeletedNotObservable)
+}
+
+// checkSeed is CheckSeed under a rule set with (hidden) or without (before rs-1.6.0) the
+// DeletedNotObservable behaviour.
+func checkSeed(gt *provider.GroundTruth, rb *provider.SeedReadBack, settle *provider.SeedSettle, hidden bool) *SeedCheck {
+	return checkReadBack(gt, nil, rb, settle, seedTexts, hidden)
+}
+
+// DeletedNotObservable reports whether a seeded item is deleted and the provider's catalogue
+// declares deleted items of its kind not visible (model.Observability.DeletedVisible false). Under
+// rule sets with DeletedNotObservable (from rs-1.6.0) such an item need not be read back: a
+// provider whose reads do not return deleted items cannot prove it present as planted, and a
+// correct collection does not return it either. Seed verifiers use it to skip the read.
+func DeletedNotObservable(gt *provider.GroundTruth, it model.Item) bool {
+	return it.Deleted && !gt.Cat[it.Kind].Observability.DeletedVisible
 }
 
 // CheckStability is the stability check of PRD FR-SEED-05: the items the collection missed
@@ -84,6 +108,13 @@ func CheckSeed(gt *provider.GroundTruth, rb *provider.SeedReadBack, settle *prov
 // An item that does not is tenant instability suspected, not provider drift. It is a pure
 // function with CheckSeed's rules (no settle window). A nil read-back leaves every key missing.
 func CheckStability(gt *provider.GroundTruth, keys []string, rb *provider.SeedReadBack) *StabilityCheck {
+	return checkStability(gt, keys, rb, CurrentRuleSet().DeletedNotObservable)
+}
+
+// checkStability is CheckStability under a rule set with or without DeletedNotObservable. The
+// stability keys come from COMP-001 findings, which a deleted item whose kind does not show deleted
+// items never has, so the switch only matters for keys given by hand.
+func checkStability(gt *provider.GroundTruth, keys []string, rb *provider.SeedReadBack, hidden bool) *StabilityCheck {
 	only := make(map[string]bool, len(keys))
 	sorted := []string{}
 	for _, k := range keys {
@@ -93,7 +124,7 @@ func CheckStability(gt *provider.GroundTruth, keys []string, rb *provider.SeedRe
 		}
 	}
 	sort.Strings(sorted)
-	sc := &StabilityCheck{SeedCheck: *checkReadBack(gt, only, rb, nil, stabilityTexts), Keys: sorted}
+	sc := &StabilityCheck{SeedCheck: *checkReadBack(gt, only, rb, nil, stabilityTexts, hidden), Keys: sorted}
 	if !sc.Complete() {
 		sc.Label = TenantInstabilitySuspected
 	}
@@ -106,7 +137,7 @@ const TenantInstabilitySuspected = "tenant-instability-suspected"
 
 // readBackTexts are the fixed explanations of one kind of read-back check.
 type readBackTexts struct {
-	noProviderID, notRecorded, notCovered, notFound, notFoundInWindow, mismatch, settleNotFollowed, lateRound string
+	noProviderID, notRecorded, notCovered, notFound, notFoundInWindow, mismatch, settleNotFollowed, lateRound, notObservable string
 }
 
 var seedTexts = readBackTexts{
@@ -118,6 +149,8 @@ var seedTexts = readBackTexts{
 	mismatch:          "The seeded item reads back with a different %s than the ground truth records.",
 	settleNotFollowed: "The read-back does not record following the settle window pre-registered in the plan, so it proves nothing.",
 	lateRound:         "The seeded item was read back only in a re-read round that the pre-registered settle window does not cover.",
+	notObservable: "The seeded item is deleted and the provider's catalogue declares deleted items of its kind not visible " +
+		"(deletedVisible=false), so no read can prove it as planted; it is not required.",
 }
 
 var stabilityTexts = readBackTexts{
@@ -131,6 +164,8 @@ var stabilityTexts = readBackTexts{
 	// No settle window applies to the stability re-read.
 	settleNotFollowed: "The stability re-read records a settle window, which the plan does not pre-register for it.",
 	lateRound:         "The item was re-read in a settle round, which the plan does not pre-register for the stability re-read.",
+	notObservable: "The item is deleted and the provider's catalogue declares deleted items of its kind not visible " +
+		"(deletedVisible=false), so no re-read can prove it as planted; it is not required.",
 }
 
 // settleFollowed reports whether a read-back's settle record matches the pre-registered window,
@@ -149,8 +184,9 @@ func settleFollowed(settle *provider.SeedSettle, rec *provider.SeedSettleRecord)
 }
 
 // checkReadBack is CheckSeed and CheckStability: only, when not nil, restricts the check to those
-// item keys (the full ground truth is still used to resolve parents).
-func checkReadBack(gt *provider.GroundTruth, only map[string]bool, rb *provider.SeedReadBack, settle *provider.SeedSettle, tx readBackTexts) *SeedCheck {
+// item keys (the full ground truth is still used to resolve parents). hidden switches on the
+// DeletedNotObservable behaviour (rule sets from rs-1.6.0).
+func checkReadBack(gt *provider.GroundTruth, only map[string]bool, rb *provider.SeedReadBack, settle *provider.SeedSettle, tx readBackTexts, hidden bool) *SeedCheck {
 	c := &SeedCheck{Compared: []string{}, Missing: []SeedIssue{}, Mismatched: []SeedIssue{}}
 	reads := map[string]provider.SeedRead{} // key → read
 	compared := map[string]bool{}
@@ -188,8 +224,14 @@ func checkReadBack(gt *provider.GroundTruth, only map[string]bool, rb *provider.
 		}
 		return items[i].ProviderID < items[j].ProviderID
 	})
-	c.Items = len(items)
 	for _, it := range items {
+		// A deleted item whose kind does not show deleted items cannot be proven by any read: it
+		// is listed, not required, and any read recorded for it is ignored (rs-1.6.0 on).
+		if hidden && DeletedNotObservable(gt, it) {
+			c.NotObservable = append(c.NotObservable, SeedIssue{Key: it.Key, ProviderID: it.ProviderID, Explanation: tx.notObservable})
+			continue
+		}
+		c.Items++
 		miss := SeedIssue{Key: it.Key, ProviderID: it.ProviderID}
 		r, ok := reads[it.Key]
 		switch {

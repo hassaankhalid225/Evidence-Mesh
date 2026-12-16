@@ -85,6 +85,33 @@ versioning: [SemVer](https://semver.org/).
   entry chunk is 397 kB (125 kB gzip), down from 560 kB, so Vite no longer warns; `npm run
   check:bundle` (part of `npm run check`) keeps it within 500 kB. emserver embeds and serves the
   chunks unchanged under the same CSP.
+- **Seed verification for the real connectors** (PRD FR-SEED-02, FR-SEED-05): Microsoft 365
+  mail, Gmail and Slack implement `provider.SeedVerifier` and `provider.SeedSettler`, so their
+  plans pre-register the seed read-back, the settle window and the stability re-read of missed
+  items, like the simulator's. Tested against the contract fakes only, not live tenants.
+  - Read paths (each cited in the provider doc §7a, accessed 2026-12-16): M365
+    `GET /users/{u}/messages/{id}?$select=id,parentFolderId` (folder and kind compared); Gmail
+    `GET …/messages/{id}?format=minimal` (fixture label, trashed state and kind); Slack, which has
+    no get-by-ID method, the documented single-message `conversations.history` recipe
+    (`oldest=latest=ts`, `inclusive=true`, `limit=1`), and `conversations.replies` with the
+    reply's own `ts` for a threaded reply (channel, kind and thread parent).
+  - Each read uses a new, allow-listed `verify` role with the collection identity; scope
+    manifests `m365-mail-scopes-2`, `gmail-messages-scopes-2` and `slack-messages-scopes-2`
+    declare that identity's existing permission for it. **No new OAuth scope or permission.**
+  - Settle window 30 s (backoff 1, 2, 4, then 8 s) for all three. It is an **EvidenceMesh
+    choice, not a provider statement**: none of the three providers documents a read-after-write
+    delay. Its `source` says so and that 30 s is UNVERIFIED; the window can make a run
+    SEED_INCOMPLETE, never PASS or FAIL by itself.
+  - Rule set **`rs-1.6.0`**: a seeded item that is deleted and of a kind whose catalogue declares
+    deleted items not visible (Slack messages; M365 messages) is no longer required by the seed
+    or stability check; it is listed in `seedCheck.notObservable` / `stabilityCheck.notObservable`
+    instead of making the run SEED_INCOMPLETE. Same 22 rules and catalogue hash as `rs-1.5.0`.
+    Verifier V10 rejects `notObservable` in a pack of an earlier rule set. Run report lists the
+    not-required items. Committed test pack `internal/evidence/testdata/rulesets/rs-1.6.0/`.
+  - Contract fakes gained verification-only failures, late visibility and a pre-collection hook,
+    for positive and negative tests (visible, missing, visible only after the settle window,
+    retries and error paths, stability re-read confirming drift or suspecting tenant
+    instability, allow-list and scopes).
 - **Dual official-path runs** (PRD F-REC-04, FR-REC-05; ADR-0017), rule set **`rs-1.5.0`**.
   - The signed plan can pre-register a second official path to the same containers
     (`plan.pathB`: same provider, evidence type, containers and deleted-item setting, another

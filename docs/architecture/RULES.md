@@ -1,4 +1,4 @@
-# Reconciliation & drift rule catalogue — rule set `rs-1.5.0`
+# Reconciliation & drift rule catalogue — rule set `rs-1.6.0`
 
 _Status: draft v1 · 2026-12-15_
 
@@ -59,7 +59,7 @@ Field definitions: `EVIDENCE_PACK_SPEC.md` §6.1; the verifier checks them (V18)
 ## Rules
 
 <!-- BEGIN GENERATED RULE TABLE (emctl rules) -->
-Rule set **`rs-1.5.0`**.
+Rule set **`rs-1.6.0`**.
 
 | ID | Name | Fires when | Class | Severity | Error category |
 |---|---|---|---|---|---|
@@ -137,6 +137,7 @@ A pure function of the ground truth and the provider's read-back (`collection.js
 
 | Outcome | When | Recorded in |
 |---|---|---|
+| not observable (since `rs-1.6.0`) | the item is deleted and its kind's catalogue entry declares deleted items not visible (`observability.deletedVisible: false`, `reconcile.DeletedNotObservable`): no read can prove it, so it is not required | `seedCheck.notObservable` (not counted in `items`) |
 | missing | no provider ID recorded at seed time; no read recorded for the key (or for another provider ID); the read did not find the item (404, 5xx after retries, malformed response) | `seedCheck.missing` (with HTTP status and raw capture digest) |
 | mismatched | the item was read back but an identity field the read path declares (`compared`: `container`, `deleted`, `kind`, `parent`) differs from ground truth | `seedCheck.mismatched` (one entry per field, with expected and observed values) |
 | verified | otherwise | counted in `seedCheck.verified` |

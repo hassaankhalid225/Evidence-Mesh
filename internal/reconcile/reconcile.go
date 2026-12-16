@@ -1141,7 +1141,8 @@ func (e *engine) checkSeedAndStability(res *Result) {
 		if !e.rs.SettleWindow {
 			settle, rb = nil, withoutSettle(rb)
 		}
-		res.SeedCheck = CheckSeed(e.gt, rb, settle)
+		// From rs-1.6.0 a deleted item of a kind that does not show deleted items is not required.
+		res.SeedCheck = checkSeed(e.gt, rb, settle, e.rs.DeletedNotObservable)
 		if !res.SeedCheck.Complete() {
 			res.Verdict = SeedIncomplete
 		}
@@ -1152,7 +1153,7 @@ func (e *engine) checkSeedAndStability(res *Result) {
 	}
 	// The stability re-read is part of the rule set since rs-1.2.0.
 	if keys := StabilityKeys(res.Findings); e.rs.StabilityReRead && ((e.opts.StabilityReRead && len(keys) > 0) || srb != nil) {
-		res.StabilityCheck = CheckStability(e.gt, keys, srb)
+		res.StabilityCheck = checkStability(e.gt, keys, srb, e.rs.DeletedNotObservable)
 		if !res.StabilityCheck.Complete() {
 			res.Verdict = SeedIncomplete
 		}

@@ -3,7 +3,7 @@ package slack
 import "github.com/hassaankhalid225/evidence-mesh/internal/provider"
 
 // Endpoints is the Slack Web API allow-list of this provider (PRD FR-REC-02): every method the
-// collector and the seeder may call, each with the reference page it is taken from. Web API paths
+// collector, the seeder and the seed verifier may call, each with the reference page it is taken from. Web API paths
 // are "/" + the method name, relative to the configured API root (DefaultBaseURL, base path
 // "/api"). File paths are relative to an allow-listed file host (FileHosts, checked separately):
 // their shape is whatever url_private or files.getUploadURLExternal returned, so any path is
@@ -34,6 +34,9 @@ func Endpoints() provider.AllowList {
 			entry(provider.RoleSeed, "GET", "conversations.history", DocHistory),
 			entry(provider.RoleSeed, "GET", "conversations.replies", DocReplies),
 			{Role: provider.RoleSeed, Origin: provider.OriginFiles, Method: "POST", Path: "/{uploadURL...}", Doc: DocWorkingWithFiles},
+			// Seed verification and the stability re-read (verify.go): one message by channel and ts.
+			entry(provider.RoleVerify, "GET", "conversations.history", DocHistory),
+			entry(provider.RoleVerify, "GET", "conversations.replies", DocReplies),
 		},
 	}
 }
