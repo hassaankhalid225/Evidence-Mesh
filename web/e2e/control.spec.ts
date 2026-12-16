@@ -14,8 +14,15 @@ test.describe("User control", () => {
     const table = page.getByRole("region", { name: "Runs (table)" });
     await page.getByRole("checkbox", { name: `Compare ${a.runId}` }).check();
     await page.getByRole("checkbox", { name: `Compare ${b.runId}` }).check();
+    // The runs search is a server filter: the API is asked for q=chat (every run, not this page).
+    const searched = page.waitForRequest((r) => {
+      const u = new URL(r.url());
+      return u.pathname === "/api/v1/runs" && u.searchParams.get("q") === "chat";
+    });
     await page.getByRole("searchbox", { name: "Search runs" }).fill("chat");
     await expect(page).toHaveURL(/q=chat/);
+    await searched;
+    await expect(page.getByText(/runs? on this page match “chat” \(the server searched every run\)/)).toBeVisible();
     await table.getByRole("button", { name: /^ledger entry$/i }).click();
     await expect(page).toHaveURL(/sort=seq/);
     await expect(page.getByText("2 runs ticked.")).toBeVisible();

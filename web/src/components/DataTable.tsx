@@ -2,7 +2,9 @@
 // shown or hidden (remembered per table in this browser), CSV export of exactly the rows and
 // columns on screen. Search and sort are kept in the URL by the page (shareable, survive a
 // reload). Everything here works on the rows the page loaded: the server's own filters (stream,
-// verdict, dates, page size) are applied by the page before the rows arrive.
+// verdict, dates, page size) are applied by the page before the rows arrive. A page whose API
+// searches (the runs list's q) passes `serverSearch`: the search text then goes to the server,
+// which searches every record, and the table does not narrow the rows again.
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { setHiddenColumns, useHiddenColumns } from "../lib/columns";
 import { csvFileName, downloadText, toCsv } from "../lib/csv";
@@ -103,6 +105,7 @@ export function DataTable<R>({
   searchPlaceholder = "Search the rows below…",
   toolbar,
   rowLabel,
+  serverSearch = false,
 }: {
   /** Names the table's remembered columns and the CSV file. */
   id: string;
@@ -121,6 +124,11 @@ export function DataTable<R>({
   toolbar?: ReactNode;
   /** An accessible name for a row (for screen readers reading the table by rows). */
   rowLabel?: (r: R) => string;
+  /**
+   * The search is done by the server over every record, not over the loaded rows: rows are
+   * already the matches. The table shows them as they are and says so.
+   */
+  serverSearch?: boolean;
 }) {
   const hidden = useHiddenColumns(
     id,
@@ -133,9 +141,10 @@ export function DataTable<R>({
   const shown = useMemo(() => {
     const searchable = columns.filter((c) => c.value || c.csv);
     const text = (r: R) => searchable.map((c) => (c.csv ? c.csv(r) : c.value?.(r)) ?? null);
-    const filtered = control.q ? rows.filter((r) => matchesQuery(text(r), control.q)) : [...rows];
+    const filtered =
+      control.q && !serverSearch ? rows.filter((r) => matchesQuery(text(r), control.q)) : [...rows];
     return sortCol?.value && sort ? sortRows(filtered, sortCol.value, sort.dir) : filtered;
-  }, [rows, columns, control.q, sortCol, sort]);
+  }, [rows, columns, control.q, sortCol, sort, serverSearch]);
 
   const [one, many] = noun;
   const exportCsv = () => {
@@ -147,7 +156,9 @@ export function DataTable<R>({
     toast(`Exported ${shown.length} ${shown.length === 1 ? one : many} to ${name}.`);
   };
 
-  if (rows.length === 0) return <>{empty}</>;
+  // No rows: the page's own empty state, unless a server-side search found nothing (the search
+  // field must stay on screen so the search can be changed or cleared).
+  if (rows.length === 0 && !(serverSearch && control.q)) return <>{empty}</>;
 
   return (
     <div className="space-y-2">
@@ -224,9 +235,11 @@ export function DataTable<R>({
         </div>
       </div>
       <p className="text-xs text-muted" aria-live="polite">
-        {control.q
-          ? `${shown.length} of ${rows.length} loaded ${rows.length === 1 ? one : many} match “${control.q}”.`
-          : `${rows.length} ${rows.length === 1 ? one : many} loaded.`}
+        {control.q && serverSearch
+          ? `${rows.length} ${rows.length === 1 ? one : many} on this page match “${control.q}” (the server searched every ${one}).`
+          : control.q
+            ? `${shown.length} of ${rows.length} loaded ${rows.length === 1 ? one : many} match “${control.q}”.`
+            : `${rows.length} ${rows.length === 1 ? one : many} loaded.`}
         {sortCol && sort ? ` Sorted by ${sortCol.header}, ${sort.dir === "asc" ? "ascending" : "descending"}.` : ""}
         {control.q || sortCol ? (
           <>
@@ -244,7 +257,12 @@ export function DataTable<R>({
           </>
         ) : null}
       </p>
-      {shown.length === 0 ? (
+      {shown.length === 0 && serverSearch ? (
+        <Empty title={`No ${one} matches the search and filters.`}>
+          The server searched every {one} for every word of “{control.q}”. Clear the search, or change the filters
+          above.
+        </Empty>
+      ) : shown.length === 0 ? (
         <Empty title="No loaded row matches the search.">
           Nothing on this page contains every word of “{control.q}”. Clear the search, or change the filters above to
           ask the server for other {many}.
