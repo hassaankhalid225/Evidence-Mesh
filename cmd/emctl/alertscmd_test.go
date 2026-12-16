@@ -238,3 +238,91 @@ func TestAlertsEmail(t *testing.T) {
 		t.Errorf("%d messages, %d recipients", len(msgs), rcpts)
 	}
 }
+
+func TestAlertRoutes(t *testing.T) {
+	var mu sync.Mutex
+	var cards int
+	chat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		cards++
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer chat.Close()
+	chatCards := func() int { mu.Lock(); defer mu.Unlock(); return cards }
+	smtp := startPlainSMTP(t)
+	t.Setenv("EM_TEST_ROUTE_CHAT_URL", chat.URL+"/hook?token=ROUTESECRET")
+
+	dir := t.TempDir()
+	spec := writeSpec(t, dir, "drifted", chatDrifted)
+	store := filepath.Join(dir, "store")
+	routes := filepath.Join(dir, "routes.yaml")
+	if err := os.WriteFile(routes, []byte(`version: 1
+routes:
+  - name: confirmed-mail
+    match: {kinds: [drift], states: [confirmed]}
+    email: {to: [dfir@lab.example, qa@lab.example]}
+  - name: chat-all
+    chat: {format: slack, urlEnv: EM_TEST_ROUTE_CHAT_URL}
+  - name: m365-only
+    match: {providers: [m365]}
+    email: {to: [m365@lab.example]}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mail := []string{"--alert-email-from", "alerts@lab.example", "--alert-smtp-addr", smtp.addr}
+
+	// First run: drift suspected. It goes to the chat route only.
+	args := append([]string{"schedule", "--spec", spec, "--store", store, "--once", "--now", "2026-12-15T09:00:00Z", "--alert-routes", routes}, mail...)
+	if code, out, e := runCLI(args...); code != 0 || !strings.Contains(out, "ALERT low    drift") {
+		t.Fatalf("schedule: %d %s\n%s", code, e, out)
+	}
+	if msgs, _ := smtp.received(); chatCards() != 1 || len(msgs) != 0 {
+		t.Fatalf("after suspected: %d cards, %d mails", chatCards(), len(msgs))
+	}
+	// Second run without alerts: the confirmation is pending.
+	if code, _, e := runCLI("schedule", "--spec", spec, "--store", store, "--once", "--now", "2026-12-15T09:15:00Z"); code != 0 {
+		t.Fatal(e)
+	}
+	plain := []string{"alerts", "--store", store, "--routes", routes, "--email-from", "alerts@lab.example", "--smtp-addr", smtp.addr}
+	// Dry run: shows the routes, sends nothing, moves nothing.
+	for i := 0; i < 2; i++ {
+		code, out, e := runCLI(append(plain, "--dry-run")...)
+		if code != 0 || !strings.Contains(out, "high   drift sim/chat/sim-chat-core/sim-list-all -> route confirmed-mail (email "+smtp.addr+"), route chat-all (") ||
+			!strings.Contains(out, "1 alert(s) pending; nothing sent") || strings.Contains(out, "m365-only") {
+			t.Fatalf("dry run: %d %q %q", code, out, e)
+		}
+	}
+	if msgs, _ := smtp.received(); chatCards() != 1 || len(msgs) != 0 {
+		t.Fatalf("dry run sent: %d cards, %d mails", chatCards(), len(msgs))
+	}
+	code, out, e := runCLI(plain...)
+	if code != 0 || !strings.Contains(out, "1 alert(s) sent") || strings.Contains(out+e, "ROUTESECRET") {
+		t.Fatalf("alerts: %d %q %q", code, out, e)
+	}
+	if msgs, rcpts := smtp.received(); chatCards() != 2 || len(msgs) != 1 || rcpts != 2 {
+		t.Fatalf("after confirmed: %d cards, %d mails, %d recipients", chatCards(), len(msgs), rcpts)
+	}
+
+	// Configuration errors are refused before anything is sent.
+	t.Setenv("EM_TEST_ROUTE_CHAT_URL", "")
+	if code, _, e := runCLI(plain...); code != 1 || !strings.Contains(e, `route "chat-all"`) || !strings.Contains(e, "EM_TEST_ROUTE_CHAT_URL") {
+		t.Errorf("missing chat URL: %d %q", code, e)
+	}
+	if code, _, e := runCLI("alerts", "--store", store, "--routes", filepath.Join(dir, "none.yaml")); code != 1 || e == "" {
+		t.Errorf("missing routes file: %d %q", code, e)
+	}
+	if err := os.WriteFile(routes, []byte("version: 1\nroutes:\n  - name: hook\n    webhook: {url: 'https://siem.lab.example/x', secretEnv: EM_TEST_UNSET_SECRET}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, e := runCLI("alerts", "--store", store, "--routes", routes); code != 1 || !strings.Contains(e, "EM_TEST_UNSET_SECRET") {
+		t.Errorf("missing webhook secret: %d %q", code, e)
+	}
+	t.Setenv("EM_TEST_SET_SECRET", testSecret)
+	if err := os.WriteFile(routes, []byte("version: 1\nroutes:\n  - name: hook\n    webhook: {url: 'http://siem.lab.example/x', secretEnv: EM_TEST_SET_SECRET}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, e := runCLI("alerts", "--store", store, "--routes", routes); code != 1 || !strings.Contains(e, "https") {
+		t.Errorf("plain http webhook: %d %q", code, e)
+	}
+}

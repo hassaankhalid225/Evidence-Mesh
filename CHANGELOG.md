@@ -131,6 +131,22 @@ versioning: [SemVer](https://semver.org/).
   attachment and the ledger head hash, and a Message-ID derived from the report. The scheduler sends
   each week once and records it in `weekly-<week>.sent.json`. New `alert.MailMessage` (deterministic
   MIME multipart) and `Email.SendMail`, over the alert email transport.
+- Alert routing (PRD UJ-5): `emctl alerts --routes FILE` and `emctl schedule --alert-routes FILE`
+  send matching alerts to further webhooks, Slack/Teams chats or email addresses, filtered by
+  provider, evidence type, stream pattern, kind, drift state and severity. The file names
+  environment variables for credentials and is checked before anything is sent.
+  `emctl alerts --dry-run` shows which routes each pending alert would go to.
+- Customer templates (FR-EVD-10, F-EVD-09, F-DRF-07): `emctl templates` writes four separate,
+  editable, unsigned documents as DOCX and Markdown, marked "To be completed and signed by the
+  customer": end-user requirements, statement of validation/verification completion (FSR Code
+  24.13), change impact assessment (24.9.18) and reviewer attestation, plus `templates.json` with
+  the SHA-256 of each file. Facts are copied only from verified run packs, period packs, drift
+  ledgers and the change-watcher log; the impact assessment is pre-filled with a drift issue's
+  transitions, run IDs, manifest hashes, our configuration-change attribution and linked provider
+  change entries. A structural check refuses any pre-filled assessment, conclusion, decision or
+  authorisation field, and a validity-language lint extends the forbidden-terms lint. Output is
+  byte-identical for the same inputs. `internal/templates`, `docs/user-guide/TEMPLATES.md`;
+  demo step 9.
 
 ### Changed
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots

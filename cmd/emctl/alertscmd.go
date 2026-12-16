@@ -35,6 +35,7 @@ type alertConfig struct {
 	chat, chatURLEnv                *string
 	emailTo                         *string
 	smtp                            smtpFlags
+	routes                          *string
 }
 
 // smtpFlags configure an SMTP server and a sender, shared by alert email and the weekly report.
@@ -71,7 +72,9 @@ func (f smtpFlags) email(to string) (*alert.Email, error) {
 }
 
 // enabled reports whether any remote sink is configured.
-func (c alertConfig) enabled() bool { return *c.webhook != "" || *c.chat != "" || *c.emailTo != "" }
+func (c alertConfig) enabled() bool {
+	return *c.webhook != "" || *c.chat != "" || *c.emailTo != "" || *c.routes != ""
+}
 
 func addAlertFlags(fs *flag.FlagSet, prefix string) alertConfig {
 	return alertConfig{
@@ -82,14 +85,16 @@ func addAlertFlags(fs *flag.FlagSet, prefix string) alertConfig {
 		chatURLEnv:  fs.String(prefix+"chat-url-env", defaultChatURLEnv, "environment variable holding the chat webhook URL (it is a credential)"),
 		emailTo:     fs.String(prefix+"email-to", "", "also email alerts to these comma-separated addresses (needs --"+prefix+"email-from and --"+prefix+"smtp-addr)"),
 		smtp:        addSMTPFlags(fs, prefix, "alert emails"),
+		routes:      fs.String(prefix+"routes", "", "routes file (YAML): send matching alerts to further webhooks, chats or email addresses by provider, evidence type, stream, kind, state and severity"),
 	}
 }
 
 // alerter delivers a run store's alerts.
 type alerter struct {
-	store string
-	min   alert.Severity
-	sinks []alert.Sink
+	store  string
+	min    alert.Severity
+	sinks  []alert.Sink
+	routes []*alert.Routed
 }
 
 // newAlerter builds the sinks: always a text line on out, plus the signed webhook, the chat
@@ -129,7 +134,87 @@ func newAlerter(store string, c alertConfig, out io.Writer) (*alerter, error) {
 		}
 		a.sinks = append(a.sinks, em)
 	}
+	if *c.routes != "" {
+		rs, err := alert.LoadRoutes(*c.routes)
+		if err != nil {
+			return nil, err
+		}
+		for _, rt := range rs.Routes {
+			sink, err := routeSink(rt, c)
+			if err != nil {
+				return nil, fmt.Errorf("route %q: %w", rt.Name, err)
+			}
+			r, err := alert.NewRouted(rt.Name, rt.Match, sink)
+			if err != nil {
+				return nil, err
+			}
+			a.routes = append(a.routes, r)
+			a.sinks = append(a.sinks, r)
+		}
+	}
 	return a, nil
+}
+
+// routeSink builds the destination of one route. Credentials come from the environment
+// variables the routes file names, never from the file itself.
+func routeSink(rt alert.Route, c alertConfig) (alert.Sink, error) {
+	switch {
+	case rt.Webhook != nil:
+		env := rt.Webhook.SecretEnv
+		if env == "" {
+			env = defaultSecretEnv
+		}
+		secret := os.Getenv(env)
+		if secret == "" {
+			return nil, fmt.Errorf("the webhook needs a shared secret in the environment variable %s", env)
+		}
+		return alert.NewWebhook(rt.Webhook.URL, []byte(secret), nil, nil)
+	case rt.Chat != nil:
+		u := os.Getenv(rt.Chat.URLEnv)
+		if u == "" {
+			return nil, fmt.Errorf("the %s chat needs its webhook URL in the environment variable %s", rt.Chat.Format, rt.Chat.URLEnv)
+		}
+		return alert.NewChat(rt.Chat.Format, u, nil)
+	default:
+		return c.smtp.email(strings.Join(rt.Email.To, ","))
+	}
+}
+
+// preview prints, for every alert not yet delivered, which routes it would go to. It sends
+// nothing and does not move the cursor.
+func (a *alerter) preview(out io.Writer) error {
+	l, err := drift.LoadFile(bundle.Store{Root: a.store}.LedgerPath(), drift.DefaultPolicy)
+	if err != nil {
+		return fmt.Errorf("ledger: %w", err)
+	}
+	st, err := alert.LoadState(filepath.Join(a.store, fileAlertState))
+	if err != nil {
+		return err
+	}
+	if st.Next > len(l.Entries) || (st.Next > 0 && l.Entries[st.Next-1].Hash != st.HeadHash) {
+		return alert.ErrLedgerReplaced
+	}
+	n := 0
+	for _, e := range l.Entries[st.Next:] {
+		for _, al := range alert.FromEntry(e) {
+			if al.Level() < a.min {
+				continue
+			}
+			n++
+			var to []string
+			for _, r := range a.routes {
+				if r.Matches(al) {
+					to = append(to, r.Name())
+				}
+			}
+			if len(to) == 0 {
+				to = []string{"(no route)"}
+			}
+			fmt.Fprintf(out, "%s %-6s %s %s -> %s\n", al.ID, al.Severity, al.Kind, al.Stream, strings.Join(to, ", "))
+		}
+	}
+	fmt.Fprintf(out, "alerts: dry run, %d alert(s) pending; nothing sent, cursor not moved\n", n)
+	return nil
 }
 
 // dispatch sends the alerts of ledger entries not yet delivered and saves the cursor.
@@ -158,16 +243,20 @@ func cmdAlerts(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	fs.SetOutput(stderr)
 	store := fs.String("store", ".em/store", "run store whose ledger is the alert source")
 	cfg := addAlertFlags(fs, "")
+	dryRun := fs.Bool("dry-run", false, "print which routes each pending alert would go to; send nothing")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl alerts [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--chat-url-env NAME] [--email-to ADDRS --email-from ADDR --smtp-addr HOST:PORT] [--min-severity low]")
+		fmt.Fprintln(stderr, "usage: emctl alerts [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--chat-url-env NAME] [--email-to ADDRS --email-from ADDR --smtp-addr HOST:PORT] [--routes FILE [--dry-run]] [--min-severity low]")
 		return errUsage
 	}
 	a, err := newAlerter(*store, cfg, stdout)
 	if err != nil {
 		return err
+	}
+	if *dryRun {
+		return a.preview(stdout)
 	}
 	res, err := a.dispatch(ctx)
 	fmt.Fprintf(stdout, "alerts: %d ledger entries processed, %d alert(s) sent, %d below %s\n", res.Entries, res.Sent, res.Filtered, a.min)
