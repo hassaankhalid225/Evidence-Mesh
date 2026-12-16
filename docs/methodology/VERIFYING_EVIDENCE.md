@@ -74,7 +74,8 @@ you have no independent key, you may use these keys, but record a warning.
 - A signature is valid if its `keyid` names a trusted key and `Ed25519.Verify(key, PAE, sig)`
   holds.
 - **Digest statement form.** A key held in a KMS may only sign small messages, so a large plan or
-  manifest can be signed this way. The envelope's `payloadType` is then
+  manifest can be signed this way. (A key in AWS KMS signs plain Ed25519, ADR-0020: you verify
+  its signatures exactly like any other; nothing in this procedure depends on AWS.) The envelope's `payloadType` is then
   `application/vnd.evidencemesh.digest-statement+json; version=1`, and its payload is the canonical
   JSON `{"file","payloadType","sha256","size"}`. Verify that signature exactly as above. Then:
   - the statement's `payloadType` must be the expected type;

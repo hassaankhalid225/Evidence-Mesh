@@ -14,7 +14,7 @@ diagram marks planned parts. Nothing here should be read as a claim that a plann
 | Providers | Plugin interfaces (`internal/provider`); **simulated provider** over real HTTP (`internal/provider/sim`) with 14 behaviour profiles (including `seed-item-lost` and `seed-item-lost-during-collection`, tenant-side loss of seeded data, and two eventual-consistency profiles); **seed read-back verification** (`provider.SeedVerifier`, implemented for the simulator: `GET /api/items/{id}`) with a pre-registered **settle window** (`provider.SeedSettler`, simulator 2 s) and the **stability re-read** of missed items after collection (FR-SEED-05); **Microsoft 365 mail** over Graph v1.0 with an Entra client-credentials certificate token source (`internal/provider/m365`), tested against a contract fake, not yet run live | Live M365 runs (need a tenant), Slack and Google Workspace connectors; seed read-back, stability re-read and a documented settle window for the real connectors (FR-SEED-02, FR-SEED-05) |
 | Capture store | Content-addressed SHA-256 store, memory and filesystem (`internal/capture`) | Object storage (S3-compatible) backend, retention enforcement |
 | Engine | Normalisers (`internal/normalize`), reconciliation rules `rs-1.3.0` (`internal/reconcile`; `rs-1.0.0` plus the SEED_INCOMPLETE verdict, its settle window and the stability re-read, and evidence links on every finding), raw-schema fingerprint, defect injection suite (`internal/faults`), **drift state machine with a hash-chained ledger** (`internal/drift`), **known-limitations registry** with version and content hash, checked against the rule and kind catalogues (`internal/limits`, `docs/methodology/LIMITATIONS.md`) | Drift ledger in Postgres |
-| Evidence | Pre-registered signed plan, signed manifest, DSSE + Ed25519, RFC 3161 (HTTP TSA client + local development TSA), sealed pack, offline verifier V01–V20 with a **signed publisher key history**, **per-item Merkle inclusion proofs** exported on request and verified offline (I01–I12, `emctl proof`, `emverify --proof`) (`internal/evidence`, ADR-0007); HTML and deterministic PDF validation reports for one run and for a period, and the Weekly Drift Report (HTML, JSON, PDF; emailed weekly), with FSR/ISO/SWGDE clause map and wording lint (`internal/report`, PDF writer `internal/report/pdf`, ADR-0011; PDF/A-2b with embedded Go fonts, checked with veraPDF in CI, ADR-0019); verification procedure (`docs/methodology/VERIFYING_EVIDENCE.md`); **period Validation Evidence Pack** over every run in a period with completeness check, gap entries and **signed daily ledger heads** (P11, ADR-0009) (`internal/bundle`) | KMS-backed signer, published key-history heads |
+| Evidence | Pre-registered signed plan, signed manifest, DSSE + Ed25519, RFC 3161 (HTTP TSA client + local development TSA), sealed pack, offline verifier V01–V20 with a **signed publisher key history**, **per-item Merkle inclusion proofs** exported on request and verified offline (I01–I12, `emctl proof`, `emverify --proof`) (`internal/evidence`, ADR-0007); HTML and deterministic PDF validation reports for one run and for a period, and the Weekly Drift Report (HTML, JSON, PDF; emailed weekly), with FSR/ISO/SWGDE clause map and wording lint (`internal/report`, PDF writer `internal/report/pdf`, ADR-0011; PDF/A-2b with embedded Go fonts, checked with veraPDF in CI, ADR-0019); verification procedure (`docs/methodology/VERIFYING_EVIDENCE.md`); **period Validation Evidence Pack** over every run in a period with completeness check, gap entries and **signed daily ledger heads** (P11, ADR-0009) (`internal/bundle`) | AWS KMS signer built (`internal/kmssign`, `emctl --kms-key`, ADR-0020) but not yet run against a real AWS key; published key-history heads |
 | Orchestration | One run in-process: `campaign.Seed` + `campaign.Run`; **job queue** (ADR-0002, in memory with a state file, `internal/queue`) and **scheduler** with per-tenant exclusion, deterministic retries and confirmation re-collection (`internal/scheduler`, `docs/architecture/SCHEDULER.md`) | Postgres queue, checkpointed campaign steps, several workers per store, gap recording |
 | Interfaces | `emctl` (version, keygen, keys, fixtures validate, profiles, demo [--ledger \| --store], defects, schedule, bundle, heads, alerts, watch, drift, rules, report [--pack \| --period]), `emverify`, `scripts/demo.sh`; `emserver` read-only HTTP API v1 (OpenAPI 3.1, `docs/architecture/API.md`); alerts with a signed webhook (`internal/alert`, `docs/architecture/ALERTS.md`) | API authentication and write endpoints, web app (ADR-0005), email/chat alert sinks, OpenAPI-YAML change diff |
 | Deployment | Static Go binaries built with `CGO_ENABLED=0 -trimpath`; CI on GitHub Actions | Single binary + Postgres + object storage in a UK region with KMS (ADR-0006) |
@@ -377,13 +377,13 @@ All of this section is **planned** and follows accepted ADRs.
 - **Alerts and feed**: HMAC-signed webhooks for drift transitions and gaps (email planned); an
   Atom feed of confirmed, flaky and resolved drift events and of provider drift candidates. Each
   event says when our own configuration changed between the runs (`docs/architecture/CHANGE_WATCHER.md`).
-- **Signing**: `evidence.Signer` interface already exists; a KMS signer will implement it.
-  _Design issue found:_ AWS KMS `Sign` accepts at most 4096 bytes for `MessageType: RAW`, and pure
-  Ed25519 (`ED25519_SHA_512`) requires `RAW`
-  (https://docs.aws.amazon.com/kms/latest/APIReference/API_Sign.html, accessed 2026-12-15). The
-  DSSE PAE of a manifest with many findings is larger than 4096 bytes (a clean demo manifest is
-  ~2.4 KB). Options: sign a small fixed-size statement that contains the payload digest, use a KMS
-  that accepts larger messages, or a different algorithm. Must be decided by ADR before M8.
+- **Signing**: `evidence.Signer` has two implementations: the file key and the AWS KMS signer
+  (`internal/kmssign`, ADR-0020: key spec `ECC_NIST_EDWARDS25519`, `ED25519_SHA_512`, `RAW`;
+  tested against a contract fake only). AWS KMS `Sign` accepts at most 4096 bytes and pure
+  Ed25519 requires `RAW` (https://docs.aws.amazon.com/kms/latest/APIReference/API_Sign.html,
+  accessed 2026-12-16), so payloads over the limit are signed through a digest statement
+  (ADR-0008). `emctl --kms-key` signs with it once `emctl keys add-kms` has added the key to the
+  key history.
 
 ### 8.1 Deployment view (planned — ADR-0006)
 
@@ -445,6 +445,5 @@ recipes use the fixture's `evidenceType`, and STATUS.md is current.
    fingerprint with component hashes now exists, V16. Per-item inclusion proofs, FR-EVD-13, need
    no new manifest field: they use the item roots the manifest already signs, EVIDENCE_PACK_SPEC
    §14.)
-5. KMS signing: AWS KMS Ed25519 RAW signing limits messages to 4096 bytes (see ADR-0006). A
-   manifest PAE can exceed this, so the KMS signer needs a decision (for example, sign a
-   fixed-size statement that commits to the manifest hash) before M8.
+5. KMS signing: decided and built (ADR-0008 digest statements, ADR-0020 KMS signer); not yet
+   run against a real AWS key.
