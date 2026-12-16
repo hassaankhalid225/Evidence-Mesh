@@ -49,10 +49,14 @@ export interface paths {
         /**
          * Who the caller is
          * @description The authenticated caller: a signed-in person (`method: session`, with the session's
-         *     expiry, which moves forward with each request up to the absolute limit) or an API token
-         *     (`method: token`, with the token's name; `subject` is `token:<name>`). `method: none`
-         *     means the server has no authentication configured. A web client can call this first and,
-         *     on `401`, send the browser to `/auth/login?next=<current path>`.
+         *     expiry, which moves forward with each request up to the absolute limit, and the role from
+         *     the roles file when there is one) or an API token (`method: token`, with the token's name
+         *     and scopes; `subject` is `token:<name>`). `method: none` means the server has no
+         *     authentication configured. `permissions` lists what the caller may do (ADR-0013); it may
+         *     be empty (a person with no role, an External Auditor). This operation needs no
+         *     permission, so a caller who gets `403` elsewhere can still see who the server thinks it
+         *     is. A web client can call this first and, on `401`, send the browser to
+         *     `/auth/login?next=<current path>`.
          */
         get: operations["getMe"];
         put?: never;
@@ -547,7 +551,7 @@ export interface components {
              * Format: uri
              * @enum {string}
              */
-            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/ledger-changed" | "https://evidencemesh.io/problems/pack-too-large";
+            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/forbidden" | "https://evidencemesh.io/problems/ledger-changed" | "https://evidencemesh.io/problems/pack-too-large";
             title: string;
             status: number;
             detail: string;
@@ -617,6 +621,14 @@ export interface components {
             /** @enum {string} */
             api: "v1";
         };
+        /**
+         * @description A permission (ADR-0013), one per row of the PRD's RBAC matrix. Only `read` is used by an
+         *     operation today; the others are reserved for the write endpoints to come.
+         * @enum {string}
+         */
+        Permission: "read" | "pack:generate" | "alerts:admin" | "scenarios:request" | "auditors:grant" | "users:admin" | "audit:read" | "billing:admin";
+        /** @description What the caller may do, each permission once, in the order of the `Permission` enum. */
+        Permissions: components["schemas"]["Permission"][];
         Me: {
             /** @enum {string} */
             method: "session";
@@ -629,15 +641,25 @@ export interface components {
              * @description When the session ends unless it is used again (idle timeout), capped by the absolute timeout.
              */
             expiresAt: string;
+            /**
+             * @description The person's role in the server's roles file. Absent when the server has no roles file (every allowed person then has `read`) or the file does not name the person (no permission).
+             * @enum {string}
+             */
+            role?: "Owner" | "Admin" | "Quality Reviewer" | "Analyst" | "Viewer" | "External Auditor";
+            permissions: components["schemas"]["Permissions"];
         } | {
             /** @enum {string} */
             method: "token";
             /** @description token:<tokenName> */
             subject: string;
             tokenName: string;
+            /** @description The token's scopes. A token created before scopes existed has `read`. */
+            scopes: ("read" | "pack:generate" | "alerts:admin")[];
+            permissions: components["schemas"]["Permissions"];
         } | {
             /** @enum {string} */
             method: "none";
+            permissions: components["schemas"]["Permissions"];
         };
         /** @enum {string} */
         Verdict: "PASS" | "WARN" | "FAIL" | "INCONCLUSIVE";
@@ -1498,6 +1520,30 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /**
+         * @description The caller is authenticated but does not have the permission the operation needs
+         *     (ADR-0013): an API token without the scope, a signed-in person whose role does not grant
+         *     it, a person the roles file does not name, or any person while the roles file cannot be
+         *     read. Problem type `forbidden`. The detail names the missing permission.
+         */
+        Forbidden: {
+            headers: {
+                /** @description Sent only when the caller is an API token (RFC 6750 §3.1). */
+                "WWW-Authenticate"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://evidencemesh.io/problems/forbidden",
+                 *       "title": "Forbidden",
+                 *       "status": 403,
+                 *       "detail": "the role \"External Auditor\" does not grant the permission \"read\""
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description Any other error, for example 403 (Host header not allowed) or 405 (this API is read-only). */
         Error: {
             headers: {
@@ -1699,7 +1745,16 @@ export interface operations {
                      *       "subject": "248289761001",
                      *       "email": "alice@example.com",
                      *       "name": "Alice",
-                     *       "expiresAt": "2026-12-15T10:00:00Z"
+                     *       "expiresAt": "2026-12-15T10:00:00Z",
+                     *       "role": "Quality Reviewer",
+                     *       "permissions": [
+                     *         "read",
+                     *         "pack:generate",
+                     *         "alerts:admin",
+                     *         "scenarios:request",
+                     *         "auditors:grant",
+                     *         "audit:read"
+                     *       ]
                      *     }
                      */
                     "application/json": components["schemas"]["Me"];
@@ -1735,6 +1790,7 @@ export interface operations {
             304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["LedgerUnverified"];
             default: components["responses"]["Error"];
         };
@@ -1775,6 +1831,7 @@ export interface operations {
             304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["LedgerUnverified"];
             default: components["responses"]["Error"];
         };
@@ -1802,6 +1859,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["Unavailable"];
             default: components["responses"]["Error"];
@@ -1832,6 +1890,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description The pack is missing, does not match the ledger, or does not verify. */
             409: {
@@ -1876,6 +1935,7 @@ export interface operations {
             304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description The pack is missing, does not match the ledger, or does not verify. */
             409: {
@@ -1920,6 +1980,7 @@ export interface operations {
             304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /**
              * @description Problem type `pack-not-verified`: the pack is missing, holds something other than
@@ -1975,6 +2036,7 @@ export interface operations {
             304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["LedgerChanged"];
             503: components["responses"]["LedgerUnverified"];
             default: components["responses"]["Error"];
@@ -2018,6 +2080,7 @@ export interface operations {
             304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["LedgerChanged"];
             503: components["responses"]["LedgerUnverified"];
             default: components["responses"]["Error"];
@@ -2053,6 +2116,7 @@ export interface operations {
             304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             /** @description The ledger has no such stream, or tracks no issue with this signature in it. */
             404: {
                 headers: {
@@ -2102,6 +2166,7 @@ export interface operations {
             304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["LedgerChanged"];
             503: components["responses"]["LedgerUnverified"];
             default: components["responses"]["Error"];
@@ -2171,6 +2236,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["Unavailable"];
             default: components["responses"]["Error"];
         };
@@ -2200,6 +2266,7 @@ export interface operations {
             304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             /** @description The ledger or the heads file does not verify, or no independent trust is available. */
             503: {
                 headers: {
@@ -2245,6 +2312,7 @@ export interface operations {
             304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description The change log does not verify; no entries are served. */
             503: {
@@ -2278,6 +2346,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             /** @description The ledger or the change watcher's logs do not verify. */
             503: {
                 headers: {
@@ -2310,6 +2379,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             /** @description The ledger or the change watcher's logs do not verify. */
             503: {
                 headers: {
@@ -2342,6 +2412,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description The ledger or the change watcher's logs do not verify. */
             503: {
@@ -2383,6 +2454,7 @@ export interface operations {
             304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             /** @description The ledger or the change watcher's change log does not verify. */
             503: {
                 headers: {
@@ -2420,6 +2492,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             /** @description The ledger or the change watcher's change log does not verify. */
             503: {
                 headers: {
@@ -2462,6 +2535,7 @@ export interface operations {
             304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             /** @description The ledger or the change watcher's change log does not verify. */
             503: {
                 headers: {

@@ -65,16 +65,43 @@ describe("authentication", () => {
   it("shows the signed-in user and signs out with a same-origin POST", async () => {
     const fetchMock = mockApi((url) => {
       if (url.pathname === "/api/v1/me")
-        return { body: { method: "session", subject: "u-1", email: "qa@example.com" } };
+        return {
+          body: { method: "session", subject: "u-1", email: "qa@example.com", role: "Quality Reviewer", permissions: ["read"] },
+        };
       if (url.pathname === "/auth/logout") return { body: {} };
       return ok(url);
     });
     renderApp("/");
     expect(await screen.findByText("qa@example.com")).toBeInTheDocument();
+    expect(screen.getByText("(Quality Reviewer)")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /sign out/i }));
     await waitFor(() => expect(nav.assign).toHaveBeenCalledWith("/"));
     const call = fetchMock.mock.calls.find((c) => String(c[0]) === "/auth/logout");
     expect(call?.[1]).toMatchObject({ method: "POST", credentials: "same-origin" });
+  });
+});
+
+describe("Signed-in role", () => {
+  it("says so when the roles file gives the person no role", async () => {
+    mockApi((url) =>
+      url.pathname === "/api/v1/me"
+        ? { body: { method: "session", subject: "u-2", email: "new@example.com", permissions: [] } }
+        : ok(url),
+    );
+    renderApp("/");
+    expect(await screen.findByText("new@example.com")).toBeInTheDocument();
+    expect(screen.getByText("(no role)")).toBeInTheDocument();
+  });
+
+  it("shows no role when the server has no roles file (permissions: read)", async () => {
+    mockApi((url) =>
+      url.pathname === "/api/v1/me"
+        ? { body: { method: "session", subject: "u-3", email: "any@example.com", permissions: ["read"] } }
+        : ok(url),
+    );
+    renderApp("/");
+    expect(await screen.findByText("any@example.com")).toBeInTheDocument();
+    expect(screen.queryByText(/\(.*role.*\)/)).toBeNull();
   });
 });
 
