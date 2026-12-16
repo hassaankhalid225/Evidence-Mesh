@@ -88,6 +88,38 @@ func TestWatchCommands(t *testing.T) {
 		t.Errorf("rss with a non-web link: code %d, want 1", code)
 	}
 
+	// The public changelog (F-FEED-01): a candidate link is not attribution.
+	clOut := filepath.Join(dir, "changelog")
+	code, out, e = runCLI("changelog", "--ledger", ledger, "--watch-dir", wdir, "--out", clOut, "--as-of", "2027-01-01T00:00:00Z")
+	if code != 0 || !strings.Contains(out, "0 entries") || !strings.Contains(out, "1 not attributed by a person") || !strings.Contains(out, "not published") {
+		t.Fatalf("changelog: %d %q %q", code, out, e)
+	}
+	if code, out, e = runCLI("watch", "link", "--dir", wdir, "--change", id, "--stream", stream, "--signature", sig, "--type", "documented",
+		"--linker", "Test Analyst", "--rationale", "The notice describes the removed reactions."); code != 0 {
+		t.Fatalf("documented link: %q %q", out, e)
+	}
+	code, out, e = runCLI("changelog", "--ledger", ledger, "--watch-dir", wdir, "--out", clOut, "--as-of", "2027-01-01T00:00:00Z")
+	cj, _ := os.ReadFile(filepath.Join(clOut, "changelog.json")) // #nosec G304 -- test temp dir
+	ch, _ := os.ReadFile(filepath.Join(clOut, "changelog.html")) // #nosec G304 -- test temp dir
+	if code != 0 || !strings.Contains(out, "1 entry") || !strings.Contains(string(cj), `"attribution": "documented"`) ||
+		!strings.Contains(string(ch), "Chat reactions endpoint deprecated") {
+		t.Fatalf("changelog with a documented link: %d %q %q\n%s", code, out, e, cj)
+	}
+	// Within the default 7-day delay of the 2026-12-15 confirmation: withheld.
+	code, out, _ = runCLI("changelog", "--ledger", ledger, "--watch-dir", wdir, "--out", clOut, "--as-of", "2026-12-20T00:00:00Z")
+	if code != 0 || !strings.Contains(out, "0 entries") || !strings.Contains(out, "1 within the publication delay") {
+		t.Errorf("changelog delay: %d %q", code, out)
+	}
+	if code, _, _ := runCLI("changelog", "--ledger", ledger, "--watch-dir", filepath.Join(dir, "nowatch"), "--out", clOut); code != 1 {
+		t.Errorf("changelog without a link log: code %d, want 1", code)
+	}
+	if code, _, _ := runCLI("changelog", "--ledger", ledger, "--watch-dir", wdir, "--as-of", "soon"); code != 1 {
+		t.Errorf("changelog with a bad --as-of: code %d, want 1", code)
+	}
+	if code, _, _ := runCLI("changelog", "extra"); code != 2 {
+		t.Errorf("changelog with an argument: code %d, want 2", code)
+	}
+
 	// A failing source: reported, exit 1, other sources unaffected.
 	body += "    - {id: down, providers: [sim], kind: feed, url: \"" + srv.URL + "/down\"}\n"
 	if err := os.WriteFile(sources, []byte(body), 0o600); err != nil {

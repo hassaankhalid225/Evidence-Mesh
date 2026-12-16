@@ -18,6 +18,7 @@
 //	emctl report   --pack DIR | --period DIR [--previous DIR] [--heads FILE] [--out FILE] [--pdf] [--key PUB.pem] [--tsa-root ROOT.pem] [--key-history FILE]
 //	emctl rules    [--write docs/architecture/RULES.md]
 //	emctl limitations [--json | --write docs/methodology/LIMITATIONS.md]
+//	emctl changelog [--store DIR | --ledger FILE] [--watch-dir DIR] [--out DIR] [--delay 168h] [--as-of RFC3339]
 //	emctl templates --out DIR [--pack DIR]... [--period DIR] [--stream S --signature SIG [--store DIR | --ledger FILE]] [--watch-dir DIR [--change-id ID]...]
 //
 // Everything here runs offline against the built-in simulated provider unless --tsa-url is given.
@@ -59,6 +60,7 @@ func commands() []command {
 		{"report", "render an HTML validation report from a verified run pack (--pack) or period pack (--period); --pdf also writes it as PDF", cmdReport},
 		{"rules", "print the reconciliation rule catalogue (--write FILE updates RULES.md)", cmdRules},
 		{"limitations", "print the known-limitations registry (--json, or --write FILE updates LIMITATIONS.md)", cmdLimitations},
+		{"changelog", "write the public provider changelog (HTML and JSON): confirmed, person-attributed drift after a publication delay", cmdChangelog},
 		{"templates", "write the customer templates (DOCX + Markdown), pre-filled with facts from verified packs, to be completed and signed by the customer", cmdTemplates},
 	}
 }

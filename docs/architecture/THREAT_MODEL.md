@@ -177,6 +177,7 @@ service, **E**levation of privilege. Impact: H/M/L.
 | R | A link "explains away" a drift event with no owner | M | Links are recorded only by a named person with a written reason; machine suggestions are marked as such; rules suggest, nobody but a person links (FR-WAT-04) |
 | I | Feed reveals customer data | L | The feed holds stream names, rule IDs and signatures only — no item content; suspected events are not published |
 | S | Feed links point at an attacker's host (Host-header injection) | L | Feed site URLs come only from `emserver --public-url`, checked at start (absolute http(s), no credentials, query or fragment); never from the request. Without it the RSS feed is 404 and the JSON feed names no site. Item links are published only when they are http(s) |
+| R | The public changelog blames a provider for drift we caused, or for an unreviewed suspicion | M | Entries need a confirmation, no configuration change anywhere in the episode, and a named person's documented/undocumented link with a reason; machine suggestions never count; a publication delay (default 7 days); the tool only writes files, and publishing is the founder's decision (legal question #12) (`internal/report/changelog.go`) |
 
 ### 3.8b Authentication — `emserver` ↔ browser, automation and the identity provider — TB6/TB8 (built)
 

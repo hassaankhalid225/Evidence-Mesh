@@ -185,6 +185,13 @@ versioning: [SemVer](https://semver.org/).
   fields. RSS needs an absolute site link, so `emserver --public-url` (new) enables it; the URL
   comes from configuration, never from the request. Deterministic; OpenAPI schemas and contract
   test. The web app links to the Atom and JSON feeds.
+- Public provider changelog (F-FEED-01, FR-FEED-01): `emctl changelog` writes `changelog.html`
+  and `changelog.json` listing only confirmed drift with no configuration change anywhere in the
+  episode and a person-recorded `documented` or `undocumented` link, after a publication delay
+  (`--delay`, default 7 days). Each entry has the date, provider, evidence type, a one-line
+  description, the rule's severity, class and error category, and the provider notices.
+  Deterministic for a given `--as-of`. Writes files only: publishing waits on legal question #12.
+  Guide: `docs/user-guide/PUBLIC_CHANGELOG.md`.
 - PostgreSQL job queue (ADR-0002, `internal/queue/pgqueue`): `queue.Queue` and `queue.Inspector`
   with the in-memory queue's semantics (lease order, expiry, deterministic backoff, max attempts,
   permanent failures, per-lock-key exclusion). Leasing with `SELECT … FOR UPDATE SKIP LOCKED`;

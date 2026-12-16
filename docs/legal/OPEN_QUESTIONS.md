@@ -73,6 +73,9 @@ Source details are in `docs/research/02-provider-apis.md`. All sources were acce
 12. **Publishing a "provider behaviour changelog".** Could a public changelog derived from testing
     provider services breach any provider's terms (benchmark or publicity clauses) or create
     trademark issues?
+    _Update 2026-12-16:_ `emctl changelog` now generates the changelog as files
+    (`docs/user-guide/PUBLIC_CHANGELOG.md`). Nothing is published; this question still gates
+    publication.
 13. **Retention of signed test results.** Seeded fixtures contain no personal data. Confirm that
     test-user display names and email addresses in signed manifests are not personal data under
     GDPR. The founder is in Pakistan and sells internationally.
