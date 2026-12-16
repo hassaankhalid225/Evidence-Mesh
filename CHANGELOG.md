@@ -206,6 +206,23 @@ versioning: [SemVer](https://semver.org/).
   PostgreSQL 16 cluster; CI job `postgres` runs them against a `postgres:16` service container.
 - `emctl schedule --queue-dsn-env NAME` keeps the job queue in PostgreSQL; the DSN is read only
   from that environment variable and never printed. Stream state stays in the state file.
+- Period pack preview (PRD UJ-4 steps 1–3, F-WEB-04, ADR-0012): `GET
+  /api/v1/packs/preview?from=&to=[&streams=]` shows what `emctl bundle` would put into a period
+  pack, from the verified ledger: every run of the period and streams with its verdict (flaky runs
+  marked), per-stream counts, gaps, drift events, issues open at the period end, plan versions,
+  configuration fingerprints, the known-limitations registry, blockers, and the exact `emctl
+  bundle` and `emverify` commands (with `$EM_…` placeholders, never server paths). Builds, signs
+  and stores nothing. No parameter excludes a run: any other parameter is `400` saying so, and
+  `completeness.runsCanBeExcluded` is always `false` (FR-EVD-07). Whole-second RFC 3339 periods,
+  both ends inclusive; `ETag`/`304`. The selection is `bundle.Select`, now shared by `emctl
+  bundle`, `emverify` (P05/P06) and the preview; tests show the preview equals the built index
+  and that the shown command builds a pack with exactly the previewed runs. Web app: **Packs**
+  page (UTC day range, stream checkboxes, runs labelled "Included, cannot be excluded", copyable
+  commands). User guide `docs/user-guide/PERIOD_PACKS.md`. Not built: generating the pack on the
+  server (ADR-0012 slice 2).
+- `emctl bundle` and `bundle.Build` refuse period bounds with fractional seconds, and the default
+  `--to` (now) is truncated to the second. The pack index records its period to the second, so a
+  fraction made the index and the run selection disagree and the pack failed P05.
 
 ### Changed
 - Both job queues refuse times outside the int64-nanosecond range (years 1678–2262) and IDs, kinds,

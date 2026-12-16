@@ -75,3 +75,15 @@ export const GapIcon = ({ className }: IconProps) => (
     <path d="M3.5 10h17M8 3v4M16 3v4M9.5 13.5l5 4M14.5 13.5l-5 4" />
   </Svg>
 );
+export const LockIcon = ({ className }: IconProps) => (
+  <Svg {...(className ? { className } : {})}>
+    <rect x="5" y="10.5" width="14" height="10" rx="1.5" />
+    <path d="M8 10.5V7.5a4 4 0 018 0v3" />
+  </Svg>
+);
+export const CopyIcon = ({ className = "h-3.5 w-3.5" }: IconProps) => (
+  <Svg className={className}>
+    <rect x="8.5" y="8.5" width="11.5" height="11.5" rx="1.5" />
+    <path d="M15.5 8.5V5.5a1.5 1.5 0 00-1.5-1.5H5.5A1.5 1.5 0 004 5.5V14a1.5 1.5 0 001.5 1.5h3" />
+  </Svg>
+);

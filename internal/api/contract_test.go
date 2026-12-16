@@ -457,7 +457,11 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		}
 		return []string{"If-None-Match", tag}
 	}
+	preview := "/api/v1/packs/preview?from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z"
+	chatStream := url.QueryEscape(decode[StreamsResponse](t, get(t, good, "/api/v1/streams")).Streams[0].Stream)
 	withHeaders := map[string][]hsample{
+		"GET /api/v1/packs/preview": {{sample{good, preview, 304}, etagOfGet(good, preview)},
+			{sample{bad, preview, 503}, []string{"If-None-Match", "*"}}},
 		"GET /api/v1/me": {{sample{authed, "/api/v1/me", 200}, bearer},
 			{sample{withOIDC, "/api/v1/me", 200}, []string{"Cookie", SessionCookie + "=" + cookie}},
 			{sample{authed, "/api/v1/me", 401}, []string{"Authorization", "Bearer emt_nope"}},
@@ -490,6 +494,17 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{sample{authed, pack, 200}, bearer}},
 	}
 	samples := map[string][]sample{
+		"GET /api/v1/packs/preview": {{good, preview, 200}, {gapped, preview, 200}, {tampered, preview, 200},
+			{good, preview + "&streams=" + chatStream, 200},
+			{good, "/api/v1/packs/preview?from=2026-11-01T00:00:00Z&to=2026-11-02T00:00:00Z", 200}, // no runs: blockers
+			{good, "/api/v1/packs/preview?from=2026-12-01T01:00:00%2B01:00&to=2026-12-01T12:00:00Z", 200},
+			{good, preview + "&exclude=" + ts.chat[1], 400}, {good, "/api/v1/packs/preview?from=2026-12-01T00:00:00Z", 400},
+			{good, "/api/v1/packs/preview?to=2026-12-02T00:00:00Z", 400},
+			{good, "/api/v1/packs/preview?from=2026-12-01&to=2026-12-02", 400},
+			{good, "/api/v1/packs/preview?from=2026-12-01T00:00:00.5Z&to=2026-12-02T00:00:00Z", 400},
+			{good, "/api/v1/packs/preview?from=2026-12-02T00:00:00Z&to=2026-12-02T00:00:00Z", 400},
+			{good, preview + "&streams=nope", 400}, {good, preview + "&streams=" + chatStream + "," + chatStream, 400},
+			{good, preview + "&streams=", 400}, {bad, preview, 503}},
 		"GET /api/v1/me":           {{good, "/api/v1/me", 200}, {withOIDC, "/api/v1/me", 401}},
 		"GET /api/v1/health":       {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
 		"GET /api/v1/openapi.yaml": {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},

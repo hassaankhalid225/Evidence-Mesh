@@ -32,6 +32,8 @@ type snapshot struct {
 	eventIndex []int
 	issues     []DriftIssue // sorted by stream, then signature
 	gaps       []GapEntry   // ledger order
+	// flakyAfter[runID] is true when the run's stream had a flaky drift issue right after the run.
+	flakyAfter map[string]bool
 }
 
 // loadSnapshot reads the ledger and returns its verified snapshot.
@@ -123,7 +125,7 @@ func (s *Server) storeHasRuns() (bool, error) {
 }
 
 func buildSnapshot(l *drift.Ledger, sum string) (*snapshot, error) {
-	snap := &snapshot{ledger: l, byRun: map[string]RunSummary{},
+	snap := &snapshot{ledger: l, byRun: map[string]RunSummary{}, flakyAfter: flakyAfterRuns(l),
 		state: LedgerState{Verified: true, Entries: len(l.Entries), SHA256: sum,
 			Policy: LedgerPolicy{Confirmations: l.Tracker.Policy.Confirmations, FlakyWindow: l.Tracker.Policy.FlakyWindow, FlakyFlips: l.Tracker.Policy.FlakyFlips}}}
 	if n := len(l.Entries); n > 0 {

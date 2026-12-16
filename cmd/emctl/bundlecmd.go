@@ -20,7 +20,7 @@ func cmdBundle(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	out := fs.String("out", "", "output directory for the period pack (must not exist)")
 	from := fs.String("from", "", "period start, RFC 3339 (default: 30 days before --to)")
 	to := fs.String("to", "", "period end, RFC 3339 (default: now)")
-	streams := fs.String("streams", "", "comma-separated stream names (default: all streams with runs in the period)")
+	streams := fs.String("streams", "", "comma-separated stream names (default: every stream the ledger records up to --to, including streams with no run in the period)")
 	keyPath := fs.String("key", "", "Ed25519 signing key (PEM). Default: <store>/keys/signing-key.pem, created if missing")
 	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: the store's development TSA (<store>/keys/dev-tsa-root.pem)")
 	if err := fs.Parse(args); err != nil {
@@ -30,18 +30,19 @@ func cmdBundle(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		fs.Usage()
 		return errUsage
 	}
-	now := time.Now().UTC()
+	// The pack index records its period to the second, so the period is in whole seconds.
+	now := time.Now().UTC().Truncate(time.Second)
 	end, start := now, now.AddDate(0, 0, -30)
 	var err error
 	if *to != "" {
-		if end, err = time.Parse(time.RFC3339, *to); err != nil {
-			return fmt.Errorf("--to: %w", err)
+		if end, err = parseWholeSecond("--to", *to); err != nil {
+			return err
 		}
 		start = end.AddDate(0, 0, -30)
 	}
 	if *from != "" {
-		if start, err = time.Parse(time.RFC3339, *from); err != nil {
-			return fmt.Errorf("--from: %w", err)
+		if start, err = parseWholeSecond("--from", *from); err != nil {
+			return err
 		}
 	}
 	pub, err := openSigningPublisher(ctx, *keyPath, filepath.Join(*store, "keys"), *tsaURL)
@@ -63,4 +64,18 @@ func cmdBundle(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		fmt.Fprintf(stdout, "  %-40s runs %-3d PASS %-3d WARN %-3d FAIL %-3d INCONCLUSIVE %d\n", s.Stream, s.Runs, s.Pass, s.Warn, s.Fail, s.Inconclusive)
 	}
 	return nil
+}
+
+// parseWholeSecond parses an RFC 3339 period bound and refuses fractional seconds: the pack index
+// records its period to the second, and a fraction would make the index and the run selection
+// disagree (the pack would then fail P05).
+func parseWholeSecond(flagName, v string) (time.Time, error) {
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%s: %w", flagName, err)
+	}
+	if t.Nanosecond() != 0 {
+		return time.Time{}, fmt.Errorf("%s %s: use whole seconds (a period pack records its period to the second)", flagName, v)
+	}
+	return t, nil
 }
