@@ -57,7 +57,7 @@
 | Permission | Matrix row | Used by a route today |
 |---|---|---|
 | `read` | View overview, runs, drift | every API route except `health`, `openapi.yaml`, `me` |
-| `pack:generate` | Generate packs / export Change Events | no (reserved, ADR-0012 slice 2) |
+| `pack:generate` | Generate packs / export Change Events | no (reserved, ADR-0012 slice 2; the Change Event download is `read`, §7a) |
 | `alerts:admin` | Manage subscriptions | no (reserved) |
 | `scenarios:request` | Request custom scenarios | no (reserved) |
 | `auditors:grant` | Grant External Auditor access | no (reserved) |
@@ -100,7 +100,7 @@ The "Service account" column is not a role: a service account is an API token, a
 - "View overview, runs, drift" is read as every read-only route the API has: overview, runs,
   reports, run packs, drift events and issues, gaps, published heads, provider changes, the
   drift feeds, the weekly report and the pack preview (the preview builds and signs nothing,
-  ADR-0012).
+  ADR-0012), and the Change Event download (§7a).
 
 ### 3. API token scopes
 - **The scope set is fixed:** `read`, `pack:generate`, `alerts:admin`
@@ -222,6 +222,7 @@ server's operator to give you one".
 | `GET /api/v1/drift/events` | `read` |
 | `GET /api/v1/drift/issues` | `read` |
 | `GET /api/v1/drift/issues/detail` | `read` |
+| `GET /api/v1/drift/issues/change-event` | `read` (§7a) |
 | `GET /api/v1/gaps` | `read` |
 | `GET /api/v1/packs/preview` | `read` |
 | `GET /api/v1/heads` | `read` |
@@ -232,6 +233,34 @@ server's operator to give you one".
 
 `/api/v1/me` needs no permission on purpose: it is how a caller who gets 403 elsewhere learns who
 the server thinks they are and what they may do.
+
+### 7a. Change Event download: `read`, not `pack:generate` (added 2026-12-16)
+`GET /api/v1/drift/issues/change-event` (F-DRF-07, FR-DRF-08) declares `read`. The matrix row
+"Generate packs / export Change Events" is read as follows:
+- **What the download is:** a JSON or HTML rendering of one drift issue, built on the request from
+  the verified ledger, the verified run packs and the verified watcher logs. Everything in it is
+  already visible with `read`:
+  - the issue detail (`/drift/issues/detail`);
+  - the public rule catalogue;
+  - a fixed table of one recommended-action sentence per rule.
+
+  It signs nothing, stores nothing and records nothing on the server. In this it is like the pack
+  preview, which is `read` while "Generate packs" is `pack:generate`.
+- **What "export Change Events" in the matrix means here:** adding a Change Event to evidence,
+  that is, a signed Change Event or one recorded in the next pack (UJ-2 step 8, "adds the event
+  to the next pack"). That action is not built. When it is, its route declares `pack:generate`.
+- **Why not gate the download:** `pack:generate` is never given to unauthenticated or loopback
+  callers (§6). Gating would block the download in the default local deployment, while
+  `emctl changeevent` writes the same bytes from the same store anyway.
+
+This is a reading of the matrix row, not a split of it, so no PRD change is needed.
+**Consequence to note:** Analyst and Viewer (and any `read` token) can download a Change Event,
+although the matrix shows "—" for them on this row. If the founder reads the row as covering the
+download too, the change is small:
+- the route's `Perm` in `internal/api/server.go`;
+- the pinned permission in `authorize_test.go`;
+- the 403 description in `openapi.yaml`;
+- the web control, which would then follow `/me`'s `permissions`.
 
 ### 8. One central check
 - Each route in `internal/api/server.go` declares its permission (`route.Perm`): `read`, a

@@ -169,8 +169,8 @@ versioning: [SemVer](https://semver.org/).
   (header, what changed, side-by-side JSON line diff marked with -/+ text, our configuration,
   state history), linked from the Drift page's issues and events and the Weekly page's open
   issues. Linked provider changes (`changeLinks`, from the watcher's verified link log, with
-  who linked them and why) are shown with the issue. Not yet: raw response bodies, page tokens,
-  recommended action and change-event export.
+  who linked them and why) are shown with the issue. Not yet: raw response bodies, page tokens.
+  The recommended action and the Change Event export are in the Change Event (below).
 - Downloads (PRD UJ-3 "download the proof", FR-WEB-03): `GET /api/v1/runs/{runId}/pack` serves
   the run's evidence pack as a deterministic ZIP (entries sorted, stored, fixed 1980-01-01 time,
   no extra fields) only when the pack matches the ledger and verifies on the request; the server
@@ -289,6 +289,30 @@ versioning: [SemVer](https://semver.org/).
   Every value comes from the verified period pack: the verified index and run manifests, and
   plan and ground-truth files used only when they hash to what the verified manifest commits
   to. The signed pack format is unchanged.
+- Change Event export (PRD F-DRF-07, FR-DRF-08, F-WEB-02; `docs/user-guide/CHANGE_EVENTS.md`):
+  - format `change-event/v1` (`internal/changeevent`, JSON Schema
+    `change-event-v1.schema.json`). It records one drift issue:
+    - what changed and what is affected;
+    - severity, class and error category;
+    - open since and age, measured against the ledger's time;
+    - the full state history with ledger entry numbers and run IDs;
+    - the configuration fingerprint comparison and the verified runs;
+    - linked provider change entries with linker and rationale verbatim;
+    - one fixed, non-prescriptive recommended action per rule ID;
+    - eight customer-decision fields, always `null` and marked `suppliedBy: "customer"`;
+  - an HTML rendering in the report style;
+  - checks: a structural check refuses an event whose customer fields have a value; the
+    forbidden-terms and validity-wording lints run on every string EvidenceMesh wrote;
+  - deterministic output: canonical JSON, no clock, and identical bytes from the same input;
+  - `emctl changeevent (--store DIR | --ledger FILE) --stream S --signature SIG [--watch-dir DIR]
+    [--out DIR]`: built only from a verified ledger and verified run packs (and verified
+    watcher logs); anything else is refused and nothing is written. Demo step 9b checks a
+    repeated export and a refused tampered ledger;
+  - `GET /api/v1/drift/issues/change-event?stream=&signature=&format=json|html`: an attachment
+    with `ETag`/`304`; `409 pack-not-verified` or `503` when input does not verify. Permission
+    `read` (ADR-0013 §7a);
+  - web: an "Export Change Event" section with JSON and HTML downloads on the Drift issue page.
+  - `report.ExecuteTemplate` renders another package's report template with the shared style.
 
 ### Changed
 - A locked ledger append (`drift.LedgerFile`) verifies only the entries added since the process

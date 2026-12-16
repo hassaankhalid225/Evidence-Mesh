@@ -119,6 +119,9 @@ stops and writes nothing.
 Local file paths are never written into the templates, so the same records give the same files on
 any machine.
 
+The same drift issue facts are also available as a machine-readable Change Event
+(`emctl changeevent`, [CHANGE_EVENTS.md](CHANGE_EVENTS.md)).
+
 ### What EvidenceMesh never fills in
 
 Everything in these sections is empty: document control, requirements (except the marked

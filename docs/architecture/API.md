@@ -85,6 +85,10 @@ after authentication and before the handler. `api.New` refuses a route without a
 | `GET /api/v1/me` | any authenticated caller |
 | every other route in the table below | `read` |
 
+`GET /api/v1/drift/issues/change-event` needs `read`, not `pack:generate`, although the PRD
+matrix row is "Generate packs / export Change Events": the export renders data a reader already
+sees and signs, stores and records nothing (ADR-0013 §7a).
+
 The permissions are fixed, one per row of the PRD's RBAC matrix (§9.11):
 - `read` is the only one in use;
 - `pack:generate`, `alerts:admin`, `scenarios:request`, `auditors:grant`, `users:admin`,
@@ -127,6 +131,7 @@ Every refusal is logged as `permission denied` with the reason. Configuration ho
 | `GET /api/v1/drift/events?stream=&limit=&cursor=` | Drift status transitions in ledger order, each with its ledger entry number. Paginated (see below). |
 | `GET /api/v1/drift/issues?status=&stream=&limit=&cursor=` | Tracked issues, by stream then signature; `status` is `open` (default: suspected, confirmed or flaky), `all`, `suspected`, `confirmed`, `flaky` or `resolved`. Paginated (see below). |
 | `GET /api/v1/drift/issues/detail?stream=&signature=` | One drift issue in detail (PRD F-WEB-02, UJ-2): the issue as listed, its status transitions, open since / resolved at, the rule's description from the rule catalogue, the findings of its signature in the first and last runs that saw it, the affected item's canonical record before (last PASS run before the issue first appeared) and after (first run that saw it), and the configuration fingerprints of those two runs. Query parameters, because signatures contain `|` and streams `/`. See "Drift issue detail" below. |
+| `GET /api/v1/drift/issues/change-event?stream=&signature=&format=json\|html` | The Change Event of one drift issue (PRD FR-DRF-08), as the canonical `change-event/v1` JSON or the same data as an HTML page, for the customer's own impact assessment. Attachment. Built only from verified input: `409 pack-not-verified` when a pack of a run that recorded a transition does not verify, `503 watch-log-unverified` when the change watcher's logs do not. The same bytes as `emctl changeevent --store`. See "Change Event export" below. |
 | `GET /api/v1/gaps?stream=&limit=&cursor=` | Ledger gap entries (scheduled slots with no run: `missed`, `skipped`, `failed`), in ledger order. Gaps are never listed as runs. Paginated (see below). |
 | `GET /api/v1/packs/preview?from=&to=&streams=` | What `emctl bundle` would put into a period pack for this period and these streams, from the verified ledger: the runs (every verdict, flaky marked), per-stream counts, gaps, drift events, issues open at the period end, plan versions, configuration fingerprints, the limitations registry, blockers, and the exact `emctl bundle` and `emverify` commands. Builds, signs and stores nothing. No parameter excludes a run (ADR-0012). See "Period pack preview" below. |
 | `GET /api/v1/heads` | Published ledger heads (ADR-0009) from `<store>/heads.jsonl`, each verified (signature, RFC 3161 time, key valid at that time). Trust is the operator's keys and TSA roots, else the store's `keys/` files; without both, 503 `trust-unavailable`. For each head, `inLedger` says whether the served ledger contains it. `consistent: false` means the ledger was rebuilt or truncated after a head was published. |
@@ -199,7 +204,8 @@ pages already returned are still part of the served ledger.
 
 The JSON lists computed from the ledger or the change log carry a strong `ETag`: `GET
 /api/v1/streams`, `/runs`, `/drift/events`, `/drift/issues`, `/drift/issues/detail`, `/gaps`,
-`/packs/preview`, `/heads`, `/changes` and `/weekly`. A request whose `If-None-Match` matches (weak comparison, a list of tags, or `*`) gets
+`/packs/preview`, `/heads`, `/changes` and `/weekly`, and the Change Event export
+(`/drift/issues/change-event`, JSON and HTML). A request whose `If-None-Match` matches (weak comparison, a list of tags, or `*`) gets
 `304 Not Modified` with the same `ETag`, the security headers and no body. HEAD behaves the same.
 
 - **The tag is the SHA-256 of the exact response body** (`internal/api/etag.go`). Every body names
@@ -239,7 +245,7 @@ under `https://evidencemesh.io/problems/` (the same convention as the schema IDs
 | 404 | `not-found` | Unknown route, non-canonical path (`..`, `.`, `//`), a run the ledger does not record, or a stream or drift issue signature the ledger does not track. |
 | 405 | `method-not-allowed` | Anything but GET/HEAD. |
 | 304 | (no body) | `If-None-Match` matches the response's `ETag` (ledger-derived lists and the downloads). |
-| 409 | `pack-not-verified` | Report (HTML or PDF) or pack download requested for a pack that is missing, does not match the ledger's manifest hash, or does not verify; for the pack download also a pack directory that is a symbolic link or holds anything but regular files at evidence-pack-layout paths. |
+| 409 | `pack-not-verified` | Report (HTML or PDF), pack download or Change Event requested for a pack that is missing, does not match the ledger's manifest hash, or does not verify; for the pack download also a pack directory that is a symbolic link or holds anything but regular files at evidence-pack-layout paths. |
 | 409 | `pack-too-large` | Pack download: the pack is over the server's download limit (256 MiB in total or 65,535 files). Says nothing about whether the pack verifies. |
 | 409 | `ledger-changed` | A page cursor's anchor entry is not in the served ledger with the same hash (replaced, rebuilt or truncated ledger), or, for drift issues, the ledger has grown since the first page. Start again from the first page. |
 | 503 | `ledger-unverified` | The ledger does not verify, is over the size limit (256 MiB), or is missing while runs exist. No ledger data is served. |
@@ -280,11 +286,41 @@ What the data does **not** support yet, so the response leaves it out rather tha
 - **Page-token positions.** Request records keep the page number, not the provider's page token.
 - **Ground truth "expected" record.** Not returned as a record; each finding carries the expected
   and observed values the rule compared.
-- **Recommended action and Change Event export** need the template work (PRD UJ-2 steps 7–8).
+- **Recommended action and Change Event export** are not part of this response: they are in the
+  Change Event (`GET /api/v1/drift/issues/change-event`, below).
 - When each run seeds its own test data (as `emctl demo` and the API's test store do), values
   assigned at seed time (for example `postedAt` in the simulator) differ between the before and
   after records. Only the findings are test results; a difference in the records is not one by
   itself.
+
+## Change Event export
+
+`GET /api/v1/drift/issues/change-event?stream=<stream>&signature=<signature>&format=json|html`
+(PRD F-DRF-07, FR-DRF-08, UJ-2 step 8; code `internal/changeevent`, handler
+`internal/api/changeevent.go`). `stream` and `signature` as for the detail; `format` is `json`
+(default) or `html`; anything else is `400`.
+
+- **Content.** The format `change-event/v1`, JSON Schema
+  `internal/changeevent/change-event-v1.schema.json` (also `components/schemas/ChangeEvent` in
+  `openapi.yaml`; a test keeps them equal). What changed (rule ID, name and "fires when" text),
+  affected stream, evidence type, recipe and assertion, severity, class and error category, status
+  with open since and age, the full state history with ledger entry numbers and run IDs, "did our
+  configuration change?", the verified run packs, linked provider change entries with linker and
+  rationale verbatim, one fixed non-prescriptive recommended action per rule ID, and the
+  customer-decision fields (always `null`, marked `suppliedBy: "customer"`). User guide:
+  `docs/user-guide/CHANGE_EVENTS.md`.
+- **Verified input only.** The ledger, as for every route. The pack of every run that recorded a
+  transition of the issue is verified on this request and matched to the ledger's manifest hash;
+  if one is missing, mismatched or does not verify, the answer is `409 pack-not-verified` and no
+  Change Event is produced (the detail shows each pack's state instead). With `--watch-dir`, the
+  change log and link log must verify (`503 watch-log-unverified`).
+- **Deterministic.** No server clock: the age is measured against the newest observation time in the
+  ledger. The body is the same bytes `emctl changeevent --store` writes for the same store, watch
+  directory and trust material (tested). Strong `ETag` (SHA-256 of the body), `304` on a match,
+  computed after verification.
+- **Headers.** `Content-Disposition: attachment; filename="change-event-<id>.json"` (or `.html`);
+  the HTML has no scripts and gets the report CSP (inline styles only).
+- **Permission:** `read` (ADR-0013 §7a).
 
 ## Downloads
 
@@ -561,6 +597,11 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
   file outside the pack, a symlinked `captures/` directory, a symlinked run directory, a pack over
   the limit (`pack-too-large`). The PDFs equal `report.RenderPDF` / `RenderWeeklyPDF` of the
   same data byte for byte, and the run PDF has the report's gate.
+- **Change Event** (`changeevent_test.go`, `internal/changeevent`, `cmd/emctl/changeeventcmd_test.go`):
+  the API serves the same bytes as `changeevent.FromStore` (JSON and HTML), with `ETag`,
+  `Content-Disposition` and the report CSP; a tampered link log is `503`, a tampered pack of a run
+  that recorded a transition `409`; the `ChangeEvent*` components of `openapi.yaml` equal the JSON
+  Schema file. The contract test adds `200`, `304`, `400`, `403`, `404`, `409` and `503` samples.
 - **Pack preview** (`packs_test.go`, `cmd/emctl/packpreview_test.go`): the preview equals
   `bundle.Build`'s signed index for all streams, named streams and narrow periods; contents
   (counts, left-out streams, plan versions, configurations, commands, shell quoting); every
