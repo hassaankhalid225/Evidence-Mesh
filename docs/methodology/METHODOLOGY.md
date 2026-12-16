@@ -118,6 +118,28 @@ its own verdict in the run list. A SEED_INCOMPLETE run also raises an ops alert
 The acceptance criterion is **100% agreement**. The dataset is purpose-built with known ground
 truth, so any disagreement is reported. Nothing is averaged away.
 
+**Per-assertion acceptance criteria** (criteria version `ac-1.0.0`, PRD FR-EVD-03). The signed plan
+pre-registers one explicit criterion per assertion, before collection, for example
+`AC-COMP-001` in the demo mail run: "Every expected item in scope is collected. Met when there
+is no COMP-001 finding outside documented known limitations (100% of 209 expected items)." There is one criterion per rule of
+the catalogue (except transport, which describes the run rather than the records) and one per
+compared field of each kind (body, timestamps, captured values), with the number of items,
+containers or values it covers counted from the ground truth. The criteria are derived by a
+fixed rule from the fixture and the rule catalogue; a customer requirement profile can attach the
+customer's own requirement reference and set a different threshold, and the plan records which
+profile was used (its SHA-256). Every 100% criterion carries the note that it is used only because
+the dataset is purpose-built (FSR-G-218 §7.3.3: "Acceptance criteria that demand 100 per cent in
+anything other than a data set designed for evaluating a method should not be agreed to.").
+
+After the run, the manifest records for each criterion whether it was **met** or **not met**:
+a criterion is met when the findings of its rules that are not covered by a documented known
+limitation do not exceed its threshold. When the verdict is SEED_INCOMPLETE every criterion is
+**not assessed**, because the ground truth is not proven intact. The assessment is computed by
+that explicit rule only, never by a model, and the verifier recomputes it (check V19). It does
+not change the verdict, which still follows the table above; with the derived thresholds a PASS
+is exactly the case where every criterion is met. Packs sealed before criteria existed show
+"not applicable" and the verdict policy above is their acceptance criterion.
+
 **Drift.** A finding that was not present in the previous run is a *suspected* drift. It becomes
 *confirmed* when it repeats (default: in 2 consecutive runs, or on an immediate re-collection).
 Findings that come and go are tracked as *flaky*, never silently dropped. Before a missed item
@@ -307,7 +329,8 @@ Read these limits alongside any result:
 
 | Requirement | Where it is met |
 |---|---|
-| Acceptance criteria fixed in advance (FSR Code 24.8.1) | Signed, time-stamped plan (V05, V07) |
+| Acceptance criteria fixed in advance (FSR Code 24.8.1) | Signed, time-stamped plan (V05, V07), with one explicit criterion per assertion (`plan.assertionCriteria`) |
+| Assessment of compliance with acceptance criteria (FSR Code 24.3.8 h; PRD clause map FSR Code 24.12.2 i) | Manifest `criteriaAssessment`, met / not met per criterion, recomputed by V19; run report sections C and E |
 | Raw data available for inspection (FSR Code 24.12.1–24.12.2) | `captures/`, `ground-truth.json`, `collection.json` |
 | Specific configuration (FSR Code 97.4.10) | Manifest `configuration`, `versions`, `recipe` |
 | Testing at time of use for cloud tools (SWGDE 18-Q-001 v2.1 §5.1.2.4) | Scheduled runs; pack time-stamps |
@@ -323,6 +346,8 @@ they kept the `rs-1.0.0` hash). Every released rule set stays in the verifier: a
 under the rule set the pack names, never a newer one, so older packs remain verifiable
 (`emverify --rule-sets` lists the rule sets a verifier has; EVIDENCE_PACK_SPEC §10). A pack naming
 a rule set the verifier does not have fails verification with that reason; it never passes.
+The derivation and assessment of per-assertion acceptance criteria are versioned separately
+(`ac-1.0.0`); adding them changed no rule set, result or verdict.
 Changes are listed in `CHANGELOG.md`.
 
 ## 8. Performance characteristics over a period

@@ -29,6 +29,9 @@ A pack that verifies proves:
    provider response, and the results.
 3. The recorded test result is **exactly what the published rules produce** from the recorded
    ground truth and collection. The verifier recomputes it and does not trust the publisher's own claim.
+4. When the plan pre-registers per-assertion acceptance criteria, the recorded met / not-met
+   assessment of each criterion is exactly what the published assessment rules give for those
+   criteria and the recomputed results (V19).
 
 It does **not** prove that a method is valid or fit for a particular case. That judgement belongs
 to the recipient's own validation or verification process. FSR-G-218 §8.2.1 says: "A statement
@@ -55,7 +58,7 @@ mitigations are a public methodology, independent time-stamping and the raw seed
 ## Procedure
 
 Run every check. Do not stop at the first failure, and report each check's outcome. The check IDs
-match `emverify` output (V01–V18).
+match `emverify` output (V01–V19).
 
 **V01 Publisher key.** Each file `keys/<id>.pub.pem` must be a PEM `PUBLIC KEY` (PKIX) holding
 an Ed25519 key, and `<id>` must equal the lowercase hex SHA-256 of the raw 32-byte public key. If
@@ -208,6 +211,44 @@ capture in the pack. Which rows a finding links is fixed per rule
 reproduces the links; V18 states that each one resolves inside the pack, so a reader can go from
 any finding to the exact request and raw response behind it (PRD FR-ENG-06).
 
+**V19 Acceptance criteria assessed** (PRD FR-EVD-03). If neither `plan.assertionCriteria` nor
+`manifest.criteriaAssessment` is present, V19 passes as "not applicable" (packs sealed before
+criteria version `ac-1.0.0`, including every committed rule-set test pack). If exactly one of them
+is present, V19 fails. Otherwise:
+1. The criteria must be well formed: `version` is a criteria version you implement (today only
+   `ac-1.0.0`); `note` is the fixed purpose-built dataset note; criterion IDs are non-empty and
+   unique; each names at least one rule, and every rule is in the catalogue of the pack's rule set
+   (V10); `maxFindings` is not negative; `purposeBuilt` is true exactly when `maxFindings` is 0;
+   `population` and `unit` are both present or both absent.
+2. Recompute the assessment from the criteria and the results you recomputed in V14 (`ac-1.0.0`;
+   when V14 could not recompute because the rule set is unknown, V19 is not run and the pack has
+   already failed):
+   - Assign each finding to a criterion. A finding of `XPORT-001` (transport) is assigned to none
+     and not counted. A finding of a field rule (`MEAN-001`, `MEAN-004`, `TIME-001`, `TIME-002`,
+     `CAPT-001`, `FIELD-001`) goes to `AC-FIELD-<kind>.<field>`, where `<kind>` is the kind of the
+     ground-truth item whose `key` equals the finding's `key` (or, when the finding has a
+     `childKey`, of that item's child with that key) and `<field>` is the finding's `field`. Any
+     other finding goes to `AC-<rule>`. The assignment holds only if the criterion exists and lists
+     the finding's rule; otherwise the finding is unassigned.
+   - Per criterion, `findings` counts its assigned findings whose `class` is not `expected`, and
+     `covered` those whose `class` is `expected` (covered by a documented known limitation).
+   - If the verdict is `SEED_INCOMPLETE`, every criterion is `not-assessed` and the outcome is
+     `not-assessed`. Otherwise a criterion is `met` when `findings` ≤ `maxFindings`, else `not-met`;
+     the outcome is `all-met` when no criterion is `not-met` and no finding is unassigned, else
+     `not-all-met`.
+   - The assessment is `{version, criteriaSha256: SHA-256 of the canonical JSON of
+     plan.assertionCriteria, resultHash: manifest.resultHash, outcome, met, notMet, notAssessed,
+     unassignedFindings, criteria: [{id, status, findings, covered}] in plan order}`.
+3. The canonical JSON of your assessment must equal the canonical JSON of
+   `manifest.criteriaAssessment`, byte for byte.
+
+The assessment lies outside `results`, so it changes neither `resultHash` nor the verdict; a
+re-signed manifest whose assessment was changed fails only V19. How the criteria are derived (one
+per rule, one per compared field, populations from the ground truth and recipe, the optional
+customer requirement profile) is described in `docs/architecture/EVIDENCE_PACK_SPEC.md` §5.1; you
+need not repeat the derivation, because the criteria themselves are pre-registered in the signed
+plan.
+
 The pack **verifies** if and only if no check failed. Warnings (V01, V04, V17) must be shown to the
 reader.
 
@@ -262,7 +303,7 @@ either side of a gap still count as consecutive.
 **P07 Order.** The index time-stamp is not earlier than the last run in the period.
 
 **P08 Run packs.** Every run listed in the index is present in `runs/<runId>/` and passes
-V01–V18 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
+V01–V19 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
 manifest time equals the ledger time, and its run ID and verdict equal the ledger's.
 
 **P09 Nothing unlisted.** No file or run directory exists in the pack beyond those the format

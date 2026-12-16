@@ -202,6 +202,68 @@ Built by `evidence.BuildPlan` after seeding and committed by `Writer.CommitPlan`
 | `seedVerification` | string, **optional** (`omitempty`) | Pre-registers seed verification (PRD FR-SEED-02): `read-back-by-provider-id` when the provider implements `provider.SeedVerifier`. When present, the run must record a read-back in `collection.json` (`seedReadBack`), or every seeded item counts as not proven and the verdict is `SEED_INCOMPLETE`. |
 | `seedSettle` | object `SeedSettle`, **optional** (`omitempty`, since `rs-1.2.0`) | Pre-registers the provider's settle window for seed verification (PRD FR-SEED-02): `{windowMillis, firstBackoffMillis, maxBackoffMillis, source}` (integers in milliseconds; `source` names the documentation the window comes from). Present when the provider declares one (`provider.SeedSettler`; simulator: `{2000, 100, 500, …}`). The read-back must record following exactly this window (`seedReadBack.settle`), or no seeded item counts as proven. |
 | `stabilityReRead` | string, **optional** (`omitempty`, since `rs-1.2.0`) | Pre-registers the stability re-read (PRD FR-SEED-05): `re-read-missed-by-provider-id` when the provider implements `provider.SeedVerifier`. When present, every item of a COMP-001 finding not covered by a limitation must be re-read after collection (`collection.stabilityReadBack`), or it counts as not proven and the verdict is `SEED_INCOMPLETE`. |
+| `assertionCriteria` | object `AssertionCriteria`, **optional** (`omitempty`, criteria version `ac-1.0.0`; independent of the rule set) | Per-assertion acceptance criteria (PRD FR-EVD-03), pre-registered with the plan: one explicit criterion per assertion with its threshold, derived as in §5.1. Absent in plans built before criteria existed. The manifest records whether each is met (`criteriaAssessment`, §6.2; check V19). |
+
+### 5.1 Per-assertion acceptance criteria (`assertionCriteria`)
+
+Code: `internal/evidence/criteria.go` (`DeriveCriteria`, `Plan.RegisterCriteria`). FSR Code 24.8.1
+asks that acceptance criteria be "established in advance of the experimental part of the
+validation study or the review of validation data" and be "clearly stated"; FSR Code 24.3.8 lists the assessment of acceptance-criteria compliance as a
+validation step (h) (paraphrase in `docs/research/01-standards-validation.md`), and the PRD's
+clause map puts the criterion-by-criterion results under FSR Code 24.12.2 (i). The
+plan's `acceptanceCriteria` (the verdict policy) is unchanged; `assertionCriteria` adds one explicit
+criterion per assertion.
+
+`AssertionCriteria`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `version` | string | Criteria version: the derivation and assessment rules. Today `ac-1.0.0` (`evidence.CriteriaVersion`). A verifier keeps every released version, as it keeps every released rule set. |
+| `profile` | object, optional | The customer requirement profile applied: `{id, sha256}` (SHA-256 of the canonical JSON of the profile document). Absent when none. |
+| `note` | string | `evidence.PurposeBuiltNote`: 100% criteria are used only because the dataset is purpose-built (quotes FSR-G-218 §7.3.3). |
+| `criteria` | array of `Criterion` | In derivation order (below). |
+
+`Criterion`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | `AC-<rule ID>` or `AC-FIELD-<kind>.<field>`. Stable for the same rule, kind and field. |
+| `assertion` | string | What is asserted about the collection, in one sentence. |
+| `rules` | array of string | Catalogue rules whose findings are the non-conformities of the assertion (sorted for field criteria). |
+| `kind`, `field` | string, optional | For field criteria: the kind and the compared field. |
+| `population` | integer, optional | Number of objects the assertion covers, counted from the ground truth and the recipe at plan time; present exactly when `unit` is. |
+| `unit` | string, optional | `expected items`, `expected child objects`, `containers in scope` or `compared values`. |
+| `maxFindings` | integer | Largest number of findings of `rules` outside documented known limitations with which the criterion is met. `0` = 100%. |
+| `criterion` | string | The criterion as one sentence: assertion, threshold and population. |
+| `purposeBuilt` | boolean | True exactly when `maxFindings` is 0 (a 100% criterion; see `note`). |
+| `requirement` | string, optional | The customer's requirement reference, from the profile. |
+| `source` | string | `rule-catalogue`, `fixture-catalogue`, or `requirement-profile` when the profile set the threshold. |
+
+Derivation (`ac-1.0.0`), a pure function of the ground truth, the plan's recipe, the rule set's
+catalogue, whether the plan registers a raw-schema baseline, and the optional profile:
+
+1. **One criterion per rule** of the catalogue, in catalogue order, except `XPORT-001` (degraded
+   transport is a condition of the run, not a non-conformity of the records; under the verdict
+   policy it can make a failing run INCONCLUSIVE), the field rules below, and `STRUCT-001` when the
+   plan registers no baseline (the rule cannot fire then). `maxFindings` 0. Populations:
+   `COMP-001` the expected items in scope, `COMP-004` their child objects, `COMP-005` and
+   `COMP-006` the containers in scope. An item is expected in scope when its container is in the
+   recipe's containers (all when none are listed) and it is not deleted, or it is deleted and the
+   kind exposes deleted items and the recipe asks for them (the reconciliation engine's rule).
+2. **One criterion per compared field** of each kind with expected objects in scope, kinds in name
+   order, fields in catalogue order: the field rules `MEAN-001`, `MEAN-004`, `TIME-001`, `TIME-002`,
+   `CAPT-001`, `FIELD-001` that can fire for its comparison mode (and per-item mode overrides).
+   Population: the values that will be compared (a field is compared unless its mode is `ignore`
+   and, except for `presence`, only when the fixture sets it).
+3. **Profile.** A `requirement-profile/v1` document (`evidence.ParseRequirementProfile`, strict:
+   `{"schema": "https://evidencemesh.io/schemas/requirement-profile/v1", "profileId", "criteria":
+   [{"id", "requirement"?, "maxFindings"?}]}`) sets the requirement reference and, if given, a
+   different threshold for the criteria it names; a criterion ID the plan does not have is an
+   error. `emctl demo --requirement-profile FILE`.
+
+Because the criteria are in the signed, time-stamped plan, they are fixed before collection (V05,
+V07, V08). They are derived after seeding, from the seeded ground truth, like the rest of the plan
+(§11).
 
 `FixtureRef`:
 
@@ -269,6 +331,7 @@ Written by `Writer.Seal` after collection and reconciliation.
 | `tsa` | string | TSA name: its URL, or `local-development-tsa`. |
 | `verification` | string | `evidence.VerificationText`: how to verify. |
 | `wording` | string | `evidence.WordingText`: "Objective test results for use in the recipient's own method validation or verification. This is not a statement that any method is valid, and it makes no claim about admissibility." |
+| `criteriaAssessment` | object `CriteriaAssessment`, **optional** (`omitempty`) | Criterion-by-criterion assessment of compliance with `plan.assertionCriteria` (§6.2). Present exactly when the plan has criteria. Outside `results`, so it changes neither `resultHash` nor the verdict. |
 
 `versions`:
 
@@ -398,6 +461,37 @@ fixture key (`key`, `childKey`), request rows (`requests`) and raw capture (`raw
 findings (and COMP-003, ORDER-001 and STRUCT-001 findings no `rawRef`); readers fall back to the
 rule's category, and V18 does not apply to them.
 
+### 6.2 Criteria assessment (`criteriaAssessment`)
+
+Computed at seal time by `evidence.AssessCriteria(plan.assertionCriteria, results, resultHash,
+groundTruth)` and recomputed by V19 from the recomputed results. Rules (`ac-1.0.0`):
+
+1. Each finding is assigned to one criterion: none for `XPORT-001`; for a field rule,
+   `AC-FIELD-<kind>.<field>` (kind of the ground-truth item with the finding's `key`, or of its
+   child with the finding's `childKey`); otherwise `AC-<rule>`. The criterion must exist and list
+   the rule, else the finding is unassigned.
+2. Per criterion: `findings` = assigned findings with `class` ≠ `expected`; `covered` = those with
+   `class` = `expected` (documented known limitations).
+3. Verdict `SEED_INCOMPLETE`: every criterion `not-assessed` (the ground truth is not proven
+   intact). Otherwise `met` when `findings` ≤ `maxFindings`, else `not-met`.
+4. `outcome`: `not-assessed` (SEED_INCOMPLETE), `all-met` (no `not-met` and no unassigned finding)
+   or `not-all-met`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `version` | string | Equals `plan.assertionCriteria.version`. |
+| `criteriaSha256` | string (hex) | SHA-256 of the canonical JSON of `plan.assertionCriteria`. |
+| `resultHash` | string (hex) | Equals the manifest's `resultHash`: the results assessed. |
+| `outcome` | string | `all-met`, `not-all-met` or `not-assessed`. |
+| `met`, `notMet`, `notAssessed` | integer | Number of criteria with each status. |
+| `unassignedFindings` | integer | Findings (other than transport) under no criterion; 0 for criteria derived by `ac-1.0.0`. |
+| `criteria` | array | `{id, status, findings, covered}` per criterion, in plan order; `status` is `met`, `not-met` or `not-assessed`. |
+
+The assessment never changes the verdict, which follows the rule set's verdict policy. With the
+derived thresholds (all 0), PASS coincides with `all-met`, SEED_INCOMPLETE with `not-assessed`,
+and every other verdict with `not-all-met` (test `TestCriteriaCoverEveryFindingOfEveryDriftProfile`);
+a customer profile with a higher threshold can make `all-met` coincide with WARN or FAIL.
+
 ---
 
 ## 7. Trusted timestamps (`plan.tsr`, `manifest.tsr`)
@@ -520,6 +614,8 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V17 | Signing key valid at signing time | With a key history (supplied via `VerifyOptions.KeyHistory`, else `keys/history.jsonl`): the history chains to a supplied root key and the plan and manifest signers are valid at their V05/V06 times (ADR-0007). No history: warning. |
 | V18 | Finding evidence links resolve | Rule set `rs-1.3.0` and later (earlier packs: passes as "not applicable"; V10 rejects links in them). For every finding in `manifest.results.findings`: `category` equals the verifier's catalogue category of `rule`; every `requests` entry is the `seq` of a row in `collection.json` → `telemetry.requests`, and that row's `captureRef` (if any) is a capture in the pack; `rawRef` (if any) is a capture in the pack (PRD FR-ENG-06, NFR-AUD-01). V14 already binds the links to the recomputation; V18 states, finding by finding, that each link resolves inside the pack. |
 
+| V19 | Acceptance criteria assessed | Neither `plan.assertionCriteria` nor `manifest.criteriaAssessment` present: passes as "not applicable" (packs sealed before criteria existed). Exactly one present: FAIL. Both: the criteria are well formed for the pack's rule set (known `version`, the purpose-built note, unique non-empty IDs, rules in the catalogue, `maxFindings` ≥ 0, `purposeBuilt` ⇔ `maxFindings` = 0, `population` with `unit`), and the canonical JSON of `AssessCriteria` over the criteria and the V14-recomputed results equals that of `manifest.criteriaAssessment` (§6.2; PRD FR-EVD-03). Not run when V14 could not recompute. |
+
 Re-implementers SHOULD follow the order above. The step-by-step guide is
 `docs/methodology/VERIFYING_EVIDENCE.md`.
 
@@ -550,6 +646,8 @@ Still by design: V07 allows equal timestamps; with one-second TSA resolution, pl
 | DSSE payload types | `…; version=1` | Bumped together with the schema identifier of the same document. |
 | Item proof | `https://evidencemesh.io/schemas/item-proof/v1` (§14) | Any field added, removed or re-typed in `evidence.ItemProof`, a new tree, or a change to the leaf or audit-path rules. The proof is unsigned; it carries signed files and is verified against them. |
 | Rule set | `rs-1.3.0` for new packs (+ `ruleCatalogueHash`); released: `rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0` | Any change in rule behaviour, verdict policy, catalogue text or result content. `rs-1.1.0` added the `SEED_INCOMPLETE` verdict; `rs-1.2.0` added its settle-window and stability re-read conditions; `rs-1.3.0` added the findings' evidence links. The catalogue (and its hash) is unchanged from `rs-1.0.0`. |
+| Acceptance criteria | `ac-1.0.0` (`evidence.CriteriaVersion`, §5.1, §6.2) | Any change to how criteria are derived or assessed. Independent of the rule set: adding criteria changed no rule set, result or verdict. |
+| Requirement profile | `https://evidencemesh.io/schemas/requirement-profile/v1` (§5.1) | Any field added, removed or re-typed in `evidence.RequirementProfile`. |
 | Fixture language | `apiVersion: evidencemesh.io/v1` | Breaking change to the fixture format. |
 | Marker format | `EM1-<sourceHash[0:8]>-<key>` | Change of marker layout. |
 | Normalisers | named and versioned (`text/v1`, `html-text/v1`) | A new version gets a new name; old names never change meaning. |
@@ -566,7 +664,8 @@ Rules:
    `plan.stabilityReRead`, `results.stabilityCheck`, `collection.stabilityReadBack`,
    `seedReadBack.settle` and the per-read `round`, `readAt`, `earlierCaptureRefs` for the settle
    window and the stability re-read; `results.findings[].category` and `.requests` for finding
-   traceability). A verifier that does not know these semantics is stopped by
+   traceability; `plan.assertionCriteria` and `manifest.criteriaAssessment` for per-assertion
+   acceptance criteria, checked by V19 and not tied to a rule set). A verifier that does not know these semantics is stopped by
    V10 (it does not have rule set `rs-1.1.0`, `rs-1.2.0` or `rs-1.3.0`), not by the schema identifier. The drift ledger
    (`ledger.jsonl`, §12.3) likewise gained optional `observation.tenantInstability`,
    `observation.stabilityVerified` and `events[].stabilityVerified` within its v1 format; entries
@@ -648,8 +747,9 @@ Rules:
 | FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; no build digests, no scopes/SKU/region yet. |
 | FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Built: `keys/history.jsonl` (ADR-0007), check V17 (and P02 for period packs); `emverify --key-history` for an independently obtained copy. |
 | FR-EVD-13 per-item inclusion proofs (`emverify --item`) | Built (§14): proofs are exported **on request** with `emctl proof` for any item of any v1 pack and checked with `emverify --proof FILE [--item KEY]`. Packs do not ship pre-computed proofs: a proof is computed from the pack on request (about 19 KB for one message of the 209-item demo mail run, most of it the signed plan and manifest), so the "evidence types selected by the user" become a per-request choice of item and tree. |
+| FR-EVD-03 explicit acceptance criteria per assertion | Built (§5.1, §6.2, V19): criteria derived from the fixture and the rule catalogue (thresholds 0 = 100%, with the purpose-built note) and optionally a customer requirement profile, pre-registered in the signed plan, assessed met / not met in the manifest. Criteria are fixed after seeding like the rest of the plan (see FR-EVD-02 above); timestamp precision (the PRD example "at ≥ s precision") is part of each timestamp field's criterion ("without loss of timestamp precision", rule TIME-002), not a separate minimum precision. |
 | ADR-0004 `result_hash` | Implemented as `resultHash` (camelCase). |
-| `docs/methodology/VERIFYING_EVIDENCE.md` (referenced by `manifest.verification`, `VERIFY.md`, code comments) | Written (V01–V16, period packs P01–P09). |
+| `docs/methodology/VERIFYING_EVIDENCE.md` (referenced by `manifest.verification`, `VERIFY.md`, code comments) | Written (V01–V19, period packs P01–P09). |
 | Demo recipe `evidenceType` | Set to the fixture set name (`sim-mail-core`) while `plan.evidenceType` is `mail`. |
 
 ---
@@ -756,7 +856,7 @@ Each carries its clause tags in the margin (FR-EVD-06; `report.PeriodSections`).
 | E | Methodology reference and version | Methodology version, rule sets named in the manifests |
 | F | Fixture summary | Per fixture: hashes, expected items and child objects, objects by kind, stress data (lifecycle states, non-ASCII, right-to-left, combining marks, format characters, characters outside the BMP), from the ground truth of the first run that used it |
 | G | Configuration fingerprints | Per stream, distinct `configurationFingerprint.sha256` in order of first use, with versions, run counts and the components changed since the previous one (V16) |
-| H | Results | Results by stream (index `summary`) and every run with its verdict, findings count and rules |
+| H | Results | Results by stream (index `summary`), every run with its verdict, findings count, rules and criteria assessment (`criteriaAssessment`), and per stream each pre-registered acceptance criterion with the runs in which it was met, not met or not assessed (runs without criteria counted separately) |
 | I | Performance characteristics | Per stream: item and child-object completeness and repeatability over the *N* conclusive runs; formulas in `docs/methodology/METHODOLOGY.md` §8 |
 | J | Drift | Index `driftEvents` and `openIssuesAtPeriodEnd` |
 | K | Anomalies | Flaky signatures (events to `flaky` in the period, or flaky at its end) with their presence pattern over the period's conclusive runs and the ledger window; INCONCLUSIVE runs; index `gaps` |
@@ -786,7 +886,7 @@ pack. Schema: `internal/report/period-report-v1.schema.json` (JSON Schema draft 
 | `ruleSets` | Rule sets named in the run manifests, sorted |
 | `generatedAt` | When the report was generated (section A's report date) |
 | `totals`, `trustWarnings` | The headline counts and the checks that passed with a warning |
-| `sections` | Exactly the 16 sections A–P above, in that order |
+| `sections` | Exactly the 16 sections A–P above, in that order. Section H's `data` holds `runs[].criteria` (`{outcome, criteria, met, notMet, notAssessed, notMetIds}`, `null` when the run's plan has no criteria) and `acceptanceCriteria` (per stream with runs: `{stream, runs, runsWithoutCriteria, criteria: [{id, criterion, criterionVersions, runs, met, notMet, notAssessed}]}`) |
 
 Each section is `{id, letter, title, clauseRefs, clauseNone?, suppliedBy, empty, emptyStatement,
 data}`. `clauseRefs` are the section's clause tags, the same as the HTML/PDF margin (FR-EVD-06);
@@ -864,7 +964,7 @@ A collected item carries no `key`; its fixture key is the end of its marker
 `EM1-<plan.fixture.sourceHash[0:8]>-<key>` (`evidence.ItemKey`). `emctl proof --item KEY` selects
 by that key (key or marker), `--provider-id` by provider ID, `--index` by leaf index; criteria that
 match several leaves (a duplicated item) must be narrowed with `--index`. `emctl proof` verifies
-the pack first (V01–V18) and checks the proof before writing it; the export is deterministic.
+the pack first (V01–V19) and checks the proof before writing it; the export is deterministic.
 
 ### 14.3 Disclosure
 
