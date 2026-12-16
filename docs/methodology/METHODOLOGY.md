@@ -232,8 +232,13 @@ Read these limits alongside any result:
 ## 7. Change control
 
 The rule set, fixture language and pack format are versioned. Any change that could alter a
-verdict gets a new rule-set version and a new rule-catalogue hash. Older packs remain verifiable
-with the rule set they name. Changes are listed in `CHANGELOG.md`.
+verdict gets a new rule-set version; a change to the rule catalogue text also gets a new
+rule-catalogue hash (`rs-1.1.0` changed the verdict policy, not the catalogue, so it kept the
+`rs-1.0.0` hash). Every released rule set stays in the verifier: a pack's results are recomputed
+under the rule set the pack names, never a newer one, so older packs remain verifiable
+(`emverify --rule-sets` lists the rule sets a verifier has; EVIDENCE_PACK_SPEC §10). A pack naming
+a rule set the verifier does not have fails verification with that reason; it never passes.
+Changes are listed in `CHANGELOG.md`.
 
 ## 8. Performance characteristics over a period
 

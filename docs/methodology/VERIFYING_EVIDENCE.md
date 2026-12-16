@@ -1,6 +1,7 @@
 # Verifying an EvidenceMesh Validation Evidence Pack
 
-_Status: normative for pack format v1 (`run-manifest/v1`, `test-plan/v1`, rule set `rs-1.1.0`).
+_Status: normative for pack format v1 (`run-manifest/v1`, `test-plan/v1`, released rule sets
+`rs-1.0.0` and `rs-1.1.0`).
 Reference implementation: `internal/evidence/verify.go`, CLI `emverify`._
 
 This document lets anyone check a pack **without EvidenceMesh software, without network access
@@ -102,11 +103,26 @@ is "plan no later than results", not "plan before collection started". See the l
 the comparison catalogue (what the provider is declared to expose) and the seeding log, and none of
 these may change after the plan.
 
-**V10 Rule catalogue.** `plan.ruleCatalogueHash` must equal SHA-256 of the canonical JSON of the
-rule catalogue of the rule set you use to recompute (V14). A re-implementer publishes the
-catalogue they implemented. For `rs-1.1.0` (the same catalogue as `rs-1.0.0`, plus the
-SEED_INCOMPLETE verdict) it is the list in `docs/architecture/RULES.md`, generated
-from `internal/reconcile/rules.go`.
+**V10 Rule set.** Results are always recomputed (V14) under the rule set the pack names in
+`plan.ruleSet`, never under a newer one. A verifier keeps every released rule set; the reference
+verifier lists its own with `emverify --rule-sets` (registry: `internal/reconcile/rulesets.go`).
+Check that:
+- `plan.ruleSet` is a released rule set you have. If it is not, verification **fails** with the
+  reason: either the rule set is newer than your verifier (use a verifier release that lists it),
+  or it is not a released rule set at all. Do not recompute under another rule set instead.
+- `plan.ruleCatalogueHash` equals that rule set's catalogue hash: SHA-256 of the canonical JSON of
+  its rule catalogue. A re-implementer publishes the catalogues they implemented.
+- nothing in the pack contradicts the rule set: the shown verdict is one the rule set can give,
+  `results.ruleSet` equals `plan.ruleSet`, and under a rule set without seed verification there is
+  no `plan.seedVerification`, no `results.seedCheck` and no `collection.json` → `seedReadBack`.
+
+| Rule set | Catalogue hash (`plan.ruleCatalogueHash`) | Verdicts | Semantics |
+|---|---|---|---|
+| `rs-1.0.0` | `36431f61edcd9ad511b896fa8ad06652af0da68e29ed58615a94cdc7b03f226d` | PASS, WARN, FAIL, INCONCLUSIVE | The 20 rules in `docs/architecture/RULES.md`; the verdict follows from the findings only. A seed read-back, if present, is not part of the method (and makes V10 fail). |
+| `rs-1.1.0` | same as `rs-1.0.0` | as `rs-1.0.0`, plus SEED_INCOMPLETE | `rs-1.0.0` plus seed verification (`results.seedCheck`), whose SEED_INCOMPLETE takes precedence over every other verdict (V14 below). |
+
+The catalogue (the list in `docs/architecture/RULES.md`, generated from
+`internal/reconcile/rules.go`) is the same 20 rules for both.
 
 **V11 Ground truth.** `ground-truth.json` must be canonical JSON. Its SHA-256 must equal
 `manifest.groundTruthSha256`. The RFC 6962 root over `items` (leaf = canonical JSON of each item,
@@ -125,10 +141,11 @@ every `rawRef` of collected items and their children, and every `captureRef` in 
 equal `captureCount`. **No other files may exist in the pack** except the documented ones
 (`VERIFY.md` is an unsigned convenience file).
 
-**V14 Recompute the results.** Apply the reconciliation rules (`docs/architecture/RULES.md`) to
-the ground truth and collection, with `plan.limitations`. If `plan.baselineSchema` is present,
+**V14 Recompute the results.** Apply the reconciliation rules of the pack's rule set (V10;
+`docs/architecture/RULES.md`) to the ground truth and collection, with `plan.limitations`. If V10
+found no released rule set, V14 fails: the results are not recomputed. If `plan.baselineSchema` is present,
 first compute the current raw-response schema fingerprint from the JSON captures of successful
-requests, then pass both to the rules. If `plan.seedVerification` is present or `collection.json` has a
+requests, then pass both to the rules. Under a rule set with seed verification (`rs-1.1.0`): if `plan.seedVerification` is present or `collection.json` has a
 `seedReadBack`, compute the seed check as specified in `docs/architecture/RULES.md` ("Seed
 verification"; a pre-registered check without a read-back leaves every item missing) and put it
 in the result as `seedCheck`; if it is not complete, the verdict is `SEED_INCOMPLETE` whatever the
@@ -436,7 +453,11 @@ emverify --key root.pub.pem --tsa-root tsa-root.pem --key-history history.jsonl 
 emverify --json path/to/pack > report.json
 emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/period-pack
 emverify --key root.pub.pem --tsa-root tsa-root.pem --proof item.proof.json --item KEY --run run_<id>
+emverify --rule-sets
 ```
+
+`--rule-sets` lists the released rule sets this `emverify` recomputes results under. A pack
+sealed under any of them verifies with this binary; a pack naming another fails V10.
 
 Exit status: `0` verified, `1` verification failed, `2` usage or I/O error, or a ZIP archive
 refused under the rules above (nothing was verified).

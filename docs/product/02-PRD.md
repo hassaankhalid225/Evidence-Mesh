@@ -213,7 +213,7 @@ needed. Milestones per brief §8.
 | F-ENG-04 | Known-limitations registry (`expected` class), sourced and versioned | Must | M2 | Built (`internal/limits`, `lr-1.0.0`, 1 entry) |
 | F-ENG-05 | Error-taxonomy tag per assertion/finding (Incompleteness, Existence, Alteration, Association, Corruption, Misinterpretation) | Must | M2 | Built (category per rule in the catalogue; shown in reports) |
 | F-ENG-06 | Seeded defect suite (fault injection: transport + item mutators) | Must | M2 | Built (`internal/faults`, `emctl defects`) |
-| F-ENG-07 | Result hash and rule-set versioning | Must | M2 | Partly built (`resultHash`, `rs-1.1.0`; verifier checks only its own rule set) |
+| F-ENG-07 | Result hash and rule-set versioning | Must | M2 | Built (`resultHash`; registry of released rule sets; the verifier recomputes each pack under the rule set it names) |
 | F-ENG-08 | Performance characteristics per evidence type (completeness rate, repeatability over N runs) | Should | M4 | Built (period report section I) |
 | **Drift and scheduling** |||||
 | F-DRF-01 | Drift states: suspected → confirmed → resolved; flaky | Must | M4 | Built (`internal/drift`) |

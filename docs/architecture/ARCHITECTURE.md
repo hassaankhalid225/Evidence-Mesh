@@ -269,7 +269,7 @@ How the code achieves this:
 | Stable ordering | Ground-truth items sorted by key/provider ID/marker (recursive); containers sorted; findings sorted by severity then signature; maps emitted via sorted keys; capture digests sorted | `model.SortItems`, `reconcile.result`, `evidence.CapturesRoot` |
 | No hidden randomness in expansion | `detrand`: SHA-256 counter-mode stream, rejection sampling, seeded per generator | `internal/detrand`, `fixture/generate.go` |
 | Defect suite reproducible | Randomness seeded per (defect, trial) via `detrand` | `internal/faults` |
-| Versioned rules | `RuleSetVersion = "rs-1.1.0"` and `RuleCatalogueHash` committed in the plan; V10 checks the verifier has the same catalogue | `reconcile/rules.go`, `evidence` |
+| Versioned rules | `RuleSetVersion = "rs-1.1.0"` and `RuleCatalogueHash` committed in the plan; V10 checks the pack's rule set is a released one the verifier keeps (registry of released rule sets) and V14 recomputes under it | `reconcile/rules.go`, `reconcile/rulesets.go`, `evidence` |
 | Versioned normalisers | Named `text/v1`, `html-text/v1`; names recorded in the manifest | `internal/normalize` |
 | Result commitment | `resultHash = SHA-256(JCS(result))`; V14 recomputes it from shipped ground truth + collection | `evidence.ResultHash`, `Verify` |
 | Pure engine | `Reconcile` reads no clock, no environment, no network | `internal/reconcile` |
@@ -405,7 +405,7 @@ flowchart TB
 
 | Attribute | How it is addressed now | Planned |
 |---|---|---|
-| Offline verifiability for decades | Standard algorithms only; pack self-contained; verifier needs no network | Key history, multi-rule-set verifier, re-timestamping plan (NFR-LTV-02) |
+| Offline verifiability for decades | Standard algorithms only; pack self-contained; verifier needs no network | Key history, multi-rule-set verifier (built), re-timestamping plan (NFR-LTV-02) |
 | Tamper evidence | Every pack file covered by a signature, hash or Merkle root; unexpected files rejected | Fix verifier gaps listed in `EVIDENCE_PACK_SPEC.md` §9 |
 | No false alarms | Expectation modes (`captured`, `tolerance`, `normalized`, `presence`, `ignore`); control mutations in defect suite; clean-run e2e test | Drift confirmation, flakiness tracking |
 | Security | See `THREAT_MODEL.md` | KMS, SSO, RBAC, audit log |

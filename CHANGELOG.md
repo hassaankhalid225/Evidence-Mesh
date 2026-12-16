@@ -5,6 +5,17 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- Multi-rule-set verification (PRD F-ENG-07, EVIDENCE_PACK_SPEC §10 rule 4): a registry of
+  released rule sets (`internal/reconcile/rulesets.go`) keeps, per rule set, its frozen catalogue
+  and catalogue hash, the verdicts it can give and the behaviour that differs between rule sets.
+  `emverify` recomputes a pack's results (V14) under the rule set the pack names, so packs sealed
+  under `rs-1.0.0` verify again. V10 ("Rule set released and known to this verifier") fails with
+  the reason for an unknown rule set ("newer than this verifier" or "not a released rule set"),
+  and for a pack that contradicts its rule set (for example `SEED_INCOMPLETE`, a seed check or a
+  seed read-back in an `rs-1.0.0` pack); V14 then fails without a recomputation. `emverify
+  --rule-sets` lists the rule sets a build has. Real packs sealed by the `rs-1.0.0` and `rs-1.1.0`
+  builds are committed as test data and must keep verifying. Procedure for adding a rule set:
+  EVIDENCE_PACK_SPEC §10.
 - `emctl report --as-of RFC3339` (with `--period` or `--pack`, HTML, JSON and PDF): fixes the
   report time (`generatedAt`, section A `reportDate`) so two reports of the same pack are
   byte-identical. UTC with a `Z` suffix and whole seconds only; anything else exits 2. Default
@@ -410,8 +421,8 @@ versioning: [SemVer](https://semver.org/).
   (`BenchmarkLedgerFileAppend5000`). Appended entries are verified against the replayed ledger
   before they are saved. Readers and verifiers are unchanged (ADR-0014 addendum).
 - Rule set `rs-1.1.0`: `rs-1.0.0` plus the SEED_INCOMPLETE verdict; the 20 rules and the rule
-  catalogue hash are unchanged. Packs sealed under `rs-1.0.0` fail V10 with this verifier (one
-  verifier verifies one rule set; EVIDENCE_PACK_SPEC §10 rule 4).
+  catalogue hash are unchanged. Packs sealed under `rs-1.0.0` are recomputed under `rs-1.0.0`
+  (multi-rule-set verification, above).
 - On platforms without `flock(2)` in Go's standard library (Windows among them), emctl refuses
   the writes that now need a lock (`schedule`, `demo --store/--ledger`, `alerts`, `watch
   poll|link`, creating a key directory) instead of running them unprotected (ADR-0014).

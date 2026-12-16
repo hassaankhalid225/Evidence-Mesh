@@ -193,8 +193,8 @@ Built by `evidence.BuildPlan` after seeding and committed by `Writer.CommitPlan`
 | `groundTruthItems` | integer | Number of top-level ground-truth items. |
 | `groundTruthSha256` | string (hex) | SHA-256 of JCS(ground truth) at plan time. Covers items **and** catalogue, seed log and container IDs. |
 | `recipe` | object `Recipe` | The collection method under test. See below. |
-| `ruleSet` | string | Rule-set version, currently `rs-1.1.0` (`reconcile.RuleSetVersion`). |
-| `ruleCatalogueHash` | string (hex) | `RuleCatalogueHash()` (§8.3). |
+| `ruleSet` | string | Rule-set version the results are computed under: a released rule set (§10). New packs use `rs-1.1.0` (`reconcile.RuleSetVersion`). |
+| `ruleCatalogueHash` | string (hex) | `RuleCatalogueHash()` (§8.3) of that rule set's catalogue. |
 | `limitations` | array of `Limitation` | Documented provider limitations that reclassify findings to class `expected`. Always an array (empty `[]` when none). |
 | `engineVersion` | string | Build version of the engine (`internal/version.Version`; `dev` for unversioned builds). |
 | `acceptanceCriteria` | array of string | The verdict policy, verbatim `evidence.DefaultAcceptance` (5 sentences: SEED_INCOMPLETE, FAIL, INCONCLUSIVE, WARN, PASS). |
@@ -330,11 +330,11 @@ changed components (FR-DRF-06).
 
 | Field | Type | Meaning |
 |---|---|---|
-| `ruleSet` | string | `rs-1.1.0`. |
-| `verdict` | string | `PASS`, `WARN`, `FAIL`, `INCONCLUSIVE` or `SEED_INCOMPLETE` (policy in `plan.acceptanceCriteria`; code `reconcile.verdict` and `reconcile.CheckSeed`). |
+| `ruleSet` | string | Equals `plan.ruleSet` (`rs-1.1.0` for new packs). |
+| `verdict` | string | `PASS`, `WARN`, `FAIL`, `INCONCLUSIVE` or, since `rs-1.1.0`, `SEED_INCOMPLETE` (policy in `plan.acceptanceCriteria`; code `reconcile.verdict` and `reconcile.CheckSeed`). |
 | `stats` | object | `expectedItems`, `collectedItems`, `matchedItems`, `expectedChildren`, `matchedChildren`, `fieldsCompared` (integers) and `findingsByRule` (map rule ID → integer). |
 | `findings` | array of `Finding` | Sorted by severity rank (critical first), then by signature string. `[]` when none. |
-| `seedCheck` | object `SeedCheck`, **optional** (`omitempty`) | Seed verification outcome; present when the plan pre-registered seed verification or the collection records a read-back. Not complete ⇒ `verdict` is `SEED_INCOMPLETE`. |
+| `seedCheck` | object `SeedCheck`, **optional** (`omitempty`) | Since `rs-1.1.0` (never present under `rs-1.0.0`). Seed verification outcome; present when the plan pre-registered seed verification or the collection records a read-back. Not complete ⇒ `verdict` is `SEED_INCOMPLETE`. |
 
 `SeedCheck` (`reconcile.SeedCheck`, computed by `reconcile.CheckSeed(groundTruth, collection.seedReadBack)`):
 
@@ -446,7 +446,9 @@ requires every referenced digest to be present, so the two sets must be equal.
 
 `hex(SHA-256(JCS(reconcile.Rules())))`, where `Rules()` is the array of rule objects
 `{id, name, class, severity, firesWhen, category}` in catalogue order. Any change to a rule's text,
-class, severity or category changes this hash.
+class, severity or category changes this hash. Each released rule set records the frozen hash of
+its own catalogue (`reconcile.RuleSet.CatalogueSHA256`, §10); `rs-1.0.0` and `rs-1.1.0` share
+`36431f61edcd9ad511b896fa8ad06652af0da68e29ed58615a94cdc7b03f226d`.
 
 ### 8.4 `ResultHash`
 
@@ -483,11 +485,11 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V07 | Plan registered before results | Plan token time is **not after** manifest token time (equal times pass). |
 | V08 | Manifest references this plan | `SHA-256(plan payload) == manifest.planPayloadSha256`. |
 | V09 | Method unchanged since plan | `plan.fixture == manifest.fixture`, `plan.groundTruthRoot == manifest.groundTruthRoot`, `plan.groundTruthSha256 == manifest.groundTruthSha256`, `plan.recipe` deep-equals `manifest.recipe`, `plan.ruleSet == manifest.versions.ruleSet`. |
-| V10 | Rule catalogue matches this verifier | `plan.ruleCatalogueHash` equals the verifier's own `RuleCatalogueHash()` **and** `plan.ruleSet` equals the verifier's `RuleSetVersion`. |
+| V10 | Rule set released and known to this verifier | `plan.ruleSet` is a released rule set the verifier has (`reconcile.LookupRuleSet`; else FAIL with the reason: newer than this verifier, or not a released rule set); `plan.ruleCatalogueHash` equals that rule set's frozen catalogue hash; the shown verdict is one the rule set can give; `results.ruleSet == plan.ruleSet`; under a rule set without seed verification there is no `plan.seedVerification`, `results.seedCheck` or `collection.seedReadBack`. |
 | V11 | Ground truth integrity | File parses as JSON (else FAIL); `SHA-256(ground-truth.json) == manifest.groundTruthSha256`, `ItemsRoot == manifest.groundTruthRoot`, number of items `== plan.groundTruthItems`, file is canonical. |
 | V12 | Collection integrity | File parses as JSON (else FAIL); `SHA-256(collection.json) == evidence.collectionSha256`, `ItemsRoot == evidence.collectionRoot`, number of items `== evidence.collectionItems`, file is canonical. |
 | V13 | Raw captures integrity | Every capture file is named by 64 lowercase hex characters under its two-character shard and hashes to its name; every referenced digest is present; no files outside the §2 layout; `CapturesRoot == evidence.capturesRoot`; file count `== evidence.captureCount`. |
-| V14 | Results recomputed independently | Running the verifier's own `reconcile.Reconcile(groundTruth, collection, {plan.limitations, plan.baselineSchema vs. fingerprint of shipped captures, seedVerification: plan.seedVerification != ""})` (which includes the seed check from `collection.seedReadBack`) gives a result whose `ResultHash == manifest.resultHash`; also `ResultHash(manifest.results) == manifest.resultHash` and the recomputed verdict equals `manifest.results.verdict`. |
+| V14 | Results recomputed independently | Under the pack's rule set (V10; unknown rule set ⇒ FAIL, not recomputed), `reconcile.ReconcileUnder(ruleSet, groundTruth, collection, {plan.limitations, plan.baselineSchema vs. fingerprint of shipped captures, seedVerification: plan.seedVerification != ""})` (which, for a rule set with seed verification, includes the seed check from `collection.seedReadBack`) gives a result whose `ResultHash == manifest.resultHash`; also `ResultHash(manifest.results) == manifest.resultHash` and the recomputed verdict equals `manifest.results.verdict`. |
 | V15 | Readable copies match | `plan.json` and `manifest.json` are byte-identical to the signed payloads. |
 | V16 | Configuration fingerprint | Recomputing `configurationFingerprint` from the manifest fields gives exactly the recorded value. |
 | V17 | Signing key valid at signing time | With a key history (supplied via `VerifyOptions.KeyHistory`, else `keys/history.jsonl`): the history chains to a supplied root key and the plan and manifest signers are valid at their V05/V06 times (ADR-0007). No history: warning. |
@@ -521,7 +523,7 @@ Still by design: V07 allows equal timestamps; with one-second TSA resolution, pl
 | Manifest schema | `https://evidencemesh.io/schemas/run-manifest/v1` | Any field added, removed or re-typed in `evidence.Manifest` or the types it embeds. |
 | DSSE payload types | `…; version=1` | Bumped together with the schema identifier of the same document. |
 | Item proof | `https://evidencemesh.io/schemas/item-proof/v1` (§14) | Any field added, removed or re-typed in `evidence.ItemProof`, a new tree, or a change to the leaf or audit-path rules. The proof is unsigned; it carries signed files and is verified against them. |
-| Rule set | `rs-1.1.0` (+ `ruleCatalogueHash`) | Any change in rule behaviour, verdict policy or catalogue text. `rs-1.1.0` added the `SEED_INCOMPLETE` verdict; the catalogue (and its hash) is unchanged from `rs-1.0.0`. |
+| Rule set | `rs-1.1.0` for new packs (+ `ruleCatalogueHash`); released: `rs-1.0.0`, `rs-1.1.0` | Any change in rule behaviour, verdict policy or catalogue text. `rs-1.1.0` added the `SEED_INCOMPLETE` verdict; the catalogue (and its hash) is unchanged from `rs-1.0.0`. |
 | Fixture language | `apiVersion: evidencemesh.io/v1` | Breaking change to the fixture format. |
 | Marker format | `EM1-<sourceHash[0:8]>-<key>` | Change of marker layout. |
 | Normalisers | named and versioned (`text/v1`, `html-text/v1`) | A new version gets a new name; old names never change meaning. |
@@ -535,15 +537,57 @@ Rules:
    _Pre-release note:_ no pack has been published yet, so optional fields have been added within
    v1 without a new identifier (`configurationFingerprint`; `plan.seedVerification`,
    `results.seedCheck` and `collection.seedReadBack` for seed verification). A verifier that does
-   not know the seed-verification semantics is stopped by V10 (rule set `rs-1.1.0`), not by the
-   schema identifier. The first published pack freezes v1; from then on rule 2 applies strictly.
+   not know the seed-verification semantics is stopped by V10 (it does not have rule set
+   `rs-1.1.0`), not by the schema identifier. The first published pack freezes v1; from then on rule 2 applies strictly.
 3. A verifier MUST select its parsing rules by `schema` and `payloadType`, and MUST reject a type it
    does not know rather than guessing.
-4. **Rule-set compatibility (current limitation).** V10 and V14 recompute results with the rule
-   code built into the verifier. A verifier built with a different rule set fails V10 for older
-   packs. To keep packs verifiable for decades (NFR-LTV-01), verifier releases MUST keep every
-   released rule set available and select it by `plan.ruleSet` + `plan.ruleCatalogueHash`. **This
-   is planned, not built**: today one verifier binary verifies exactly one rule set.
+4. **Rule-set compatibility.** To keep packs verifiable for decades (NFR-LTV-01), a verifier
+   keeps every released rule set and recomputes a pack's results (V14) under the rule set the pack
+   names (`plan.ruleSet`, checked against `plan.ruleCatalogueHash` by V10), never under a newer
+   one. The released rule sets are an append-only registry, `released` in
+   `internal/reconcile/rulesets.go`: per rule set its ID, frozen catalogue and catalogue hash, the
+   verdicts it can give, and switches for behaviour that differs between rule sets (today
+   `SeedCheck`, on from `rs-1.1.0`). `emverify --rule-sets` lists them. A pack naming a rule set
+   the verifier does not have fails V10 with the reason ("newer than this verifier": use a
+   verifier release that lists it; or "not a released rule set") and V14 fails without a
+   recomputation; such a pack never verifies. A pack whose contents contradict its rule set (for
+   example `SEED_INCOMPLETE`, a seed check or a seed read-back in an `rs-1.0.0` pack) fails V10.
+   Released rule sets and the behaviour they freeze:
+
+   | Rule set | Catalogue | Verdicts | Behaviour |
+   |---|---|---|---|
+   | `rs-1.0.0` | 20 rules, `36431f61…f226d` | PASS, WARN, FAIL, INCONCLUSIVE | Verdict from findings only; no seed verification. |
+   | `rs-1.1.0` | same as `rs-1.0.0` | + SEED_INCOMPLETE | Seed verification (`results.seedCheck`); an incomplete check makes the verdict `SEED_INCOMPLETE`, which takes precedence. |
+
+   The behaviour of `rs-1.0.0` is that of the engine at commit `3f2f8cf`, the last whose builds
+   sealed `rs-1.0.0` packs. Earlier development builds also labelled their packs `rs-1.0.0`
+   while some rules were still being corrected (for example the page-size and listing-order
+   fixes); no pack was published from them, and a pack from such a build may not recompute
+   identically. Committed test packs sealed by the `rs-1.0.0` and `rs-1.1.0` builds
+   (`internal/evidence/testdata/rulesets/`) must keep verifying.
+
+   **Adding a rule set** (for example `rs-1.2.0`). Every step is local to the files named:
+   1. In `internal/reconcile/rules.go`, if the catalogue text changes: copy the current `rules`
+      into a new frozen variable (for example `rulesRS1`) and point the older registry entries at
+      it, then edit `rules`. Never edit a catalogue an entry already uses.
+   2. In `internal/reconcile/rulesets.go`, add a `bool` field to `RuleSet` for the new behaviour
+      (for example `SettleWindow`), gate the new code in the engine on it (`e.rs.SettleWindow`),
+      and leave it off in every older entry, so packs sealed under them recompute as before. A
+      rule that only the new catalogue has never fires under an older rule set.
+   3. Append the entry: new ID, the catalogue's frozen hash (`go test ./internal/reconcile` prints
+      it on mismatch), the verdicts it can give, the switches, and a one-sentence summary.
+      If the plan, results or collection gain a field that only the new rule set may carry, add
+      the matching contradiction check to `ruleSetProblems` (`internal/evidence/verify.go`).
+   4. Bump `RuleSetVersion` (it must equal the last entry; a test enforces it) and regenerate
+      `docs/architecture/RULES.md` (`emctl rules --write`).
+   5. Commit a test pack sealed by the new build under
+      `internal/evidence/testdata/rulesets/<id>/`: `pack/` (the run pack), `root-key.pub.pem` and
+      `tsa-root.pem` from `emctl demo --fixtures <dir holding only sim-files-core.yaml>
+      --drift seed-item-lost --out <dir>` (public files only, never `signing-key.pem`). A test
+      requires one for every released rule set; add its expected verdict to `committedVerdicts`
+      in `internal/evidence/ruleset_test.go`.
+   6. Update this table, the V10 table in `docs/methodology/VERIFYING_EVIDENCE.md`, the
+      methodology version note and `CHANGELOG.md`.
 5. Unknown fields: the Go verifier ignores unknown JSON fields when decoding (`encoding/json`), but
    signatures and hashes are computed over exact bytes, so an unknown field cannot be added to a
    signed payload without breaking V02/V03/V08.
