@@ -112,6 +112,7 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	out := fs.String("out", ".em/demo", "output directory (one evidence pack per fixture set)")
 	driftName := fs.String("drift", "baseline", "provider behaviour after seeding; see `emctl profiles`")
 	keyPath := fs.String("key", "", "Ed25519 signing key (PEM). Default: <out>/keys/signing-key.pem (or <store>/keys), created with a key history if missing")
+	kmsKey := fs.String("kms-key", "", "sign with this AWS KMS Ed25519 key instead (key ID, ARN or alias; added to the key history by `emctl keys add-kms`; credentials from the standard AWS chain)")
 	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: a development TSA kept in the key directory (not trusted by third parties)")
 	ledgerPath := fs.String("ledger", "", "append each run to this drift ledger (JSONL, hash-chained) and print drift transitions")
 	storeDir := fs.String("store", "", "run store: keep every run's pack in <store>/runs/<runId> and the ledger in <store>/ledger.jsonl (for `emctl bundle`)")
@@ -165,7 +166,7 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if *storeDir != "" {
 		keyDir = filepath.Join(*storeDir, "keys")
 	}
-	pub, err := openSigningPublisher(ctx, *keyPath, keyDir, *tsaURL)
+	pub, err := openSigningPublisher(ctx, *keyPath, keyDir, *tsaURL, *kmsKey)
 	if err != nil {
 		return err
 	}

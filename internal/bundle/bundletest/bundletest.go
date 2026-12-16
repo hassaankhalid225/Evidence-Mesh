@@ -36,7 +36,7 @@ func (c *Clock) Now() time.Time { c.T = c.T.Add(time.Second); return c.T }
 // Env is a run store with its signing key, key history, TSA and clock.
 type Env struct {
 	Store   bundle.Store
-	Signer  *evidence.FileSigner
+	Signer  evidence.Signer // a file key by default; NewWithSigner takes any signer (for example a KMS key)
 	TSA     *evidence.LocalTSA
 	Clock   *Clock
 	Set     *fixture.Set
@@ -63,12 +63,18 @@ func LoadSet(t *testing.T, name string) *fixture.Set {
 // New returns an empty store whose key history adds the signing key before T0.
 func New(t *testing.T) *Env {
 	t.Helper()
-	set := LoadSet(t, "sim-chat-core")
 	seed := sha256.Sum256([]byte("evidencemesh-bundle-test"))
 	signer, err := evidence.NewFileSignerFromSeed(seed[:])
 	if err != nil {
 		t.Fatal(err)
 	}
+	return NewWithSigner(t, signer)
+}
+
+// NewWithSigner is New with the given signing key as the history's root key.
+func NewWithSigner(t *testing.T, signer evidence.Signer) *Env {
+	t.Helper()
+	set := LoadSet(t, "sim-chat-core")
 	c := &Clock{T: T0}
 	tsa, err := evidence.NewLocalTSA(c.Now)
 	if err != nil {

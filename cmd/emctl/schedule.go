@@ -367,7 +367,7 @@ func newStoreRunner(ctx context.Context, spec *scheduler.Spec, store string, std
 	if err := registerInStore(ctx, store, ordered, stdout); err != nil {
 		return nil, err
 	}
-	pub, err := openSigningPublisher(ctx, "", filepath.Join(store, "keys"), "")
+	pub, err := openSigningPublisher(ctx, "", filepath.Join(store, "keys"), "", "")
 	if err != nil {
 		return nil, err
 	}

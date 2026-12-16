@@ -2,14 +2,14 @@
 //
 //	emctl version
 //	emctl keygen   --out DIR [--tsa-url URL]
-//	emctl keys     show|init|rotate|revoke --dir DIR [...]
+//	emctl keys     show|init|rotate|revoke|add-kms --dir DIR [...]
 //	emctl fixtures validate [--tenant-domain D] [--allow-number N] PATH... | schema
 //	emctl fixtures register (--store DIR | --registry-dsn-env NAME) PATH... | list (--store DIR | --registry-dsn-env NAME) [--json]
-//	emctl demo     [--fixtures DIR] [--out DIR] [--drift PROFILE] [--key FILE] [--tsa-url URL] [--ledger FILE | --store DIR]
+//	emctl demo     [--fixtures DIR] [--out DIR] [--drift PROFILE] [--key FILE | --kms-key KEY] [--tsa-url URL] [--ledger FILE | --store DIR]
 //	emctl defects  [--fixtures DIR] [--out DIR] [--trials N] [--min-rate 0.95]
 //	emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339]
-//	emctl bundle   --store DIR --out DIR [--from T] [--to T] [--streams a,b]
-//	emctl heads    [--store DIR] [--out FILE] [--key FILE] [--tsa-url URL]
+//	emctl bundle   --store DIR --out DIR [--from T] [--to T] [--streams a,b] [--key FILE | --kms-key KEY] [--tsa-url URL]
+//	emctl heads    [--store DIR] [--out FILE] [--key FILE | --kms-key KEY] [--tsa-url URL]
 //	emctl alerts   [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--email-to ADDRS] [--min-severity low] [--retries 3]
 //	emctl alerts   history [--store DIR] [--state delivered|pending|failed] [--attempts] | redeliver --delivery ID [...]
 //	emctl watch    poll|list|suggest|link|feed [...]
@@ -52,7 +52,7 @@ func commands() []command {
 	return []command{
 		{"version", "print version", cmdVersion},
 		{"keygen", "create an Ed25519 publisher key directory with a signed key history (refuses to overwrite)", cmdKeygen},
-		{"keys", "show, start, rotate or revoke keys in a key directory's signed history", cmdKeys},
+		{"keys", "show, start, rotate or revoke keys in a key directory's signed history, or add an AWS KMS key to it", cmdKeys},
 		{"fixtures", "validate, register or list fixture sets: emctl fixtures validate|register|list|schema", cmdFixtures},
 		{"profiles", "list simulated provider behaviour profiles (for demo --drift)", cmdProfiles},
 		{"demo", "offline end-to-end run: seed -> plan -> collect -> reconcile -> signed pack", cmdDemo},

@@ -22,6 +22,7 @@ func cmdBundle(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	to := fs.String("to", "", "period end, RFC 3339 (default: now)")
 	streams := fs.String("streams", "", "comma-separated stream names (default: every stream the ledger records up to --to, including streams with no run in the period)")
 	keyPath := fs.String("key", "", "Ed25519 signing key (PEM). Default: <store>/keys/signing-key.pem, created if missing")
+	kmsKey := fs.String("kms-key", "", "sign with this AWS KMS Ed25519 key instead (key ID, ARN or alias; added by `emctl keys add-kms`; credentials from the standard AWS chain)")
 	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: the store's development TSA (<store>/keys/dev-tsa-root.pem)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -45,7 +46,7 @@ func cmdBundle(ctx context.Context, args []string, stdout, stderr io.Writer) err
 			return err
 		}
 	}
-	pub, err := openSigningPublisher(ctx, *keyPath, filepath.Join(*store, "keys"), *tsaURL)
+	pub, err := openSigningPublisher(ctx, *keyPath, filepath.Join(*store, "keys"), *tsaURL, *kmsKey)
 	if err != nil {
 		return err
 	}
