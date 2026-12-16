@@ -19,11 +19,13 @@ _Last updated: 2026-12-15 (session 1, later)_
 - **alerts** (signed webhook, Slack, Teams or email) and the **change watcher** with a public drift feed;
 - the **Weekly Drift Report** (JSON + print-ready HTML), written by hand or by the scheduler;
 - the **web app** (`web/`): a read-only dashboard over the API (overview, runs, run detail with
-  the verifier's checks, drift, gaps, weekly report, provider changes).
+  the verifier's checks, drift, drift issue detail with a before/after diff, gaps, weekly report,
+  provider changes);
+- **customer templates** (DOCX + Markdown) for the customer's own validation records.
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
 Next: the KMS signer client (needs an AWS account), live connector runs (need the founder's
-tenants), and the web app's next slice (drift issue detail, pack download).
+tenants), and the web app's next slice (pack download, linked provider changes on the issue page).
 
 The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
@@ -133,7 +135,8 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   STARTTLS or implicit TLS (`--email-to`). `emctl alerts`, or
   `emctl schedule --alerts` to send them after every job. A routes file (`--routes`) sends
   matching alerts to further destinations by provider, evidence type, stream, kind, state and
-  severity; `--dry-run` shows where each pending alert would go.
+  severity; `--dry-run` shows where each pending alert would go; `--test` sends a delivery-test
+  alert to every destination.
 - **API authentication** (ADR-0010, `docs/architecture/API.md`): people sign in with OpenID
   Connect through the server (authorization code + PKCE, state bound to the browser, nonce,
   RFC 9207 issuer check). The browser holds only an opaque HttpOnly session cookie, never a
@@ -159,6 +162,15 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   inline scripts or styles) and passed axe-core (WCAG 2.2 A/AA) on every page in both themes.
   A 401 sends the browser to the server's sign-in. `make build-full` embeds it in `emserver`,
   which serves it at `/` under its own strict CSP (checked in Chromium: no console errors).
+- **Drift issue detail** (F-WEB-02, UJ-2; `GET /api/v1/drift/issues/detail`, page
+  `/drift/issue`): the issue's state history, open since and age, the rule's catalogue text, the
+  runs compared (last PASS before the issue, first and latest run that saw it, each pack verified
+  on the request), the findings for the signature, the affected items' canonical records before
+  and after as a side-by-side line diff (marked with +/- text, not only colour), and our
+  configuration fingerprint before and after ("No change on our side" or the changed
+  components). Not shown, because the store does not keep it per item: raw provider JSON (packs
+  keep whole pages, referenced by hash) and page tokens. Linked provider changes wait for an API
+  over the watcher's link log.
 - **Weekly Drift Report** (FR-ALR-04, `internal/report/weekly.go`,
   `docs/architecture/WEEKLY_REPORT.md`): per ISO week and stream, a status from fixed rules
   (drift detected, under confirmation, pass, inconclusive, not tested), the drift transitions,
