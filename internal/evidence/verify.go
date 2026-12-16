@@ -124,8 +124,13 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 	same := plan.Fixture == man.Fixture && plan.GroundTruthRoot == man.GroundTruthRoot &&
 		plan.GroundTruthSHA256 == man.GroundTruthSHA256 &&
 		reflect.DeepEqual(plan.Recipe, man.Recipe) && plan.RuleSet == man.Versions.RuleSet
-	rep.add("V09", "Method unchanged since plan", same,
-		"fixture, ground truth (items root and full file hash incl. catalogue and seed log), recipe and rule set match the pre-registered plan")
+	v09 := "fixture, ground truth (items root and full file hash incl. catalogue and seed log), recipe and rule set match the pre-registered plan"
+	// A dual-path run (ADR-0017): the second path is the pre-registered one.
+	if plan.PathB != nil || man.PathB != nil {
+		same = same && plan.PathB != nil && man.PathB != nil && reflect.DeepEqual(*plan.PathB, man.PathB.Recipe)
+		v09 += "; so does the second path (plan.pathB)"
+	}
+	rep.add("V09", "Method unchanged since plan", same, v09)
 	// V16: the fingerprint is recomputed from the manifest; a recorded build record is well
 	// formed and a recorded TSA identity is the one plan.tsr shows.
 	checkFingerprint(rep, fsys, &man)
@@ -149,8 +154,22 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 		rep.add("V12", "Collection integrity", false, "collection.json is not valid JSON")
 	} else if colBytes != nil {
 		root, _ := ItemsRoot(col.Items)
-		rep.add("V12", "Collection integrity", sha256Hex(colBytes) == man.Evidence.CollectionSHA256 && root == man.Evidence.CollectionRoot && len(col.Items) == man.Evidence.CollectionItems && isCanonical(colBytes),
-			fmt.Sprintf("sha256 %s, merkle root %s, %d items (manifest collectionItems %d)", short(sha256Hex(colBytes)), short(root), len(col.Items), man.Evidence.CollectionItems))
+		ok := sha256Hex(colBytes) == man.Evidence.CollectionSHA256 && root == man.Evidence.CollectionRoot && len(col.Items) == man.Evidence.CollectionItems && isCanonical(colBytes)
+		detail := fmt.Sprintf("sha256 %s, merkle root %s, %d items (manifest collectionItems %d)", short(sha256Hex(colBytes)), short(root), len(col.Items), man.Evidence.CollectionItems)
+		// The second path of a dual-path run (ADR-0017) is committed separately in manifest.pathB.
+		if col.PathB != nil || man.PathB != nil {
+			ok2 := col.PathB != nil && man.PathB != nil
+			if ok2 {
+				rootB, _ := ItemsRoot(col.PathB.Items)
+				ok2 = rootB == man.PathB.CollectionRoot && len(col.PathB.Items) == man.PathB.CollectionItems &&
+					len(col.PathB.Telemetry.Requests) == man.PathB.Requests && reflect.DeepEqual(col.PathB.Recipe, man.PathB.Recipe)
+				detail += fmt.Sprintf("; path B merkle root %s, %d items (manifest pathB.collectionItems %d)", short(rootB), len(col.PathB.Items), man.PathB.CollectionItems)
+			} else {
+				detail += "; collection.json and the manifest disagree on a second path"
+			}
+			ok = ok && ok2
+		}
+		rep.add("V12", "Collection integrity", ok, detail)
 	}
 
 	// V10: the rule set the pack names is a released one this verifier has, and nothing in the
@@ -215,9 +234,14 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 	// The results shown in the manifest must be the ones the result hash commits to; otherwise a
 	// re-signed manifest could display a different verdict than the one recomputed.
 	shown, _ := ResultHash(&man.Results)
-	rep.add("V14", "Results recomputed independently", rh == man.ResultHash && shown == man.ResultHash && res.Verdict == man.Results.Verdict,
-		fmt.Sprintf("recomputed under %s: verdict %s with %d findings; manifest shows %s; hashes recomputed %s, shown %s, recorded %s",
-			rs.ID, res.Verdict, len(res.Findings), man.Results.Verdict, short(rh), short(shown), short(man.ResultHash)))
+	v14 := fmt.Sprintf("recomputed under %s: verdict %s with %d findings; manifest shows %s; hashes recomputed %s, shown %s, recorded %s",
+		rs.ID, res.Verdict, len(res.Findings), man.Results.Verdict, short(rh), short(shown), short(man.ResultHash))
+	if line := reconcile.PathsSummary(res); line != "" {
+		// Dual-path run (ADR-0017): both paths and their comparison are recomputed; the result
+		// hash commits to them.
+		v14 += "; recomputed " + line
+	}
+	rep.add("V14", "Results recomputed independently", rh == man.ResultHash && shown == man.ResultHash && res.Verdict == man.Results.Verdict, v14)
 
 	// 8. Finding evidence links (PRD FR-ENG-06, NFR-AUD-01), from rs-1.3.0.
 	if rs.FindingTrace {
@@ -300,8 +324,69 @@ func ruleSetProblems(rs reconcile.RuleSet, plan *Plan, man *Manifest, col *provi
 			out = append(out, fmt.Sprintf("plan.limitations[%d] (%s) is a listing cap but names rule %s field %q: a listing cap covers only COMP-001", i, l.ID, l.Rule, l.Field))
 		}
 	}
+	out = append(out, dualPathProblems(rs, plan, man, col)...)
 	if man.Results.RuleSet != plan.RuleSet {
 		out = append(out, fmt.Sprintf("results.ruleSet %q differs from plan.ruleSet %q", man.Results.RuleSet, plan.RuleSet))
+	}
+	return out
+}
+
+// dualPathProblems lists what contradicts rs about a second official path (ADR-0017): any trace
+// of one under a rule set without DualPath (before rs-1.5.0); under one with it, a second path
+// recorded in some places and not in others, a pair of recipes that are not two comparable paths,
+// a listing cap in a dual-path plan, or a path-B collection carrying a seed read-back, a stability
+// re-read or a further path.
+func dualPathProblems(rs reconcile.RuleSet, plan *Plan, man *Manifest, col *provider.Collection) []string {
+	var out []string
+	tagged := false
+	for _, f := range man.Results.Findings {
+		if f.Path != "" {
+			tagged = true
+			break
+		}
+	}
+	if !rs.DualPath {
+		for _, x := range []struct {
+			present bool
+			what    string
+		}{
+			{plan.PathB != nil, "plan.pathB"}, {man.PathB != nil, "manifest.pathB"}, {col.PathB != nil, "collection.json pathB"},
+			{man.Results.Paths != nil, "results.paths"}, {man.Results.CrossPath != nil, "results.crossPath"}, {tagged, "results.findings[].path"},
+		} {
+			if x.present {
+				out = append(out, fmt.Sprintf("%s is present, but dual-path reconciliation is not part of %s", x.what, rs.ID))
+			}
+		}
+		return out
+	}
+	dual := plan.PathB != nil
+	if (man.PathB != nil) != dual || (col.PathB != nil) != dual || (man.Results.Paths != nil) != dual || (man.Results.CrossPath != nil) != dual {
+		out = append(out, fmt.Sprintf("a second path is recorded inconsistently (plan.pathB %v, manifest.pathB %v, collection.json pathB %v, results.paths %v, results.crossPath %v)",
+			dual, man.PathB != nil, col.PathB != nil, man.Results.Paths != nil, man.Results.CrossPath != nil))
+	}
+	if !dual {
+		if tagged {
+			out = append(out, "results.findings carry a path, but the plan registers no second path")
+		}
+		return out
+	}
+	if err := provider.CheckPathPair(plan.Recipe, *plan.PathB); err != nil {
+		out = append(out, err.Error())
+	}
+	for i, l := range plan.Limitations {
+		if l.ListingCap() {
+			out = append(out, fmt.Sprintf("plan.limitations[%d] (%s) is a listing cap, which a dual-path plan cannot carry (a limitation names no collection method)", i, l.ID))
+		}
+	}
+	if b := col.PathB; b != nil && (b.SeedReadBack != nil || b.StabilityReadBack != nil || b.PathB != nil) {
+		out = append(out, "collection.json pathB carries a seed read-back, a stability re-read or a further path; those are recorded once, on the top-level collection")
+	}
+	for _, f := range man.Results.Findings {
+		cross := strings.HasPrefix(f.Rule, "XPATH-")
+		if (cross && f.Path != "") || (!cross && f.Path != reconcile.PathA && f.Path != reconcile.PathB) {
+			out = append(out, fmt.Sprintf("finding %s has path %q: in a dual-path run a path finding names path A or B and a cross-path finding none", f.Rule, f.Path))
+			break
+		}
 	}
 	return out
 }
@@ -334,15 +419,28 @@ func ruleSetDetail(rs reconcile.RuleSet, plan *Plan, problems []string) string {
 // error-taxonomy category in rule set rs, and that every request row it links is a row of collection.json whose
 // capture (if any) is shipped in the pack, as is the finding's own raw capture. have is the set of
 // capture digests in the pack.
+//
+// In a dual-path run (ADR-0017) a finding of path B links rows of collection.json → pathB; a
+// finding of path A, a cross-path finding or a single-path finding links rows of collection.json.
 func checkFindingLinks(rs reconcile.RuleSet, findings []reconcile.Finding, col *provider.Collection, have map[string]bool) (bool, string) {
-	rows := map[int]provider.RequestRecord{}
-	for _, r := range col.Telemetry.Requests {
-		rows[r.Seq] = r
+	rowsOf := func(c *provider.Collection) map[int]provider.RequestRecord {
+		m := map[int]provider.RequestRecord{}
+		if c != nil {
+			for _, r := range c.Telemetry.Requests {
+				m[r.Seq] = r
+			}
+		}
+		return m
 	}
+	rowsA, rowsB := rowsOf(col), rowsOf(col.PathB)
 	var bad []string
 	links := 0
 	for i, f := range findings {
 		where := fmt.Sprintf("finding %d (%s)", i, f.Rule)
+		rows, file := rowsA, FileCollection
+		if f.Path == reconcile.PathB {
+			rows, file = rowsB, FileCollection+" pathB"
+		}
 		if r, ok := rs.Rule(f.Rule); !ok || f.Category != r.Category {
 			bad = append(bad, where+": category does not match the rule")
 		}
@@ -357,7 +455,7 @@ func checkFindingLinks(rs reconcile.RuleSet, findings []reconcile.Finding, col *
 			row, ok := rows[s]
 			switch {
 			case !ok:
-				bad = append(bad, fmt.Sprintf("%s: request %d is not a row of %s", where, s, FileCollection))
+				bad = append(bad, fmt.Sprintf("%s: request %d is not a row of %s", where, s, file))
 			case row.CaptureRef != "" && !have[row.CaptureRef]:
 				bad = append(bad, fmt.Sprintf("%s: capture of request %d not in the pack", where, s))
 			}
@@ -609,6 +707,10 @@ func (r *Report) Text() string {
 		fmt.Fprintf(&b, "Recorded test verdict: %s (%d findings) for %s/%s fixture %s@%s.\n",
 			r.Manifest.Results.Verdict, len(r.Manifest.Results.Findings), r.Manifest.Provider, r.Manifest.EvidenceType,
 			r.Manifest.Fixture.Name, r.Manifest.Fixture.Version)
+		if line := reconcile.PathsSummary(&r.Manifest.Results); line != "" {
+			// Dual-path run (ADR-0017): each path's verdict and the comparison (PRD FR-REC-05).
+			fmt.Fprintf(&b, "Dual-path run: %s.\n", line)
+		}
 		if a := r.Manifest.CriteriaAssessment; a != nil {
 			fmt.Fprintf(&b, "Acceptance criteria (%s): %s\n", a.Version, a.Summary())
 		}

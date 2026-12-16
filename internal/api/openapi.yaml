@@ -1568,7 +1568,7 @@ components:
       type: object
       additionalProperties: false
       required: [schema, runId, provider, evidenceType, tenant, fixture, recipe, ruleSet, engineVersion, collectorVersion,
-        collectionStarted, collectionEnded, counts, verdict, findings, findingsByRule, seedCheck, criteriaAssessment, resultHash,
+        collectionStarted, collectionEnded, counts, verdict, findings, findingsByRule, seedCheck, criteriaAssessment, dualPath, resultHash,
         configurationFingerprint, configurationComponents, build, tsa, tsaIdentity, wording]
       properties:
         schema: {type: string}
@@ -1622,6 +1622,14 @@ components:
           oneOf:
             - {$ref: "#/components/schemas/CriteriaAssessment"}
             - {type: "null"}
+        dualPath:
+          description: >-
+            Per-path and cross-path outcome of a dual official-path run (ADR-0017, rule sets from rs-1.5.0; PRD FR-REC-05),
+            recomputed offline by check V14; null for a single-path run. The run's verdict is the worst of the two path verdicts
+            and the cross-path verdict.
+          oneOf:
+            - {$ref: "#/components/schemas/DualPath"}
+            - {type: "null"}
         resultHash: {type: string}
         configurationFingerprint: {type: string, description: "SHA-256 of the configuration fingerprint components."}
         configurationComponents:
@@ -1648,6 +1656,64 @@ components:
             - {$ref: "#/components/schemas/TSAIdentity"}
             - {type: "null"}
         wording: {type: string}
+    DualPath:
+      description: >-
+        Two official paths of one run, each reconciled against the same ground truth, and compared with each other. Top-level
+        counts of the manifest are path A's; its findings and findingsByRule cover both paths and the cross-path findings.
+      type: object
+      additionalProperties: false
+      required: [paths, crossPath]
+      properties:
+        paths:
+          description: Path A (the plan's recipe), then path B (plan.pathB).
+          type: array
+          items: {$ref: "#/components/schemas/PathResult"}
+        crossPath: {$ref: "#/components/schemas/CrossPath"}
+    PathResult:
+      description: One path reconciled against the ground truth by the run's rule set.
+      type: object
+      additionalProperties: false
+      required: [path, recipe, method, verdict, expectedItems, collectedItems, matchedItems, findings, findingsByRule, signatures]
+      properties:
+        path: {type: string, enum: [A, B]}
+        recipe: {type: string}
+        method: {type: string, description: "Collection method of the path's recipe, e.g. list or list-raw."}
+        verdict: {$ref: "#/components/schemas/Verdict"}
+        expectedItems: {type: integer, minimum: 0}
+        collectedItems: {type: integer, minimum: 0}
+        matchedItems: {type: integer, minimum: 0}
+        findings: {type: integer, minimum: 0}
+        findingsByRule:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [rule, count]
+            properties:
+              rule: {type: string}
+              count: {type: integer}
+        signatures:
+          description: Drift signatures of the path's findings outside documented known limitations (ending in |A or |B), sorted.
+          type: array
+          items: {type: string}
+    CrossPath:
+      description: The two paths compared with each other (rules XPATH-001 and XPATH-002).
+      type: object
+      additionalProperties: false
+      required: [itemsCompared, inBoth, onlyA, onlyB, childrenCompared, valuesCompared, disagreements, verdict, signatures]
+      properties:
+        itemsCompared: {type: integer, minimum: 0, description: "Ground-truth items in scope."}
+        inBoth: {type: integer, minimum: 0}
+        onlyA: {type: integer, minimum: 0}
+        onlyB: {type: integer, minimum: 0}
+        childrenCompared: {type: integer, minimum: 0}
+        valuesCompared: {type: integer, minimum: 0}
+        disagreements: {type: integer, minimum: 0, description: "Cross-path findings outside documented known limitations."}
+        verdict: {$ref: "#/components/schemas/Verdict"}
+        signatures:
+          description: Drift signatures of the cross-path findings outside documented known limitations, sorted.
+          type: array
+          items: {type: string}
     BuildSummary:
       description: Go build information of the sealing binary (runtime/debug.BuildInfo) and the SHA-256 of its executable.
       type: object

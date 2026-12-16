@@ -104,7 +104,7 @@ func buildPackAfterSeed(t *testing.T, p sim.Profile, after *sim.Profile, baselin
 	}
 	b.out, err = campaign.Run(context.Background(), campaign.Config{
 		Provider: prov, GroundTruth: gt, Store: store, Signer: b.signer, TSA: tsa, TSARootPEM: tsa.RootPEM, KeyHistory: history,
-		PackDir: b.dir, Now: now, BaselineSchema: baseline, Build: setup.build,
+		PackDir: b.dir, Now: now, BaselineSchema: baseline, Build: setup.build, PathB: setup.pathB,
 		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: "sim-chat-core", Method: "list",
 			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
 	})
@@ -118,12 +118,14 @@ func buildPackAfterSeed(t *testing.T, p sim.Profile, after *sim.Profile, baselin
 type packSetup struct {
 	tsa   *evidence.LocalTSA    // nil: a new development TSA
 	build *evidence.BuildRecord // nil: the test binary's own build (evidence.CurrentBuild)
+	pathB *provider.Recipe      // a second official path (dual-path run, ADR-0017); nil: none
 }
 
 type packOption func(*packSetup)
 
 func withTSA(tsa *evidence.LocalTSA) packOption    { return func(s *packSetup) { s.tsa = tsa } }
 func withBuild(b *evidence.BuildRecord) packOption { return func(s *packSetup) { s.build = b } }
+func withPathB(r provider.Recipe) packOption       { return func(s *packSetup) { s.pathB = &r } }
 
 func (b built) strict() evidence.VerifyOptions {
 	pool, err := evidence.PoolFromPEM(b.tsa.RootPEM)

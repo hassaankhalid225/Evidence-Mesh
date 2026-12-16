@@ -24,12 +24,27 @@ import (
 // verdict policy. The verifier recomputes it (check V20).
 
 // CriteriaVersion identifies the derivation and assessment rules in this file. A change to how
-// criteria are derived or assessed needs a new version, and the verifier keeps every released one
-// (today only this one), as it keeps every released rule set.
-const CriteriaVersion = "ac-1.0.0"
+// criteria are derived or assessed needs a new version, and the verifier keeps every released one,
+// as it keeps every released rule set.
+//
+// ac-1.0.0: one criterion per rule of the catalogue (except transport, the field rules and
+// STRUCT-001 without a baseline) and one per compared field. ac-1.1.0 (ADR-0017) adds: the
+// cross-path rules (XPATH-*) get a criterion only when the plan registers a second path, and in a
+// dual-path plan every other criterion counts the findings of both paths. Assessment is the same
+// in both versions.
+const CriteriaVersion = "ac-1.1.0"
 
-// ReleasedCriteriaVersions lists the criteria versions this verifier can assess.
-var ReleasedCriteriaVersions = []string{CriteriaVersion}
+// ReleasedCriteriaVersions lists the criteria versions this verifier can assess, oldest first.
+var ReleasedCriteriaVersions = []string{"ac-1.0.0", CriteriaVersion}
+
+// CriteriaOptions are the plan properties the derivation depends on besides the ground truth,
+// recipe and rule set.
+type CriteriaOptions struct {
+	// Baseline: the plan registers a raw-schema baseline (only then is STRUCT-001 assessed).
+	Baseline bool
+	// DualPath: the plan registers a second official path (only then are XPATH-* assessed).
+	DualPath bool
+}
 
 // Criterion sources.
 const (
@@ -186,19 +201,24 @@ var fieldRules = map[string]bool{
 	"MEAN-001": true, "MEAN-004": true, "TIME-001": true, "TIME-002": true, "CAPT-001": true, "FIELD-001": true,
 }
 
+// crossPathRules compare the two paths of a dual-path run (rs-1.5.0); they have a criterion only
+// when the plan registers a second path (ac-1.1.0).
+var crossPathRules = map[string]bool{"XPATH-001": true, "XPATH-002": true}
+
 // transportRule is not an assertion about the evidence: degraded transport makes a failing run
 // INCONCLUSIVE under the verdict policy, but it is no non-conformity of the collected records.
 const transportRule = "XPORT-001"
 
 // DeriveCriteria derives the per-assertion acceptance criteria for a run of recipe r against the
-// ground truth gt under the rule set rs. baseline says whether the plan registers a raw-schema
-// baseline (only then is STRUCT-001 assessed). profile is optional. The result depends only on
-// its inputs.
-func DeriveCriteria(gt *provider.GroundTruth, r provider.Recipe, rs reconcile.RuleSet, baseline bool, profile *RequirementProfile) (*AssertionCriteria, error) {
+// ground truth gt under the rule set rs. o says whether the plan registers a raw-schema baseline
+// (only then is STRUCT-001 assessed) and a second path (only then are the cross-path rules
+// assessed). profile is optional. The result depends only on its inputs.
+func DeriveCriteria(gt *provider.GroundTruth, r provider.Recipe, rs reconcile.RuleSet, o CriteriaOptions, profile *RequirementProfile) (*AssertionCriteria, error) {
 	sc := scopeOf(gt, r)
 	ac := &AssertionCriteria{Version: CriteriaVersion, Note: PurposeBuiltNote, Criteria: []Criterion{}}
 	for _, rule := range rs.Rules() {
-		if rule.ID == transportRule || fieldRules[rule.ID] || (rule.ID == "STRUCT-001" && !baseline) {
+		if rule.ID == transportRule || fieldRules[rule.ID] || (rule.ID == "STRUCT-001" && !o.Baseline) ||
+			(crossPathRules[rule.ID] && !o.DualPath) {
 			continue
 		}
 		c := Criterion{ID: "AC-" + rule.ID, Rules: []string{rule.ID}, Source: SourceRuleCatalogue,
@@ -212,6 +232,14 @@ func DeriveCriteria(gt *provider.GroundTruth, r provider.Recipe, rs reconcile.Ru
 			c.Population, c.Unit = intp(sc.children), UnitChildren
 		case "COMP-005", "COMP-006":
 			c.Population, c.Unit = intp(sc.containers), UnitContainers
+		case "XPATH-001":
+			c.Assertion = "Both pre-registered official paths return the same expected items and child objects in scope."
+			c.Population, c.Unit = intp(sc.items), UnitItems
+		case "XPATH-002":
+			c.Assertion = "Both pre-registered official paths return the same value for every compared field of the items they both return."
+		}
+		if o.DualPath && !crossPathRules[rule.ID] {
+			c.Assertion += " (Checked on each of the two pre-registered paths.)"
 		}
 		ac.Criteria = append(ac.Criteria, c)
 	}
@@ -220,6 +248,9 @@ func DeriveCriteria(gt *provider.GroundTruth, r provider.Recipe, rs reconcile.Ru
 		c := Criterion{ID: "AC-FIELD-" + fk.kind + "." + fk.field, Kind: fk.kind, Field: fk.field, Rules: fc.rules(),
 			Population: intp(fc.values), Unit: UnitValues, Source: SourceFixtureCatalogue,
 			Assertion: fmt.Sprintf("Field %q of every expected %s %s.", fk.field, fk.kind, fc.describe())}
+		if o.DualPath {
+			c.Assertion += " (Checked on each of the two pre-registered paths.)"
+		}
 		ac.Criteria = append(ac.Criteria, c)
 	}
 	if err := applyProfile(ac, profile); err != nil {
@@ -663,7 +694,15 @@ func checkCriteria(plan *Plan, man *Manifest, rs reconcile.RuleSet, res *reconci
 	case man.CriteriaAssessment == nil:
 		return false, "the plan pre-registers acceptance criteria, but the manifest carries no assessment"
 	}
-	if p := criteriaProblems(plan.AssertionCriteria, rs); len(p) > 0 {
+	p := criteriaProblems(plan.AssertionCriteria, rs)
+	for _, c := range plan.AssertionCriteria.Criteria {
+		for _, r := range c.Rules {
+			if crossPathRules[r] && (plan.PathB == nil || plan.AssertionCriteria.Version == "ac-1.0.0") {
+				p = append(p, fmt.Sprintf("criterion %s names cross-path rule %s, but the plan registers no second path under %s criteria", c.ID, r, plan.AssertionCriteria.Version))
+			}
+		}
+	}
+	if len(p) > 0 {
 		return false, strings.Join(p, "; ")
 	}
 	want, err := AssessCriteria(plan.AssertionCriteria, res, man.ResultHash, gt)

@@ -22,6 +22,12 @@ import (
 
 func makePack(t *testing.T, p sim.Profile) string {
 	t.Helper()
+	return makeDualPack(t, p, nil)
+}
+
+// makeDualPack is makePack with a second official path (ADR-0017) when pathB is not nil.
+func makeDualPack(t *testing.T, p sim.Profile, pathB *provider.Recipe) string {
+	t.Helper()
 	set, err := fixture.LoadFile(filepath.Join("..", "..", "fixtures", "sim", "sim-chat-core.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +48,7 @@ func makePack(t *testing.T, p sim.Profile) string {
 	_, err = campaign.Run(context.Background(), campaign.Config{Provider: prov, GroundTruth: gt, Store: store, Signer: signer,
 		TSA: tsa, TSARootPEM: tsa.RootPEM, PackDir: dir,
 		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: "sim-chat-core", Method: "list", PageSize: 10,
-			IncludeDeleted: true, IncludeHistory: true, DownloadContent: true}})
+			IncludeDeleted: true, IncludeHistory: true, DownloadContent: true}, PathB: pathB})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,4 +185,50 @@ func TestReportShowsBuildAndTSA(t *testing.T) {
 	}
 	_, text := renderTwice(t, "run-build", func() ([]byte, error) { return RenderPDF(d) })
 	wantAll(t, text, wants...)
+}
+
+// simExport is the simulator's second official path, with the same scope as makePack's recipe.
+func simExport() *provider.Recipe {
+	return &provider.Recipe{Name: "sim-export-all", Provider: "sim", EvidenceType: "sim-chat-core", Method: sim.MethodExport,
+		IncludeDeleted: true, IncludeHistory: true, DownloadContent: true}
+}
+
+// A dual-path run's report shows each path's verdict and counts, the comparison of the two paths,
+// and the path of every finding (PRD FR-REC-05); a single-path report shows none of it.
+func TestReportShowsDualPathResults(t *testing.T) {
+	dir := makeDualPack(t, sim.NamedProfiles()[sim.ExportDropsProfile], simExport())
+	d, err := Build(dir, evidence.VerifyOptions{}, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Paths) != 2 || d.Paths[0].Verdict != "PASS" || d.Paths[1].Verdict != "FAIL" || d.Paths[0].Findings != 0 || d.Paths[1].Findings == 0 {
+		t.Fatalf("paths %+v", d.Paths)
+	}
+	html, err := RenderHTML(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(html)
+	for _, want := range []string{"Dual official-path results", "Recipe (path A)", "Recipe (path B)", "sim-export-all (export)",
+		"only by path A", "XPATH-001", d.Rules["XPATH-001"].Name, "<small>path B</small>", "<small>both paths</small>",
+		"A second official path of the same containers"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("report lacks %q", want)
+		}
+	}
+	_, text := renderTwice(t, "dual-path", func() ([]byte, error) { return RenderPDF(d) })
+	wantAll(t, text, "Dual official-path results", "Recipe (path B)", "sim-export-all (export)", "XPATH-001", "path B", "both paths",
+		d.CrossPath)
+
+	single, err := Build(makePack(t, sim.DefaultProfile()), evidence.VerifyOptions{}, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	html, err = RenderHTML(single)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if single.Paths != nil || strings.Contains(string(html), "Dual official-path") || strings.Contains(string(html), "(path A)") {
+		t.Error("a single-path report shows dual-path results")
+	}
 }

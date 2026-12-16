@@ -687,3 +687,54 @@ func TestSilentCapProfileMatchesRegistryEntry(t *testing.T) {
 		t.Fatalf("cap kind %q not in the catalogue", caps[0].Kind)
 	}
 }
+
+// The export path (the simulator's second official path, ADR-0017) returns every item of a
+// container in one response, oldest first, with a total that agrees with what it returns.
+// Under ExportDropsNewest it silently leaves the newest item out; the listing still returns it.
+func TestExportPath(t *testing.T) {
+	tn := newTenant(t, DefaultProfile())
+	cid, want := tn.mailbox(4)
+	var er exportResp
+	tn.ok(http.MethodGet, "/api/containers/"+cid+"/export", nil, &er)
+	if got := ids(er.Items); !reflect.DeepEqual(got, want) || er.Total != len(want) {
+		t.Fatalf("export items %v total %d, want %v", got, er.Total, want)
+	}
+
+	tn.srv.SetProfile(NamedProfiles()[ExportDropsProfile])
+	er = exportResp{}
+	tn.ok(http.MethodGet, "/api/containers/"+cid+"/export", nil, &er)
+	if got := ids(er.Items); !reflect.DeepEqual(got, want[:3]) || er.Total != 3 {
+		t.Fatalf("export-drops-item: items %v total %d, want %v and a total that hides the loss", got, er.Total, want[:3])
+	}
+	if got := ids(tn.list(cid, "").Items); !reflect.DeepEqual(got, want) {
+		t.Fatalf("export-drops-item changed the listing: %v", got)
+	}
+	if status, _, _ := tn.do(http.MethodGet, "/api/containers/nope/export", nil); status != http.StatusNotFound {
+		t.Errorf("unknown container: HTTP %d", status)
+	}
+}
+
+// Collect with MethodExport issues one export request per container (no paging) and records the
+// reported totals; an unknown method is refused.
+func TestCollectExport(t *testing.T) {
+	tn := newTenant(t, DefaultProfile())
+	cid, want := tn.mailbox(3)
+	p := &Provider{BaseURL: tn.hs.URL, Client: tn.hs.Client(), Tenant: "tenant-unit", MaxRetries: 1}
+	gt := &provider.GroundTruth{ContainerIDs: map[string]string{"inbox": cid}}
+	col, err := p.Collect(context.Background(), gt, provider.Recipe{Name: "sim-export-all", Method: MethodExport}, capture.NewMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range col.Items {
+		got = append(got, it.ProviderID)
+	}
+	if !reflect.DeepEqual(got, want) || len(col.Telemetry.Requests) != 1 || col.Telemetry.ReportedTotals["inbox"] != 3 ||
+		!strings.Contains(col.Telemetry.Requests[0].Endpoint, "/api/containers/"+cid+"/export?") {
+		t.Fatalf("items %v, requests %+v, totals %v", got, col.Telemetry.Requests, col.Telemetry.ReportedTotals)
+	}
+	if _, err := p.Collect(context.Background(), gt, provider.Recipe{Method: "delta", PageSize: 10}, capture.NewMemory()); err == nil ||
+		!strings.Contains(err.Error(), "delta") {
+		t.Errorf("unknown method: %v", err)
+	}
+}

@@ -124,10 +124,10 @@ func TestDriftIssueDetail(t *testing.T) {
 			}
 		}
 		// Configuration: both fingerprints recorded and equal (same build), and the hash is the
-		// manifest's configurationFingerprint.
+		// manifest's configurationFingerprint. Every component but pathB (single-path runs).
 		c := d.Config
 		if c.Baseline == nil || !c.Compared || len(c.Changed) != 0 || !c.Baseline.Recorded || !c.FirstSeen.Recorded ||
-			c.Baseline.RunID != ts.chat[0] || c.FirstSeen.RunID != ts.chat[1] || len(c.FirstSeen.Components) != len(evidence.FingerprintComponents) {
+			c.Baseline.RunID != ts.chat[0] || c.FirstSeen.RunID != ts.chat[1] || len(c.FirstSeen.Components) != len(evidence.FingerprintComponents)-1 {
 			t.Fatalf("configuration %+v", c)
 		}
 		rd := decode[RunDetail](t, get(t, s, "/api/v1/runs/"+ts.chat[1]))

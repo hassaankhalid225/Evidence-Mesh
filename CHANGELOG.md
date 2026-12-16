@@ -5,6 +5,39 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Dual official-path runs** (PRD F-REC-04, FR-REC-05; ADR-0017), rule set **`rs-1.5.0`**.
+  - The signed plan can pre-register a second official path to the same containers
+    (`plan.pathB`: same provider, evidence type, containers and deleted-item setting, another
+    method). One run collects both paths (`collection.json` → `pathB`, `manifest.pathB`,
+    fingerprint component `pathB`).
+  - Each path is reconciled against the same ground truth by the same rules; findings carry
+    `path` `A` or `B` (drift signatures end in `|A` or `|B`). The two paths are then compared by
+    two new rules: **XPATH-001** (an item or child in scope returned by one path and not the
+    other, unless a documented limitation covers the miss) and **XPATH-002** (a compared field
+    differs between the paths). `results.paths` gives each path's verdict and statistics,
+    `results.crossPath` the comparison.
+  - Verdict: the worst of path A, path B and the cross-path verdict (FAIL, INCONCLUSIVE, WARN,
+    PASS); SEED_INCOMPLETE still takes precedence. A single-path run is computed exactly as under
+    `rs-1.4.0`. New catalogue (22 rules), hash `72b00a14…5f7a1`; earlier rule sets keep their
+    frozen catalogue and every earlier committed test pack still verifies.
+  - Verifier: V09 (path B as pre-registered), V10 (no dual-path field before `rs-1.5.0`;
+    consistency, comparable pair, no listing cap, path tags under it), V12 (path B root, item and
+    request counts), V13 (path B captures), V14 (both paths and the comparison recomputed), V18
+    (path-B findings link path B's request rows). Criteria version **`ac-1.1.0`**: AC-XPATH-001/002
+    only in dual-path plans.
+  - Shown in the run report (HTML and PDF: path B's recipe, a per-path results table, the
+    comparison, each finding's path), `emverify` output and V14 detail, and the API run detail
+    (`manifest.dualPath`, shown on the web run page).
+  - Simulator: export path (`GET /api/containers/{id}/export`, method `export`) and profile
+    `export-drops-item` (the export path silently omits the newest item of every container).
+    `emctl demo --path-b export`.
+  - Gmail: `list` (`format=full`) and `list-raw` (`format=raw`) run as two paths against the
+    contract fake; live agreement is UNVERIFIED.
+  - Committed test packs `internal/evidence/testdata/rulesets/rs-1.5.0/` (seed-item-lost) and
+    `rs-1.5.0/dual-path/` (export-drops-item: FAIL, path A PASS, path B FAIL).
+  - **Not built:** Purview eDiscovery export, Google Vault export and Slack workspace export
+    paths (they need E5 / Vault licences or workspace export on real tenants); per-path listing
+    caps.
 - **Compare any two runs' configuration** (PRD FR-EVD-04) in the web app: `/runs/compare?a=&b=`
   shows every configuration fingerprint component of both runs side by side with its hash, which
   components changed or are recorded for one run only, and the changed values as a line diff.

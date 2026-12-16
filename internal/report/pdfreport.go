@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 	"github.com/hassaankhalid225/evidence-mesh/internal/report/pdf"
 )
@@ -74,8 +75,11 @@ func RenderPDF(d *Data) ([]byte, error) {
 		{Key: "Collector", Value: pdf.Plain(m.Versions.Collector)},
 		{Key: "Rule set", Value: pdf.Line(pdf.T(m.Versions.RuleSet+" (catalogue "), pdf.M(shorten(d.Plan.RuleCatalogueHash, 16)), pdf.T(")"))},
 		{Key: "Normalisers", Value: pdf.Plain(strings.Join(m.Versions.Normalizers, ", "))},
-		{Key: "Recipe", Value: pdf.Plain(fmt.Sprintf("%s — method %s, page size %d, include deleted %t, include history %t, download content %t",
-			r.Name, r.Method, r.PageSize, r.IncludeDeleted, r.IncludeHistory, r.DownloadContent))},
+		{Key: "Recipe", Value: pdf.Plain(recipeLine(r))},
+	}
+	if b := m.PathB; b != nil {
+		cfg[len(cfg)-1].Key = "Recipe (path A)"
+		cfg = append(cfg, pdf.KV{Key: "Recipe (path B)", Value: pdf.Plain(recipeLine(b.Recipe))})
 	}
 	for _, k := range sortedKeys(m.Configuration.APIMeta) {
 		cfg = append(cfg, pdf.KV{Key: "API: " + k, Value: pdf.Line(pdf.M(m.Configuration.APIMeta[k]))})
@@ -206,6 +210,24 @@ func RenderPDF(d *Data) ([]byte, error) {
 			" and recomputed offline by check V20. A criterion is met when its findings outside documented known limitations do not exceed " +
 			"its threshold; when the seeded ground truth is not proven intact (SEED_INCOMPLETE), no criterion is assessed."))
 	}
+	if len(d.Paths) > 0 {
+		doc.Heading(pdf.Plain("Dual official-path results"))
+		doc.Para(pdf.Plain("Both paths were collected in this run and reconciled against the same ground truth by the same rules; the two " +
+			"paths were then compared with each other. The verdict above is the worst of the two path verdicts and the cross-path verdict."))
+		pt := pdf.Table{Columns: []pdf.Column{{Header: "Path", Width: 0.6}, {Header: "Recipe (method)", Width: 2.2}, {Header: "Verdict", Width: 1.2},
+			{Header: "Items expected / collected / matched", Width: 1.6, Align: pdf.Right}, {Header: "Fields compared", Width: 1, Align: pdf.Right},
+			{Header: "Findings outside limitations", Width: 1.1, Align: pdf.Right}}}
+		for _, p := range d.Paths {
+			pt.Rows = append(pt.Rows, []pdf.Text{pdf.Plain(p.Path), pdf.Line(pdf.M(p.Recipe + " (" + p.Method + ")")),
+				pdf.Line(pdf.B(p.Verdict).In(verdictColor(p.VerdictClass))),
+				pdf.Plain(fmt.Sprintf("%d / %d / %d", p.Expected, p.Collected, p.Matched)), pdf.Plain(strconv.Itoa(p.Fields)),
+				pdf.Plain(strconv.Itoa(p.Findings))})
+		}
+		doc.Table(pt)
+		doc.Para(pdf.Plain(d.CrossPath))
+		doc.Small(pdf.Plain("Each finding below names its path. A path-B finding links the request rows of path B's collection " +
+			"(collection.json, field pathB); a cross-path finding cites the capture of the observation it compares."))
+	}
 	if d.Seed != "" {
 		doc.Heading(pdf.Plain("Seed verification"))
 		doc.Para(pdf.Plain(d.Seed))
@@ -221,7 +243,7 @@ func RenderPDF(d *Data) ([]byte, error) {
 		for _, f := range d.Findings {
 			rule := d.Rules[f.Rule]
 			ft.Rows = append(ft.Rows, []pdf.Text{
-				pdf.Line(pdf.T(f.Rule+"\n"), pdf.T(rule.Name).In(pdf.Muted)),
+				ruleCell(f, rule),
 				pdf.Line(severitySpan(f.Severity)),
 				pdf.Plain(category(f)),
 				pdf.Line(pdf.M(subject(f))), pdf.Line(pdf.M(f.Expected)), pdf.Line(pdf.M(f.Observed)),
@@ -239,7 +261,7 @@ func RenderPDF(d *Data) ([]byte, error) {
 		lt := pdf.Table{Columns: []pdf.Column{{Header: "Rule", Width: 1}, {Header: "Limitation", Width: 1.2}, {Header: "Subject", Width: 1.8}, {Header: "Explanation", Width: 2.5},
 			{Header: "Evidence", Width: 1.3}}}
 		for _, f := range d.Limited {
-			lt.Rows = append(lt.Rows, []pdf.Text{pdf.Plain(f.Rule), pdf.Plain(f.Limitation), pdf.Line(pdf.M(subject(f))), pdf.Plain(f.Explanation),
+			lt.Rows = append(lt.Rows, []pdf.Text{pdf.Plain(strings.TrimSpace(f.Rule + "\n" + pathTag(f))), pdf.Plain(f.Limitation), pdf.Line(pdf.M(subject(f))), pdf.Plain(f.Explanation),
 				pdf.Line(pdf.M(evidenceLinks(f)))})
 		}
 		doc.Table(lt)
@@ -424,6 +446,21 @@ func checksTable(checks []evidence.Check) pdf.Table {
 			out = pdf.B("PASS with warning").In(pdf.Warn)
 		}
 		t.Rows = append(t.Rows, []pdf.Text{pdf.Plain(c.ID + " " + c.Title), pdf.Line(out), pdf.Line(pdf.M(c.Detail))})
+	}
+	return t
+}
+
+// recipeLine describes a recipe on one line (configuration section).
+func recipeLine(r provider.Recipe) string {
+	return fmt.Sprintf("%s — method %s, page size %d, include deleted %t, include history %t, download content %t",
+		r.Name, r.Method, r.PageSize, r.IncludeDeleted, r.IncludeHistory, r.DownloadContent)
+}
+
+// ruleCell is a finding's rule with its name and, in a dual-path run, its path.
+func ruleCell(f reconcile.Finding, rule reconcile.Rule) pdf.Text {
+	t := pdf.Line(pdf.T(f.Rule+"\n"), pdf.T(rule.Name).In(pdf.Muted))
+	if p := pathTag(f); p != "" {
+		t = append(t, pdf.T("\n"+p).In(pdf.Muted))
 	}
 	return t
 }

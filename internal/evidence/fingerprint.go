@@ -18,14 +18,17 @@ type ConfigFingerprint struct {
 	Components map[string]string `json:"components"` // component name → SHA-256 of its canonical JSON
 }
 
-// FingerprintComponents lists the component names in a fingerprint, in order. The last four are
+// FingerprintComponents lists the component names in a fingerprint, in order. The last five are
 // optional and present only when the manifest records them, so packs sealed before they existed
 // recompute exactly as before: "scopes" (PRD FR-SEED-04: declared and granted scopes,
 // configuration.scopes), "build" and "dependencies" (PRD FR-EVD-04: build digest and
 // SDK/client library versions, configuration.build) and "tsa" (PRD FR-EVD-04: TSA identity,
 // configuration.tsaIdentity).
+//
+// "pathB" (ADR-0017, rule set rs-1.5.0) is the recipe of the second path of a dual-path run
+// (manifest.pathB.recipe), present only in dual-path runs.
 var FingerprintComponents = []string{"engine", "ruleSet", "collector", "normalizers", "fixture", "recipe", "api", "tenant", "environment",
-	"scopes", "build", "dependencies", "tsa"}
+	"scopes", "build", "dependencies", "tsa", "pathB"}
 
 // NotAttributableComponents are fingerprint components that describe the run but cannot change
 // what it collects or how its results are computed, so drift attribution (PRD FR-DRF-06: "the
@@ -71,6 +74,9 @@ func ComputeFingerprint(m *Manifest) (ConfigFingerprint, error) {
 	}
 	if t := m.Configuration.TSAIdentity; t != nil {
 		parts["tsa"] = t
+	}
+	if m.PathB != nil {
+		parts["pathB"] = m.PathB.Recipe
 	}
 	fp := ConfigFingerprint{Components: map[string]string{}}
 	for _, name := range FingerprintComponents {

@@ -46,6 +46,10 @@ var RecommendedActions = map[string]string{
 		"order observed differs from the order of creation.",
 	"XPORT-001": "Consider reviewing provider throttling and server errors in the period, and repeating the collection " +
 		"where they coincide with your own collections.",
+	"XPATH-001": "Consider checking which of the two official paths your own collections use, since one path returned " +
+		"the item or attachment named in the signature and the other did not.",
+	"XPATH-002": "Consider checking which of the two official paths your own collections use, since the two paths " +
+		"returned different values for the field named in the signature.",
 }
 
 // RecommendedActionNote is printed with every recommended action.

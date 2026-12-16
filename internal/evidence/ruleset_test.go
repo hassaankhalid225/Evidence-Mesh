@@ -37,6 +37,10 @@ import (
 //	          --fixtures <dir holding only fixtures/probes/sim/sim-chat-listing-cap.yaml> --drift
 //	          silent-listing-cap`: PASS with one COMP-001 finding classed expected under the
 //	          documented cap sim-chat-listing-cap
+//	rs-1.5.0: 65fc9c0 (sealed by a build of 510c03c), seed-item-lost: SEED_INCOMPLETE; and
+//	          dual-path/: `emctl demo --fixtures <dir holding only fixtures/sim/sim-files-core.yaml>
+//	          --path-b export --drift export-drops-item`: FAIL, path A PASS, path B FAIL, one
+//	          XPATH-001 for each item the export path drops (ADR-0017)
 //
 // seed-item-lost loses one seeded file from the simulated tenant after seeding: FAIL under rs-1.0.0
 // (no seed verification), SEED_INCOMPLETE under rs-1.1.0. Only public keys and certificates are
@@ -47,6 +51,7 @@ var committedVerdicts = map[string]reconcile.Verdict{
 	"rs-1.2.0": reconcile.SeedIncomplete,
 	"rs-1.3.0": reconcile.SeedIncomplete,
 	"rs-1.4.0": reconcile.SeedIncomplete,
+	"rs-1.5.0": reconcile.SeedIncomplete,
 }
 
 // committedPack returns the committed test pack of a rule set (sub: further path elements, e.g.

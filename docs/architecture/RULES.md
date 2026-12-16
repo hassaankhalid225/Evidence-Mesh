@@ -1,4 +1,4 @@
-# Reconciliation & drift rule catalogue — rule set `rs-1.3.0`
+# Reconciliation & drift rule catalogue — rule set `rs-1.5.0`
 
 _Status: draft v1 · 2026-12-15_
 
@@ -59,7 +59,7 @@ Field definitions: `EVIDENCE_PACK_SPEC.md` §6.1; the verifier checks them (V18)
 ## Rules
 
 <!-- BEGIN GENERATED RULE TABLE (emctl rules) -->
-Rule set **`rs-1.4.0`**.
+Rule set **`rs-1.5.0`**.
 
 | ID | Name | Fires when | Class | Severity | Error category |
 |---|---|---|---|---|---|
@@ -83,6 +83,8 @@ Rule set **`rs-1.4.0`**.
 | STRUCT-001 | Raw schema changed | The JSON paths/types of raw responses differ from the baseline fingerprint. | structure | minor | misinterpretation |
 | ORDER-001 | Order changed | The kind is declared ordered and the collection order differs from creation order. | structure | minor | inaccuracy:association |
 | XPORT-001 | Degraded transport | Throttling (429) or server errors (5xx) occurred during collection. | transport | info | none |
+| XPATH-001 | Paths disagree on presence | An item or child object in scope is returned by one pre-registered official path and not by the other, and the miss is not covered by a documented known limitation. | completeness | major | incompleteness |
+| XPATH-002 | Paths disagree on a value | An item or child object returned by both official paths has different canonical values for a compared field. | meaning | minor | inaccuracy:alteration |
 <!-- END GENERATED RULE TABLE -->
 
 ## Verdict
@@ -103,6 +105,31 @@ Evaluated in this order; the first that applies is the verdict.
   provider's documented settle window.)_
 - **WARN**: only `structure`/`identity` findings, minor completeness/meaning findings, or `cosmetic` findings of severity ≥ minor (e.g. precision loss).
 - **PASS**: otherwise.
+
+## Dual official-path runs (since `rs-1.5.0`, PRD F-REC-04, FR-REC-05, ADR-0017)
+A plan may pre-register a second official path (`plan.pathB`) next to its recipe (path A). Both
+paths collect the same containers; each is reconciled against the same ground truth by every rule
+above, and each finding carries its path (`path`: `A` or `B`; the drift signature ends in `|A` or
+`|B`). The two paths are then compared with each other, item by item in ground-truth order:
+
+- **XPATH-001** fires once per item (or child object of an item returned by both) in scope that
+  one path returned and the other did not, unless the miss on that path is a COMP-001 (COMP-004)
+  finding classed `expected` by a documented known limitation. `expected` / `observed` say
+  `returned` or `not returned` for path A / path B; `rawRef` is the capture of the item returned.
+- **XPATH-002** fires once per field (mode not `ignore`) of an item or child returned by both paths
+  whose canonical value differs between them or is set on one path only, whether or not the
+  fixture sets the field. `expected` is path A's value, `observed` path B's (`(absent)` when
+  unset); `rawRef` is path B's item.
+
+Cross-path findings carry no `path` and no request rows. Verdicts: each path's verdict is the
+policy above over its own findings; the cross-path verdict is the policy over the XPATH findings,
+with degraded transport on either path counting as degraded; the run's verdict is the worst of the
+three in the order **FAIL, INCONCLUSIVE, WARN, PASS** (a conclusive FAIL on one path is not hidden
+by degraded transport on the other). SEED_INCOMPLETE (one seed check and one stability re-read
+serve both paths; the re-read covers the COMP-001 items of either path) still comes first, for the
+run and for each path. XPATH-001 never changes the verdict on its own (the path that misses an
+item has a ground-truth finding); XPATH-002 alone gives WARN. Results: `results.paths` (per path:
+recipe, method, verdict, stats) and `results.crossPath` (counts and the cross-path verdict).
 
 ## Seed verification (`reconcile.CheckSeed`)
 A pure function of the ground truth and the provider's read-back (`collection.json` →

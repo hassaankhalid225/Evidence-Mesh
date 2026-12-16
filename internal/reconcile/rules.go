@@ -76,9 +76,37 @@ type Rule struct {
 // pre-registered settle window of the seed read-back (FR-SEED-02) and the stability re-read of the
 // items the collection missed (FR-SEED-05). rs-1.3.0 links every finding to its error category,
 // request rows and raw capture (FR-ENG-06); no verdict changes. rs-1.4.0 classes an item missing
-// beyond a documented listing cap as expected (FR-ENG-04). The 20 rules are unchanged.
-const RuleSetVersion = "rs-1.4.0"
+// beyond a documented listing cap as expected (FR-ENG-04). The 20 rules are unchanged up to
+// rs-1.4.0. rs-1.5.0 adds dual official-path reconciliation (F-REC-04, FR-REC-05, ADR-0017) and
+// the cross-path rules XPATH-001 and XPATH-002.
+const RuleSetVersion = "rs-1.5.0"
 
+// rulesRS1 is the 20-rule catalogue of rs-1.0.0 to rs-1.4.0, frozen: packs sealed under those
+// rule sets commit to its hash (catalogueRS1SHA256). Never edit it.
+var rulesRS1 = []Rule{
+	{"COMP-001", "Missing item", Completeness, Critical, "An expected item has no match in the collection.", Incompleteness},
+	{"COMP-002", "Unexpected item", Completeness, Minor, "A collected item (or child) in scope matches no expected item.", InaccExistence},
+	{"COMP-003", "Duplicate item", Completeness, Major, "More than one collected item (or child) matches the same expected key.", InaccExistence},
+	{"COMP-004", "Missing child", Completeness, Critical, "An expected attachment, version or reaction is absent from a matched item.", Incompleteness},
+	{"COMP-005", "Page-boundary loss pattern", Completeness, Critical, "Two or more missing items in a container all sit at page-boundary positions of the expected order.", Incompleteness},
+	{"COMP-006", "Count mismatch", Completeness, Major, "The provider-reported total for a container differs from the number of items collected.", Incompleteness},
+	{"MEAN-001", "Content changed", Meaning, Critical, "An exact or normalized field differs from ground truth.", InaccAlteration},
+	{"MEAN-002", "Edit state or history lost", Meaning, Critical, "The edit flag or prior versions the provider is declared to expose are missing or wrong.", Misinterpretation},
+	{"MEAN-003", "Deletion state wrong", Meaning, Critical, "A deleted item is returned as live, a live item is flagged deleted, or a deleted item is returned when not requested.", Misinterpretation},
+	{"MEAN-004", "Child content changed", Meaning, Critical, "A child's content hash or size differs from ground truth.", InaccCorruption},
+	{"MEAN-005", "Wrong container", Meaning, Major, "An item was collected from a different container than ground truth (e.g. a move not reflected).", InaccAssociation},
+	{"MEAN-006", "Thread relationship lost", Meaning, Major, "A reply is not linked to its expected parent.", InaccAssociation},
+	{"TIME-001", "Timestamp shifted", Meaning, Major, "A tolerance-mode timestamp is outside its tolerance (whole-hour shifts are flagged as probable time-zone errors).", InaccAlteration},
+	{"TIME-002", "Timestamp precision reduced", Cosmetic, Minor, "A timestamp equals ground truth truncated to a coarser precision.", InaccAlteration},
+	{"CAPT-001", "Captured value unstable", Identity, Major, "A value captured at seed time (server-assigned) differs in the collection.", InaccAlteration},
+	{"ID-001", "Provider ID changed", Identity, Major, "An item matched by its marker but not by the provider ID recorded at seed time.", InaccAssociation},
+	{"FIELD-001", "Field missing", Meaning, Major, "A compared field is absent or empty in the collected item.", Incompleteness},
+	{"STRUCT-001", "Raw schema changed", Structure, Minor, "The JSON paths/types of raw responses differ from the baseline fingerprint.", Misinterpretation},
+	{"ORDER-001", "Order changed", Structure, Minor, "The kind is declared ordered and the collection order differs from creation order.", InaccAssociation},
+	{"XPORT-001", "Degraded transport", Transport, Info, "Throttling (429) or server errors (5xx) occurred during collection.", NotAnError},
+}
+
+// rules is the current catalogue (rs-1.5.0): the 20 rules of rulesRS1 plus the cross-path rules.
 var rules = []Rule{
 	{"COMP-001", "Missing item", Completeness, Critical, "An expected item has no match in the collection.", Incompleteness},
 	{"COMP-002", "Unexpected item", Completeness, Minor, "A collected item (or child) in scope matches no expected item.", InaccExistence},
@@ -100,6 +128,10 @@ var rules = []Rule{
 	{"STRUCT-001", "Raw schema changed", Structure, Minor, "The JSON paths/types of raw responses differ from the baseline fingerprint.", Misinterpretation},
 	{"ORDER-001", "Order changed", Structure, Minor, "The kind is declared ordered and the collection order differs from creation order.", InaccAssociation},
 	{"XPORT-001", "Degraded transport", Transport, Info, "Throttling (429) or server errors (5xx) occurred during collection.", NotAnError},
+	// Cross-path rules (rs-1.5.0, ADR-0017): they compare the two pre-registered official paths of a
+	// dual-path run with each other; they cannot fire in a single-path run.
+	{"XPATH-001", "Paths disagree on presence", Completeness, Major, "An item or child object in scope is returned by one pre-registered official path and not by the other, and the miss is not covered by a documented known limitation.", Incompleteness},
+	{"XPATH-002", "Paths disagree on a value", Meaning, Minor, "An item or child object returned by both official paths has different canonical values for a compared field.", InaccAlteration},
 }
 
 // Rules returns a copy of the rule catalogue in ID order.

@@ -334,21 +334,28 @@ func readPinned(path, want string, v any) error {
 	return json.NewDecoder(bytes.NewReader(b)).Decode(v)
 }
 
-// signatureKey returns the fixture item key of a signature (rule|container|key|childKey|field),
-// or "" when the signature names no item (container-level findings) or is not in that form.
+// signatureKey returns the fixture item key of a signature (rule|container|key|childKey|field, with
+// |A or |B for one path of a dual-path run), or "" when the signature names no item
+// (container-level findings) or is not in that form.
 func signatureKey(sig string) string {
-	parts := strings.Split(sig, "|")
-	if len(parts) != 5 {
+	_, _, key, _, _, _, ok := reconcile.SignatureParts(sig)
+	if !ok {
 		return ""
 	}
-	return parts[2]
+	return key
 }
 
 // affectedItems lists the items the issue names. With a fixture key in the signature that is one
 // item: its record in the baseline run (before) and in the first run that saw the issue (after).
 // Without one, the first run's findings may name collected items by provider ID (an unexpected
 // item matches no fixture item, so it has no "before"). Container-level issues name no item.
+//
+// For a finding of path B of a dual-path run (signature ending in |B, ADR-0017) the collected
+// records come from that path's collection (collection.json → pathB).
 func affectedItems(sig string, baseline *IssueRun, basePack *issuePack, firstRun string, firstPack *issuePack, findings []IssueFinding) ([]AffectedItem, int) {
+	if _, _, _, _, _, path, ok := reconcile.SignatureParts(sig); ok && path == reconcile.PathB {
+		basePack, firstPack = pathBPack(basePack), pathBPack(firstPack)
+	}
 	items := []AffectedItem{}
 	if key := signatureKey(sig); key != "" {
 		it := AffectedItem{Key: key}
@@ -400,6 +407,16 @@ func affectedItems(sig string, baseline *IssueRun, basePack *issuePack, firstRun
 		items = append(items, it)
 	}
 	return items, omitted
+}
+
+// pathBPack returns pk reading path B's collection when the run has one (a dual-path run), else pk.
+func pathBPack(pk *issuePack) *issuePack {
+	if pk == nil || pk.col == nil || pk.col.PathB == nil {
+		return pk
+	}
+	cp := *pk
+	cp.col = pk.col.PathB
+	return &cp
 }
 
 func expectedItem(gt *provider.GroundTruth, key string) *model.Item {

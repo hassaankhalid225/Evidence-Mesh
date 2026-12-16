@@ -68,6 +68,11 @@ type Profile struct {
 	// else, because the simulator's API does not enforce scopes.
 	ExtraScopes    map[string][]string `json:"extraScopes,omitempty"`
 	WithheldScopes map[string][]string `json:"withheldScopes,omitempty"`
+	// ExportDropsNewest makes the export path (GET /api/containers/{id}/export, the simulator's
+	// second official path) silently omit the most recently created item of every container,
+	// with a total that agrees with what is returned; the listing still returns it. It emulates
+	// one official path losing an item another path returns (dual-path runs, ADR-0017).
+	ExportDropsNewest bool `json:"exportDropsNewest,omitempty"`
 }
 
 // DefaultProfile is the "correct" behaviour baseline.
@@ -186,6 +191,7 @@ func (s *Server) tick() time.Time {
 //	POST   /api/items/{id}/children                {kind, fields, content}
 //	DELETE /api/items/{id}/children/{childId}
 //	GET    /api/containers/{cid}/items?limit=&cursor=&includeDeleted=&includeHistory=
+//	GET    /api/containers/{cid}/export?includeDeleted=&includeHistory=   (every item, one response)
 //	GET    /api/blobs/{sha256}
 //	POST   /oauth/token                            form grant_type, role → {access_token, scope, …}
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -210,6 +216,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.createItem(w, r, parts[2])
 	case r.Method == http.MethodGet && len(parts) == 4 && parts[1] == "containers" && parts[3] == "items":
 		s.listItems(w, r, parts[2])
+	case r.Method == http.MethodGet && len(parts) == 4 && parts[1] == "containers" && parts[3] == "export":
+		s.exportItems(w, r, parts[2])
 	case len(parts) >= 3 && parts[1] == "items":
 		s.itemOp(w, r, parts[2:])
 	case r.Method == http.MethodGet && len(parts) == 3 && parts[1] == "blobs":
@@ -509,18 +517,7 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request, cid string) {
 	includeHistory := q.Get("includeHistory") == "true"
 	s.listed[cid] = true
 
-	var visible []*item
-	for _, id := range c.order {
-		it := s.items[id]
-		if it.VisibleAt > s.reqs || s.lost(it) || s.settling(it) {
-			continue
-		}
-		if it.Deleted && !includeDeleted {
-			continue
-		}
-		visible = append(visible, it)
-	}
-	sort.SliceStable(visible, func(i, j int) bool { return visible[i].CreatedAt.Before(visible[j].CreatedAt) })
+	visible := s.visibleItems(c, includeDeleted)
 	if limitCap := s.profile.SilentListingCap; limitCap > 0 && len(visible) > limitCap {
 		visible = visible[:limitCap] // simulated silent cap: the rest is simply not there
 	}
@@ -535,6 +532,51 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request, cid string) {
 	}
 	if end < len(visible) {
 		resp.NextCursor = "o" + strconv.Itoa(end)
+	}
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// visibleItems returns the items of container c a read path may return now, oldest first: not
+// lost, visible, settled, and live unless includeDeleted.
+func (s *Server) visibleItems(c *container, includeDeleted bool) []*item {
+	var visible []*item
+	for _, id := range c.order {
+		it := s.items[id]
+		if it.VisibleAt > s.reqs || s.lost(it) || s.settling(it) {
+			continue
+		}
+		if it.Deleted && !includeDeleted {
+			continue
+		}
+		visible = append(visible, it)
+	}
+	sort.SliceStable(visible, func(i, j int) bool { return visible[i].CreatedAt.Before(visible[j].CreatedAt) })
+	return visible
+}
+
+// exportResp is the export path's response: every item of the container in one response.
+type exportResp struct {
+	Items []wireItem `json:"items"`
+	Total int        `json:"total"`
+}
+
+// exportItems serves the simulator's second official path: every item of a container, oldest
+// first, in one response (no paging, no listing cap). Lost and not yet visible items are absent,
+// as for the listing. Under ExportDropsNewest the newest item is silently left out.
+func (s *Server) exportItems(w http.ResponseWriter, r *http.Request, cid string) {
+	c, ok := s.conts[cid]
+	if !ok {
+		httpErr(w, http.StatusNotFound, "no container")
+		return
+	}
+	q := r.URL.Query()
+	visible := s.visibleItems(c, q.Get("includeDeleted") == "true" && s.profile.DeletedVisible)
+	if s.profile.ExportDropsNewest && len(visible) > 0 {
+		visible = visible[:len(visible)-1] // simulated path regression: nothing signals the loss
+	}
+	resp := exportResp{Total: len(visible), Items: []wireItem{}}
+	for _, it := range visible {
+		resp.Items = append(resp.Items, s.render(it, q.Get("includeHistory") == "true"))
 	}
 	_ = json.NewEncoder(w).Encode(resp)
 }

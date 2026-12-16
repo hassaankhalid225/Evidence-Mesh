@@ -443,6 +443,16 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	seedRun := "/api/v1/runs/" + seedEnv.Runs[len(seedEnv.Runs)-1]
 	seeded := newServer(t, seededRoot, Options{})
 
+	// A store whose last run is a dual-path run (ADR-0017) in which path B drops an item.
+	dualRoot := copyStore(t, ts.root)
+	dualEnv := *ts.env
+	dualEnv.Store.Root = dualRoot
+	dualEnv.Runs = append([]string(nil), ts.env.Runs...)
+	dualEnv.PathB = simExportRecipe(dualEnv.Set.Metadata.EvidenceType)
+	dualEnv.Run(t, ts.env.Clock.T.Add(time.Hour), sim.NamedProfiles()[sim.ExportDropsProfile])
+	dualRun := "/api/v1/runs/" + dualEnv.Runs[len(dualEnv.Runs)-1]
+	dual := newServer(t, dualRoot, Options{})
+
 	wd := newWatchDir(t)
 	watched := newServer(t, ts.root, Options{WatchDir: wd})
 	brokenWD := newWatchDir(t)
@@ -633,9 +643,9 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{seeded, "/api/v1/runs?verdict=SEED_INCOMPLETE", 200},
 			{good, "/api/v1/runs?limit=999", 400}, {bad, "/api/v1/runs", 503}},
 		"GET /api/v1/runs/{runId}": {{good, run, 200}, {tampered, "/api/v1/runs/" + ts.chat[0], 200}, {good, "/api/v1/runs/run_x", 400},
-			{seeded, seedRun, 200},
+			{seeded, seedRun, 200}, {dual, dualRun, 200},
 			{good, "/api/v1/runs/run_0123456789abcdef0123456789abcdef", 404}, {bad, run, 503}, {noTrust, run, 503}},
-		"GET /api/v1/runs/{runId}/report": {{good, report, 200}, {tampered, "/api/v1/runs/" + ts.chat[0] + "/report", 409},
+		"GET /api/v1/runs/{runId}/report": {{good, report, 200}, {dual, dualRun + "/report", 200}, {tampered, "/api/v1/runs/" + ts.chat[0] + "/report", 409},
 			{good, "/api/v1/runs/run_x/report", 400}, {good, "/api/v1/runs/run_0123456789abcdef0123456789abcdef/report", 404},
 			{bad, report, 503}, {noTrust, report, 503}},
 		"GET /api/v1/runs/{runId}/report.pdf": {{good, reportPDF, 200}, {tampered, "/api/v1/runs/" + ts.chat[0] + "/report.pdf", 409},

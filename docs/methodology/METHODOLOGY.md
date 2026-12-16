@@ -1,8 +1,9 @@
 # EvidenceMesh test methodology (v1)
 
-_Status: public, versioned with the rule set (`rs-1.4.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
-verdict, its settle window, the stability re-read, evidence links on every finding and documented
-listing caps classed `expected` (§3c); the 20 rules are unchanged; scope manifests and `SCOPE_EXCESS` are configuration records outside the
+_Status: public, versioned with the rule set (`rs-1.5.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
+verdict, its settle window, the stability re-read, evidence links on every finding, documented
+listing caps classed `expected` (§3c) and dual official-path runs (§3d) with the two new rules
+XPATH-001 and XPATH-002; scope manifests and `SCOPE_EXCESS` are configuration records outside the
 rule set). Last reviewed
 2026-12-16.
 This is the document a quality manager, examiner, opposing expert or court-appointed reviewer
@@ -39,7 +40,7 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
                                                   │
          collect with the method under test ──▶ collected records + every raw response
                                                   │
-              deterministic reconciliation rules (rs-1.4.0) ──▶ findings + verdict
+              deterministic reconciliation rules (rs-1.5.0) ──▶ findings + verdict
                                                   │
          stability re-read: every item the collection missed ──▶ SEED_INCOMPLETE
          read back by ID again (absent = tenant instability)      if any is absent
@@ -347,6 +348,47 @@ under the cap, so the right count with the wrong item missing is reported as a d
 5. **Caps not in the registry.** Caps on kinds without a catalogue yet (Teams, OneDrive, Drive,
    Vault) and size caps on text are listed in the provider documents and not probed.
 
+## 3d. Dual official-path runs: what they show and what they do not
+
+Comparing two independent ways of reading the same data is an established check in forensics:
+FSNView runs several file-system parsers on one image and diffs their output, and differences
+"immediately note bugs in at least one of the tools" (Nelson, Steggall and Long 2014,
+`docs/research/03-prior-art.md` [S22]). Examiners also re-collect with a second tool; its weakness
+is that two tools on the same API inherit the same provider limits (`docs/research/04-competition.md`
+§ "Dual-tool verification", Metaspike documentation [S4]). What a known-answer test adds is the
+ground truth: both paths are checked against it, not only against each other. A dual-path run does
+this inside one known-answer test (PRD F-REC-04, FR-REC-05; ADR-0017; rule set `rs-1.5.0`):
+
+1. The signed plan pre-registers a **second official path** (`plan.pathB`) to the same containers,
+   before collection: same provider, evidence type, containers and deleted-item setting, another
+   method (simulator: listing and export; Gmail: `format=full` and `format=raw`).
+2. Both paths are collected in the same run. **Each is reconciled against the same ground truth**
+   by the same rules; each finding names its path (`A` or `B`), and each path has its own verdict.
+3. The two paths are then **compared with each other**: XPATH-001 when an item or child object in
+   scope is returned by one path and not the other (unless the miss is covered by a documented
+   limitation), XPATH-002 when an item both return has a different value for a compared field.
+4. The run's verdict is the worst of path A's, path B's and the comparison's (FAIL, then
+   INCONCLUSIVE, WARN, PASS); SEED_INCOMPLETE still takes precedence. The report, `emverify` and
+   the API show every path's result and the comparison separately.
+
+**What it shows:** which of two documented paths lost or changed what, measured against the same
+seeded truth, in one signed and time-stamped run. A loss on one path is a finding on that path
+*and* a cross-path disagreement; a value both paths get wrong in the same way is a finding on
+each path but no disagreement.
+
+**What it does not show:**
+
+1. **Paths that need licences or tenants we do not have.** Purview eDiscovery export (E5), Google
+   Vault export and Slack workspace export are not built: they need licensed live tenants
+   (`docs/product/GAP_AUDIT.md` §5).
+2. **Live agreement.** The Gmail pair is tested only against the contract fake; whether the live
+   service returns the same messages and values through both formats is UNVERIFIED
+   (`docs/providers/gmail-messages.md` §9).
+3. **Which path is right when both are wrong.** The comparison says only that the paths differ;
+   the ground truth decides which one is wrong.
+4. **Listing caps per path.** A dual-path plan registers no listing cap (a limitation names no
+   collection method), so a dual-path run is not combined with a cap probe.
+
 ## 4. How we test the tester (error rates)
 
 A test that never fails proves nothing. We measure the detection ability of the engine itself,
@@ -438,12 +480,14 @@ Read these limits alongside any result:
 The rule set, fixture language and pack format are versioned. Any change that could alter a
 verdict gets a new rule-set version; a change to the rule catalogue text also gets a new
 rule-catalogue hash (`rs-1.1.0` and `rs-1.2.0` changed the verdict policy, `rs-1.3.0` the finding content and `rs-1.4.0` the
-classification under documented listing caps, not the catalogue, so they kept the `rs-1.0.0` hash). Every released rule set stays in the verifier: a pack's results are recomputed
+classification under documented listing caps, not the catalogue, so they kept the `rs-1.0.0` hash;
+`rs-1.5.0` added the rules XPATH-001 and XPATH-002, so it has a new catalogue hash). Every released rule set stays in the verifier: a pack's results are recomputed
 under the rule set the pack names, never a newer one, so older packs remain verifiable
 (`emverify --rule-sets` lists the rule sets a verifier has; EVIDENCE_PACK_SPEC §10). A pack naming
 a rule set the verifier does not have fails verification with that reason; it never passes.
 The derivation and assessment of per-assertion acceptance criteria are versioned separately
-(`ac-1.0.0`); adding them changed no rule set, result or verdict.
+(`ac-1.0.0`; `ac-1.1.0` adds the cross-path criteria of dual-path plans); adding them changed no
+rule set, result or verdict.
 Changes are listed in `CHANGELOG.md`.
 
 ## 8. Performance characteristics over a period

@@ -33,9 +33,13 @@ func Seed(ctx context.Context, p provider.Provider, set *fixture.Set, store capt
 
 // Config for one run.
 type Config struct {
-	Provider       provider.Provider
-	GroundTruth    *provider.GroundTruth
-	Recipe         provider.Recipe
+	Provider    provider.Provider
+	GroundTruth *provider.GroundTruth
+	Recipe      provider.Recipe
+	// PathB, when set, is a second official path to the same evidence (PRD F-REC-04, FR-REC-05;
+	// ADR-0017): pre-registered in the plan (plan.pathB), collected after Recipe, and reconciled
+	// against the ground truth and against Recipe's collection.
+	PathB          *provider.Recipe
 	Store          capture.Store
 	Signer         evidence.Signer
 	TSA            evidence.Timestamper
@@ -94,7 +98,13 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 		return nil, err
 	}
 	plan.BaselineSchema = c.BaselineSchema
-	// The criteria depend on the baseline (STRUCT-001) and the profile, so they are derived again.
+	if c.PathB != nil {
+		if err := plan.SetPathB(*c.PathB); err != nil {
+			return nil, fmt.Errorf("campaign: second path: %w", err)
+		}
+	}
+	// The criteria depend on the baseline (STRUCT-001), the second path (XPATH-*) and the
+	// profile, so they are derived again.
 	if err := plan.RegisterCriteria(c.GroundTruth, c.RequirementProfile); err != nil {
 		return nil, fmt.Errorf("campaign: acceptance criteria: %w", err)
 	}
@@ -126,6 +136,14 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 	col, err := c.Provider.Collect(ctx, c.GroundTruth, c.Recipe, c.Store)
 	if err != nil {
 		return nil, fmt.Errorf("campaign: collect: %w", err)
+	}
+	if plan.PathB != nil {
+		// The second path collects the same containers through the other official method, right
+		// after the first; one seed verification (above) and one stability re-read (below) serve
+		// both, because they check the tenant, not a path.
+		if col.PathB, err = c.Provider.Collect(ctx, c.GroundTruth, *plan.PathB, c.Store); err != nil {
+			return nil, fmt.Errorf("campaign: collect path B (%s): %w", plan.PathB.Name, err)
+		}
 	}
 	ended := c.Now()
 	col.SeedReadBack = readBack

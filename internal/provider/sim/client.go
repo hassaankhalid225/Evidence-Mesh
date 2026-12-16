@@ -280,8 +280,25 @@ func splitContent(fields map[string]string, blobs map[string]string) (map[string
 	return out, &content
 }
 
-// Collect implements provider.Collector: page through every container and normalise.
+// Collection methods of the simulator: two official paths to the same items.
+const (
+	// MethodList pages through GET /api/containers/{id}/items (the default).
+	MethodList = "list"
+	// MethodExport reads GET /api/containers/{id}/export: every item of a container in one
+	// response. It is the simulator's second official path for dual-path runs (ADR-0017).
+	MethodExport = "export"
+)
+
+// Collect implements provider.Collector: page through every container (method list) or export
+// every container (method export), and normalise.
 func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r provider.Recipe, store capture.Store) (*provider.Collection, error) {
+	switch r.Method {
+	case "", MethodList:
+	case MethodExport:
+		return p.collectExport(ctx, gt, r, store)
+	default:
+		return nil, fmt.Errorf("sim collect: method %q not supported (%q or %q)", r.Method, MethodList, MethodExport)
+	}
 	if r.PageSize <= 0 {
 		return nil, fmt.Errorf("sim collect: recipe pageSize must be > 0")
 	}
@@ -397,6 +414,90 @@ func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r prov
 			if cursor == "" {
 				break
 			}
+		}
+	}
+	return col, nil
+}
+
+// collectExport reads every container through the export path: one request per container, no
+// paging (every request is page 0 and the collection's page size is 0, so page-boundary analysis,
+// COMP-005, does not apply). Transport errors are retried as for the listing.
+func (p *Provider) collectExport(ctx context.Context, gt *provider.GroundTruth, r provider.Recipe, store capture.Store) (*provider.Collection, error) {
+	keys := r.Containers
+	if len(keys) == 0 {
+		for k := range gt.ContainerIDs {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	col := &provider.Collection{Recipe: r, Telemetry: provider.Telemetry{ReportedTotals: map[string]int{}, APIMeta: map[string]string{}}}
+	seq := 0
+	for _, ck := range keys {
+		cid, ok := gt.ContainerIDs[ck]
+		if !ok {
+			return nil, fmt.Errorf("sim collect: unknown container %q", ck)
+		}
+		q := url.Values{}
+		q.Set("includeDeleted", strconv.FormatBool(r.IncludeDeleted))
+		q.Set("includeHistory", strconv.FormatBool(r.IncludeHistory))
+		path := "/api/containers/" + cid + "/export?" + q.Encode()
+		for attempt := 0; ; attempt++ {
+			started := time.Now()
+			status, body, hdr, err := p.call(ctx, provider.RoleCollect, http.MethodGet, path, nil)
+			elapsed := time.Since(started)
+			if err != nil {
+				return nil, fmt.Errorf("sim collect: %s: %w", path, err)
+			}
+			ref, err := store.Put(body)
+			if err != nil {
+				return nil, err
+			}
+			rec := provider.RequestRecord{Seq: seq, Method: http.MethodGet, Endpoint: path, Status: status, Container: ck, CaptureRef: ref, Retry: attempt > 0,
+				StartedAt: started.UTC().Format(time.RFC3339Nano), DurationMillis: elapsed.Milliseconds(), Headers: provider.SafeResponseHeaders(hdr)}
+			seq++
+			if status == http.StatusTooManyRequests {
+				col.Telemetry.Throttled++
+			} else if status >= 500 {
+				col.Telemetry.ServerErrors++
+			}
+			if (status == http.StatusTooManyRequests || status >= 500) && attempt < p.MaxRetries {
+				col.Telemetry.Requests = append(col.Telemetry.Requests, rec)
+				col.Telemetry.Retries++
+				if p.Backoff != nil {
+					select {
+					case <-time.After(p.Backoff(attempt + 1)):
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+				continue
+			}
+			if status != http.StatusOK {
+				col.Telemetry.Requests = append(col.Telemetry.Requests, rec)
+				return nil, fmt.Errorf("sim collect: %s: HTTP %d", path, status)
+			}
+			var er struct {
+				Items []wireItem `json:"items"`
+				Total int        `json:"total"`
+			}
+			if err := json.Unmarshal(body, &er); err != nil {
+				col.Telemetry.Requests = append(col.Telemetry.Requests, rec)
+				return nil, fmt.Errorf("sim collect: decode export: %w", err)
+			}
+			rec.Items = len(er.Items)
+			col.Telemetry.Requests = append(col.Telemetry.Requests, rec)
+			if v := hdr.Get("X-Sim-Api-Version"); v != "" {
+				col.Telemetry.APIMeta["X-Sim-Api-Version"] = v
+			}
+			col.Telemetry.ReportedTotals[ck] = er.Total
+			for pos, w := range er.Items {
+				it, err := p.normalise(ctx, w, ck, ref, pos, r, store, col, &seq)
+				if err != nil {
+					return nil, err
+				}
+				col.Items = append(col.Items, it)
+			}
+			break
 		}
 	}
 	return col, nil

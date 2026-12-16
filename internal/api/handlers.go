@@ -390,7 +390,46 @@ func manifestSummary(m *evidence.Manifest) *ManifestSummary {
 		}
 		ms.CriteriaAssessment = cs
 	}
+	ms.DualPath = dualPathSummary(&m.Results)
 	return ms
+}
+
+// dualPathSummary returns the per-path and cross-path outcome of a dual-path run, or nil for a
+// single-path run. Findings are attributed by their path tag; cross-path findings have none.
+func dualPathSummary(r *reconcile.Result) *DualPathSummary {
+	if len(r.Paths) == 0 || r.CrossPath == nil {
+		return nil
+	}
+	sigs := func(path string) []string {
+		out := []string{}
+		seen := map[string]bool{}
+		for _, f := range r.Findings {
+			if f.Path != path || f.Class == reconcile.Expected || seen[f.Signature()] {
+				continue
+			}
+			seen[f.Signature()] = true
+			out = append(out, f.Signature())
+		}
+		sort.Strings(out)
+		return out
+	}
+	d := &DualPathSummary{Paths: []PathSummary{}}
+	for _, p := range r.Paths {
+		ps := PathSummary{Path: p.Path, Recipe: p.Recipe, Method: p.Method, Verdict: string(p.Verdict),
+			ExpectedItems: p.Stats.ExpectedItems, CollectedItems: p.Stats.CollectedItems, MatchedItems: p.Stats.MatchedItems,
+			FindingsByRule: []RuleCount{}, Signatures: sigs(p.Path)}
+		for rule, n := range p.Stats.FindingsByRule {
+			ps.FindingsByRule = append(ps.FindingsByRule, RuleCount{Rule: rule, Count: n})
+			ps.Findings += n
+		}
+		sort.Slice(ps.FindingsByRule, func(i, j int) bool { return ps.FindingsByRule[i].Rule < ps.FindingsByRule[j].Rule })
+		d.Paths = append(d.Paths, ps)
+	}
+	x := r.CrossPath
+	d.CrossPath = CrossPathSummary{ItemsCompared: x.ItemsCompared, InBoth: x.InBoth, OnlyA: x.OnlyA, OnlyB: x.OnlyB,
+		ChildrenCompared: x.ChildrenCompared, ValuesCompared: x.ValuesCompared, Disagreements: x.Disagreements,
+		Verdict: string(x.Verdict), Signatures: sigs("")}
+	return d
 }
 
 // issueKeys returns the sorted, unique item keys of seed issues.
