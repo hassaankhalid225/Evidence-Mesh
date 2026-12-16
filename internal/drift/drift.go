@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
 
@@ -268,7 +269,9 @@ func (t *Tracker) Observe(o Observation) []Event {
 	t.Runs[o.Stream]++
 	var changed []string
 	if prev, ok := t.LastConfig[o.Stream]; ok && o.Config != nil {
-		changed = diffKeys(prev, o.Config)
+		// Components that cannot change a result (evidence.NotAttributableComponents: the TSA
+		// identity) are left out; a build digest or dependency change is ours (FR-DRF-06).
+		changed = evidence.AttributableChanges(prev, o.Config)
 	}
 	if o.Config != nil {
 		t.LastConfig[o.Stream] = o.Config
@@ -344,22 +347,6 @@ func signatureKey(sig string) string {
 		return ""
 	}
 	return parts[2]
-}
-
-func diffKeys(a, b map[string]string) []string {
-	var out []string
-	for k, v := range b {
-		if a[k] != v {
-			out = append(out, k)
-		}
-	}
-	for k := range a {
-		if _, ok := b[k]; !ok {
-			out = append(out, k)
-		}
-	}
-	sort.Strings(out)
-	return out
 }
 
 // Open returns issues that are not resolved, sorted by stream then signature.

@@ -54,8 +54,9 @@ func TestScopeExcessRecordedAndShown(t *testing.T) {
 		t.Errorf("SCOPE_EXCESS changed the result: %s/%s vs %s/%s", b.out.Result.Verdict, b.out.Manifest.ResultHash,
 			base.out.Result.Verdict, base.out.Manifest.ResultHash)
 	}
+	// Each pack has its own development TSA, so "tsa" differs too; it is not attributable.
 	bc, ec := base.out.Manifest.Fingerprint.Components, b.out.Manifest.Fingerprint.Components
-	if d := evidence.DiffFingerprints(bc, ec); !reflect.DeepEqual(d, []string{"scopes"}) {
+	if d := evidence.AttributableChanges(bc, ec); !reflect.DeepEqual(d, []string{"scopes"}) {
 		t.Errorf("fingerprint components changed: %v, want [scopes]", d)
 	}
 }

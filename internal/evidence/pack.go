@@ -101,6 +101,9 @@ type Writer struct {
 	// KeyHistory, if set, is the publisher's key history (keys/history.jsonl), shipped so the pack
 	// verifies offline after the key is rotated or revoked (FR-EVD-11, check V17).
 	KeyHistory []byte
+
+	// planTSA is the TSA identity observed in the plan's token by CommitPlan; Seal records it.
+	planTSA *TSAIdentity
 }
 
 func (w *Writer) write(rel string, b []byte) error {
@@ -139,29 +142,35 @@ func SignAndStampFile(ctx context.Context, s Signer, tsa Timestamper, payloadTyp
 	return envJSON, tok, nil
 }
 
-// signAndStamp signs payload, timestamps the signature and writes the three files.
-func (w *Writer) signAndStamp(ctx context.Context, payloadType string, payload []byte, jsonName, envName, tsName string) error {
+// signAndStamp signs payload, timestamps the signature and writes the three files. It returns
+// the time-stamp token.
+func (w *Writer) signAndStamp(ctx context.Context, payloadType string, payload []byte, jsonName, envName, tsName string) ([]byte, error) {
 	envJSON, tok, err := SignAndStampFile(ctx, w.Signer, w.TSA, payloadType, payload, jsonName)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for name, b := range map[string][]byte{jsonName: payload, envName: envJSON, tsName: tok} {
 		if err := w.write(name, b); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return tok, nil
 }
 
 // CommitPlan signs and timestamps the plan and writes it. It must be called before collection.
-// It returns the SHA-256 of the canonical plan payload, which the manifest references.
+// It returns the SHA-256 of the canonical plan payload, which the manifest references. The TSA
+// identity observed in the plan's token is kept for Seal (PRD FR-EVD-04).
 func (w *Writer) CommitPlan(ctx context.Context, p *Plan) (string, error) {
 	payload, h, err := CanonicalSHA256(p)
 	if err != nil {
 		return "", err
 	}
-	if err := w.signAndStamp(ctx, PayloadTypePlan, payload, FilePlan, FilePlanEnvelope, FilePlanTimestamp); err != nil {
+	tok, err := w.signAndStamp(ctx, PayloadTypePlan, payload, FilePlan, FilePlanEnvelope, FilePlanTimestamp)
+	if err != nil {
 		return "", err
+	}
+	if w.planTSA, err = TSAIdentityFromToken(w.TSA.Name(), tok); err != nil {
+		return "", fmt.Errorf("evidence: TSA identity of the plan's time-stamp: %w", err)
 	}
 	return h, nil
 }
@@ -178,7 +187,9 @@ type SealInput struct {
 	CollectorVersion  string
 	TenantSettings    map[string]string
 	// Scopes is the run's scope record (NewScopeRecord); nil when the provider declares none.
-	Scopes            *ScopeRecord
+	Scopes *ScopeRecord
+	// Build identifies the sealing program's build (CurrentBuild); nil records none.
+	Build             *BuildRecord
 	CollectionStarted time.Time
 	CollectionEnded   time.Time
 }
@@ -262,7 +273,7 @@ func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
 		Configuration: Configuration{
 			APIMeta: nonNil(in.Collection.Telemetry.APIMeta), ProviderMeta: nonNil(in.GroundTruth.Meta),
 			TenantSettings: settings, Environment: map[string]string{"os": runtime.GOOS, "arch": runtime.GOARCH},
-			Scopes: in.Scopes,
+			Scopes: in.Scopes, Build: in.Build, TSAIdentity: w.planTSA,
 		},
 		CollectionStarted: model.FormatTime(in.CollectionStarted), CollectionEnded: model.FormatTime(in.CollectionEnded),
 		Counts: Counts{ExpectedItems: in.Result.Stats.ExpectedItems, CollectedItems: len(in.Collection.Items),
@@ -281,7 +292,7 @@ func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := w.signAndStamp(ctx, PayloadTypeManifest, payload, FileManifest, FileManifestEnvelope, FileManifestTS); err != nil {
+	if _, err := w.signAndStamp(ctx, PayloadTypeManifest, payload, FileManifest, FileManifestEnvelope, FileManifestTS); err != nil {
 		return nil, err
 	}
 	if err := w.write(FileVerifyGuide, []byte(verifyGuide(w.Signer.KeyID()))); err != nil {

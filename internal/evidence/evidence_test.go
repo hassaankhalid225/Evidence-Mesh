@@ -62,8 +62,12 @@ func buildPackSigned(t *testing.T, p sim.Profile, baseline []string, signer evid
 
 // buildPackAfterSeed is buildPackSigned with an optional profile switched to after seeding (a
 // change in the tenant or the provider after the ground truth was established).
-func buildPackAfterSeed(t *testing.T, p sim.Profile, after *sim.Profile, baseline []string, signer evidence.Signer) built {
+func buildPackAfterSeed(t *testing.T, p sim.Profile, after *sim.Profile, baseline []string, signer evidence.Signer, opts ...packOption) built {
 	t.Helper()
+	var setup packSetup
+	for _, o := range opts {
+		o(&setup)
+	}
 	_, file, _, _ := runtime.Caller(0)
 	set, err := fixture.LoadFile(filepath.Join(filepath.Dir(file), "..", "..", "fixtures", "sim", "sim-chat-core.yaml"))
 	if err != nil {
@@ -82,9 +86,11 @@ func buildPackAfterSeed(t *testing.T, p sim.Profile, after *sim.Profile, baselin
 	if after != nil {
 		srv.SetProfile(*after)
 	}
-	tsa, err := evidence.NewLocalTSA(now)
-	if err != nil {
-		t.Fatal(err)
+	tsa := setup.tsa
+	if tsa == nil {
+		if tsa, err = evidence.NewLocalTSA(now); err != nil {
+			t.Fatal(err)
+		}
 	}
 	b := built{dir: t.TempDir(), signer: signer, tsa: tsa}
 	// The publisher's key history: the root key added (and so valid) before the run.
@@ -98,7 +104,7 @@ func buildPackAfterSeed(t *testing.T, p sim.Profile, after *sim.Profile, baselin
 	}
 	b.out, err = campaign.Run(context.Background(), campaign.Config{
 		Provider: prov, GroundTruth: gt, Store: store, Signer: b.signer, TSA: tsa, TSARootPEM: tsa.RootPEM, KeyHistory: history,
-		PackDir: b.dir, Now: now, BaselineSchema: baseline,
+		PackDir: b.dir, Now: now, BaselineSchema: baseline, Build: setup.build,
 		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: "sim-chat-core", Method: "list",
 			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
 	})
@@ -107,6 +113,17 @@ func buildPackAfterSeed(t *testing.T, p sim.Profile, after *sim.Profile, baselin
 	}
 	return b
 }
+
+// packSetup holds optional settings of buildPackAfterSeed.
+type packSetup struct {
+	tsa   *evidence.LocalTSA    // nil: a new development TSA
+	build *evidence.BuildRecord // nil: the test binary's own build (evidence.CurrentBuild)
+}
+
+type packOption func(*packSetup)
+
+func withTSA(tsa *evidence.LocalTSA) packOption    { return func(s *packSetup) { s.tsa = tsa } }
+func withBuild(b *evidence.BuildRecord) packOption { return func(s *packSetup) { s.build = b } }
 
 func (b built) strict() evidence.VerifyOptions {
 	pool, err := evidence.PoolFromPEM(b.tsa.RootPEM)

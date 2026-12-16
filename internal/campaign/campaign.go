@@ -53,6 +53,17 @@ type Config struct {
 	// Sleep waits during the seed read-back's settle window (default: a real wait that ends early
 	// when ctx is done). Tests inject one that advances their clock.
 	Sleep func(ctx context.Context, d time.Duration) error
+	// Build is the build record sealed into the manifest (PRD FR-EVD-04 build digest and
+	// dependency versions). Nil: this process's own build (evidence.CurrentBuild). Tests set a
+	// fixed one to compare builds.
+	Build *evidence.BuildRecord
+}
+
+func (c *Config) build() *evidence.BuildRecord {
+	if c.Build != nil {
+		return c.Build
+	}
+	return evidence.CurrentBuild()
 }
 
 // Outcome of a run.
@@ -154,7 +165,7 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 	m, err := w.Seal(ctx, evidence.SealInput{
 		Plan: plan, PlanPayloadSHA256: planHash, GroundTruth: c.GroundTruth, Collection: col, Result: res,
 		Store: c.Store, EngineVersion: version.Version, CollectorVersion: c.Provider.Name() + "/" + version.Version,
-		TenantSettings: c.TenantSettings, Scopes: scopes, CollectionStarted: started, CollectionEnded: ended,
+		TenantSettings: c.TenantSettings, Scopes: scopes, Build: c.build(), CollectionStarted: started, CollectionEnded: ended,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("campaign: seal: %w", err)
