@@ -1,6 +1,11 @@
 // Command emverify verifies an EvidenceMesh Validation Evidence Pack completely offline.
 //
 //	emverify [--key publisher.pub.pem]... [--tsa-root root.pem] [--json] <pack-dir | period-pack-dir | pack.zip>
+//	emverify [--key publisher.pub.pem]... [--tsa-root root.pem] [--json] --proof item.proof.json [--item KEY] [--run RUNID]
+//
+// With --proof it verifies an item inclusion proof (from `emctl proof`): one item record of a run
+// shown to be committed to by that run's signed manifest, without the rest of the pack (checks
+// I01–I12).
 //
 // A pack may be given as its directory or as a ZIP archive (recognised by its signature, not its
 // name), such as the file GET /api/v1/runs/{runId}/pack serves. An archive is read into memory
@@ -47,9 +52,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	keyHistory := flags.String("key-history", "", "the publisher's key history (history.jsonl) obtained independently; overrides the copy shipped in the pack (check V17 / P02)")
 	previous := flags.String("previous", "", "period packs only: an earlier period pack (directory or ZIP) from the same publisher; check P10 (this ledger continues the earlier one)")
 	heads := flags.String("heads", "", "period packs only: the publisher's published ledger heads (heads.jsonl) obtained independently; check P11 (this ledger extends every head published before the pack)")
+	proof := flags.String("proof", "", "verify an item inclusion proof (from `emctl proof`) instead of a pack; checks I01-I12")
+	item := flags.String("item", "", "with --proof: the fixture key of the item you expect the proof to be about (check I12)")
+	runID := flags.String("run", "", "with --proof: the run ID you expect the proof to be about (check I12)")
 	showVersion := flags.Bool("version", false, "print version and exit")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "usage: emverify [--key root.pub.pem]... [--tsa-root root.pem]... [--key-history history.jsonl] [--json] [--previous earlier-period-pack] [--heads heads.jsonl] <pack-dir | period-pack-dir | pack.zip>")
+		fmt.Fprintln(stderr, "       emverify [--key root.pub.pem]... [--tsa-root root.pem]... [--key-history history.jsonl] [--json] --proof item.proof.json [--item KEY] [--run RUNID]")
 		fmt.Fprintf(stderr, `
 A pack is a directory or a ZIP archive of one (a run pack or a period pack). An archive is
 recognised by its ZIP signature and verified in memory. It is refused, with exit status 2 and
@@ -72,7 +81,11 @@ Exit status: 0 verified, 1 verification failed, 2 usage or I/O error or archive 
 		fmt.Fprintln(stdout, "emverify", version.Version)
 		return 0
 	}
-	if flags.NArg() != 1 {
+	if *proof == "" && (*item != "" || *runID != "") {
+		fmt.Fprintln(stderr, "emverify: --item and --run apply to --proof only (export a proof with `emctl proof`)")
+		return 2
+	}
+	if (*proof == "" && flags.NArg() != 1) || (*proof != "" && (flags.NArg() != 0 || *previous != "" || *heads != "")) {
 		flags.Usage()
 		return 2
 	}
@@ -111,6 +124,9 @@ Exit status: 0 verified, 1 verification failed, 2 usage or I/O error or archive 
 				return 2
 			}
 		}
+	}
+	if *proof != "" {
+		return verifyProof(*proof, opts, evidence.ProofExpect{Key: *item, RunID: *runID}, *asJSON, stdout, stderr)
 	}
 	pk, err := openPack(flags.Arg(0))
 	if err != nil {
@@ -229,6 +245,29 @@ func verifyBundle(pk *pack, previous fs.FS, heads []byte, opts evidence.VerifyOp
 		rep.Checks = append(rep.Checks, c)
 		rep.OK = rep.OK && c.OK
 	}
+	if asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			return 2
+		}
+	} else {
+		fmt.Fprint(stdout, rep.Text())
+	}
+	if !rep.OK {
+		return 1
+	}
+	return 0
+}
+
+// verifyProof verifies an item inclusion proof file (checks I01–I12).
+func verifyProof(path string, opts evidence.VerifyOptions, want evidence.ProofExpect, asJSON bool, stdout, stderr io.Writer) int {
+	data, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		fmt.Fprintln(stderr, "emverify:", err)
+		return 2
+	}
+	rep := evidence.VerifyItemProof(data, opts, want)
 	if asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
