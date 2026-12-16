@@ -581,6 +581,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/alerts/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Alert delivery history (deliveries and their attempts)
+         * @description The delivery history written by `emctl alerts` and `emctl schedule`
+         *     (`<store>/alerts.deliveries.jsonl`, PRD FR-ALR-03). A delivery is one alert to one
+         *     destination; its `deliveryId` is stable across retries and is the signed webhook's
+         *     `Idempotency-Key`. Deliveries are listed newest last attempt first. `state` is that of the
+         *     last attempt: `delivered`, `pending` (will be retried by a later dispatch) or `failed`
+         *     (terminal: refused with a status that retrying cannot fix, or still failing 24 hours after
+         *     the first attempt; `emctl alerts redeliver` sends it again). Destinations are named by
+         *     host only and error texts are redacted: no URL path or query, secret, signature or payload
+         *     is ever recorded. Needs `alerts:admin` (ADR-0013 "Manage subscriptions"): the history
+         *     names the configured destinations. Read only; nothing is sent from the API.
+         */
+        get: operations["listAlertDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1144,6 +1173,97 @@ export interface components {
                     change: components["schemas"]["Change"] | null;
                 }[];
             };
+        };
+        AlertDeliveryAttempt: {
+            /** Format: date-time */
+            at: string;
+            /** @description 1-based, counted across dispatches. */
+            attempt: number;
+            /**
+             * @description retrying: retried in the same dispatch after retryInMs; deferred: retried by a later dispatch (not before notBefore when set); failed: terminal.
+             * @enum {string}
+             */
+            outcome: "delivered" | "retrying" | "deferred" | "failed";
+            /** @description The receiver's HTTP status, when it answered. */
+            httpStatus?: number;
+            /** @enum {string} */
+            errorClass?: "network" | "timeout" | "http-408" | "rate-limited" | "http-5xx" | "http-4xx" | "http-other" | "smtp-transient" | "smtp-permanent" | "rejected" | "other";
+            /** @description Redacted error text. */
+            error?: string;
+            retryInMs?: number;
+            /**
+             * Format: date-time
+             * @description From the receiver's Retry-After.
+             */
+            notBefore?: string;
+        };
+        AlertDelivery: {
+            deliveryId: string;
+            alertId: string;
+            /** @enum {string} */
+            kind: "drift" | "gap" | "seed-incomplete" | "test";
+            /** @description -1 for a delivery test. */
+            ledgerSeq: number;
+            /** @description Destination name: kind and host (and route name), never a URL. */
+            destination: string;
+            /** @enum {string} */
+            state: "delivered" | "pending" | "failed";
+            attempts: number;
+            /** Format: date-time */
+            firstAt: string;
+            /** Format: date-time */
+            lastAt: string;
+            lastAttempt: components["schemas"]["AlertDeliveryAttempt"];
+        };
+        /**
+         * @example {
+         *       "recorded": true,
+         *       "totals": {
+         *         "delivered": 1,
+         *         "pending": 0,
+         *         "failed": 1
+         *       },
+         *       "deliveries": [
+         *         {
+         *           "deliveryId": "5146c448dcaa85096b075e855d10dfb6",
+         *           "alertId": "612d2e5a89328bb6354d50098b7e3e6e",
+         *           "kind": "drift",
+         *           "ledgerSeq": 1,
+         *           "destination": "webhook siem.lab.example",
+         *           "state": "failed",
+         *           "attempts": 1,
+         *           "firstAt": "2026-12-16T09:00:00.000Z",
+         *           "lastAt": "2026-12-16T09:00:00.000Z",
+         *           "lastAttempt": {
+         *             "at": "2026-12-16T09:00:00.000Z",
+         *             "attempt": 1,
+         *             "outcome": "failed",
+         *             "httpStatus": 404,
+         *             "errorClass": "http-4xx",
+         *             "error": "receiver answered 404 unknown hook [redacted]"
+         *           }
+         *         }
+         *       ],
+         *       "truncated": false,
+         *       "unreadableLines": 0
+         *     }
+         */
+        AlertDeliveryList: {
+            /** @description false: the store has no delivery history. */
+            recorded: boolean;
+            /** @description Deliveries by state over the whole history, whatever the filters. */
+            totals: {
+                delivered: number;
+                pending: number;
+                failed: number;
+            };
+            deliveries: components["schemas"]["AlertDelivery"][];
+            /** @description More deliveries match than limit. */
+            truncated: boolean;
+            /** @description History lines that could not be read (a write cut short by a crash). */
+            unreadableLines: number;
+            /** @description With deliveryId only, every attempt of that delivery, oldest first. */
+            attempts?: components["schemas"]["AlertDeliveryAttempt"][];
         };
         /**
          * @example {
@@ -2883,6 +3003,45 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             /** @description The ledger or the change watcher's change log does not verify. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAlertDeliveries: {
+        parameters: {
+            query?: {
+                /** @description Only deliveries in this state. */
+                state?: "delivered" | "pending" | "failed";
+                /** @description Only this delivery, with every attempt in `attempts`. */
+                deliveryId?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The delivery history (empty, with `recorded` false, when nothing was ever delivered). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertDeliveryList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description No delivery with this deliveryId (and state, when given) in the history. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

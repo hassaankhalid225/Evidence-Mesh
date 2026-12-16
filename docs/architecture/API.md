@@ -83,16 +83,23 @@ after authentication and before the handler. `api.New` refuses a route without a
 |---|---|
 | `GET /api/v1/health`, `GET /api/v1/openapi.yaml`, `/auth/*`, web app files | public |
 | `GET /api/v1/me` | any authenticated caller |
+| `GET /api/v1/alerts/deliveries` | `alerts:admin` |
 | every other route in the table below | `read` |
 
 `GET /api/v1/drift/issues/change-event` needs `read`, not `pack:generate`, although the PRD
 matrix row is "Generate packs / export Change Events": the export renders data a reader already
 sees and signs, stores and records nothing (ADR-0013 §7a).
 
+`GET /api/v1/alerts/deliveries` needs `alerts:admin` ("Manage subscriptions"), not `read`: the
+delivery history names the configured alert destinations and how they answer, which is
+subscription management, not a test result (ADR-0013 §1). It is read only. A loopback server
+without authentication (callers have `read` only) answers it with 403; use
+`emctl alerts history` there.
+
 The permissions are fixed, one per row of the PRD's RBAC matrix (§9.11):
-- `read` is the only one in use;
-- `pack:generate`, `alerts:admin`, `scenarios:request`, `auditors:grant`, `users:admin`,
-  `audit:read` and `billing:admin` are reserved for the write endpoints to come.
+- `read` and `alerts:admin` are in use;
+- `pack:generate`, `scenarios:request`, `auditors:grant`, `users:admin`, `audit:read` and
+  `billing:admin` are reserved for the write endpoints to come.
 
 Who has what:
 - **API token:** its scopes, a subset of `read`, `pack:generate` and `alerts:admin`, set with
@@ -141,6 +148,7 @@ Every refusal is logged as `permission denied` with the reason. Configuration ho
 | `GET /api/v1/weekly/report.pdf?week=` | The same report as PDF (`report.RenderWeeklyPDF`, the file `emctl weekly` writes). Attachment. |
 | `GET /api/v1/feed.rss` | The same drift feed items as RSS 2.0 (`application/rss+xml`), with `atom:link rel="self"`. Only with `--public-url` (RSS needs an absolute channel link); 404 otherwise. Deterministic. |
 | `GET /api/v1/feed.json` | The same drift feed items as JSON Feed 1.1 (`application/feed+json`, https://www.jsonfeed.org/version/1.1/), with an `_evidencemesh` extension object per item (kind, stream, signature, rule, state, linked changes); `home_page_url` and `feed_url` when `--public-url` is set. Deterministic. |
+| `GET /api/v1/alerts/deliveries?state=&deliveryId=&limit=` | The alert delivery history (PRD FR-ALR-03; `<store>/alerts.deliveries.jsonl`, written by `emctl alerts` and `emctl schedule`, `docs/architecture/ALERTS.md` §2): one entry per delivery (alert × destination), newest last attempt first, with its state (`delivered`, `pending`, `failed`), attempt count, first and last attempt times and the last attempt (outcome, HTTP status, error class, redacted error, retry wait or `notBefore`), plus totals by state. `state` filters; `deliveryId` returns one delivery with every attempt in `attempts` (404 if unknown); `limit` 1–500, default 100 (`truncated` when more match). Destinations are named by host only; no URL path or query, secret or payload is recorded. Needs `alerts:admin`. |
 | `GET /api/v1/feed.atom` | The Atom drift feed (`application/atom+xml`): confirmed, flaky and resolved drift events from the verified ledger, with recorded links, plus provider drift candidates when `--watch-dir` is set. Deterministic: the same bytes for the same inputs. |
 
 Sign-in routes (browser flow, not part of the JSON contract in `openapi.yaml`; only with

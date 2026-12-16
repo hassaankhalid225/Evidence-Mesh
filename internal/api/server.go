@@ -205,6 +205,9 @@ func New(storeDir string, opts Options) (*Server, error) {
 		{http.MethodGet, "/api/v1/weekly", authz.Read, s.handleWeekly},
 		{http.MethodGet, "/api/v1/weekly/report", authz.Read, s.handleWeeklyReport},
 		{http.MethodGet, "/api/v1/weekly/report.pdf", authz.Read, s.handleWeeklyReportPDF},
+		// The alert delivery history names the configured destinations and how they answer:
+		// subscription management (ADR-0013 §1, "Manage subscriptions"), not a test result.
+		{http.MethodGet, "/api/v1/alerts/deliveries", authz.AlertsAdmin, s.handleAlertDeliveries},
 	}
 	if s.auth, err = newAuth(&opts); err != nil {
 		return nil, err

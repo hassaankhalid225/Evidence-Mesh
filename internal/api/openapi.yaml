@@ -22,7 +22,8 @@ info:
     should navigate to `/auth/login?next=<current path>`.
 
     **Authorisation (ADR-0013).** Every operation needs a permission. All operations here except
-    `health`, `openapi.yaml` and `me` need `read`; `me` needs only an authenticated caller. An
+    `health`, `openapi.yaml`, `me` and the alert delivery history need `read`; `me` needs only an
+    authenticated caller; `GET /api/v1/alerts/deliveries` needs `alerts:admin`. An
     API token has the permissions of its scopes (`read`, `pack:generate`, `alerts:admin`; a
     token created before scopes existed has `read`). A signed-in person has the permissions of
     their role in the server's roles file (`emserver --roles`), after the PRD's RBAC matrix
@@ -83,6 +84,7 @@ tags:
   - name: drift
   - name: packs
   - name: watch
+  - name: alerts
 paths:
   /api/v1/health:
     get:
@@ -935,6 +937,50 @@ paths:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/alerts/deliveries:
+    get:
+      operationId: listAlertDeliveries
+      tags: [alerts]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Alert delivery history (deliveries and their attempts)
+      description: |
+        The delivery history written by `emctl alerts` and `emctl schedule`
+        (`<store>/alerts.deliveries.jsonl`, PRD FR-ALR-03). A delivery is one alert to one
+        destination; its `deliveryId` is stable across retries and is the signed webhook's
+        `Idempotency-Key`. Deliveries are listed newest last attempt first. `state` is that of the
+        last attempt: `delivered`, `pending` (will be retried by a later dispatch) or `failed`
+        (terminal: refused with a status that retrying cannot fix, or still failing 24 hours after
+        the first attempt; `emctl alerts redeliver` sends it again). Destinations are named by
+        host only and error texts are redacted: no URL path or query, secret, signature or payload
+        is ever recorded. Needs `alerts:admin` (ADR-0013 "Manage subscriptions"): the history
+        names the configured destinations. Read only; nothing is sent from the API.
+      parameters:
+        - name: state
+          in: query
+          description: Only deliveries in this state.
+          schema: {type: string, enum: [delivered, pending, failed]}
+        - name: deliveryId
+          in: query
+          description: Only this delivery, with every attempt in `attempts`.
+          schema: {type: string, pattern: "^[0-9a-f]{32}$"}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+      responses:
+        "200":
+          description: The delivery history (empty, with `recorded` false, when nothing was ever delivered).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AlertDeliveryList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: No delivery with this deliveryId (and state, when given) in the history.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
     sessionCookie:
@@ -1781,6 +1827,79 @@ components:
                     oneOf:
                       - {$ref: "#/components/schemas/Change"}
                       - {type: "null"}
+    AlertDeliveryAttempt:
+      type: object
+      additionalProperties: false
+      required: [at, attempt, outcome]
+      properties:
+        at: {type: string, format: date-time}
+        attempt: {type: integer, minimum: 1, description: "1-based, counted across dispatches."}
+        outcome:
+          type: string
+          enum: [delivered, retrying, deferred, failed]
+          description: "retrying: retried in the same dispatch after retryInMs; deferred: retried by a later dispatch (not before notBefore when set); failed: terminal."
+        httpStatus: {type: integer, description: "The receiver's HTTP status, when it answered."}
+        errorClass:
+          type: string
+          enum: [network, timeout, http-408, rate-limited, http-5xx, http-4xx, http-other, smtp-transient, smtp-permanent, rejected, other]
+        error: {type: string, maxLength: 303, description: "Redacted error text."}
+        retryInMs: {type: integer, minimum: 1}
+        notBefore: {type: string, format: date-time, description: "From the receiver's Retry-After."}
+    AlertDelivery:
+      type: object
+      additionalProperties: false
+      required: [deliveryId, alertId, kind, ledgerSeq, destination, state, attempts, firstAt, lastAt, lastAttempt]
+      properties:
+        deliveryId: {type: string, pattern: "^[0-9a-f]{32}$"}
+        alertId: {type: string, pattern: "^[0-9a-f]{32}$"}
+        kind: {type: string, enum: [drift, gap, seed-incomplete, test]}
+        ledgerSeq: {type: integer, minimum: -1, description: "-1 for a delivery test."}
+        destination: {type: string, description: "Destination name: kind and host (and route name), never a URL."}
+        state: {type: string, enum: [delivered, pending, failed]}
+        attempts: {type: integer, minimum: 1}
+        firstAt: {type: string, format: date-time}
+        lastAt: {type: string, format: date-time}
+        lastAttempt: {$ref: "#/components/schemas/AlertDeliveryAttempt"}
+    AlertDeliveryList:
+      type: object
+      additionalProperties: false
+      required: [recorded, totals, deliveries, truncated, unreadableLines]
+      properties:
+        recorded: {type: boolean, description: "false: the store has no delivery history."}
+        totals:
+          type: object
+          additionalProperties: false
+          required: [delivered, pending, failed]
+          description: Deliveries by state over the whole history, whatever the filters.
+          properties:
+            delivered: {type: integer, minimum: 0}
+            pending: {type: integer, minimum: 0}
+            failed: {type: integer, minimum: 0}
+        deliveries:
+          type: array
+          items: {$ref: "#/components/schemas/AlertDelivery"}
+        truncated: {type: boolean, description: "More deliveries match than limit."}
+        unreadableLines: {type: integer, minimum: 0, description: "History lines that could not be read (a write cut short by a crash)."}
+        attempts:
+          type: array
+          description: With deliveryId only, every attempt of that delivery, oldest first.
+          items: {$ref: "#/components/schemas/AlertDeliveryAttempt"}
+      example:
+        recorded: true
+        totals: {delivered: 1, pending: 0, failed: 1}
+        deliveries:
+          - deliveryId: 5146c448dcaa85096b075e855d10dfb6
+            alertId: 612d2e5a89328bb6354d50098b7e3e6e
+            kind: drift
+            ledgerSeq: 1
+            destination: webhook siem.lab.example
+            state: failed
+            attempts: 1
+            firstAt: "2026-12-16T09:00:00.000Z"
+            lastAt: "2026-12-16T09:00:00.000Z"
+            lastAttempt: {at: "2026-12-16T09:00:00.000Z", attempt: 1, outcome: failed, httpStatus: 404, errorClass: http-4xx, error: "receiver answered 404 unknown hook [redacted]"}
+        truncated: false
+        unreadableLines: 0
     Gap:
       type: object
       additionalProperties: false

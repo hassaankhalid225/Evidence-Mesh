@@ -461,6 +461,20 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	auditor := []string{"Cookie", SessionCookie + "=" + addSession(t, withRoles, "auditor", "", "")}
 	unlisted := []string{"Cookie", SessionCookie + "=" + addSession(t, withRoles, "nobody", "", "")}
 
+	// The alert delivery history (alerts:admin): a Quality Reviewer on a store that has one, a
+	// token with the scope on a store that has none.
+	histRoot := withDeliveryHistory(t, ts.root)
+	withHistory, _, _ := oidcServer(t, histRoot, func(o *Options) {
+		o.RolesFile = writeRoles(t, `{"version":1,"people":[{"subject":"qr","role":"Quality Reviewer"}]}`)
+	})
+	histReviewer := []string{"Cookie", SessionCookie + "=" + addSession(t, withHistory, "qr", "", "")}
+	alertsTok, err := apitoken.AddScoped(authed.auth.tokens.Path(), "alerts", fixedNow, time.Time{}, []string{"alerts:admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alertsBearer := []string{"Authorization", "Bearer " + alertsTok}
+	deliveries := "/api/v1/alerts/deliveries"
+
 	run, report := "/api/v1/runs/"+ts.chat[1], "/api/v1/runs/"+ts.chat[1]+"/report"
 	reportPDF, pack := report+".pdf", run+"/pack"
 	firstIssue := decode[DriftIssuesResponse](t, get(t, good, "/api/v1/drift/issues?status=all")).Issues[0]
@@ -514,6 +528,13 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		"GET /api/v1/runs/{runId}": {{sample{withOIDC, run, 200}, []string{"Cookie", SessionCookie + "=" + cookie}},
 			{sample{withRoles, run, 200}, reviewer}},
 		"GET /api/v1/streams": {{sample{good, "/api/v1/streams", 304}, etagOfGet(good, "/api/v1/streams")}},
+		"GET /api/v1/alerts/deliveries": {{sample{withHistory, deliveries, 200}, histReviewer},
+			{sample{withHistory, deliveries + "?state=failed&limit=1", 200}, histReviewer},
+			{sample{withHistory, deliveries + "?deliveryId=" + histDeliveredID, 200}, histReviewer},
+			{sample{withHistory, deliveries + "?deliveryId=" + strings.Repeat("0", 32), 404}, histReviewer},
+			{sample{withHistory, deliveries + "?state=lost", 400}, histReviewer},
+			{sample{authed, deliveries, 200}, alertsBearer}, {sample{withRoles, deliveries, 200}, reviewer},
+			{sample{authed, deliveries, 403}, bearer}},
 		// An ETag never turns an error into 304: the ledger is verified first.
 		"GET /api/v1/drift/events": {{sample{good, "/api/v1/drift/events", 304}, etagOfGet(good, "/api/v1/drift/events")},
 			{sample{good, "/api/v1/drift/events", 304}, []string{"If-None-Match", "*"}},
@@ -556,10 +577,12 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{good, "/api/v1/packs/preview?from=2026-12-02T00:00:00Z&to=2026-12-02T00:00:00Z", 400},
 			{good, preview + "&streams=nope", 400}, {good, preview + "&streams=" + chatStream + "," + chatStream, 400},
 			{good, preview + "&streams=", 400}, {bad, preview, 503}},
-		"GET /api/v1/me":           {{good, "/api/v1/me", 200}, {withOIDC, "/api/v1/me", 401}},
-		"GET /api/v1/health":       {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
-		"GET /api/v1/openapi.yaml": {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},
-		"GET /api/v1/streams":      {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}, {seeded, "/api/v1/streams", 200}},
+		"GET /api/v1/me": {{good, "/api/v1/me", 200}, {withOIDC, "/api/v1/me", 401}},
+		// Without authentication a caller has read only, so the delivery history is refused.
+		"GET /api/v1/alerts/deliveries": {{good, deliveries, 403}},
+		"GET /api/v1/health":            {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
+		"GET /api/v1/openapi.yaml":      {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},
+		"GET /api/v1/streams":           {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}, {seeded, "/api/v1/streams", 200}},
 		"GET /api/v1/runs": {{good, "/api/v1/runs", 200}, {good, "/api/v1/runs?limit=2", 200}, {good, "/api/v1/runs?verdict=FAIL&limit=1", 200},
 			{seeded, "/api/v1/runs?verdict=SEED_INCOMPLETE", 200},
 			{good, "/api/v1/runs?limit=999", 400}, {bad, "/api/v1/runs", 503}},
@@ -733,7 +756,7 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 				p := problem(t, rec, http.StatusForbidden, ProblemForbidden)
 				wantAuth := ""
 				if smp.server == authed {
-					wantAuth = `Bearer error="insufficient_scope", scope="read"`
+					wantAuth = fmt.Sprintf(`Bearer error="insufficient_scope", scope="%s"`, routePerm(good, op))
 				}
 				if got := rec.Header().Get("WWW-Authenticate"); got != wantAuth {
 					t.Errorf("%s (%s): 403 WWW-Authenticate %q, want %q (%s)", op, smp.path, got, wantAuth, p.Detail)
@@ -790,4 +813,15 @@ func TestContractValidatorRejects(t *testing.T) {
 			t.Errorf("string accepted as %s", ty)
 		}
 	}
+}
+
+// routePerm is the permission of the operation "METHOD /path".
+func routePerm(s *Server, op string) string {
+	m, p, _ := strings.Cut(op, " ")
+	for _, r := range s.routes {
+		if strings.EqualFold(r.Method, m) && r.Pattern == p {
+			return string(r.Perm)
+		}
+	}
+	return ""
 }

@@ -56,9 +56,9 @@
 
 | Permission | Matrix row | Used by a route today |
 |---|---|---|
-| `read` | View overview, runs, drift | every API route except `health`, `openapi.yaml`, `me` |
+| `read` | View overview, runs, drift | every API route except `health`, `openapi.yaml`, `me` and the alert delivery history |
 | `pack:generate` | Generate packs / export Change Events | no (reserved, ADR-0012 slice 2; the Change Event download is `read`, §7a) |
-| `alerts:admin` | Manage subscriptions | no (reserved) |
+| `alerts:admin` | Manage subscriptions | `GET /api/v1/alerts/deliveries` (the alert delivery history; added 2026-12-16, see below) |
 | `scenarios:request` | Request custom scenarios | no (reserved) |
 | `auditors:grant` | Grant External Auditor access | no (reserved) |
 | `users:admin` | Manage users, SSO, API keys | no (reserved) |
@@ -96,11 +96,16 @@ The "Service account" column is not a role: a service account is an API token, a
   change first.
 - "Manage subscriptions" is read as alert and feed subscriptions (UJ-5, FR-WEB-05), which is what
   FR-API-04's `alerts-admin` scope and UJ-6's "webhook management" key refer to. This reading is
-  an interpretation, not stated in the PRD.
+  an interpretation, not stated in the PRD. Seeing whether those subscriptions deliver (the
+  alert delivery history, FR-ALR-03) is read as part of managing them: the history names the
+  configured destinations and how they answer, so `GET /api/v1/alerts/deliveries` needs
+  `alerts:admin`, not `read` (added 2026-12-16 with that route; a read-only route, so no CSRF or
+  audit-log precondition applies).
 - "View overview, runs, drift" is read as every read-only route the API has: overview, runs,
   reports, run packs, drift events and issues, gaps, published heads, provider changes, the
   drift feeds, the weekly report and the pack preview (the preview builds and signs nothing,
-  ADR-0012), and the Change Event download (§7a).
+  ADR-0012), and the Change Event download (§7a). The one read-only route outside it is the
+  alert delivery history (`alerts:admin`, above).
 
 ### 3. API token scopes
 - **The scope set is fixed:** `read`, `pack:generate`, `alerts:admin`

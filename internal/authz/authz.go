@@ -18,13 +18,14 @@ type Permission string
 
 // Permissions, one per row of the PRD §9.11 matrix (ADR-0013 §2 gives the row each comes from).
 const (
-	// Read: "View overview, runs, drift". Every current API route except the public ones and
-	// GET /api/v1/me needs it.
+	// Read: "View overview, runs, drift". Every current API route except the public ones,
+	// GET /api/v1/me and the alert delivery history needs it.
 	Read Permission = "read"
 	// PackGenerate: "Generate packs / export Change Events". Reserved: no route uses it yet
 	// (ADR-0012 slice 2).
 	PackGenerate Permission = "pack:generate"
-	// AlertsAdmin: "Manage subscriptions" (alert and feed subscriptions, webhooks). Reserved.
+	// AlertsAdmin: "Manage subscriptions" (alert and feed subscriptions, webhooks). Used by the
+	// alert delivery history (GET /api/v1/alerts/deliveries).
 	AlertsAdmin Permission = "alerts:admin"
 	// ScenariosRequest: "Request custom scenarios". Reserved.
 	ScenariosRequest Permission = "scenarios:request"
