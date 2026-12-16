@@ -166,6 +166,32 @@ trash". Classification: restricted.
 - **Quirk in the modify description.** It mentions a `gmail.modify.restricted` scope for
   admin-configured DWD; that scope does not appear in the scope list (**UNVERIFIED**, not used).
 
+### Scope manifest and `SCOPE_EXCESS` (PRD FR-SEED-04)
+
+The table above is declared in code as `gmail.ScopeManifest()` (version
+`gmail-messages-scopes-1`; equal to `SeederScopes` and `CollectorScopes`, a test enforces it) and
+recorded in every run's manifest (`configuration.scopes`) and configuration fingerprint
+(component `scopes`):
+
+| Role | Declared scope | Identity | Source (accessed) |
+|---|---|---|---|
+| seed | `https://www.googleapis.com/auth/gmail.modify` | seeder service account, DWD, impersonating the test mailbox | https://developers.google.com/workspace/gmail/api/auth/scopes and the method pages in §2 (2026-12-15) |
+| collect | `https://www.googleapis.com/auth/gmail.readonly` | collector service account, DWD, impersonating the test mailbox | same (2026-12-15) |
+| verify | none | none | No seed verifier yet (§7a) |
+
+**How the grant is observed.** The campaign collects with the collector's `gmail.Provider`, so its
+token source is the collection identity. `ServiceAccount` keeps the `scope` field of the last token
+response and the run records it as the `collect` role's grant. The service-account page shows
+`scope` in its example response but does not describe it
+(https://developers.google.com/identity/protocols/oauth2/service-account, accessed 2026-12-16);
+RFC 6749 §5.1 defines it as "The scope of the access token", optional "if identical to the scope
+requested by the client" (https://www.rfc-editor.org/rfc/rfc6749#section-5.1). When the field is
+absent the requested scopes are recorded, with that source. **UNVERIFIED:** whether Google ever
+lists scopes delegated to the service account beyond those requested. So `SCOPE_EXCESS` appears
+when the identity is configured to request more than it declares; a broader DWD grant that is not
+requested may not be visible. The seeder's grant is not recorded by a run (seeding happens
+earlier, with another identity).
+
 ## 3a. Authentication: service account, domain-wide delegation, JWT bearer grant
 
 `gmail.ServiceAccount` is the `TokenSource`. No Google SDK is used. Sources:
@@ -412,6 +438,9 @@ conservative choice shown in parentheses.
 17. Whether label names containing `/` create nested labels (refused anyway). Whether non-ASCII
     attachment filenames and control characters in subjects round-trip (refused anyway).
 18. Whether a DWD grant can be limited to one user or organizational unit.
+19. Whether the token response's `scope` ever lists scopes delegated to the service account beyond
+    those requested (§3, scope manifest). If not, a broader unrequested DWD grant is invisible to
+    `SCOPE_EXCESS`.
 
 ## 10. How to run
 

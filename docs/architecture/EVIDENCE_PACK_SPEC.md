@@ -288,6 +288,18 @@ Written by `Writer.Seal` after collection and reconciliation.
 | `providerMeta` | map string→string | Provider metadata from ground truth (`groundTruth.meta`); `{}` when none. |
 | `tenantSettings` | map string→string | Operator-supplied tenant settings (retention, holds, licence). Demo: `{"holds":"none","retention":"none (simulated tenant)"}`. |
 | `environment` | map string→string | `os` and `arch` of the machine that sealed the pack. |
+| `scopes` | object `ScopeRecord`, optional | Scope manifest record (PRD FR-SEED-04). Present when the provider declares a scope manifest (`provider.ScopeReporter`: the simulator, M365, Gmail, Slack); absent in packs sealed before scope recording. See below. |
+
+`configuration.scopes` (`evidence.ScopeRecord`):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `manifest` | object `ScopeManifest` | The provider's declared least-privilege scopes: `provider`, `version` (e.g. `sim-scopes-1`), `roles` (exactly `seed`, `collect`, `verify` in that order; each `{role, identity, scopes: [{name, why, doc, accessed?, unverified?}] sorted by name, note?}`) and `observation` (how granted scopes are observed, with its documentation, or why they cannot be). |
+| `granted` | array of `{role, scopes, source}` | Scopes each role's identity was observed to hold during the run, roles in `seed`, `collect`, `verify` order, scopes sorted and unique. A role that could not be observed is absent (M365: none; Gmail: `collect`; Slack: the roles that made a Web API call). |
+| `warnings` | array of `{code, role, scopes}` | `provider.CheckScopes(manifest, granted)`: one `SCOPE_EXCESS` per role granted a scope its declaration does not list, with the extra scopes sorted; `[]` when none. A role granted fewer scopes than declared gets no warning (FR-SEED-04 defines only excess). |
+
+The record is configuration, not a result: it never changes findings, the verdict or `resultHash`,
+so it needs no rule set. V19 recomputes `warnings`.
 
 `configurationFingerprint` (PRD FR-EVD-04): `components` maps each name to the SHA-256 (hex) of the
 canonical JSON of:
@@ -303,6 +315,7 @@ canonical JSON of:
 | `api` | `configuration.apiMeta` (`{}` if absent) |
 | `tenant` | `configuration.tenantSettings` |
 | `environment` | `configuration.environment` |
+| `scopes` | Only when `configuration.scopes` is present: `{"provider": manifest.provider, "manifest": manifest.version, "declared": {role: sorted declared names}, "granted": {role: sorted granted scopes}}` (citations and wording are left out; warnings are derived). Absent otherwise, so older packs recompute exactly as before. |
 
 `sha256` is the SHA-256 of the canonical JSON of the `components` map. Drift tracking compares
 components between runs, so a drift event that coincides with one of our own changes names the
@@ -519,6 +532,7 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V16 | Configuration fingerprint | Recomputing `configurationFingerprint` from the manifest fields gives exactly the recorded value. |
 | V17 | Signing key valid at signing time | With a key history (supplied via `VerifyOptions.KeyHistory`, else `keys/history.jsonl`): the history chains to a supplied root key and the plan and manifest signers are valid at their V05/V06 times (ADR-0007). No history: warning. |
 | V18 | Finding evidence links resolve | Rule set `rs-1.3.0` and later (earlier packs: passes as "not applicable"; V10 rejects links in them). For every finding in `manifest.results.findings`: `category` equals the verifier's catalogue category of `rule`; every `requests` entry is the `seq` of a row in `collection.json` → `telemetry.requests`, and that row's `captureRef` (if any) is a capture in the pack; `rawRef` (if any) is a capture in the pack (PRD FR-ENG-06, NFR-AUD-01). V14 already binds the links to the recomputation; V18 states, finding by finding, that each link resolves inside the pack. |
+| V19 | Scope manifest and SCOPE_EXCESS warnings | No `configuration.scopes`: passes as "not recorded". Otherwise the manifest is well formed (`ScopeManifest.Validate`), `granted` is in canonical order (known roles, each once, scopes sorted and unique) and `warnings` equals `provider.CheckScopes(manifest, granted)`. A consistent record with a `SCOPE_EXCESS` passes **with a warning** naming the role and the extra scopes (PRD FR-SEED-04: "the pack shows it"); it does not affect the verdict. The record itself is bound by the manifest signature (V03, V15) and the `scopes` fingerprint component (V16). |
 
 Re-implementers SHOULD follow the order above. The step-by-step guide is
 `docs/methodology/VERIFYING_EVIDENCE.md`.
@@ -566,8 +580,12 @@ Rules:
    `plan.stabilityReRead`, `results.stabilityCheck`, `collection.stabilityReadBack`,
    `seedReadBack.settle` and the per-read `round`, `readAt`, `earlierCaptureRefs` for the settle
    window and the stability re-read; `results.findings[].category` and `.requests` for finding
-   traceability). A verifier that does not know these semantics is stopped by
-   V10 (it does not have rule set `rs-1.1.0`, `rs-1.2.0` or `rs-1.3.0`), not by the schema identifier. The drift ledger
+   traceability; `configuration.scopes` and the optional `scopes` fingerprint component for the
+   scope manifest). A verifier that does not know these semantics is stopped by
+   V10 (it does not have rule set `rs-1.1.0`, `rs-1.2.0` or `rs-1.3.0`), not by the schema identifier.
+   `configuration.scopes` is not tied to a rule set, because it changes no result: a verifier
+   that predates it does not hash the `scopes` component and so fails V16 on a pack that records
+   scopes; it never accepts the pack silently. The drift ledger
    (`ledger.jsonl`, §12.3) likewise gained optional `observation.tenantInstability`,
    `observation.stabilityVerified` and `events[].stabilityVerified` within its v1 format; entries
    without them hash and replay exactly as before. The first published pack freezes v1; from then on rule 2 applies strictly.
@@ -645,7 +663,7 @@ Rules:
 | FR-EVD-01 #17 drift-state transitions; #18 personnel/roles; #7 settle window; #8 counts per container | Not in the manifest. |
 | FR-SEED-02 seed verification after a **settle window** via an independent read path | Built for the simulated provider: read-back by provider ID before collection with the pre-registered settle window (`plan.seedSettle`, `seedReadBack.settle`, `results.seedCheck`, `SEED_INCOMPLETE`). M365, Slack and Gmail connectors implement neither `provider.SeedVerifier` nor a settle window yet; no real provider's window is configured (none cited from official documentation). |
 | FR-SEED-05 stability re-read before a drift is confirmed | Built for the simulated provider (`plan.stabilityReRead`, `collection.stabilityReadBack`, `results.stabilityCheck`, ledger `tenantInstability` / `stabilityVerified`). Only COMP-001 triggers a re-read; providers without seed verification have none. |
-| FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; no build digests, no scopes/SKU/region yet. |
+| FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; declared and granted scopes (`configuration.scopes`, component `scopes`, FR-SEED-04, V19); no build digests, SKU or region yet. M365 granted permissions are not observed (the token response carries none; see `docs/providers/m365-mail.md` §3). |
 | FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Built: `keys/history.jsonl` (ADR-0007), check V17 (and P02 for period packs); `emverify --key-history` for an independently obtained copy. |
 | FR-EVD-13 per-item inclusion proofs (`emverify --item`) | Built (§14): proofs are exported **on request** with `emctl proof` for any item of any v1 pack and checked with `emverify --proof FILE [--item KEY]`. Packs do not ship pre-computed proofs: a proof is computed from the pack on request (about 19 KB for one message of the 209-item demo mail run, most of it the signed plan and manifest), so the "evidence types selected by the user" become a per-request choice of item and tree. |
 | ADR-0004 `result_hash` | Implemented as `resultHash` (camelCase). |
@@ -864,7 +882,7 @@ A collected item carries no `key`; its fixture key is the end of its marker
 `EM1-<plan.fixture.sourceHash[0:8]>-<key>` (`evidence.ItemKey`). `emctl proof --item KEY` selects
 by that key (key or marker), `--provider-id` by provider ID, `--index` by leaf index; criteria that
 match several leaves (a duplicated item) must be narrowed with `--index`. `emctl proof` verifies
-the pack first (V01–V18) and checks the proof before writing it; the export is deterministic.
+the pack first (V01–V19) and checks the proof before writing it; the export is deterministic.
 
 ### 14.3 Disclosure
 

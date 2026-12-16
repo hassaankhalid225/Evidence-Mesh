@@ -5,6 +5,24 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- Scope manifests and `SCOPE_EXCESS` (PRD FR-SEED-04; part of F-EVD-04/FR-EVD-04 "granted
+  scopes"). Every connector declares its least-privilege API scopes per role (seed, collect,
+  verify), each cited to the provider's documentation with an access date
+  (`sim/m365/gmail/slack.ScopeManifest()`; tables in `docs/providers/*.md` §3). Each run records
+  the declared manifest, the scopes the identities were granted and the derived warnings in the
+  signed manifest (`configuration.scopes`) and adds an optional `scopes` component to the
+  configuration fingerprint. Granted scopes come from the token response's `scope` (Gmail
+  collector; the simulator's new `POST /oauth/token`) or Slack's `x-oauth-scopes` header; M365
+  grants are not observable (the token response carries none and Microsoft says not to read the
+  token), so M365 packs record the declared permissions only. A role granted a scope it does not
+  declare gives `SCOPE_EXCESS <role>: <extra scopes, sorted>`; fewer scopes give no warning. New
+  verifier check **V19** recomputes the warnings and passes with a caveat when one is recorded;
+  the run report (HTML and PDF section B), `emverify`, `emctl demo` and the API/web run detail
+  (as the V19 check) show it. The warning is configuration-level: findings, verdict and result
+  hash are unchanged, so there is **no rule-set change** (still `rs-1.3.0`) and committed packs
+  `rs-1.0.0`..`rs-1.3.0` verify as before (V19 "not recorded"). Simulator profile knobs
+  `ExtraScopes` / `WithheldScopes` and the named profile `scope-excess`
+  (`emctl demo --drift scope-excess`).
 - Finding traceability (PRD FR-ENG-06, NFR-AUD-01), rule set **`rs-1.3.0`** (switch
   `FindingTrace`; same 20 rules and catalogue hash, no verdict changes): every finding carries
   its rule's error-taxonomy `category` and `requests`, the sequence numbers of the request rows in

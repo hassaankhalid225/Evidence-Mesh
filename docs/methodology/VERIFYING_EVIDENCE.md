@@ -55,7 +55,7 @@ mitigations are a public methodology, independent time-stamping and the raw seed
 ## Procedure
 
 Run every check. Do not stop at the first failure, and report each check's outcome. The check IDs
-match `emverify` output (V01–V18).
+match `emverify` output (V01–V19).
 
 **V01 Publisher key.** Each file `keys/<id>.pub.pem` must be a PEM `PUBLIC KEY` (PKIX) holding
 an Ed25519 key, and `<id>` must equal the lowercase hex SHA-256 of the raw 32-byte public key. If
@@ -208,8 +208,20 @@ capture in the pack. Which rows a finding links is fixed per rule
 reproduces the links; V18 states that each one resolves inside the pack, so a reader can go from
 any finding to the exact request and raw response behind it (PRD FR-ENG-06).
 
-The pack **verifies** if and only if no check failed. Warnings (V01, V04, V17) must be shown to the
-reader.
+**V19 Scope manifest and SCOPE_EXCESS warnings** (PRD FR-SEED-04). If the manifest has no
+`configuration.scopes`, V19 passes as "not recorded". Otherwise: the scope manifest
+(`configuration.scopes.manifest`) must list exactly the roles `seed`, `collect`, `verify` in that
+order, each role's scopes sorted and unique, each with a reason and a documentation reference
+(and an access date for a URL); `granted` must list known roles once each, in that order, with
+sorted, unique scopes; and `warnings` must equal what you compute: for each granted role, the
+granted scopes that the role does not declare, sorted, as one `SCOPE_EXCESS` entry when there is
+at least one. A role granted fewer scopes than declared, or not observed, gives no warning. If the
+record is consistent and holds a `SCOPE_EXCESS`, V19 passes **with a warning** that names the role
+and the extra scopes: the identities held more than least privilege needs. It is a configuration
+warning; it does not change findings or the verdict.
+
+The pack **verifies** if and only if no check failed. Warnings (V01, V04, V17, V19) must be shown to
+the reader.
 
 ## Period Validation Evidence Packs
 
@@ -262,7 +274,7 @@ either side of a gap still count as consecutive.
 **P07 Order.** The index time-stamp is not earlier than the last run in the period.
 
 **P08 Run packs.** Every run listed in the index is present in `runs/<runId>/` and passes
-V01–V18 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
+V01–V19 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
 manifest time equals the ledger time, and its run ID and verdict equal the ledger's.
 
 **P09 Nothing unlisted.** No file or run directory exists in the pack beyond those the format
