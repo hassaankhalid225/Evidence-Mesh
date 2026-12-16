@@ -539,3 +539,104 @@ export function packPreview(): S["PackPreview"] {
     wording: "Objective test results for the listed test streams and period.",
   };
 }
+
+// Alert delivery history (GET /api/v1/alerts/deliveries), shaped like emserver output.
+export const DELIVERY_FAILED = "5146c448dcaa85096b075e855d10dfb6";
+export const DELIVERY_PENDING = "8e0b1c2d3e4f5061728394a5b6c7d8e9";
+export const DELIVERY_OK = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+
+const failedDelivery: S["AlertDelivery"] = {
+  deliveryId: DELIVERY_FAILED,
+  alertId: "612d2e5a89328bb6354d50098b7e3e6e",
+  kind: "drift",
+  ledgerSeq: 12,
+  destination: "webhook siem.lab.example",
+  state: "failed",
+  attempts: 3,
+  firstAt: "2026-12-16T09:00:00.000Z",
+  lastAt: "2026-12-16T09:00:03.500Z",
+  lastAttempt: {
+    at: "2026-12-16T09:00:03.500Z",
+    attempt: 3,
+    outcome: "failed",
+    httpStatus: 404,
+    errorClass: "http-4xx",
+    error: "receiver answered 404 unknown hook [redacted]",
+  },
+};
+
+const pendingDelivery: S["AlertDelivery"] = {
+  deliveryId: DELIVERY_PENDING,
+  alertId: "612d2e5a89328bb6354d50098b7e3e6e",
+  kind: "drift",
+  ledgerSeq: 12,
+  destination: "slack hooks.slack.com",
+  state: "pending",
+  attempts: 1,
+  firstAt: "2026-12-16T08:59:00.000Z",
+  lastAt: "2026-12-16T08:59:00.000Z",
+  lastAttempt: {
+    at: "2026-12-16T08:59:00.000Z",
+    attempt: 1,
+    outcome: "deferred",
+    httpStatus: 429,
+    errorClass: "rate-limited",
+    error: "receiver answered 429",
+    notBefore: "2026-12-16T09:10:00Z",
+  },
+};
+
+const okDelivery: S["AlertDelivery"] = {
+  deliveryId: DELIVERY_OK,
+  alertId: "77aa00bb11cc22dd33ee44ff55667788",
+  kind: "test",
+  ledgerSeq: -1,
+  destination: "email smtp.lab.example:587",
+  state: "delivered",
+  attempts: 1,
+  firstAt: "2026-12-16T08:00:00.000Z",
+  lastAt: "2026-12-16T08:00:00.000Z",
+  lastAttempt: { at: "2026-12-16T08:00:00.000Z", attempt: 1, outcome: "delivered" },
+};
+
+export const alertDeliveries: S["AlertDeliveryList"] = {
+  recorded: true,
+  totals: { delivered: 1, pending: 1, failed: 1 },
+  deliveries: [failedDelivery, pendingDelivery, okDelivery],
+  truncated: false,
+  unreadableLines: 0,
+};
+
+export const alertDeliveriesNone: S["AlertDeliveryList"] = {
+  recorded: false,
+  totals: { delivered: 0, pending: 0, failed: 0 },
+  deliveries: [],
+  truncated: false,
+  unreadableLines: 0,
+};
+
+/** One delivery (deliveryId given) with every attempt, oldest first. */
+export const alertDeliveryFailed: S["AlertDeliveryList"] = {
+  ...alertDeliveries,
+  deliveries: [failedDelivery],
+  attempts: [
+    {
+      at: "2026-12-16T09:00:00.000Z",
+      attempt: 1,
+      outcome: "retrying",
+      httpStatus: 503,
+      errorClass: "http-5xx",
+      error: "receiver answered 503",
+      retryInMs: 750,
+    },
+    {
+      at: "2026-12-16T09:00:01.250Z",
+      attempt: 2,
+      outcome: "retrying",
+      errorClass: "timeout",
+      error: "no answer within 10s",
+      retryInMs: 1500,
+    },
+    failedDelivery.lastAttempt,
+  ],
+};

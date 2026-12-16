@@ -13,7 +13,10 @@ import {
 } from "../lib/theme";
 import { FeedIcon } from "./icons";
 
-const nav: { to: "/" | "/runs" | "/drift" | "/gaps" | "/weekly" | "/packs" | "/changes"; label: string }[] = [
+const nav: {
+  to: "/" | "/runs" | "/drift" | "/gaps" | "/weekly" | "/packs" | "/changes" | "/alerts";
+  label: string;
+}[] = [
   { to: "/", label: "Overview" },
   { to: "/runs", label: "Runs" },
   { to: "/drift", label: "Drift" },
@@ -21,6 +24,7 @@ const nav: { to: "/" | "/runs" | "/drift" | "/gaps" | "/weekly" | "/packs" | "/c
   { to: "/weekly", label: "Weekly" },
   { to: "/packs", label: "Packs" },
   { to: "/changes", label: "Provider changes" },
+  { to: "/alerts", label: "Alert deliveries" },
 ];
 
 function ThemeSelect() {

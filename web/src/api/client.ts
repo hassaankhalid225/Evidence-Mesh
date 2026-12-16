@@ -40,6 +40,9 @@ export type WeeklyStatus = Schemas["WeeklyStatus"];
 export type PackPreview = Schemas["PackPreview"];
 export type PackRun = Schemas["PackRun"];
 export type PackStreamSummary = Schemas["PackStreamSummary"];
+export type AlertDeliveryList = Schemas["AlertDeliveryList"];
+export type AlertDelivery = Schemas["AlertDelivery"];
+export type AlertDeliveryAttempt = Schemas["AlertDeliveryAttempt"];
 
 type QueryOf<Op extends keyof operations> = operations[Op] extends { parameters: { query?: infer Q } }
   ? NonNullable<Q>
@@ -55,6 +58,7 @@ export type PageFilters<Q> = Omit<Q, "limit" | "cursor">;
 export type ChangesQuery = QueryOf<"listChanges">;
 export type WeeklyQuery = QueryOf<"getWeeklyReport">;
 export type PackPreviewQuery = QueryOf<"previewPeriodPack">;
+export type AlertDeliveriesQuery = QueryOf<"listAlertDeliveries">;
 
 export const API_BASE = "/api/v1";
 
@@ -181,6 +185,8 @@ export const api = {
   changes: (q: ChangesQuery, signal?: AbortSignal) => getJSON<ChangeList>(apiUrl("/changes", q), signal),
   weekly: (q: WeeklyQuery, signal?: AbortSignal) => getJSON<WeeklyReport>(apiUrl("/weekly", q), signal),
   packPreview: (q: PackPreviewQuery, signal?: AbortSignal) => getJSON<PackPreview>(apiUrl("/packs/preview", q), signal),
+  alertDeliveries: (q: AlertDeliveriesQuery, signal?: AbortSignal) =>
+    getJSON<AlertDeliveryList>(apiUrl("/alerts/deliveries", q), signal),
 };
 
 /** Links the app opens in a new tab or offers for subscription (never fetched by the app). */

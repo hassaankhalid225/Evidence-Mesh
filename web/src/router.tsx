@@ -10,12 +10,14 @@ import { GapsPage } from "./routes/Gaps";
 import { ChangesPage } from "./routes/Changes";
 import { WeeklyPage } from "./routes/Weekly";
 import { PacksPage } from "./routes/Packs";
+import { AlertDeliveriesPage, AlertDeliveryPage } from "./routes/AlertDeliveries";
 import { ISO_WEEK_RE } from "./lib/isoweek";
 import { isUtcDate } from "./lib/period";
 import { nonNegInt, oneOf, parseSearch, str, stringifySearch } from "./lib/search";
 
 export const VERDICTS = ["PASS", "WARN", "FAIL", "INCONCLUSIVE", "SEED_INCOMPLETE"] as const;
 export const ISSUE_STATUSES = ["open", "all", "suspected", "confirmed", "flaky", "resolved"] as const;
+export const DELIVERY_STATES = ["delivered", "pending", "failed"] as const;
 
 export interface RunsSearch {
   stream?: string | undefined;
@@ -48,6 +50,11 @@ export interface PacksSearch {
   from?: string | undefined;
   to?: string | undefined;
   streams?: string | undefined;
+}
+
+/** Alert deliveries page: only deliveries in this state (none: every state). */
+export interface AlertDeliveriesSearch {
+  state?: (typeof DELIVERY_STATES)[number] | undefined;
 }
 
 const rootRoute = createRootRoute({ component: Layout, notFoundComponent: NotFoundPage });
@@ -130,6 +137,21 @@ const packsRoute = createRoute({
   component: PacksPage,
 });
 
+const alertDeliveriesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/alerts",
+  validateSearch: (s: Record<string, unknown>): AlertDeliveriesSearch => ({
+    state: oneOf(s["state"], DELIVERY_STATES),
+  }),
+  component: AlertDeliveriesPage,
+});
+
+const alertDeliveryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/alerts/$deliveryId",
+  component: AlertDeliveryPage,
+});
+
 const routeTree = rootRoute.addChildren([
   overviewRoute,
   runsRoute,
@@ -140,6 +162,8 @@ const routeTree = rootRoute.addChildren([
   weeklyRoute,
   packsRoute,
   changesRoute,
+  alertDeliveriesRoute,
+  alertDeliveryRoute,
 ]);
 
 export function createAppRouter(history?: RouterHistory) {
