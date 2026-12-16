@@ -43,6 +43,29 @@ func TestFixturesValidate(t *testing.T) {
 	if code, _, _ := runCLI("fixtures", "validate", bad); code != 1 {
 		t.Errorf("invalid fixture accepted: code %d", code)
 	}
+
+	// Synthetic content (FR-FIX-06): an address on a test tenant domain is refused unless the
+	// domain is passed explicitly. The domain is invented for the test.
+	src, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "sim", "sim-mail-core.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant := filepath.Join(t.TempDir(), "tenant.yaml")
+	if err := os.WriteFile(tenant, []byte(strings.Replace(string(src), "from: alice@example.test", "from: alice@em-test-tenant.zz", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, e := runCLI("fixtures", "validate", tenant); code != 1 || !strings.Contains(e, "FDL-EMAIL-DOMAIN") {
+		t.Errorf("tenant address without --tenant-domain: code %d, %s", code, e)
+	}
+	if code, _, e := runCLI("fixtures", "validate", "--tenant-domain", "em-test-tenant.zz", tenant); code != 0 {
+		t.Errorf("tenant address with --tenant-domain: code %d, %s", code, e)
+	}
+	if code, _, _ := runCLI("fixtures", "validate", "--tenant-domain", "NOT A DOMAIN", tenant); code != 1 {
+		t.Errorf("bad --tenant-domain: code %d", code)
+	}
+	if code, _, _ := runCLI("fixtures", "validate", "--tenant-domain", "em-test-tenant.zz"); code != 2 {
+		t.Errorf("no path: code %d", code)
+	}
 }
 
 func TestKeygenRefusesOverwrite(t *testing.T) {

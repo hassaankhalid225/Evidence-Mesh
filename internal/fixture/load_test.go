@@ -98,8 +98,8 @@ func TestParseAcceptsQuotedFloatText(t *testing.T) {
 
 // Negative fixture files (PRD FR-FIX-02): every file in testdata/invalid is refused by the loader
 // with the code named in its file name ("<code>.<case>.yaml"), and no file there yields a Set, so
-// none reaches expansion. Each FR-FIX-02 case (anchors, custom tags, floats, unknown fields) has
-// at least one file.
+// none reaches expansion. Each FR-FIX-02 case (anchors, custom tags, floats, unknown fields) and
+// each FR-FIX-06 synthetic-content code has at least one file.
 func TestNegativeFixtureFiles(t *testing.T) {
 	dir := filepath.Join("testdata", "invalid")
 	entries, err := os.ReadDir(dir)
@@ -126,7 +126,8 @@ func TestNegativeFixtureFiles(t *testing.T) {
 			t.Errorf("%s: error does not name the file: %v", e.Name(), err)
 		}
 	}
-	for _, code := range []string{fixture.CodeAnchor, fixture.CodeAlias, fixture.CodeCustomTag, fixture.CodeFloat, fixture.CodeUnknownField} {
+	for _, code := range []string{fixture.CodeAnchor, fixture.CodeAlias, fixture.CodeCustomTag, fixture.CodeFloat, fixture.CodeUnknownField,
+		fixture.CodeEmailDomain, fixture.CodeURLDomain, fixture.CodeIPAddress, fixture.CodePhoneNumber, fixture.CodePersona} {
 		if !seen[code] {
 			t.Errorf("no negative fixture for %s", code)
 		}

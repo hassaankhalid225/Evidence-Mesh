@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -28,26 +29,49 @@ func cmdProfiles(_ context.Context, _ []string, stdout, _ io.Writer) error {
 	return nil
 }
 
+const fixturesUsage = `usage: emctl fixtures validate [--tenant-domain D]... [--allow-number N]... PATH...   (files or directories)
+
+Fixture content must be synthetic (PRD FR-FIX-06): addresses and hosts on reserved test domains
+(RFC 2606, RFC 6761) only, IP addresses in the documentation ranges, no phone-number-like digit
+runs, persona fields from the fabricated-persona list (FIXTURE_LANGUAGE.md §1.2).
+  --tenant-domain D   also accept addresses on D, your own test tenant domain (repeatable); the
+                      local part of such an address must be a fabricated persona
+  --allow-number N    accept the digit run N although it looks like a phone number (repeatable)`
+
 func cmdFixtures(_ context.Context, args []string, stdout, stderr io.Writer) error {
-	if len(args) < 2 || args[0] != "validate" {
-		fmt.Fprintln(stderr, "usage: emctl fixtures validate PATH...   (files or directories)")
+	if len(args) < 1 || args[0] != "validate" {
+		fmt.Fprintln(stderr, fixturesUsage)
 		return errUsage
 	}
+	fs := flag.NewFlagSet("fixtures validate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { fmt.Fprintln(stderr, fixturesUsage) }
+	var tenants, numbers stringList
+	fs.Var(&tenants, "tenant-domain", "test tenant domain whose addresses are accepted (repeatable)")
+	fs.Var(&numbers, "allow-number", "digit run accepted although it looks like a phone number (repeatable)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		fmt.Fprintln(stderr, fixturesUsage)
+		return errUsage
+	}
+	policy := fixture.Policy{TenantDomains: tenants, AllowedNumbers: numbers}
 	var sets []*fixture.Set
-	for _, p := range args[1:] {
+	for _, p := range fs.Args() {
 		st, err := os.Stat(p)
 		if err != nil {
 			return err
 		}
 		if st.IsDir() {
-			ss, err := fixture.LoadDir(p)
+			ss, err := fixture.LoadDirWithPolicy(p, policy)
 			if err != nil {
 				return err
 			}
 			sets = append(sets, ss...)
 			continue
 		}
-		s, err := fixture.LoadFile(p)
+		s, err := fixture.LoadFileWithPolicy(p, policy)
 		if err != nil {
 			return err
 		}

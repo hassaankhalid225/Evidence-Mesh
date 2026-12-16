@@ -14,21 +14,29 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// LoadFile reads and strictly parses one fixture set file.
-func LoadFile(path string) (*Set, error) {
+// LoadFile reads and strictly parses one fixture set file with the zero Policy (reserved names
+// only).
+func LoadFile(path string) (*Set, error) { return LoadFileWithPolicy(path, Policy{}) }
+
+// LoadFileWithPolicy is LoadFile with a synthetic-content Policy (tenant domains, allowed numbers).
+func LoadFileWithPolicy(path string, p Policy) (*Set, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("fixture: read %s: %w", path, err)
 	}
-	s, err := Parse(b)
+	s, err := ParseWithPolicy(b, p)
 	if err != nil {
 		return nil, fmt.Errorf("fixture: %s: %w", path, err)
 	}
 	return s, nil
 }
 
-// LoadDir loads every *.yaml / *.yml file in dir (non-recursive), sorted by file name.
-func LoadDir(dir string) ([]*Set, error) {
+// LoadDir loads every *.yaml / *.yml file in dir (non-recursive), sorted by file name, with the
+// zero Policy.
+func LoadDir(dir string) ([]*Set, error) { return LoadDirWithPolicy(dir, Policy{}) }
+
+// LoadDirWithPolicy is LoadDir with a synthetic-content Policy.
+func LoadDirWithPolicy(dir string, p Policy) ([]*Set, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("fixture: read dir %s: %w", dir, err)
@@ -43,7 +51,7 @@ func LoadDir(dir string) ([]*Set, error) {
 	sort.Strings(names)
 	var out []*Set
 	for _, n := range names {
-		s, err := LoadFile(filepath.Join(dir, n))
+		s, err := LoadFileWithPolicy(filepath.Join(dir, n), p)
 		if err != nil {
 			return nil, err
 		}
@@ -54,9 +62,18 @@ func LoadDir(dir string) ([]*Set, error) {
 
 // Parse strictly decodes YAML: unknown fields, anchors/aliases, custom tags, floats, duplicate
 // keys and multiple documents are rejected so that what an auditor reads in the file is exactly
-// what is expanded (PRD FR-FIX-02). Every rejection is a *LoadError with a stable Code; a rejected
-// file never yields a Set, so nothing it contains reaches expansion.
-func Parse(b []byte) (*Set, error) {
+// what is expanded (PRD FR-FIX-02). Content that is not provably synthetic is rejected too
+// (PRD FR-FIX-06, synthetic.go), with the zero Policy. Every rejection is a *LoadError with a
+// stable Code; a rejected file never yields a Set, so nothing it contains reaches expansion.
+func Parse(b []byte) (*Set, error) { return ParseWithPolicy(b, Policy{}) }
+
+// ParseWithPolicy is Parse with a synthetic-content Policy. An invalid Policy is an error that is
+// not a *LoadError (the file was not looked at).
+func ParseWithPolicy(b []byte, p Policy) (*Set, error) {
+	synth, err := newSynthChecker(p)
+	if err != nil {
+		return nil, err
+	}
 	var root yaml.Node
 	if err := yaml.Unmarshal(b, &root); err != nil {
 		return nil, decodeError(err)
@@ -81,6 +98,10 @@ func Parse(b []byte) (*Set, error) {
 	// time.Time and a string field would be silently rewritten to "2026-01-01T00:00:00Z".
 	// Time-typed fields are still parsed and canonicalised from that text by Expand.
 	keepTimestampLiterals(&root)
+	// Structure first, then content: a file that is not plain FDL gets its structural code.
+	if err := synth.checkNode(&root, false); err != nil {
+		return nil, err
+	}
 	var s Set
 	if err := root.Decode(&s); err != nil {
 		return nil, decodeError(err)

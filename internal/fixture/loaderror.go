@@ -8,7 +8,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Loader error codes (PRD FR-FIX-02). A code is stable across releases: tools and tests match on
+// Loader error codes (PRD FR-FIX-02, FR-FIX-06). A code is stable across releases: tools and tests match on
 // the code, never on the message. FIXTURE_LANGUAGE.md §1.1 lists them.
 const (
 	CodeSyntax            = "FDL-SYNTAX"        // not well-formed YAML
@@ -20,6 +20,13 @@ const (
 	CodeDuplicateKey      = "FDL-DUPLICATE-KEY" // the same key twice in one mapping
 	CodeType              = "FDL-TYPE"          // a value of the wrong YAML type for its key
 	CodeMultipleDocuments = "FDL-MULTIPLE-DOCS" // more than one YAML document in the file
+
+	// Synthetic-content codes (PRD FR-FIX-06, NFR-PRIV-01; synthetic.go, FIXTURE_LANGUAGE.md §1.2).
+	CodeEmailDomain = "FDL-EMAIL-DOMAIN" // an e-mail address on a domain that is not reserved or a configured tenant domain
+	CodeURLDomain   = "FDL-URL-DOMAIN"   // a URL or www host that is not reserved or a configured tenant domain
+	CodeIPAddress   = "FDL-IP-ADDRESS"   // an IP address outside the documentation ranges
+	CodePhoneNumber = "FDL-PHONE-NUMBER" // a phone-number-like digit run (7+ digits) not allow-listed
+	CodePersona     = "FDL-PERSONA"      // a person field, or a tenant-domain address, not naming a fabricated persona
 )
 
 // LoadError is a fixture file the loader refuses. Parse returns no Set with it, so a refused file

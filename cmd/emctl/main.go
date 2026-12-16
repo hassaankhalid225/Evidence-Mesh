@@ -3,7 +3,7 @@
 //	emctl version
 //	emctl keygen   --out DIR [--tsa-url URL]
 //	emctl keys     show|init|rotate|revoke --dir DIR [...]
-//	emctl fixtures validate PATH...
+//	emctl fixtures validate [--tenant-domain D] [--allow-number N] PATH...
 //	emctl demo     [--fixtures DIR] [--out DIR] [--drift PROFILE] [--key FILE] [--tsa-url URL] [--ledger FILE | --store DIR]
 //	emctl defects  [--fixtures DIR] [--out DIR] [--trials N] [--min-rate 0.95]
 //	emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339]

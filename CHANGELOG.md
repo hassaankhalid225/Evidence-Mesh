@@ -55,6 +55,17 @@ versioning: [SemVer](https://semver.org/).
   re-read. Simulator knob `Profile.LostAtFirstListing`, profile
   `seed-item-lost-during-collection`. `scripts/demo.sh` step 5c. METHODOLOGY §3a and §3b,
   RULES.md, EVIDENCE_PACK_SPEC §5, §6.1, §10, §11.
+- Synthetic-content check in the fixture loader (PRD FR-FIX-06, NFR-PRIV-01): a fixture whose
+  content is not provably synthetic is refused before expansion with a stable code:
+  `FDL-EMAIL-DOMAIN` and `FDL-URL-DOMAIN` (addresses and hosts must be on RFC 2606 / RFC 6761
+  reserved domains or on a test tenant domain passed explicitly), `FDL-IP-ADDRESS` (RFC 5737 /
+  RFC 3849 documentation ranges only), `FDL-PHONE-NUMBER` (no run of 7+ digits unless
+  allow-listed; fictional phone ranges are UNVERIFIED and not accepted by default) and
+  `FDL-PERSONA` (`author`, `user` and tenant-domain local parts from a fabricated-persona list).
+  `emctl fixtures validate --tenant-domain D --allow-number N`; `fixture.Policy` with
+  `ParseWithPolicy`, `LoadFileWithPolicy`, `LoadDirWithPolicy`. No real tenant domain is
+  committed. All shipped fixtures pass unchanged; negative fixtures for each code in
+  `internal/fixture/testdata/invalid`. FIXTURE_LANGUAGE.md §1.2.
 - `emctl report --as-of RFC3339` (with `--period` or `--pack`, HTML, JSON and PDF): fixes the
   report time (`generatedAt`, section A `reportDate`) so two reports of the same pack are
   byte-identical. UTC with a `Z` suffix and whole seconds only; anything else exits 2. Default

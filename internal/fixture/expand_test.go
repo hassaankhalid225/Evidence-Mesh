@@ -138,7 +138,7 @@ spec:
 
 func TestValidationProblems(t *testing.T) {
 	chat := func(extra string) string {
-		return "  items:\n    - {key: m, kind: chat.message, container: general, fields: {text: hi, author: a}" + extra + "}\n"
+		return "  items:\n    - {key: m, kind: chat.message, container: general, fields: {text: hi, author: alice}" + extra + "}\n"
 	}
 	mail := func(fields string) string {
 		return "  items:\n    - {key: m, kind: mail.message, container: inbox, fields: {" + fields + "}}\n"
@@ -378,23 +378,23 @@ func TestAddVersionAndContent(t *testing.T) {
 
 func TestMarkers(t *testing.T) {
 	x := mustExpand(t, `  items:
-    - {key: plain, kind: chat.message, container: general, fields: {text: hello, author: a}}
-    - {key: empty, kind: chat.message, container: general, fields: {text: "", author: a}}
-    - {key: unset, kind: chat.message, container: general, fields: {author: a}}
+    - {key: plain, kind: chat.message, container: general, fields: {text: hello, author: alice}}
+    - {key: empty, kind: chat.message, container: general, fields: {text: "", author: alice}}
+    - {key: unset, kind: chat.message, container: general, fields: {author: alice}}
     - key: reedited
       kind: chat.message
       container: general
-      fields: {text: hello, author: a}
+      fields: {text: hello, author: alice}
       lifecycle:
-        - {op: edit, fields: {author: b}}
-        - {op: edit, fields: {author: c}}
+        - {op: edit, fields: {author: bob}}
+        - {op: edit, fields: {author: carol}}
     - key: blanked
       kind: chat.message
       container: general
-      fields: {text: hello, author: a}
+      fields: {text: hello, author: alice}
       lifecycle:
         - {op: edit, fields: {text: ""}}
-        - {op: edit, fields: {author: b}}
+        - {op: edit, fields: {author: bob}}
     - {key: subj, kind: mail.message, container: inbox, fields: {subject: Quarterly figures}}
 `)
 	re := regexp.MustCompile(`^EM1-([0-9a-f]{8})-([a-z0-9][a-z0-9-]*)$`)
@@ -575,7 +575,7 @@ const determinismBody = `  items:
     - key: m
       kind: chat.message
       container: general
-      fields: {text: hi, author: a}
+      fields: {text: hi, author: alice}
       lifecycle:
         - {op: edit, fields: {text: bye}}
         - {op: react, child: {key: r, kind: chat.reaction, fields: {emoji: eyes}}}
@@ -622,7 +622,7 @@ func TestDeterminism(t *testing.T) {
 	}
 
 	// Mapping key order in the file is not significant.
-	reordered := strings.Replace(determinismBody, "{text: hi, author: a}", "{author: a, text: hi}", 1)
+	reordered := strings.Replace(determinismBody, "{text: hi, author: alice}", "{author: alice, text: hi}", 1)
 	x, err := expandYAML(t, doc(7, "1.0.0", reordered))
 	if err != nil {
 		t.Fatal(err)

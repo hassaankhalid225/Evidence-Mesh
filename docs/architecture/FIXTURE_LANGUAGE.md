@@ -23,7 +23,7 @@ Design goals:
 YAML (a JSON-compatible subset; anchors, aliases, custom tags, floats, duplicate keys and
 multiple documents are rejected). Validation is strict and done in code (`internal/fixture`:
 unknown keys are errors, and every expansion problem is reported at once). `emctl fixtures
-validate PATH` runs it. A JSON Schema for editor support is planned.
+validate PATH` runs it, including the synthetic-content check (§1.2). A JSON Schema for editor support is planned.
 
 ### 1.1 Loader error codes (PRD FR-FIX-02)
 
@@ -47,6 +47,63 @@ Negative fixtures for every code are in `internal/fixture/testdata/invalid/` (fi
 `<code>.<case>.yaml`); `TestNegativeFixtureFiles` loads each and requires its code. Problems
 found later, during expansion (unknown kinds, wrong field types, bad references), are listed
 together in one `fixture invalid` error without codes.
+
+### 1.2 Synthetic content (PRD FR-FIX-06, NFR-PRIV-01)
+
+Fixture content must be provably synthetic, so that no real address, name, phone number or network
+identifier is seeded into a test tenant or written into a pack. After the structural checks of
+§1.1 pass, the loader checks every string value in the file (item fields, lifecycle fields, child
+fields, generator templates, container names, descriptions; not keys, integers, booleans or
+comments) with fixed rules (`internal/fixture/synthetic.go`). The first problem refuses the file
+with one of these codes; the message names the line and at most a domain, never the address,
+number or name itself:
+
+| Code | Refused | Accepted |
+|---|---|---|
+| `FDL-EMAIL-DOMAIN` | an e-mail address (`local@domain`) on any other domain, including look-alikes such as `example.com.zz` or a single-label domain | domains under the RFC 2606 §2 / RFC 6761 §6.2–6.4 TLDs `.test`, `.example`, `.invalid`, `.localhost`, or equal to or under `example.com`, `example.net`, `example.org` (RFC 2606 §3, RFC 6761 §6.5); and the configured tenant domains (exact match) |
+| `FDL-URL-DOMAIN` | a URL host (`scheme://host`, user and port ignored) or a `www.` host on any other domain | the same reserved domains; the configured tenant domains and names under them |
+| `FDL-IP-ADDRESS` | an IPv4 or IPv6 address (also as a URL host) outside the documentation ranges | `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` (RFC 5737 §3) and `2001:db8::/32` (RFC 3849); the IPv6 unspecified and loopback addresses (`::`, `::1`) identify nothing and are ignored |
+| `FDL-PHONE-NUMBER` | a run of 7 or more digits joined only by spaces, `-`, `.`, `(`, `)` and an optional leading `+` (phone numbers, and longer identifiers such as account or card numbers) | runs of up to 6 digits; dates and RFC 3339 timestamps (`2026-03-29`, `2026-03-29T00:59:59Z`, `2026-03-29 10:00`); digit runs allow-listed explicitly (compared on their digits only) |
+| `FDL-PERSONA` | a person field (`author`, `user`) that does not name a fabricated persona; an address on a tenant domain whose local part is not one | a name from the fabricated-persona list below; a value made only of template placeholders (`"{{word}}"`, generated from the built-in vocabulary); an empty value |
+
+**Fabricated-persona list** (`fixture.Personas()`): single lower-case first names from the
+cryptography placeholder cast and role words, none of them a full name: `alice`, `bob`, `bulk`,
+`carol`, `clock`, `dave`, `erin`, `eve`, `frank`, `grace`, `heidi`, `intl`, `ivan`, `judy`,
+`mallory`, `niaj`, `olivia`, `oncall`, `oscar`, `pager`, `peggy`, `rupert`, `sre`, `sybil`,
+`trent`, `trudy`, `victor`, `walter`, `wendy`. Adding one is a code change, reviewed like any other.
+
+**Configuration (no real values committed).** The zero policy (`fixture.Parse`, `LoadFile`,
+`LoadDir`) accepts reserved names only; every fixture shipped in `fixtures/` passes it
+(`TestShippedFixturesAreSynthetic`). The founder's own test tenant domains and any deliberately
+synthetic number are passed in explicitly, never stored in the repository:
+
+```
+emctl fixtures validate --tenant-domain <your-test-tenant-domain> [--allow-number <digits>] fixtures/m365
+```
+
+(`fixture.Policy{TenantDomains, AllowedNumbers}` with `ParseWithPolicy`, `LoadFileWithPolicy`,
+`LoadDirWithPolicy`.) A tenant domain must be a lower-case DNS name with at least two labels. An
+address on it is a real mailbox in a real tenant, so its local part must be a fabricated persona;
+the persona accounts are created there for testing.
+
+**Fictional phone ranges are not accepted by default.** The ranges usually cited for fiction
+(North American `555-0100` to `555-0199`; Ofcom's numbers for drama) are **UNVERIFIED**: their
+primary sources (nationalnanpa.com, ofcom.org.uk) could not be fetched on 2026-12-16. Until they
+are verified and cited, a fixture that needs a phone-number-like value allow-lists it explicitly.
+
+**Generated content.** Generator output is template text (checked as written, placeholders treated
+as separators) combined with the built-in vocabulary and corpora (§6), which
+`TestBuiltInVocabularyIsSynthetic` checks with the same rules. Limitations, by design of a
+deterministic text check: a host name written without a scheme and without `www.`
+(`intranet.zz`) is indistinguishable from a file name (`figures.csv`) and is not detected; a
+template that writes digits next to a numeric placeholder (`555-01{{index}}`) is checked without
+the placeholder's digits; names in free text (`text: Meeting with …`) are not recognised as names.
+Review covers what the rules cannot.
+
+Sources (accessed 2026-12-16): RFC 2606 <https://www.rfc-editor.org/rfc/rfc2606.html>;
+RFC 6761 <https://www.rfc-editor.org/rfc/rfc6761.html>; RFC 5737
+<https://www.rfc-editor.org/rfc/rfc5737.html>; RFC 3849 <https://www.rfc-editor.org/rfc/rfc3849.html>.
+Negative fixtures for each code are in `internal/fixture/testdata/invalid/`.
 
 ```yaml
 apiVersion: evidencemesh.io/v1

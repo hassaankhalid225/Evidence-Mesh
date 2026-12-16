@@ -128,7 +128,7 @@ service, **E**levation of privilege. Impact: H/M/L.
 | T | Raw capture changed after collection | H | Content-addressed: `Get` re-hashes on every read and returns `ErrCorrupt` on mismatch (`capture.Memory`, `capture.Dir`); files written via temp file + rename and made read-only `0400`; pack root `capturesRoot` signed | Object-lock / write-once bucket policy |
 | T | Capture removed or extra capture added to a pack | H | V13: every referenced digest present, count and Merkle root match the manifest, files outside the layout rejected (`unexpectedFiles`); test `TestRemovedOrAddedCaptureIsDetected` | — |
 | T | File in `captures/xx/<64 non-hex chars>` smuggled into a pack | L | V13 requires 64 lowercase hex names under the matching shard (`isLowerHex64`; fixed 2026-12-15, `TestSmuggledNonHexCaptureAndBadJSONAreCaught`) | — |
-| I | Captures contain personal data | L | Synthetic data only (fixtures use `example.test` addresses) | Fixture validator for synthetic personas (FR-FIX-06) |
+| I | Captures contain personal data | L | Synthetic data only. The fixture loader refuses content that is not provably synthetic (FR-FIX-06, FIXTURE_LANGUAGE.md §1.2): addresses and hosts only on RFC 2606 / RFC 6761 reserved domains or explicitly passed tenant domains, IP addresses only in the RFC 5737 / RFC 3849 documentation ranges, no phone-number-like digit runs unless allow-listed, `author` / `user` and tenant-domain local parts from the fabricated-persona list (`FDL-EMAIL-DOMAIN`, `FDL-URL-DOMAIN`, `FDL-IP-ADDRESS`, `FDL-PHONE-NUMBER`, `FDL-PERSONA`); no tenant domain is committed | Names in free text and scheme-less host names are not recognised (review); verified fictional phone ranges |
 
 ### 3.6 Pack distribution — TB4
 
