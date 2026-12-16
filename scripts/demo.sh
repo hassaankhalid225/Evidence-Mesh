@@ -85,7 +85,7 @@ step "7. Period Validation Evidence Pack: every run in the period, the ledger, o
   | grep -E '^\[|RESULT' || fail "period pack did not verify"
 echo "-- hide a failing run from the period pack"
 cp -r "$WORK/period" "$WORK/period-hidden"
-FAILRUN=$(grep -l '"verdict": *"FAIL"' "$WORK"/period-hidden/runs/*/manifest.json | head -1 | xargs dirname)
+FAILRUN=$(grep -l '"verdict": *"FAIL"' "$WORK"/period-hidden/runs/*/manifest.json | sed -n 1p | xargs dirname)
 [[ -n "$FAILRUN" ]] || fail "no failing run found to hide"
 rm -rf "$FAILRUN"
 if "$BIN/emverify" --key "$STORE/keys/root-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" "$WORK/period-hidden" >/dev/null; then
@@ -93,7 +93,7 @@ if "$BIN/emverify" --key "$STORE/keys/root-key.pub.pem" --tsa-root "$STORE/keys/
 fi
 echo "period pack with a hidden failing run rejected, as required"
 echo "-- publish today's ledger head (signed, time-stamped; NFR-REL-01)"
-"$BIN/emctl" heads --store "$STORE" | head -1
+"$BIN/emctl" heads --store "$STORE" | sed -n 1p # sed reads all input: no SIGPIPE under pipefail
 echo "-- the publisher rebuilds its ledger without the latest entries and signs a new pack: P11 catches it"
 cp -r "$STORE" "$WORK/store-rebuilt"
 head -n "$(( $(wc -l < "$STORE/ledger.jsonl") - 2 ))" "$STORE/ledger.jsonl" > "$WORK/store-rebuilt/ledger.jsonl"
@@ -108,7 +108,7 @@ grep -E '^\[.*P11' <<<"$REBUILT" || fail "P11 not reported"
 echo "pack from a rebuilt ledger rejected against the published head, as required"
 echo "-- rotate the publisher key (signed key history); earlier packs stay verifiable"
 sleep 1 # time-stamps have one-second resolution: keep the earlier runs clearly before the rotation
-"$BIN/emctl" keys rotate --dir "$STORE/keys" --reason "demo rotation" | head -1
+"$BIN/emctl" keys rotate --dir "$STORE/keys" --reason "demo rotation" | sed -n 1p
 "$BIN/emctl" keys show --dir "$STORE/keys"
 echo "-- next period: one more run with the new key, a second pack, and continuity with the first (P10)"
 "$BIN/emctl" demo --out "$WORK/ledger-runs" --store "$STORE" --fixtures fixtures/sim >/dev/null
@@ -160,7 +160,7 @@ echo "-- the weekly PDF is deterministic: the same ledger gives a byte-identical
 cmp -s "$WORK/weekly/weekly-$WEEK.pdf" "$WORK/weekly-again/weekly-$WEEK.pdf" || fail "weekly PDF differs between two renders"
 
 step "9. Customer templates: separate, unsigned, to be completed and signed by the customer (FR-EVD-10)"
-EVENT=$(grep -o '"signature":"[^"]*","stream":"[^"]*","to":"confirmed"' "$L" | head -1) # canonical JSON: sorted keys
+EVENT=$(grep -o '"signature":"[^"]*","stream":"[^"]*","to":"confirmed"' "$L" | sed -n 1p) # canonical JSON: sorted keys
 SIG=$(cut -d'"' -f4 <<<"$EVENT")
 STREAM=$(cut -d'"' -f8 <<<"$EVENT")
 "$BIN/emctl" templates --out "$WORK/templates" --period "$WORK/period" --stream "$STREAM" --signature "$SIG" \
