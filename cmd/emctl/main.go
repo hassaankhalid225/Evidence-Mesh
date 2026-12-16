@@ -22,6 +22,7 @@
 //	emctl limitations [--json | --write docs/methodology/LIMITATIONS.md]
 //	emctl probe    caps [--coverage] [--provider sim] [--drift PROFILE] [--root DIR] [--json]
 //	emctl changelog [--store DIR | --ledger FILE] [--watch-dir DIR] [--out DIR] [--delay 168h] [--as-of RFC3339]
+//	emctl public   [--docs DIR] [--out DIR]
 //	emctl templates --out DIR [--pack DIR]... [--period DIR] [--stream S --signature SIG [--store DIR | --ledger FILE]] [--watch-dir DIR [--change-id ID]...]
 //	emctl changeevent (--store DIR | --ledger FILE) --stream S --signature SIG [--watch-dir DIR] [--out DIR]
 //
@@ -67,6 +68,7 @@ func commands() []command {
 		{"limitations", "print the known-limitations registry (--json, or --write FILE updates LIMITATIONS.md)", cmdLimitations},
 		{"probe", "silent-cap probes: run the simulator's (probe caps), or check that every registry cap has a probe (probe caps --coverage)", cmdProbe},
 		{"changelog", "write the public provider changelog (HTML and JSON): confirmed, person-attributed drift after a publication delay", cmdChangelog},
+		{"public", "write the public methodology and known-limitations pages (static HTML, F-WEB-08); publishing them is the founder's decision", cmdPublic},
 		{"templates", "write the customer templates (DOCX + Markdown), pre-filled with facts from verified packs, to be completed and signed by the customer", cmdTemplates},
 		{"changeevent", "write the Change Event of one drift issue (JSON + HTML) from a verified ledger and run packs, for the customer's impact assessment", cmdChangeEvent},
 	}

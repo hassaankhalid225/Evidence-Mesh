@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;sha256-cVE8WsW/VLngPtTr19MlaEORmH5XZIW2LGIyYKV09wc=&#39;; img-src &#39;none&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Sample methodology (test input) | EvidenceMesh</title>
+<style>:root {
+  color-scheme: light;
+  --em-bg: #ffffff;
+  --em-surface: #f6f7f9;
+  --em-surface-2: #eceff3;
+  --em-fg: #111827;
+  --em-muted: #4b5563;
+  --em-border: #c9ced6;
+  --em-border-strong: #6b7280;
+  --em-accent: #1d4ed8;
+  --em-accent-fg: #ffffff;
+  --em-focus: #1d4ed8;
+  --em-warn-fg: #713f12;
+  --em-warn-bg: #fef9c3;
+  --em-warn-border: #a16207;
+  --em-info-fg: #1e3a8a;
+  --em-info-bg: #dbeafe;
+  --em-info-border: #1d4ed8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --em-bg: #0b0f17;
+    --em-surface: #121926;
+    --em-surface-2: #1a2333;
+    --em-fg: #e5e7eb;
+    --em-muted: #a3acb9;
+    --em-border: #2e3a4d;
+    --em-border-strong: #8b95a5;
+    --em-accent: #93c5fd;
+    --em-accent-fg: #0b0f17;
+    --em-focus: #93c5fd;
+    --em-warn-fg: #fef08a;
+    --em-warn-bg: #3a2a07;
+    --em-warn-border: #facc15;
+    --em-info-fg: #bfdbfe;
+    --em-info-bg: #132447;
+    --em-info-border: #60a5fa;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--em-bg); color: var(--em-fg); }
+body { margin: 0; font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+a { color: var(--em-accent); text-decoration: underline; text-underline-offset: 2px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid var(--em-focus); outline-offset: 2px; border-radius: 2px; }
+.skip { position: absolute; left: 8px; top: -100px; background: var(--em-bg); color: var(--em-accent); padding: 8px 12px; border: 2px solid var(--em-focus); z-index: 10; }
+.skip:focus { top: 8px; }
+header.site { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 12px 24px; border-bottom: 1px solid var(--em-border); background: var(--em-surface); }
+.brand { font-weight: 700; letter-spacing: .01em; }
+header.site ul { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; padding: 0; }
+header.site a { display: inline-block; padding: 6px 2px; min-height: 24px; }
+header.site a[aria-current="page"] { color: var(--em-fg); font-weight: 600; text-decoration-thickness: 2px; }
+main { max-width: 72rem; margin: 0 auto; padding: 24px 24px 48px; }
+main:focus { outline: none; }
+h1 { font-size: 1.75rem; line-height: 1.25; margin: 16px 0 12px; }
+h2 { font-size: 1.3rem; line-height: 1.3; margin: 40px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--em-border); }
+h3 { font-size: 1.1rem; margin: 28px 0 8px; }
+h4 { font-size: 1rem; margin: 20px 0 6px; }
+p, ul, ol, dl, blockquote, pre, .table-wrap { max-width: 100%; }
+p { margin: 0 0 12px; }
+.scope { background: var(--em-info-bg); color: var(--em-info-fg); border: 1px solid var(--em-info-border); border-radius: 8px; padding: 12px 16px; }
+.toc { background: var(--em-surface); border: 1px solid var(--em-border); border-radius: 8px; padding: 4px 20px 12px; margin: 16px 0 24px; }
+.toc h2 { border: 0; margin: 12px 0 4px; font-size: 1rem; }
+.toc ul { list-style: none; margin: 0; padding-left: 0; }
+.toc li { margin: 2px 0; }
+blockquote { margin: 16px 0; padding: 8px 16px; border-left: 4px solid var(--em-border-strong); background: var(--em-surface); }
+blockquote p:last-child { margin-bottom: 0; }
+ul { padding-left: 24px; }
+ol.steps { list-style: none; padding-left: 0; }
+ol.steps > li { position: relative; margin: 6px 0; padding-left: 2.5em; }
+ol.steps .marker { position: absolute; left: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+li { margin: 4px 0; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .875em; font-variant-ligatures: none; background: var(--em-surface-2); border-radius: 4px; padding: 0 3px; overflow-wrap: anywhere; }
+pre { overflow-x: auto; background: var(--em-surface); border: 1px solid var(--em-border); border-radius: 8px; padding: 12px 16px; line-height: 1.4; }
+pre code { background: none; padding: 0; overflow-wrap: normal; }
+.table-wrap { overflow-x: auto; margin: 8px 0 16px; border: 1px solid var(--em-border); border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--em-border); }
+tbody tr:last-child td { border-bottom: 0; }
+th { background: var(--em-surface); font-weight: 600; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.nowrap, td.nowrap code { white-space: nowrap; overflow-wrap: normal; }
+td.source { min-width: 16rem; overflow-wrap: anywhere; }
+.date { color: var(--em-muted); white-space: nowrap; }
+.cap { border: 1px solid var(--em-border); border-radius: 8px; padding: 4px 16px 12px; margin: 12px 0; }
+.cap dl { display: grid; grid-template-columns: minmax(8rem, 12rem) 1fr; gap: 6px 16px; margin: 8px 0 0; }
+.cap dt { font-weight: 600; color: var(--em-muted); }
+.cap dd { margin: 0; overflow-wrap: anywhere; }
+.unverified { display: inline-block; font-weight: 700; color: var(--em-warn-fg); background: var(--em-warn-bg); border: 1px solid var(--em-warn-border); border-radius: 4px; padding: 0 6px; }
+footer { max-width: 72rem; margin: 0 auto; padding: 16px 24px 32px; color: var(--em-muted); font-size: .875rem; border-top: 1px solid var(--em-border); }
+footer code { overflow-wrap: anywhere; }
+@media (max-width: 640px) { .cap dl { grid-template-columns: 1fr; } main, footer { padding-left: 16px; padding-right: 16px; } }
+@media print { header.site, .skip, .toc { display: none; } main { max-width: none; padding: 0; } .table-wrap, pre { overflow: visible; } a { color: inherit; } h2, h3, h4 { break-after: avoid; } tr, .cap { break-inside: avoid; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+<header class="site">
+<span class="brand">EvidenceMesh</span>
+<nav aria-label="Public pages"><ul><li><a href="methodology.html" aria-current="page">Test methodology</a></li><li><a href="limitations.html">Known limitations</a></li></ul></nav>
+</header>
+<main id="main" tabindex="-1">
+<h1>Sample methodology (test input)</h1>
+<p class="scope"><strong>Validation evidence, not a verdict.</strong> EvidenceMesh supplies validation evidence: objective test results from known-answer testing of cloud evidence collection, for use in your own method validation or verification. This page describes how the tests work and where they stop. It is not a statement that any method or tool is fit for purpose, and not legal advice.</p>
+<nav class="toc" aria-labelledby="contents"><h2 id="contents">Contents</h2><ul><li><a href="#1-steps">1. Steps</a></li><li><a href="#2-table-and-formulas">2. Table and formulas</a></li><li><a href="#2-table-and-formulas-2">2. Table and formulas</a></li></ul></nav>
+<p><em>Status: a test input for the renderer; <code>rs-0.0.0</code>. Last reviewed
+2026-12-16.</em></p>
+<blockquote>
+<p><strong>What we supply:</strong> test results for <em>your own</em> method verification. FSR-G-218 §8.2.1:
+&#34;A statement from a third party that the method is valid is not an acceptable alternative.&#34;</p>
+</blockquote>
+<h2 id="1-steps">1. Steps</h2>
+<pre tabindex="0" role="region" aria-label="Preformatted block 1"><code>fixture ──expand──▶ ground truth &lt;hash&gt;
+   │
+   └──seed──▶ tenant &amp; &#34;quotes&#34;</code></pre>
+<ol class="steps">
+<li><span class="marker">1.</span> <strong>Known dataset.</strong> Every item carries a marker (<code>EM1-&lt;hash&gt;-&lt;key&gt;</code>) and
+SEED_INCOMPLETE stays plain.</li>
+<li><span class="marker">2.</span> Second step with a lazy
+continuation line.</li>
+<li><span class="marker">6a.</span> <strong>Stability re-read</strong> (step 6a).</li>
+</ol>
+<ul>
+<li>A bullet with a <a href="https://example.com/docs?a=1&amp;b=2" rel="noopener noreferrer">link</a> and <a href="https://example.org/x" rel="noopener noreferrer">https://example.org/x</a>.</li>
+<li>Escapes: *not emphasis*, a pipe | and a period [<em>from</em>, <em>to</em>].</li>
+</ul>
+<h2 id="2-table-and-formulas">2. Table and formulas</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Table 1">
+<table>
+<thead><tr><th scope="col">Symbol</th><th scope="col">Definition</th></tr></thead>
+<tbody>
+<tr><td><em>N</em> = |<em>C</em>|</td><td><code>rule|container</code> and <em>X*</em></td></tr>
+<tr><td>Σ<sub>r∈C</sub> <em>M</em>(r)</td><td>⌊10000·<em>a</em>/<em>b</em>⌋</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="2-table-and-formulas-2">2. Table and formulas</h2>
+<p>A repeated heading gets a distinct id.</p>
+</main>
+<footer>
+<p>Generated by <code>emctl public</code> from <code>docs/methodology/METHODOLOGY.md</code> (SHA-256 <code>5a1e24a5dcd87d27c4b6b0aacb90bb219c362e76a473a7bb22e58ee1f36684a7</code>).
+The same sources give the same page.</p>
+<p>EvidenceMesh reports test results and drift detected by its own known-answer tests. Whether a result supports a particular use in a particular case is for the recipient to decide.</p>
+</footer>
+</body>
+</html>
+
