@@ -13,7 +13,8 @@ import (
 const DocTokenResponseScope = "https://www.rfc-editor.org/rfc/rfc6749#section-5.1" //nolint:gosec // G101: a documentation URL, not a credential
 
 // ScopeManifestVersion names this provider's scope manifest.
-const ScopeManifestVersion = "gmail-messages-scopes-1"
+// Version 2 adds the verify role (seed verification, verify.go).
+const ScopeManifestVersion = "gmail-messages-scopes-2"
 
 // ScopeManifest is the provider's declared least-privilege OAuth scopes per role (PRD FR-SEED-04;
 // docs/providers/gmail-messages.md §3): SeederScopes and CollectorScopes.
@@ -34,8 +35,15 @@ func ScopeManifest() provider.ScopeManifest {
 					Why:  "list, get, attachments.get, labels.get, getProfile and history.list all accept it; read-only",
 					Doc:  DocScopes, Accessed: "2026-12-15",
 				}}},
-			{Role: provider.RoleVerify, Scopes: []provider.DeclaredScope{},
-				Note: "no seed verifier yet (docs/providers/gmail-messages.md §7a): the role makes no call and has no identity"},
+			// The campaign verifies with the provider instance it collects with, so the verify role
+			// uses the collection identity: it declares that identity's scope and adds none.
+			{Role: provider.RoleVerify, Identity: "the collector service account: the campaign verifies with the provider instance it collects with, so verification adds no identity and no scope",
+				Scopes: []provider.DeclaredScope{{
+					Name: ScopeReadonly,
+					Why: "messages.get (format=minimal) of each seeded message; gmail.metadata would also be accepted by " +
+						"messages.get but would need a third service account, so the collection identity's scope is reused",
+					Doc: DocGet, Accessed: "2026-12-16",
+				}}},
 		},
 		Observation: "the token response field scope of the collection identity (" + DocServiceAccount + ", accessed 2026-12-16, " +
 			"shows the field in its example without describing it; " + DocTokenResponseScope + " defines it as the scope of the " +
@@ -54,9 +62,10 @@ type ScopeGranter interface {
 // ScopeManifest implements provider.ScopeReporter.
 func (p *Provider) ScopeManifest() provider.ScopeManifest { return ScopeManifest() }
 
-// GrantedScopes implements provider.ScopeReporter. A campaign collects with this provider
-// instance, so its token source is the collection identity; its granted scopes are reported for
-// the collect role when the token source can say what they are (ScopeGranter).
+// GrantedScopes implements provider.ScopeReporter. A campaign collects and verifies with this
+// provider instance, so its token source is the collection identity; its granted scopes are
+// reported for the collect and verify roles when the token source can say what they are
+// (ScopeGranter).
 func (p *Provider) GrantedScopes(ctx context.Context) ([]provider.GrantedScopes, error) {
 	g, ok := p.Tokens.(ScopeGranter)
 	if !ok {
@@ -69,7 +78,10 @@ func (p *Provider) GrantedScopes(ctx context.Context) ([]provider.GrantedScopes,
 	if !ok {
 		return []provider.GrantedScopes{}, nil
 	}
-	return []provider.GrantedScopes{{Role: provider.RoleCollect, Scopes: provider.NormalizeScopes(scopes), Source: source}}, nil
+	return []provider.GrantedScopes{
+		{Role: provider.RoleCollect, Scopes: provider.NormalizeScopes(scopes), Source: source},
+		{Role: provider.RoleVerify, Scopes: provider.NormalizeScopes(scopes), Source: source},
+	}, nil
 }
 
 // Granted implements ScopeGranter: the scope field of the last token response, or the requested

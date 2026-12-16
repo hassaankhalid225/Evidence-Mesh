@@ -96,6 +96,13 @@ type fakeGmail struct {
 	labelLoss      bool // messages.get omits the user labels from labelIds
 	insertIDOnly   bool // insert returns only the message id (its response fields are undocumented)
 
+	// Seed verification (verify.go) reads with GET …/messages/{id}?format=minimal; the collector
+	// reads full or raw. The seeder's minimal read (insertIDOnly fallback) happens before tests set
+	// these knobs.
+	failGet     []fakeFail         // queued failures for format=minimal message reads
+	hiddenReads map[string]int     // message ID → number of minimal reads answered 404 first (<0: for ever)
+	beforeList  func(g *fakeGmail) // called once, before the first messages.list page
+
 	requests []fakeRequest
 }
 
@@ -391,6 +398,11 @@ func (g *fakeGmail) getLabel(w http.ResponseWriter, id string) {
 //
 // Page tokens are opaque and only valid for the query that issued them (GUESS: conservative).
 func (g *fakeGmail) list(w http.ResponseWriter, q url.Values) {
+	if g.beforeList != nil && q.Get("pageToken") == "" {
+		fn := g.beforeList
+		g.beforeList = nil
+		fn(g)
+	}
 	if len(g.failList) > 0 {
 		f := g.failList[0]
 		g.failList = g.failList[1:]
@@ -500,6 +512,22 @@ func (g *fakeGmail) messageOp(w http.ResponseWriter, r *http.Request, seg []stri
 		return
 	}
 	switch {
+	case r.Method == http.MethodGet && len(seg) == 1 && q.Get("format") == "minimal" && len(g.failGet) > 0:
+		f := g.failGet[0]
+		g.failGet = g.failGet[1:]
+		if f.retryAfter != "" {
+			w.Header().Set("Retry-After", f.retryAfter)
+		}
+		reason := f.reason
+		if reason == "" {
+			reason = "backendError"
+		}
+		apiErr(w, f.status, reason, "injected")
+	case r.Method == http.MethodGet && len(seg) == 1 && q.Get("format") == "minimal" && g.hiddenReads[m.id] != 0:
+		if g.hiddenReads[m.id] > 0 {
+			g.hiddenReads[m.id]--
+		}
+		apiErr(w, http.StatusNotFound, "notFound", "Requested entity was not found.") // GUESS, as above
 	case r.Method == http.MethodGet && len(seg) == 1:
 		g.get(w, m, q.Get("format"))
 	case r.Method == http.MethodPost && len(seg) == 2 && seg[1] == "trash":
