@@ -18,6 +18,7 @@ func Endpoints() provider.AllowList {
 		Origins:  map[string]string{provider.OriginAPI: "http://127.0.0.1"},
 		Endpoints: []provider.Endpoint{
 			entry(provider.RoleCollect, "GET", "/api/containers/{containerId}/items"),
+			entry(provider.RoleCollect, "GET", "/api/containers/{containerId}/export"),
 			entry(provider.RoleCollect, "GET", "/api/blobs/{sha256}"),
 			entry(provider.RoleSeed, "POST", "/api/containers"),
 			entry(provider.RoleSeed, "POST", "/api/containers/{containerId}/items"),

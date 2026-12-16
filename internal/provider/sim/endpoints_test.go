@@ -38,11 +38,13 @@ func TestEndpointAllowListRuntime(t *testing.T) {
 		role         provider.Role
 		method, path string
 	}{
-		{provider.RoleCollect, http.MethodGet, "/api/items/i1"},          // the verifier's read path
-		{provider.RoleCollect, http.MethodPost, "/api/containers"},       // a seeding write
-		{provider.RoleVerify, http.MethodGet, "/api/containers/c/items"}, // the collector's listing
-		{provider.RoleCollect, http.MethodGet, "/api/admin/profile"},     // not an API route
-		{provider.RoleCollect, http.MethodGet, "/api/blobs/../items/x"},  // dot segment
+		{provider.RoleCollect, http.MethodGet, "/api/items/i1"},             // the verifier's read path
+		{provider.RoleCollect, http.MethodPost, "/api/containers"},          // a seeding write
+		{provider.RoleVerify, http.MethodGet, "/api/containers/c/items"},    // the collector's listing
+		{provider.RoleVerify, http.MethodGet, "/api/containers/c/export"},   // the collector's export path
+		{provider.RoleCollect, http.MethodPost, "/api/containers/c/export"}, // not a read
+		{provider.RoleCollect, http.MethodGet, "/api/admin/profile"},        // not an API route
+		{provider.RoleCollect, http.MethodGet, "/api/blobs/../items/x"},     // dot segment
 	} {
 		_, _, _, err := p.call(context.Background(), c.role, c.method, c.path, nil)
 		var ee *provider.EndpointError

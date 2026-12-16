@@ -42,6 +42,9 @@ func NamedProfiles() map[string]Profile {
 		// usual; beyond it the run is SEED_INCOMPLETE.
 		mk("visibility-lag-within-settle", func(p *Profile) { p.VisibilityDelay = time.Second }),
 		mk("visibility-lag-beyond-settle", func(p *Profile) { p.VisibilityDelay = time.Hour }),
+		// One official path silently loses an item the other returns (dual-path runs, ADR-0017):
+		// the export path omits the newest item of every container; the listing is correct.
+		mk(ExportDropsProfile, func(p *Profile) { p.ExportDropsNewest = true }),
 		// Not a provider regression: the collection identity holds more than it declares (a write
 		// scope). The run records a SCOPE_EXCESS warning (PRD FR-SEED-04); the verdict is unchanged.
 		mk("scope-excess", func(p *Profile) {
@@ -54,6 +57,9 @@ func NamedProfiles() map[string]Profile {
 	}
 	return out
 }
+
+// ExportDropsProfile is the profile under which the export path drops an item the listing returns.
+const ExportDropsProfile = "export-drops-item"
 
 // ProfileNames returns the sorted profile names.
 func ProfileNames() []string {
