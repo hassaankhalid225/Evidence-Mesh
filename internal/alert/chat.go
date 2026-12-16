@@ -76,8 +76,8 @@ func (c *Chat) Name() string {
 }
 
 // Send implements Sink. It spaces messages to stay within the chat tool's documented rate
-// limit. A refused or throttled message (for example HTTP 429) is an error: the alert cursor
-// stays and the next dispatch retries.
+// limit. A refused or throttled message (for example HTTP 429) is an error; the dispatcher
+// retries a throttled one after its Retry-After (delivery.go).
 func (c *Chat) Send(ctx context.Context, a Alert) error {
 	var body []byte
 	var err error
@@ -87,11 +87,11 @@ func (c *Chat) Send(ctx context.Context, a Alert) error {
 	default:
 		body, err = json.Marshal(TeamsMessage(a))
 		if err == nil && len(body) > teamsMaxBytes {
-			err = fmt.Errorf("message is %d bytes, over the Teams limit of %d", len(body), teamsMaxBytes)
+			err = Permanent(fmt.Errorf("message is %d bytes, over the Teams limit of %d", len(body), teamsMaxBytes))
 		}
 	}
 	if err != nil {
-		return err
+		return Permanent(err)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

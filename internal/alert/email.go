@@ -99,7 +99,7 @@ func (e *Email) Name() string { return "email " + e.cfg.Addr }
 func (e *Email) Send(ctx context.Context, a Alert) error {
 	msg, err := EmailMessage(a, e.cfg.From, e.cfg.To, e.now())
 	if err != nil {
-		return err
+		return Permanent(err)
 	}
 	return e.deliver(ctx, msg)
 }
@@ -152,7 +152,7 @@ func (e *Email) deliver(ctx context.Context, msg []byte) error {
 				return fmt.Errorf("delivery failed: STARTTLS: %w", err)
 			}
 		} else if !isLoopback(e.host) {
-			return errors.New("delivery failed: the SMTP server does not offer STARTTLS; refusing to send in plain text")
+			return Permanent(errors.New("delivery failed: the SMTP server does not offer STARTTLS; refusing to send in plain text"))
 		}
 	}
 	if e.cfg.Username != "" {

@@ -26,6 +26,11 @@ const (
 	HeaderID        = "X-EvidenceMesh-Alert-Id"
 	HeaderTimestamp = "X-EvidenceMesh-Timestamp"
 	HeaderSignature = "X-EvidenceMesh-Signature"
+	// HeaderIdempotencyKey carries the delivery ID (DeliveryKey: the alert ID and this
+	// destination), the same on every retry, as an RFC 9651 String (in double quotes), following
+	// the IETF draft "The Idempotency-Key HTTP Header Field" (draft-ietf-httpapi-idempotency-key-
+	// header). It is not covered by the signature; the signed body's "id" is.
+	HeaderIdempotencyKey = "Idempotency-Key"
 	// MinSecretBytes is the shortest accepted shared secret.
 	MinSecretBytes = 32
 )
@@ -128,23 +133,25 @@ func VerifySignature(secret []byte, ts, sig string, body []byte, now time.Time, 
 func (w *Webhook) Send(ctx context.Context, a Alert) error {
 	body, err := canon.Marshal(a)
 	if err != nil {
-		return err
+		return Permanent(err)
 	}
 	ts := strconv.FormatInt(w.now().Unix(), 10)
 	return postJSON(ctx, w.client, w.url, body, map[string]string{
-		HeaderID:        a.ID,
-		HeaderTimestamp: ts,
-		HeaderSignature: Sign(w.secret, ts, body),
+		HeaderID:             a.ID,
+		HeaderTimestamp:      ts,
+		HeaderSignature:      Sign(w.secret, ts, body),
+		HeaderIdempotencyKey: `"` + deliveryKeyFrom(ctx, a.ID, w.Name()) + `"`,
 	})
 }
 
-// postJSON POSTs body as application/json and treats any 2xx status as success. Errors never
-// repeat the URL (it may carry a token in its path or query) and quote at most 200 printable
+// postJSON POSTs body as application/json and treats any 2xx status as success; another status
+// is an *HTTPError carrying the Retry-After header. Errors never repeat the URL (it may carry a
+// token in its path or query), even when the receiver echoes it, and quote at most 200 printable
 // bytes of the receiver's answer.
 func postJSON(ctx context.Context, client *http.Client, endpoint string, body []byte, headers map[string]string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return errors.New("delivery failed: cannot build the request")
+		return Permanent(errors.New("delivery failed: cannot build the request"))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "EvidenceMesh-alert/1")
@@ -162,9 +169,30 @@ func postJSON(ctx context.Context, client *http.Client, endpoint string, body []
 	defer func() { _ = resp.Body.Close() }()
 	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("receiver answered %d %s", resp.StatusCode, strings.TrimSpace(sanitize(snippet)))
+		return &HTTPError{Status: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After"),
+			Detail: strings.TrimSpace(withoutEndpoint(sanitize(snippet), endpoint))}
 	}
 	return nil
+}
+
+// withoutEndpoint removes the endpoint, and its path and query when they could carry a token,
+// from a receiver's answer.
+func withoutEndpoint(s, endpoint string) string {
+	parts := []string{endpoint}
+	if u, err := url.Parse(endpoint); err == nil {
+		if len(u.EscapedPath()) > 1 {
+			parts = append(parts, u.EscapedPath(), u.Path)
+		}
+		if u.RawQuery != "" {
+			parts = append(parts, u.RawQuery)
+		}
+	}
+	for _, p := range parts {
+		if p != "" {
+			s = strings.ReplaceAll(s, p, "[redacted]")
+		}
+	}
+	return Redact(s)
 }
 
 // sanitize keeps printable ASCII from a receiver's error body.
