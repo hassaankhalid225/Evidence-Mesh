@@ -15,6 +15,7 @@
 //	emctl watch    poll|list|suggest|link|feed [...]
 //	emctl weekly   [--store DIR | --ledger FILE] [--week YYYY-Www] [--watch-dir DIR] [--out DIR]
 //	emctl tokens   new --name NAME --file FILE | list --file FILE | revoke --name NAME --file FILE
+//	emctl grants   new --name NAME --file FILE --run ID... (--subject S | --email E | --token) [--expires 30d] [--store DIR] | list --file FILE | revoke --name NAME --file FILE
 //	emctl drift    [--ledger FILE]
 //	emctl profiles
 //	emctl report   --pack DIR | --period DIR [--previous DIR] [--heads FILE] [--format html|json] [--out FILE] [--pdf] [--key PUB.pem] [--tsa-root ROOT.pem] [--key-history FILE] [--as-of RFC3339]
@@ -62,6 +63,7 @@ func commands() []command {
 		{"watch", "change watcher: poll provider changelogs and API descriptions, suggest and record links to drift, write the drift feed", cmdWatch},
 		{"weekly", "write the Weekly Drift Report (HTML, JSON and PDF) for an ISO week from a verified ledger and change log", cmdWeekly},
 		{"tokens", "create, list or revoke API tokens for emserver --api-tokens (the file holds hashes; a token is shown once)", cmdTokens},
+		{"grants", "create, list or revoke External Auditor grants for emserver --auditor-grants: named runs, read-only, until an expiry", cmdGrants},
 		{"drift", "verify a drift ledger and list open drift issues (--ledger FILE)", cmdDrift},
 		{"report", "render an HTML validation report from a verified run pack (--pack) or period pack (--period); --pdf also writes it as PDF; --format json writes a period report as JSON", cmdReport},
 		{"proof", "export the inclusion proof of one item of a verified run pack, for `emverify --proof` (the other items are not disclosed)", cmdProof},
