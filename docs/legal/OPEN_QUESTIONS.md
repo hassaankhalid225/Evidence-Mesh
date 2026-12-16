@@ -153,10 +153,16 @@ Source details are in `docs/research/02-provider-apis.md`. All sources were acce
     does it change any terms? The connector signs through `crypto.Signer`, so either works.
 26. **Quota and billing.** Does sustained monitoring stay within the default quotas (6,000 units a
     minute per user)? If not, which paid or scaled tiers are needed, and under which terms?
-27. **Font metric data in PDF reports.** `internal/report/pdf/metrics.go` holds glyph advance
-    widths extracted from Adobe's Core 35 AFM files (CTAN), with Adobe's copyright notice and the
-    ReadMe's licence paragraph kept verbatim and the modification noted. The paragraph allows use
-    and distribution "with or without modification" provided notices are kept and "the AFM files
-    are not distributed without this file". We distribute an extract, not the AFM files. Is the
-    extract covered, and is keeping the notice and paragraph in the source file enough? No font
-    program is embedded (ADR-0011).
+27. **Fonts in PDF reports.** *Changed 2026-12-16 (ADR-0019).* The original question (glyph
+    widths extracted from Adobe's Core 35 AFM files, then in `internal/report/pdf/metrics.go`) no
+    longer applies: the Adobe data was removed. The PDFs now embed subsets of the Go fonts (Go
+    Regular, Go Bold, Go Mono, from `golang.org/x/image`), under a BSD-style licence whose condition
+    reads "Redistributions in binary form must reproduce the above copyright notice, this list of
+    conditions and the following disclaimer in the documentation and/or other materials provided
+    with the distribution" (`font/gofont/ttfs/README`, read 2026-12-16). Each embedded subset keeps the
+    font's `name` table (copyright, name ID 0; licence, name ID 13), and
+    `docs/legal/THIRD_PARTY_NOTICES.md` reproduces the full licence. Open: does a report PDF sent
+    to a customer count as a binary redistribution of the font, and if so, is the notice inside
+    the embedded font enough, or must the licence text also travel with the PDF or the product
+    documentation we give customers? The same notices file covers the embedded sRGB ICC profile
+    (sRGB2014.icc, International Color Consortium; terms in that file).

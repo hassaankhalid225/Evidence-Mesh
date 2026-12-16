@@ -1,7 +1,9 @@
 // Package feedspec checks feed documents against the required elements of their specifications,
 // offline (PRD F-FEED-02 / FR-FEED-02: "Feeds validate with standard validators"). It is used by
 // tests of every feed EvidenceMesh writes. It is not a full validator: it checks the rules below,
-// each taken from the specification text, and nothing else.
+// each taken from the specification text, and nothing else. The external validators (the W3C
+// Feed Validation Service's code for Atom and RSS, the JSON Feed Validator for JSON Feed) run on
+// the demo's feeds in CI: scripts/feedvalidate.sh, docs/architecture/CHANGE_WATCHER.md §6.1.
 //
 // JSON Feed 1.1, https://www.jsonfeed.org/version/1.1/ (accessed 2026-12-16):
 //   - "version (required, string) is the URL of the version of the format the feed uses":

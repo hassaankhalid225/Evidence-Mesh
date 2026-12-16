@@ -4,6 +4,8 @@
   gates 0–2, so there is no GATE-LOG entry). Implemented: `internal/report/pdf` (writer, layout,
   structural check, text extraction), `report.RenderPDF`, `report.RenderPeriodPDF`,
   `report.RenderWeeklyPDF`, `emctl report --pdf`, `emctl weekly` (always writes the PDF).
+  The section "PDF/A: not claimed" below is superseded by ADR-0019 (PDF/A-2b, checked with
+  veraPDF in CI).
 - **Date:** 2026-12-16
 - **Requirements:** PRD F-EVD-05 ("Validation Evidence Pack generator (HTML/PDF + JSON) with
   clause tags"), F-ALR-04 / FR-ALR-04 ("Weekly Drift Report (PDF + JSON)"), FR-EVD-06 (clause tags
@@ -103,6 +105,10 @@ merge, stamp); it has no text layout engine, so it is not an option for writing 
   (`/api/v1/runs/{runId}/report.pdf`, `/api/v1/weekly/report.pdf`, `docs/architecture/API.md`).
 
 ## PDF/A: not claimed, not feasible in this step
+*Superseded by ADR-0019 (2026-12-16): the files now embed subsets of the Go fonts, carry XMP
+metadata and an sRGB output intent, and pass veraPDF's PDF/A-2b profile. The text below records
+the state when this ADR was written.*
+
 PDF/A is ISO 19005; the ISO text is not freely available and was **not** read for this ADR. The
 Library of Congress format descriptions (PDF/A-1 `fdd000125`, PDF/A-1b `fdd000252`, PDF/A family
 `fdd000318`, `https://www.loc.gov/preservation/digital/formats/fdd/`, accessed 2026-12-15) summarise
@@ -140,7 +146,7 @@ further clause-level requirement (for example on the trailer `/ID`, or on Info/X
   installed (development tools only).
 
 ## Follow-ups
-1. **PDF/A-2b** (or -1b): embed a font whose licence is verified from its primary source to permit
+1. ~~**PDF/A-2b** (or -1b)~~: done (2026-12-16, ADR-0019). Original text: embed a font whose licence is verified from its primary source to permit
    embedding and redistribution (not chosen or verified here: no font may be embedded until it is),
    with a `ToUnicode` map so that non-Latin text can be shown; add XMP metadata with the PDF/A
    identification; resolve the colour requirement from ISO 19005 itself; validate with veraPDF in

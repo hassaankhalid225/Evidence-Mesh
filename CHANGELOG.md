@@ -5,6 +5,21 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **PDF/A-2b report PDFs** (ADR-0019). The run, period and weekly report PDFs embed subsets of
+  the Go fonts (Go Regular, Bold, Mono; BSD-style licence, `docs/legal/THIRD_PARTY_NOTICES.md`),
+  carry XMP metadata (`pdfaid:part` 2, `pdfaid:conformance` B, matching the Info dictionary) and
+  an sRGB output intent (ICC `sRGB2014.icc`). Output stays byte-for-byte deterministic (new golden
+  SHA-256). `€` is now shown as the euro sign, not `EUR`.
+- CI job **`pdfa`**: veraPDF 1.30.4 (pinned by SHA-256, OpenPGP signature checked against the
+  committed veraPDF key, `scripts/verapdf.sh`) validates the demo's PDFs and the report test
+  renders against PDF/A-2b and fails on any non-conformance. All ten files pass here.
+- CI job **`feeds`** (FR-FEED-02, "validate with standard validators"): the demo's drift feeds
+  (Atom, RSS, JSON Feed) and changelog feeds (RSS, JSON Feed) run through the W3C Feed
+  Validation Service's code (Atom, RSS) and the JSON Feed Validator (JSON Feed), both pinned by
+  commit, run offline (`scripts/feedvalidate.sh`, `docs/architecture/CHANGE_WATCHER.md` §6.1).
+- Demo step 9d writes the drift and changelog feeds from a simulated provider changelog served on
+  the loopback interface (`tools/loopserve`); `DEMO_ARTIFACTS=DIR` keeps the PDFs and feeds.
+- The PDF writer's golden hash is checked on Linux (amd64, 386), macOS and Windows.
 - **Dual official-path runs** (PRD F-REC-04, FR-REC-05; ADR-0017), rule set **`rs-1.5.0`**.
   - The signed plan can pre-register a second official path to the same containers
     (`plan.pathB`: same provider, evidence type, containers and deleted-item setting, another
@@ -697,6 +712,13 @@ versioning: [SemVer](https://semver.org/).
     `seed-item-lost` (`emctl demo --drift seed-item-lost`).
 
 ### Changed
+- Report PDFs: header `%PDF-1.7`, Producer `EvidenceMesh internal/report/pdf v2`; text widths
+  are the Go fonts' (layout differs slightly from v1 files; JSON and HTML unchanged). Files are
+  larger (demo weekly report 136 KB, was 16 KB). The Adobe AFM width tables were removed
+  (`docs/legal/OPEN_QUESTIONS.md` item 27 changed accordingly).
+- Atom drift feed: entries carry `<content type="text">` instead of `<summary>`, and the feed
+  has `self` and `alternate` links when a site URL is set (`emctl watch feed --self/--link`,
+  `emserver --public-url`).
 - Drift attribution ("the provider changed" or "we changed", FR-DRF-06): a changed `build` or
   `dependencies` component is our change; the `tsa` component is never counted
   (`evidence.NotAttributableComponents`), because the time-stamp authority cannot change what a
@@ -748,6 +770,12 @@ versioning: [SemVer](https://semver.org/).
 - CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.
 
 ### Fixed
+- Atom drift feed: entries had no `atom:content` and no alternate link, which RFC 4287 §4.1.1.1
+  forbids; found by the W3C feed validator.
+- Report PDFs: stream `/Length` counted the end-of-line before `endstream` (veraPDF rule
+  6.1.7.1-1).
+- Report PDFs: layout arithmetic could be fused into multiply-add instructions on arm64 and
+  give different bytes than on amd64; the products are now rounded explicitly.
 - PostgreSQL migrations: concurrent `Migrate` calls (job queue with job queue, or with the
   fixture registry) failed about once in ten with `42P07 relation "schema_version" already
   exists`, because `to_regclass` answered from a catalog cache not refreshed after the advisory
