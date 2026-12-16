@@ -290,6 +290,9 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   any number of `emctl schedule --worker` processes on the PostgreSQL queue. Every ledger append
   takes `<ledger>.lock`, re-reads and verifies the whole chain and refuses a rewritten ledger,
   then writes atomically; before this, two writers silently lost entries (a test reproduces it).
+  The check is incremental: a writer keeps the SHA-256 of the prefix it verified and replays only
+  new lines, falling back to a full verification on any mismatch (about 5.5 ms per append on
+  5,000 entries instead of about 470 ms; a property test compares it with a full replay).
   Pack staging directories, key creation, the alert cursor, the watcher logs and the weekly
   output are locked or uniquely named too. Uses `flock(2)` from the standard library: Linux and
   macOS only. On Windows the commands that write a store now refuse to run (`emverify` and
@@ -311,8 +314,9 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    `Sign` page, 2026-12-15). The KMS client still needs an AWS account to test against.
 3. M365 streams in `emctl schedule` once a tenant exists. Several scheduler processes per store
    are done (ADR-0014); deferred there: checkpointed campaign steps (revisit with live tenants),
-   Windows file locks (`LockFileEx`, needs a Windows CI runner), scheduler failover, and
-   incremental ledger verification (a locked append costs about 0.34 s on a 5,000-entry ledger).
+   Windows file locks (`LockFileEx`, needs a Windows CI runner) and scheduler failover.
+   Incremental ledger verification is done (a locked append on 5,000 entries: about 5.5 ms,
+   was about 470 ms).
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
 5. Pack builder slice 2 (ADR-0012): token scopes and roles are done (ADR-0013); next the
    tamper-evident audit log (FR-ADM-03; its mechanism waits on the patent-attorney check), then an async generation
