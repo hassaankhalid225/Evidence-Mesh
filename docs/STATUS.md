@@ -373,6 +373,22 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   an error category and links to the request rows and raw capture that produced it; verifier V18
   checks the links (rs-1.3.0 packs only; older packs recompute unchanged). Evidence column in the
   run report; category and request rows in the drift issue API and web page.
+- **Silent-cap probes** (F-FIX-04, FR-FIX-05): every documented count cap (Graph `$top` 1,000,
+  delta `$filter` 5,000, `$search` 1,000, Gmail `maxResults` 500, Slack `limit` 999 and the
+  15-object page, the simulator's 25-item listing cap) is a `cap` entry in the known-limitations
+  registry (`lr-1.1.0`) with source and access date, and has a probe fixture at cap−1, cap and
+  cap+1. `emctl probe caps [--coverage]` runs the deterministic count check; coverage is a test
+  in CI. Open: crossing a cap still FAILs (FR-ENG-04 needs rule set `rs-1.4.0`, in progress);
+  no Teams/Drive probes; no live runs.
+- **Scope manifests and `SCOPE_EXCESS`** (FR-SEED-04, part of F-EVD-04): each connector declares
+  its least-privilege scopes per role with sources; each run records the granted scopes in the
+  signed manifest and the fingerprint; verifier **V19** recomputes the warning. M365 grants are
+  not observable (the token response carries none), so M365 packs record declarations only.
+- **Per-assertion acceptance criteria** (FR-EVD-03): the signed plan pre-registers one criterion
+  per rule and per compared field (criteria version `ac-1.0.0`, 100% criteria carry the FSR-G-218
+  §7.3.3 purpose-built note; optional customer requirement profile); the manifest records met /
+  not met per criterion; verifier **V20** recomputes it. Shown in the run and period reports, the
+  API and the web run page. Verdict and result hash unchanged.
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).

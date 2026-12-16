@@ -32,6 +32,21 @@ Work in progress on the audit date, by other agents (not marked Built anywhere):
 - **Seed settle window** (FR-SEED-02) and the **FR-SEED-05 stability re-read** before a drift is
   confirmed (F-SEED-05, F-DRF-04).
 
+**Changes since the audit commit** (same day, branch head `b5cd196`). The tables below are the
+audit as of `979dfd4` and are not re-counted; these rows moved:
+- **Built:** Playwright E2E (28 tests, CI job `e2e`); settle window and stability re-read for the
+  simulator (`rs-1.2.0`); FR-FIX-06 synthetic-content validator; FR-ENG-06 finding traceability
+  (`rs-1.3.0`, V18); FR-SEED-04 scope manifest and `SCOPE_EXCESS` (V19; M365 grants are not
+  observable, so no M365 warning is possible); FR-EVD-03 per-assertion acceptance criteria (V20).
+- **Partly built:** F-FIX-04 / FR-FIX-05 silent-cap probes (registry `lr-1.1.0`, probes at
+  cap−1/cap/cap+1, coverage test; no Teams/Drive probes, no live runs); F-EVD-03 (criteria done;
+  plan still signed after seeding, no plan versioning); F-EVD-04 (granted scopes done; build
+  digests, SKU, region, SDK versions, TSA identity still missing).
+- **In progress:** FR-ENG-04 for caps (crossing a documented listing cap is classed `expected`,
+  rule set `rs-1.4.0`); fixture JSON Schema, registry (`409 immutable`), M365/Slack/Gmail golden
+  pins and a cross-OS golden job (F-FIX-01, FR-FIX-01/03/04); public limitations and methodology
+  pages and feed validation tests (F-WEB-08, F-FEED-02).
+
 ## 2. Feature rows (§8) that are not fully built
 
 | ID | What is missing | Buildable now? | Size |
