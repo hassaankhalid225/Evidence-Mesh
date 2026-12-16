@@ -70,7 +70,7 @@ func (p *Provider) GrantedScopes(ctx context.Context) ([]provider.GrantedScopes,
 	return provider.NormalizeGranted(out)
 }
 
-const tokenPath = "/oauth/token"
+const tokenPath = "/oauth/token" //nolint:gosec // G101: the simulator token endpoint path, not a credential
 
 // token requests a token for role and returns the granted scopes. The token itself is discarded:
 // the simulator's API needs none.

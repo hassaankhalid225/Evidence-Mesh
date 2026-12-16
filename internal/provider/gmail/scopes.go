@@ -10,7 +10,7 @@ import (
 // DocTokenResponseScope is the OAuth 2.0 definition of the token response's scope field: "OPTIONAL,
 // if identical to the scope requested by the client; otherwise, REQUIRED. The scope of the access
 // token" (RFC 6749 §5.1).
-const DocTokenResponseScope = "https://www.rfc-editor.org/rfc/rfc6749#section-5.1"
+const DocTokenResponseScope = "https://www.rfc-editor.org/rfc/rfc6749#section-5.1" //nolint:gosec // G101: a documentation URL, not a credential
 
 // ScopeManifestVersion names this provider's scope manifest.
 const ScopeManifestVersion = "gmail-messages-scopes-1"
