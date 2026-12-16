@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>EvidenceMesh provider changelog</title>
+    <link>https://changelog.example.test/em/changelog.html</link>
+    <description>Test results from repeated known-answer testing of evidence collection by EvidenceMesh. Each entry is drift our tests confirmed on more than one run and that a named person linked to a provider change. An entry describes what our tests observed with our test data; it is not a statement about any provider&#39;s product quality, and not a statement that any method or tool is or is not fit for purpose.</description>
+    <language>en</language>
+    <lastBuildDate>Tue, 08 Dec 2026 10:15:00 +0000</lastBuildDate>
+    <atom:link href="https://changelog.example.test/em/changelog.rss" rel="self" type="application/rss+xml"></atom:link>
+    <item>
+      <title>Drift detected: slack chat, COMP-001</title>
+      <link>https://changelog.example.test/em/changelog.html#e-b113c768e7a44dc34c3a0347</link>
+      <description>Test results from repeated known-answer testing of evidence collection by EvidenceMesh. Each entry is drift our tests confirmed on more than one run and that a named person linked to a provider change. An entry describes what our tests observed with our test data; it is not a statement about any provider&#39;s product quality, and not a statement that any method or tool is or is not fit for purpose. 2026-12-08, slack chat: Missing item (COMP-001) confirmed in chat collection from slack by repeated known-answer tests. Severity critical, error category incompleteness, class completeness. No provider notice found (undocumented).</description>
+      <guid isPermaLink="false">urn:evidencemesh:changelog:b113c768e7a44dc34c3a0347</guid>
+      <pubDate>Tue, 08 Dec 2026 10:15:00 +0000</pubDate>
+      <category>slack</category>
+      <category>chat</category>
+      <category>critical</category>
+      <category>undocumented</category>
+    </item>
+    <item>
+      <title>Drift detected: m365 mail, COMP-001</title>
+      <link>https://changelog.example.test/em/changelog.html#e-81ffcd85247505dd0fb1b723</link>
+      <description>Test results from repeated known-answer testing of evidence collection by EvidenceMesh. Each entry is drift our tests confirmed on more than one run and that a named person linked to a provider change. An entry describes what our tests observed with our test data; it is not a statement about any provider&#39;s product quality, and not a statement that any method or tool is or is not fit for purpose. 2026-12-08, m365 mail: Missing item (COMP-001) confirmed in mail collection from m365 by repeated known-answer tests. Severity critical, error category incompleteness, class completeness. Provider notice: &#34;Export path deprecated&#34; (https://example.test/c1). Provider notice: &#34;Odd link&#34;. Resolved 2026-12-09T09:00:00Z.</description>
+      <guid isPermaLink="false">urn:evidencemesh:changelog:81ffcd85247505dd0fb1b723</guid>
+      <pubDate>Tue, 08 Dec 2026 09:15:00 +0000</pubDate>
+      <category>m365</category>
+      <category>mail</category>
+      <category>critical</category>
+      <category>documented</category>
+    </item>
+  </channel>
+</rss>
