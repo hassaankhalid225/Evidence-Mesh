@@ -176,110 +176,113 @@ UK police units are not a v1 target (central PDS/FCN validation; 04 risk 3).
 
 ## 8. Feature list (MoSCoW for v1)
 
-`Built` = exists in the Go engine today (offline/simulated). Milestones per brief §8.
+State audited on 2026-12-16 against commit `979dfd4` (details and gap list: `docs/product/GAP_AUDIT.md`).
+`Built` = in the repo with tests, offline (simulated provider or contract fakes); no live provider
+run has happened yet. `Partly built` names what is missing. `Blocked` names the founder action
+needed. Milestones per brief §8.
 
 | ID | Feature | MoSCoW v1 | Milestone | State |
 |---|---|---|---|---|
 | **Fixtures** |||||
-| F-FIX-01 | Fixture Definition Language v1, JSON Schema, deterministic expansion, `expectedHash` | Must | M1 | Built |
-| F-FIX-02 | Generators: page edges, bulk, unicode, DST/time-zone, sizes | Must | M1 | Built (size thresholds declared for M365 attachments only) |
-| F-FIX-03 | Field expectation modes (`exact`, `normalized`, `captured`, `tolerance`, `presence`, `ignore`) | Must | M1 | Built |
-| F-FIX-04 | Silent-cap probe sets (5,000 delta `$filter`; 275/1,000 `$search`; 8-month Teams delta; 21/30-day deletes; Drive revision limits; 10 MB export; Slack 15 objects) (02 "Implications" 1) | Must | M2–M5 | — |
-| F-FIX-05 | Provider kind catalogues, ~40 evidence types (02 "Evidence-type catalogue") | Must | M1–M5 | — |
-| F-FIX-06 | Customer scenario requests (custom fixtures, up to 5 per pilot) | Should | M4 | — |
-| F-FIX-07 | LLM-suggested fixture ideas (human-authored final, suggest-only) | Could | post-M8 | — |
+| F-FIX-01 | Fixture Definition Language v1, JSON Schema, deterministic expansion, `expectedHash` | Must | M1 | Partly built (`internal/fixture`; no JSON Schema for FDL yet) |
+| F-FIX-02 | Generators: page edges, bulk, unicode, DST/time-zone, sizes | Must | M1 | Built (`internal/fixture/generate.go`; size thresholds declared for M365 attachments only) |
+| F-FIX-03 | Field expectation modes (`exact`, `normalized`, `captured`, `tolerance`, `presence`, `ignore`) | Must | M1 | Built (`model.ExpectMode`) |
+| F-FIX-04 | Silent-cap probe sets (5,000 delta `$filter`; 275/1,000 `$search`; 8-month Teams delta; 21/30-day deletes; Drive revision limits; 10 MB export; Slack 15 objects) (02 "Implications" 1) | Must | M2–M5 | Not built (no cap probe fixtures) |
+| F-FIX-05 | Provider kind catalogues, ~40 evidence types (02 "Evidence-type catalogue") | Must | M1–M5 | Partly built (3 real evidence types, 10 kinds: M365 mail, Slack messages, Gmail; Teams, OneDrive, Drive, Vault missing) |
+| F-FIX-06 | Customer scenario requests (custom fixtures, up to 5 per pilot) | Should | M4 | Not built |
+| F-FIX-07 | LLM-suggested fixture ideas (human-authored final, suggest-only) | Could | post-M8 | Not built |
 | **Seeding** |||||
-| F-SEED-01 | M365 seeder: mail → Teams (delegated tokens) → OneDrive | Must | M1, M5a | — |
-| F-SEED-02 | Slack seeder (internal app per workspace) | Must | M5b | — |
-| F-SEED-03 | Google Workspace seeder (Gmail, Drive, Vault holds) | Must | M5c | — |
-| F-SEED-04 | Ground-truth manifest with captured fields and seeding log | Must | M1 | Partly built (sim) |
-| F-SEED-05 | Seed verification + tenant stability check (ISO 17043-style) | Must | M2 | — |
-| F-SEED-06 | Retention/hold settings capture per tenant | Must | M1 | — |
-| F-SEED-07 | Tenant reset / fixture rotation without losing history | Should | M4 | — |
+| F-SEED-01 | M365 seeder: mail → Teams (delegated tokens) → OneDrive | Must | M1, M5a | Partly built (mail seeder vs contract fake, `provider/m365`; Teams, OneDrive missing; live run needs M365 tenant) |
+| F-SEED-02 | Slack seeder (internal app per workspace) | Must | M5b | Blocked: founder's Slack test workspace (seeder built vs contract fake, `provider/slack`) |
+| F-SEED-03 | Google Workspace seeder (Gmail, Drive, Vault holds) | Must | M5c | Partly built (Gmail seeder vs contract fake; Drive, Vault holds missing) |
+| F-SEED-04 | Ground-truth manifest with captured fields and seeding log | Must | M1 | Built (`provider.GroundTruth` + seed log; sim and 3 connector fakes) |
+| F-SEED-05 | Seed verification + tenant stability check (ISO 17043-style) | Must | M2 | Partly built (sim read-back, `SEED_INCOMPLETE`; settle window, stability re-read, connector read-back missing) |
+| F-SEED-06 | Retention/hold settings capture per tenant | Must | M1 | Not built (`tenantSettings` slot only) |
+| F-SEED-07 | Tenant reset / fixture rotation without losing history | Should | M4 | Not built |
 | **Recipes and collectors** |||||
-| F-REC-01 | Reference collectors per provider/evidence type, official endpoints only | Must | M2, M5 | Sim built |
-| F-REC-02 | Declarative collection recipes (casework-like parameters) | Must | M2 | — |
-| F-REC-03 | Content-addressed raw capture store with request metadata | Must | M2 | Built |
-| F-REC-04 | Dual official-path recipes (e.g. Graph vs Purview export; Slack Web API vs workspace export; Drive API vs Vault) | Should | M5 | — |
-| F-REC-05 | Rate-limit-aware collection with telemetry | Must | M2 | — |
-| F-REC-06 | Native export ingestion (Purview export, Vault export, Slack export) | Should | M5 | — |
+| F-REC-01 | Reference collectors per provider/evidence type, official endpoints only | Must | M2, M5 | Partly built (sim + M365 mail, Slack, Gmail vs contract fakes; other types missing; live runs need tenants) |
+| F-REC-02 | Declarative collection recipes (casework-like parameters) | Must | M2 | Partly built (`provider.Recipe`, hashed in plan; no recipe file or schema, date range, query, ID type, settle time) |
+| F-REC-03 | Content-addressed raw capture store with request metadata | Must | M2 | Built (`internal/capture`, `provider.RequestRecord`) |
+| F-REC-04 | Dual official-path recipes (e.g. Graph vs Purview export; Slack Web API vs workspace export; Drive API vs Vault) | Should | M5 | Not built |
+| F-REC-05 | Rate-limit-aware collection with telemetry | Must | M2 | Built (Retry-After + deterministic backoff in 3 connectors; telemetry; XPORT-001) |
+| F-REC-06 | Native export ingestion (Purview export, Vault export, Slack export) | Should | M5 | Not built |
 | **Reconciliation engine** |||||
-| F-ENG-01 | Deterministic matching (provider ID, then marker) | Must | M2 | Built |
-| F-ENG-02 | Rule set `rs-1` (20 rules) with specs and tests | Must | M2 | Built |
-| F-ENG-03 | Run verdicts PASS / WARN / FAIL / INCONCLUSIVE | Must | M2 | Built |
-| F-ENG-04 | Known-limitations registry (`expected` class), sourced and versioned | Must | M2 | — |
-| F-ENG-05 | Error-taxonomy tag per assertion/finding (Incompleteness, Existence, Alteration, Association, Corruption, Misinterpretation) | Must | M2 | — |
-| F-ENG-06 | Seeded defect suite (fault injection: transport + item mutators) | Must | M2 | — |
-| F-ENG-07 | Result hash and rule-set versioning | Must | M2 | Partly built |
-| F-ENG-08 | Performance characteristics per evidence type (completeness rate, repeatability over N runs) | Should | M4 | — |
+| F-ENG-01 | Deterministic matching (provider ID, then marker) | Must | M2 | Built (`internal/reconcile`) |
+| F-ENG-02 | Rule set `rs-1` (20 rules) with specs and tests | Must | M2 | Built (`rs-1.1.0`; `RULES.md` generated) |
+| F-ENG-03 | Run verdicts PASS / WARN / FAIL / INCONCLUSIVE | Must | M2 | Built (plus `SEED_INCOMPLETE`) |
+| F-ENG-04 | Known-limitations registry (`expected` class), sourced and versioned | Must | M2 | Built (`internal/limits`, `lr-1.0.0`, 1 entry) |
+| F-ENG-05 | Error-taxonomy tag per assertion/finding (Incompleteness, Existence, Alteration, Association, Corruption, Misinterpretation) | Must | M2 | Built (category per rule in the catalogue; shown in reports) |
+| F-ENG-06 | Seeded defect suite (fault injection: transport + item mutators) | Must | M2 | Built (`internal/faults`, `emctl defects`) |
+| F-ENG-07 | Result hash and rule-set versioning | Must | M2 | Partly built (`resultHash`, `rs-1.1.0`; verifier checks only its own rule set) |
+| F-ENG-08 | Performance characteristics per evidence type (completeness rate, repeatability over N runs) | Should | M4 | Built (period report section I) |
 | **Drift and scheduling** |||||
-| F-DRF-01 | Drift states: suspected → confirmed → resolved; flaky | Must | M4 | Specified |
-| F-DRF-02 | Immediate confirmation re-collection | Must | M4 | — |
-| F-DRF-03 | Drift events with open-since, age, severity, class, signatures | Must | M4 | — |
-| F-DRF-04 | Stability check before confirmation | Must | M4 | — |
-| F-DRF-05 | Scheduler: daily campaigns, per-tenant mutual exclusion, crash resume (ADR-0002) | Must | M4 | — |
-| F-DRF-06 | Canary fixtures (small, more frequent runs) | Should | M4 | — |
-| F-DRF-07 | Change Event export pre-filled into impact-assessment template | Must | M4 | — |
-| F-DRF-08 | Internal-change attribution via fingerprint diff | Must | M4 | — |
+| F-DRF-01 | Drift states: suspected → confirmed → resolved; flaky | Must | M4 | Built (`internal/drift`) |
+| F-DRF-02 | Immediate confirmation re-collection | Must | M4 | Built (scheduler `confirmDelay`) |
+| F-DRF-03 | Drift events with open-since, age, severity, class, signatures | Must | M4 | Built (drift issues API and web page) |
+| F-DRF-04 | Stability check before confirmation | Must | M4 | Not built (in progress 2026-12-16) |
+| F-DRF-05 | Scheduler: daily campaigns, per-tenant mutual exclusion, crash resume (ADR-0002) | Must | M4 | Partly built (`internal/scheduler`, queues; no checkpointed step resume; 30-day soak needs live tenant) |
+| F-DRF-06 | Canary fixtures (small, more frequent runs) | Should | M4 | Not built |
+| F-DRF-07 | Change Event export pre-filled into impact-assessment template | Must | M4 | Built (`internal/changeevent`, `emctl changeevent`) |
+| F-DRF-08 | Internal-change attribution via fingerprint diff | Must | M4 | Built (drift events record `ConfigChanged`; changelog excludes them) |
 | **Change watcher** |||||
-| F-WAT-01 | Graph changelog RSS ingestion | Must | M6 | — |
-| F-WAT-02 | Spec diffs: Graph `$metadata` / `msgraph-metadata`; Google Discovery documents (incl. `revision` and description text) | Must | M6 | — |
-| F-WAT-03 | Google Atom release-note feeds + Workspace Updates; Slack changelog RSS/Atom | Must | M6 | — |
-| F-WAT-04 | Link change entries to drift events (documented / undocumented / candidate) | Must | M6 | — |
-| F-WAT-05 | Drift-candidate flags for enum additions, new paging, ID-format changes (02, M28) | Should | M6 | — |
-| F-WAT-06 | LLM changelog summaries (labelled, never decisive) | Could | M6+ | — |
+| F-WAT-01 | Graph changelog RSS ingestion | Must | M6 | Built (`internal/watch`, `emctl watch poll`) |
+| F-WAT-02 | Spec diffs: Graph `$metadata` / `msgraph-metadata`; Google Discovery documents (incl. `revision` and description text) | Must | M6 | Partly built (CSDL + Discovery diffs; no `msgraph-metadata` OpenAPI, no Admin SDK) |
+| F-WAT-03 | Google Atom release-note feeds + Workspace Updates; Slack changelog RSS/Atom | Must | M6 | Built (`fixtures/watch/sources.yaml`) |
+| F-WAT-04 | Link change entries to drift events (documented / undocumented / candidate) | Must | M6 | Built (`emctl watch suggest`, `link`) |
+| F-WAT-05 | Drift-candidate flags for enum additions, new paging, ID-format changes (02, M28) | Should | M6 | Built (`watch.Candidates`) |
+| F-WAT-06 | LLM changelog summaries (labelled, never decisive) | Could | M6+ | Not built |
 | **Evidence and packs** |||||
-| F-EVD-01 | Signed run manifest (JCS, DSSE, Ed25519) with brief §12 fields | Must | M3 | Partly built |
-| F-EVD-02 | RFC 3161 timestamps for plan and manifest | Must | M3 | — |
-| F-EVD-03 | Pre-registered signed test plan | Must | M3 | — |
-| F-EVD-04 | Configuration fingerprint | Must | M3 | Partly built (`fingerprint.go`) |
-| F-EVD-05 | Validation Evidence Pack generator (HTML/PDF + JSON) with clause tags | Must | M3 | — |
-| F-EVD-06 | Limitations, anomalies, flaky signatures and gaps sections | Must | M3 | — |
-| F-EVD-07 | `emverify` offline verifier + manual verification procedure | Must | M3 | — |
-| F-EVD-08 | Transparency-log anchoring (Rekor or self-hosted) | Could | post-M8 | — |
-| F-EVD-09 | Customer templates: end-user requirements, 24.13 statement, impact assessment, reviewer attestation | Must | M3 | — |
-| F-EVD-10 | Key management: KMS-backed signer, public key history page, rotation | Must | M3 (file key), M8 (KMS) | — |
-| F-EVD-11 | Per-item Merkle inclusion proofs | Should | M3 | Merkle built |
-| F-EVD-12 | Forbidden-terms lint on all generated text | Must | M3 | — |
-| F-EVD-13 | Long-term evidence archive (30-year retention, re-timestamping plan) | Should | M8 | — |
+| F-EVD-01 | Signed run manifest (JCS, DSSE, Ed25519) with brief §12 fields | Must | M3 | Partly built (manifest lacks settle window, registry version, retention, transitions, personnel) |
+| F-EVD-02 | RFC 3161 timestamps for plan and manifest | Must | M3 | Built (`evidence/tsa.go`; dev TSA in demo) |
+| F-EVD-03 | Pre-registered signed test plan | Must | M3 | Partly built (signed before collection, not before seeding; no per-assertion criteria) |
+| F-EVD-04 | Configuration fingerprint | Must | M3 | Partly built (`fingerprint.go`; no build digests, scopes, SKU, region) |
+| F-EVD-05 | Validation Evidence Pack generator (HTML/PDF + JSON) with clause tags | Must | M3 | Built (period pack + report sections A–P, HTML/PDF/JSON) |
+| F-EVD-06 | Limitations, anomalies, flaky signatures and gaps sections | Must | M3 | Built (period report sections K, L) |
+| F-EVD-07 | `emverify` offline verifier + manual verification procedure | Must | M3 | Built (`cmd/emverify`, `VERIFYING_EVIDENCE.md`) |
+| F-EVD-08 | Transparency-log anchoring (Rekor or self-hosted) | Could | post-M8 | Not built |
+| F-EVD-09 | Customer templates: end-user requirements, 24.13 statement, impact assessment, reviewer attestation | Must | M3 | Built (`emctl templates`; not yet opened in Word) |
+| F-EVD-10 | Key management: KMS-backed signer, public key history page, rotation | Must | M3 (file key), M8 (KMS) | Partly built (file key, signed history, rotation; KMS signer needs AWS account) |
+| F-EVD-11 | Per-item Merkle inclusion proofs | Should | M3 | Built (`emctl proof`, `emverify --proof`) |
+| F-EVD-12 | Forbidden-terms lint on all generated text | Must | M3 | Built (`internal/wording`) |
+| F-EVD-13 | Long-term evidence archive (30-year retention, re-timestamping plan) | Should | M8 | Not built |
 | **API and CLI** |||||
-| F-API-01 | REST API, OpenAPI 3.1, TS types generated (ADR-0005) | Must | M7 | — |
-| F-API-02 | Scoped, expiring API keys | Must | M7 | — |
-| F-CLI-01 | `emctl` (fixtures, seed, collect, reconcile, run, report, pack, demo) | Must | M1–M3 | Partly built |
+| F-API-01 | REST API, OpenAPI 3.1, TS types generated (ADR-0005) | Must | M7 | Built (`internal/api`, read-only) |
+| F-API-02 | Scoped, expiring API keys | Must | M7 | Built (`emctl tokens --scope --expires`) |
+| F-CLI-01 | `emctl` (fixtures, seed, collect, reconcile, run, report, pack, demo) | Must | M1–M3 | Partly built (no separate `seed`, `collect`, `reconcile`, `run`, `fixtures expand`) |
 | **Web app** |||||
-| F-WEB-01 | Overview (UJ-1) | Must | M7 | — |
-| F-WEB-02 | Drift detail with JSON diff viewer (UJ-2) | Must | M7 | — |
-| F-WEB-03 | Run explorer (UJ-3) | Must | M7 | — |
-| F-WEB-04 | Pack builder (UJ-4) | Must | M7 | — |
-| F-WEB-05 | Alerts and feed settings (UJ-5) | Must | M7 | — |
-| F-WEB-06 | Admin (UJ-6) | Must | M7 | — |
-| F-WEB-07 | Light/dark themes, keyboard navigation, WCAG 2.2 AA | Must | M7 | — |
-| F-WEB-08 | Public limitations registry and methodology pages | Should | M6 | — |
+| F-WEB-01 | Overview (UJ-1) | Must | M7 | Built (Overview matrix) |
+| F-WEB-02 | Drift detail with JSON diff viewer (UJ-2) | Must | M7 | Partly built (no raw provider JSON or request metadata) |
+| F-WEB-03 | Run explorer (UJ-3) | Must | M7 | Built (Runs, Run, pack ZIP download) |
+| F-WEB-04 | Pack builder (UJ-4) | Must | M7 | Partly built (preview only; generation waits on audit log and KMS) |
+| F-WEB-05 | Alerts and feed settings (UJ-5) | Must | M7 | Partly built (read-only delivery history; no subscription editing or test-send) |
+| F-WEB-06 | Admin (UJ-6) | Must | M7 | Not built (CLI and roles file only) |
+| F-WEB-07 | Light/dark themes, keyboard navigation, WCAG 2.2 AA | Must | M7 | Partly built (themes, axe in tests; no table virtualisation) |
+| F-WEB-08 | Public limitations registry and methodology pages | Should | M6 | Partly built (Markdown docs only; no public pages) |
 | **Alerts and feed** |||||
-| F-ALR-01 | Email alerts | Must | M4 | — |
-| F-ALR-02 | Slack and Teams incoming-webhook alerts | Should | M7 | — |
-| F-ALR-03 | Generic HMAC-signed webhooks | Must | M7 | — |
-| F-ALR-04 | Weekly Drift Report (PDF + JSON) | Must | M4 | — |
-| F-FEED-01 | Public changelog + daily provider × evidence-type matrix | Must | M6 | — |
-| F-FEED-02 | RSS and JSON feeds (public and authenticated) | Must | M6 | — |
-| F-FEED-03 | Detailed vendor feed (signatures, raw diffs, reproduction fixtures, suspected-state opt-in) | Should | M8 | — |
+| F-ALR-01 | Email alerts | Must | M4 | Built (`alert.Email`; no live delivery yet) |
+| F-ALR-02 | Slack and Teams incoming-webhook alerts | Should | M7 | Built (`emctl alerts --chat`, Slack or Teams) |
+| F-ALR-03 | Generic HMAC-signed webhooks | Must | M7 | Built (HMAC, retries, delivery history) |
+| F-ALR-04 | Weekly Drift Report (PDF + JSON) | Must | M4 | Built (`emctl weekly`) |
+| F-FEED-01 | Public changelog + daily provider × evidence-type matrix | Must | M6 | Built (`emctl changelog`; publishing waits on legal question 12) |
+| F-FEED-02 | RSS and JSON feeds (public and authenticated) | Must | M6 | Partly built (Atom, JSON Feed, RSS served; no external validator run) |
+| F-FEED-03 | Detailed vendor feed (signatures, raw diffs, reproduction fixtures, suspected-state opt-in) | Should | M8 | Not built |
 | **Admin, security, accounts** |||||
-| F-ADM-01 | OIDC SSO | Must | M7 | — |
-| F-ADM-02 | SAML SSO | Should | M8 | — |
-| F-ADM-03 | MFA for non-SSO accounts | Must | M7 | — |
-| F-ADM-04 | RBAC (§9.11) | Must | M7 | — |
-| F-ADM-05 | Tamper-evident audit log of every user/API action | Must | M7 | — |
-| F-ADM-06 | Multi-organisation isolation | Must | M7 | — |
-| F-ADM-07 | Billing-ready accounts: plans, seats, usage meters | Should | M7 | — |
-| F-ADM-08 | External Auditor role: time-boxed, pack-scoped read access | Should | M7 | — |
+| F-ADM-01 | OIDC SSO | Must | M7 | Built (`internal/oidc`) |
+| F-ADM-02 | SAML SSO | Should | M8 | Not built |
+| F-ADM-03 | MFA for non-SSO accounts | Must | M7 | Not built (no local accounts; MFA left to the IdP) |
+| F-ADM-04 | RBAC (§9.11) | Must | M7 | Built (`internal/authz`, roles file) |
+| F-ADM-05 | Tamper-evident audit log of every user/API action | Must | M7 | Blocked: patent-attorney input (FR-ADM-03) |
+| F-ADM-06 | Multi-organisation isolation | Must | M7 | Not built |
+| F-ADM-07 | Billing-ready accounts: plans, seats, usage meters | Should | M7 | Not built |
+| F-ADM-08 | External Auditor role: time-boxed, pack-scoped read access | Should | M7 | Partly built (role defined with no permissions; pack-scoped grants missing) |
 | **Post-v1 (Won't in v1)** |||||
-| F-ATC-01 | At-time-of-collection check / Collection-Time Test Record (UJ-8) | Won't (v1.x) | v1.x | — |
-| F-FPM-01 | Configuration-fingerprint matching against customer-declared setup | Won't (v1.x) | v1.x | — |
-| F-CRW-01 | Customer-run worker | Won't (v2) | v2 | — |
-| F-BYO-01 | Bring-your-own export comparison | Won't (v2) | v2 | — |
-| F-VCP-01 | Vendor Conformance Programme (dated suite results, no "certified") | Won't (v2) | v2 | — |
-| F-PT-01 | Proficiency-testing rounds (ISO/IEC 17043-style) | Won't (v2+) | v2+ | — |
-| F-PRV-01 | Providers beyond three (Box, Dropbox, Zoom, WhatsApp Business, Atlassian) | Won't | v2+ | — |
+| F-ATC-01 | At-time-of-collection check / Collection-Time Test Record (UJ-8) | Won't (v1.x) | v1.x | Not built (out of v1 scope) |
+| F-FPM-01 | Configuration-fingerprint matching against customer-declared setup | Won't (v1.x) | v1.x | Not built (out of v1 scope) |
+| F-CRW-01 | Customer-run worker | Won't (v2) | v2 | Not built (out of v1 scope) |
+| F-BYO-01 | Bring-your-own export comparison | Won't (v2) | v2 | Not built (out of v1 scope) |
+| F-VCP-01 | Vendor Conformance Programme (dated suite results, no "certified") | Won't (v2) | v2 | Not built (out of v1 scope) |
+| F-PT-01 | Proficiency-testing rounds (ISO/IEC 17043-style) | Won't (v2+) | v2+ | Not built (out of v1 scope) |
+| F-PRV-01 | Providers beyond three (Box, Dropbox, Zoom, WhatsApp Business, Atlassian) | Won't | v2+ | Not built (out of v1 scope) |
 
 ---
 
