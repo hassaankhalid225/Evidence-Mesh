@@ -63,6 +63,9 @@ versioning: [SemVer](https://semver.org/).
   `GET /api/v1/feed.atom` (`emserver --watch-dir`).
 - `emctl schedule --watch-sources FILE [--watch-dir DIR] [--watch-interval 24h]`: the scheduler
   also polls the change watcher after jobs (best effort, never stops collection).
+- `emctl schedule --changelog-out DIR [--changelog-delay 168h]`: the scheduler keeps the public
+  provider changelog files current, as of its clock; rewritten atomically and only when their
+  content changes. Files only, never published (legal question #12).
 - Per-stream last PASS (FR-WEB-01): `GET /api/v1/streams` adds `lastPass` (the newest PASS run,
   null when the stream never passed); the web app's Overview shows a "Last PASS" column and links
   the PASS run when it is older than the last run.

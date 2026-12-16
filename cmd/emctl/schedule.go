@@ -21,6 +21,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
 	"github.com/hassaankhalid225/evidence-mesh/internal/queue"
 	"github.com/hassaankhalid225/evidence-mesh/internal/queue/pgqueue"
+	"github.com/hassaankhalid225/evidence-mesh/internal/report"
 	"github.com/hassaankhalid225/evidence-mesh/internal/scheduler"
 )
 
@@ -42,16 +43,25 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	watchInterval := fs.Duration("watch-interval", 24*time.Hour, "minimum time between change-watcher polls")
 	weeklyOut := fs.String("weekly-out", "", "after jobs, write the Weekly Drift Report of the last complete ISO week into this directory once (see emctl weekly)")
 	weeklyEmailTo := fs.String("weekly-email-to", "", "email each weekly report once to these comma-separated addresses (needs --weekly-out; uses the --alert-email-from and --alert-smtp-* settings)")
+	changelogOut := fs.String("changelog-out", "", "after jobs, write the public provider changelog (changelog.html, changelog.json; see emctl changelog) into this directory when its content changed. Writes files only; it never publishes")
+	changelogDelay := fs.Duration("changelog-delay", report.DefaultChangelogDelay, "publication delay of the changelog (needs --changelog-out)")
 	queueDSNEnv := fs.String("queue-dsn-env", "", "keep the job queue in PostgreSQL (ADR-0002): name of the environment variable holding the connection string; the DSN itself is never a flag and never printed. Default: the queue lives in the state file")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *specPath == "" || *storeDir == "" || fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339] [--alerts] [--alert-webhook URL] [--alert-chat slack|teams] [--alert-email-to ADDRS] [--weekly-out DIR [--weekly-email-to ADDRS]] [--queue-dsn-env NAME]")
+		fmt.Fprintln(stderr, "usage: emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339] [--alerts] [--alert-webhook URL] [--alert-chat slack|teams] [--alert-email-to ADDRS] [--weekly-out DIR [--weekly-email-to ADDRS]] [--changelog-out DIR [--changelog-delay 168h]] [--queue-dsn-env NAME]")
 		return errUsage
 	}
 	if *weeklyEmailTo != "" && *weeklyOut == "" {
 		return errors.New("--weekly-email-to needs --weekly-out")
+	}
+	if *changelogOut == "" {
+		var delaySet bool
+		fs.Visit(func(f *flag.Flag) { delaySet = delaySet || f.Name == "changelog-delay" })
+		if delaySet {
+			return errors.New("--changelog-delay needs --changelog-out")
+		}
 	}
 	if *once && *until != 0 {
 		return errors.New("use either --once or --until, not both")
@@ -93,6 +103,16 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 			return err
 		}
 	}
+	var cw *changelogWriter
+	if *changelogOut != "" {
+		dir := *watchDir
+		if dir == "" {
+			dir = filepath.Join(*storeDir, "watch")
+		}
+		if cw, err = newChangelogWriter(runner.ledgerPath, dir, *changelogOut, *changelogDelay, stdout); err != nil {
+			return err
+		}
+	}
 	var weeklyMail *alert.Email
 	if *weeklyEmailTo != "" {
 		if weeklyMail, err = alertCfg.smtp.email(*weeklyEmailTo); err != nil {
@@ -121,6 +141,9 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		}
 		if *weeklyOut != "" {
 			maybeWeekly(ctx, *storeDir, *watchDir, *weeklyOut, clock.Now(), weeklyMail, stdout) // best effort too
+		}
+		if cw != nil {
+			cw.maybeWrite(clock.Now()) // best effort too; after the poll, so new change entries are in
 		}
 		return nil
 	}
