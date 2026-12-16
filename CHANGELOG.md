@@ -5,6 +5,10 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- `emctl report --as-of RFC3339` (with `--period` or `--pack`, HTML, JSON and PDF): fixes the
+  report time (`generatedAt`, section A `reportDate`) so two reports of the same pack are
+  byte-identical. UTC with a `Z` suffix and whole seconds only; anything else exits 2. Default
+  stays the current time. PERIOD_PACKS.md §3.
 - Alert delivery retries and delivery history (PRD FR-ALR-03, ALERTS.md §2). Each alert to each
   destination is a delivery with a stable ID, sent by the signed webhook as `Idempotency-Key`.
   Within a dispatch a failing delivery is retried up to 4 times with exponential backoff and

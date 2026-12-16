@@ -101,6 +101,12 @@ development TSA, which are for demos only.
   as JSON (schema `period-report/v1`, EVIDENCE_PACK_SPEC.md §12.6.1) for your own tools: every
   section A–P with its clause tags as `clauseRefs`. `--previous` and `--heads` work the same way;
   `--pdf` is not combined with `--format json`. The default output stays HTML.
+- The report time (`generatedAt`, and section A `reportDate` in JSON) is the current time by
+  default, so two reports of the same pack differ in that value. `--as-of 2026-12-16T00:00:00Z`
+  fixes it: the same pack, options and `--as-of` give byte-identical HTML and JSON (and run
+  reports with `--pack`). Give the time in UTC with a `Z` suffix and whole seconds; any other
+  form, such as an offset like `+05:00`, is refused with exit status 2. `--as-of` sets only the
+  date printed on the report; it does not change what is verified or which runs are included.
 - `emctl templates` writes the unsigned customer templates: end-user requirements, statement of
   completion, change impact assessment, reviewer attestation (`TEMPLATES.md`). Your unit completes
   and signs them; they are not part of the pack.

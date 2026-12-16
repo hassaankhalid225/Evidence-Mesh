@@ -35,8 +35,18 @@ func cmdReport(_ context.Context, args []string, stdout, stderr io.Writer) error
 	key := fs.String("key", "", "independently obtained publisher (root) public key (PEM)")
 	root := fs.String("tsa-root", "", "trusted TSA root certificate (PEM)")
 	history := fs.String("key-history", "", "independently obtained publisher key history (history.jsonl)")
+	asOfFlag := fs.String("as-of", "", "report time, RFC 3339 in UTC (e.g. 2026-12-16T00:00:00Z), for byte-identical reports (default: now)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	now := time.Now()
+	if *asOfFlag != "" {
+		t, err := parseAsOfUTC(*asOfFlag)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return errUsage
+		}
+		now = t
 	}
 	if (*pack == "") == (*period == "") || ((*previous != "" || *heads != "") && *period == "") {
 		fmt.Fprintln(stderr, "give exactly one of --pack or --period (--previous and --heads only with --period)")
@@ -73,7 +83,7 @@ func cmdReport(_ context.Context, args []string, stdout, stderr io.Writer) error
 				return err
 			}
 		}
-		d, err := report.BuildPeriod(*period, checks, opts, time.Now())
+		d, err := report.BuildPeriod(*period, checks, opts, now)
 		if err != nil {
 			return err
 		}
@@ -92,7 +102,7 @@ func cmdReport(_ context.Context, args []string, stdout, stderr io.Writer) error
 		summary = fmt.Sprintf("%d runs, %d drift events, %d open issues at period end, %d trust warnings",
 			len(d.Runs), len(d.Events), len(d.Open), len(d.Warnings))
 	} else {
-		d, err := report.Build(*pack, opts, time.Now())
+		d, err := report.Build(*pack, opts, now)
 		if err != nil {
 			return err
 		}
@@ -119,6 +129,22 @@ func cmdReport(_ context.Context, args []string, stdout, stderr io.Writer) error
 		fmt.Fprintf(stdout, "wrote %s (sha256 %s)\n", p, sha256Hex(pdfBytes))
 	}
 	return nil
+}
+
+// parseAsOfUTC reads a --as-of report time. Only the form the report prints is accepted: RFC 3339
+// in UTC with a "Z" suffix and whole seconds (2026-12-16T00:00:00Z). An offset such as +05:00, or
+// fractional seconds, would be changed silently when the report prints the time, so both are
+// refused rather than converted.
+func parseAsOfUTC(s string) (time.Time, error) {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("--as-of %q: not an RFC 3339 time (use e.g. 2026-12-16T00:00:00Z)", s)
+	}
+	if t = t.UTC(); t.Format(time.RFC3339) != s {
+		return time.Time{}, fmt.Errorf("--as-of %q: give the time in UTC with a Z suffix and whole seconds, e.g. %s",
+			s, t.Truncate(time.Second).Format(time.RFC3339))
+	}
+	return t, nil
 }
 
 // pdfPath is the PDF file next to an HTML report: report.html -> report.pdf.
