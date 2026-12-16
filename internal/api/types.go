@@ -1,5 +1,7 @@
 package api
 
+import "github.com/hassaankhalid225/evidence-mesh/internal/model"
+
 // Response bodies. Field order here is the field order on the wire; keep it in step with
 // openapi.yaml (the contract test checks both directions).
 
@@ -234,4 +236,129 @@ type GapsResponse struct {
 	Gaps   []GapEntry  `json:"gaps"`
 	// NextCursor is the cursor of the next page; null on the last page (see paging.go).
 	NextCursor *string `json:"nextCursor"`
+}
+
+// RuleInfo is one rule of this server's reconciliation rule catalogue (reconcile.Rules, the same
+// source as the generated table in docs/architecture/RULES.md and `emctl rules`).
+type RuleInfo struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	FiresWhen string `json:"firesWhen"`
+	Class     string `json:"class"`
+	Severity  string `json:"severity"`
+	Category  string `json:"category"` // SWGDE / FSR-G-218 error category
+	RuleSet   string `json:"ruleSet"`  // the catalogue version this description comes from
+}
+
+// IssueFinding is one finding of a run whose signature is the issue's (reconcile.Finding).
+// Empty strings stand for fields the finding does not set.
+type IssueFinding struct {
+	Rule        string   `json:"rule"`
+	Class       string   `json:"class"`
+	Severity    string   `json:"severity"`
+	Container   string   `json:"container"`
+	Key         string   `json:"key"`
+	ChildKey    string   `json:"childKey"`
+	Field       string   `json:"field"`
+	ProviderID  string   `json:"providerId"`
+	Expected    string   `json:"expected"`
+	Observed    string   `json:"observed"`
+	RawRef      string   `json:"rawRef"`
+	Explanation string   `json:"explanation"`
+	Annotations []string `json:"annotations"`
+	Limitation  string   `json:"limitation"`
+}
+
+// IssuePack says whether a run's pack could be used for the issue detail. Only a pack in state
+// "verified" contributes findings and item records.
+type IssuePack struct {
+	State  string `json:"state"` // verified, missing, mismatch, unverified, unreadable
+	Detail string `json:"detail"`
+}
+
+// IssueRun is one run the issue detail refers to, with the findings of the issue's signature
+// read from its verified pack.
+type IssueRun struct {
+	RunID    string         `json:"runId"`
+	Seq      int            `json:"seq"`
+	At       string         `json:"at"`
+	Verdict  string         `json:"verdict"`
+	Pack     IssuePack      `json:"pack"`
+	Findings []IssueFinding `json:"findings"`
+}
+
+// ItemRequest is the recorded HTTP exchange whose raw capture produced a collected item
+// (provider.RequestRecord; only allow-listed response headers are ever recorded).
+type ItemRequest struct {
+	Seq            int               `json:"seq"`
+	Method         string            `json:"method"`
+	Endpoint       string            `json:"endpoint"`
+	Status         int               `json:"status"`
+	Page           int               `json:"page"`
+	StartedAt      string            `json:"startedAt"`
+	DurationMillis int64             `json:"durationMillis"`
+	Headers        map[string]string `json:"headers"`
+}
+
+// ItemSnapshot is the canonical record of one item as one run collected it.
+type ItemSnapshot struct {
+	RunID string `json:"runId"`
+	// Record is the collected item in canonical form, exactly as the pack's collection.json holds
+	// it; null when the collection returned no item matching the expected one.
+	Record *model.Item `json:"record"`
+	// Matches is the number of collected items that matched (more than 1 is a duplicate).
+	Matches int          `json:"matches"`
+	Request *ItemRequest `json:"request"` // null when no recorded request carries the item's capture
+}
+
+// AffectedItem is an item named by the issue, with its record before and after the issue appeared.
+type AffectedItem struct {
+	Key       string `json:"key"` // fixture key; empty for a collected item that matches no fixture item
+	Kind      string `json:"kind"`
+	Container string `json:"container"`
+	Marker    string `json:"marker"`
+	// Before is the item in the baseline run (the last PASS run before the issue first appeared);
+	// null when there is no baseline, its pack is not verified, or the item has no counterpart there.
+	Before *ItemSnapshot `json:"before"`
+	// After is the item in the run that first saw the issue; null when that pack is not verified.
+	After *ItemSnapshot `json:"after"`
+}
+
+// ConfigSide is the configuration fingerprint of one run as the ledger recorded it.
+type ConfigSide struct {
+	RunID      string            `json:"runId"`
+	Recorded   bool              `json:"recorded"`   // false for ledger entries written before fingerprints existed
+	SHA256     string            `json:"sha256"`     // SHA-256 of the canonical components; "" when not recorded
+	Components map[string]string `json:"components"` // component name → SHA-256; {} when not recorded
+}
+
+// IssueConfiguration compares our own configuration between the baseline and the first run that
+// saw the issue.
+type IssueConfiguration struct {
+	Baseline  *ConfigSide `json:"baseline"`
+	FirstSeen ConfigSide  `json:"firstSeen"`
+	// Compared is true when both sides have a recorded fingerprint; Changed is then the list of
+	// components that differ (empty: nothing on our side changed).
+	Compared bool     `json:"compared"`
+	Changed  []string `json:"changed"`
+}
+
+// DriftIssueDetail is GET /api/v1/drift/issues/detail.
+type DriftIssueDetail struct {
+	Ledger      LedgerState `json:"ledger"`
+	Issue       DriftIssue  `json:"issue"`
+	Rule        *RuleInfo   `json:"rule"`        // null when this server's rule catalogue has no such rule
+	FirstSeenAt string      `json:"firstSeenAt"` // time of the run that first saw the signature
+	// OpenSince is the time of the run that opened the current episode (the latest transition out
+	// of "not tracked" or "resolved"); null while the issue is resolved.
+	OpenSince  *string      `json:"openSince"`
+	ResolvedAt *string      `json:"resolvedAt"` // time of the resolving run; null unless resolved
+	Events     []DriftEvent `json:"events"`     // this issue's transitions, ledger order
+	// Baseline is the stream's last PASS run before the issue first appeared; null when none.
+	Baseline     *IssueRun          `json:"baseline"`
+	FirstSeenRun IssueRun           `json:"firstSeenRun"`
+	LastSeenRun  IssueRun           `json:"lastSeenRun"`
+	Items        []AffectedItem     `json:"items"`
+	ItemsOmitted int                `json:"itemsOmitted"` // items beyond the response's limit
+	Config       IssueConfiguration `json:"configuration"`
 }

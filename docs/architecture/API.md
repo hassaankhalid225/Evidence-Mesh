@@ -83,6 +83,7 @@ API only. A plain `go build` has no web app and needs no Node toolchain.
 | `GET /api/v1/runs/{runId}/report` | The HTML Validation Evidence Report (`report.Build` + `RenderHTML`, as `emctl report --pack`). |
 | `GET /api/v1/drift/events?stream=&limit=&cursor=` | Drift status transitions in ledger order, each with its ledger entry number. Paginated (see below). |
 | `GET /api/v1/drift/issues?status=&stream=&limit=&cursor=` | Tracked issues, by stream then signature; `status` is `open` (default: suspected, confirmed or flaky), `all`, `suspected`, `confirmed`, `flaky` or `resolved`. Paginated (see below). |
+| `GET /api/v1/drift/issues/detail?stream=&signature=` | One drift issue in detail (PRD F-WEB-02, UJ-2): the issue as listed, its status transitions, open since / resolved at, the rule's description from the rule catalogue, the findings of its signature in the first and last runs that saw it, the affected item's canonical record before (last PASS run before the issue first appeared) and after (first run that saw it), and the configuration fingerprints of those two runs. Query parameters, because signatures contain `|` and streams `/`. See "Drift issue detail" below. |
 | `GET /api/v1/gaps?stream=&limit=&cursor=` | Ledger gap entries (scheduled slots with no run: `missed`, `skipped`, `failed`), in ledger order. Gaps are never listed as runs. Paginated (see below). |
 | `GET /api/v1/heads` | Published ledger heads (ADR-0009) from `<store>/heads.jsonl`, each verified (signature, RFC 3161 time, key valid at that time). Trust is the operator's keys and TSA roots, else the store's `keys/` files; without both, 503 `trust-unavailable`. For each head, `inLedger` says whether the served ledger contains it. `consistent: false` means the ledger was rebuilt or truncated after a head was published. |
 | `GET /api/v1/changes?source=&candidates=&limit=&before=` | The change watcher's log (`emserver --watch-dir`; `docs/architecture/CHANGE_WATCHER.md`), newest first. `candidates=true` lists drift candidates only. `limit` 1–200, default 50; `nextBefore` pages to older entries. The hash chain is verified on every request. Without `--watch-dir` the answer is 404. |
@@ -150,8 +151,8 @@ pages already returned are still part of the served ledger.
 ## Entity tags (`ETag` / `If-None-Match`)
 
 The JSON lists computed from the ledger or the change log carry a strong `ETag`: `GET
-/api/v1/streams`, `/runs`, `/drift/events`, `/drift/issues`, `/gaps`, `/heads`, `/changes` and
-`/weekly`. A request whose `If-None-Match` matches (weak comparison, a list of tags, or `*`) gets
+/api/v1/streams`, `/runs`, `/drift/events`, `/drift/issues`, `/drift/issues/detail`, `/gaps`,
+`/heads`, `/changes` and `/weekly`. A request whose `If-None-Match` matches (weak comparison, a list of tags, or `*`) gets
 `304 Not Modified` with the same `ETag`, the security headers and no body. HEAD behaves the same.
 
 - **The tag is the SHA-256 of the exact response body** (`internal/api/etag.go`). Every body names
@@ -184,7 +185,7 @@ under `https://evidencemesh.io/problems/` (the same convention as the schema IDs
 | 401 | `unauthenticated` | Authentication is configured and the request has no valid session or API token (or the session expired). Sent with `WWW-Authenticate: Bearer`. Unknown paths answer 401 too, so routes cannot be enumerated. |
 | 403 | `host-not-allowed` | Host header not in the allow-list. |
 | 403 | `origin-not-allowed` | `POST /auth/logout` without an `Origin` naming this server. |
-| 404 | `not-found` | Unknown route, non-canonical path (`..`, `.`, `//`), or a run the ledger does not record. |
+| 404 | `not-found` | Unknown route, non-canonical path (`..`, `.`, `//`), a run the ledger does not record, or a stream or drift issue signature the ledger does not track. |
 | 405 | `method-not-allowed` | Anything but GET/HEAD. |
 | 304 | (no body) | `If-None-Match` matches the response's `ETag` (ledger-derived lists only). |
 | 409 | `pack-not-verified` | Report requested for a pack that is missing, does not match the ledger's manifest hash, or does not verify. |
@@ -199,6 +200,41 @@ under `https://evidencemesh.io/problems/` (the same convention as the schema IDs
 
 A run pack that **fails** verification is not an error: `GET /api/v1/runs/{runId}` answers 200
 with `verification.ok: false` and the failing checks. The verifier's result is data.
+
+## Drift issue detail
+
+`GET /api/v1/drift/issues/detail?stream=<stream>&signature=<signature>` (both required, exact
+match, at most 512 characters each; anything missing or extra is `400`; an unknown stream or
+signature is `404`). It carries an `ETag` like the lists, and a ledger that does not verify is
+`503` whatever `If-None-Match` says. Built only from what the store already holds:
+
+| Part | Source |
+|---|---|
+| `issue`, `events` | The verified ledger, exactly as in `/drift/issues` and `/drift/events` (this signature only, ledger order). |
+| `firstSeenAt` | The ledger time of the run that first saw the signature (`issue.firstSeen`). |
+| `openSince` | The time of the run that opened the current episode (the latest event from "not tracked" or `resolved`); `null` while resolved. For an issue that came back, this is later than `firstSeenAt`. |
+| `resolvedAt` | The time of the resolving run; `null` unless resolved. |
+| `rule` | `reconcile.RuleByID`: name, "fires when" text, class, severity and error category from the rule catalogue, the same source as the generated table in `RULES.md` and `emctl rules`, with the catalogue version. `null` if this server's catalogue has no such rule. |
+| `baseline`, `firstSeenRun`, `lastSeenRun` | The stream's last PASS run before `firstSeen` (`null` when there is none), the run that first saw the signature and the run that last saw it. Each run's pack is verified on this request (the same checks as `/runs/{runId}`, the same trust inputs and the same concurrency limit). `pack.state` is `verified`, `missing`, `mismatch` (manifest differs from the ledger), `unverified` (failing checks listed) or `unreadable`. `findings` are the findings with this signature from a verified pack's signed results; empty otherwise. |
+| `items` | When the signature names a fixture item (`rule\|container\|key\|childKey\|field` with a key): that item's canonical record (`collection.json`, `internal/model.Item`) in the baseline run (`before`) and in the first run that saw the issue (`after`), matched the way the engine matches (provider ID recorded at seed time, else the marker), with the number of matches and the recorded request whose raw capture produced it (method, endpoint, status, page, start time, duration, allow-listed response headers). `ground-truth.json` and `collection.json` are hashed as they are read and must equal the hashes in the verified manifest. Without a key, the first run's findings may name collected items by provider ID (an unexpected item: `after` only, at most 25, `itemsOmitted` counts the rest). Container-level issues name no item. |
+| `configuration` | The configuration fingerprint components the ledger recorded for the baseline and the first run that saw the issue, their SHA-256 (the manifest's `configurationFingerprint`), and the components that differ. `compared: false` when there is no baseline or a ledger entry predates fingerprints. |
+
+What the data does **not** support yet, so the response leaves it out rather than guess:
+
+- **Raw before/after JSON.** A pack keeps raw responses as content-addressed captures of whole
+  pages (`captures/<sha256>`), not per item. The response gives the item's canonical record and
+  the capture hash (`record.rawRef`) and its request metadata, not the raw body.
+- **Page-token positions.** Request records keep the page number, not the provider's page token.
+- **Ground truth "expected" record.** Not returned as a record; each finding carries the expected
+  and observed values the rule compared.
+- **Linked provider changes.** The change watcher records links per stream and signature
+  (`links.jsonl`), but the JSON API does not expose them (only the Atom feed uses them), so the
+  detail has none.
+- **Recommended action and Change Event export** need the template work (PRD UJ-2 steps 7–8).
+- When each run seeds its own test data (as `emctl demo` and the API's test store do), values
+  assigned at seed time (for example `postedAt` in the simulator) differ between the before and
+  after records. Only the findings are test results; a difference in the records is not one by
+  itself.
 
 ## Verified data only
 

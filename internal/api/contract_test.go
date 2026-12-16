@@ -423,6 +423,8 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	bearer := []string{"Authorization", "Bearer " + token}
 
 	run, report := "/api/v1/runs/"+ts.chat[1], "/api/v1/runs/"+ts.chat[1]+"/report"
+	firstIssue := decode[DriftIssuesResponse](t, get(t, good, "/api/v1/drift/issues?status=all")).Issues[0]
+	issueDetail := detailURL(firstIssue.Stream, firstIssue.Signature)
 	// Page cursors issued by the server, and cursors that name ledger entries the served ledger
 	// does not hold (as from a replaced ledger).
 	nextOf := func(srv *Server, target string) string {
@@ -465,6 +467,8 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{sample{bad, "/api/v1/drift/events", 503}, []string{"If-None-Match", "*"}}},
 		"GET /api/v1/drift/issues": {{sample{good, "/api/v1/drift/issues?status=all&cursor=" + issuesNext, 304},
 			etagOfGet(good, "/api/v1/drift/issues?status=all&cursor="+issuesNext)}},
+		"GET /api/v1/drift/issues/detail": {{sample{good, issueDetail, 304}, etagOfGet(good, issueDetail)},
+			{sample{bad, issueDetail, 503}, []string{"If-None-Match", "*"}}},
 		"GET /api/v1/gaps":    {{sample{gapped, "/api/v1/gaps", 304}, etagOfGet(gapped, "/api/v1/gaps")}},
 		"GET /api/v1/heads":   {{sample{withHeads, "/api/v1/heads", 304}, etagOfGet(withHeads, "/api/v1/heads")}},
 		"GET /api/v1/changes": {{sample{watched, "/api/v1/changes", 304}, etagOfGet(watched, "/api/v1/changes")}},
@@ -488,6 +492,10 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{good, "/api/v1/drift/events?stream=x&cursor=" + eventsNext, 400},
 			{good, "/api/v1/drift/events?cursor=" + foreign(listEvents, ""), 409},
 			{good, "/api/v1/drift/events?x=1", 400}, {bad, "/api/v1/drift/events", 503}},
+		"GET /api/v1/drift/issues/detail": {{good, issueDetail, 200}, {gapped, issueDetail, 200}, {tampered, issueDetail, 200},
+			{good, "/api/v1/drift/issues/detail", 400}, {good, "/api/v1/drift/issues/detail?stream=x", 400},
+			{good, issueDetail + "&x=1", 400}, {good, detailURL(firstIssue.Stream, "MEAN-001|x|y||z"), 404},
+			{good, detailURL("x", firstIssue.Signature), 404}, {bad, issueDetail, 503}, {noTrust, issueDetail, 503}},
 		"GET /api/v1/gaps": {{gapped, "/api/v1/gaps", 200}, {good, "/api/v1/gaps", 200},
 			{gapped, "/api/v1/gaps?limit=1", 200}, {gapped, "/api/v1/gaps?limit=1&cursor=" + gapsNext, 200},
 			{good, "/api/v1/gaps?cursor=" + gapsNext, 409}, {gapped, "/api/v1/gaps?cursor=" + eventsNext, 400},

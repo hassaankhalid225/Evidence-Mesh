@@ -199,6 +199,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/drift/issues/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One drift issue in detail (what changed, since when)
+         * @description One tracked issue (as in `GET /api/v1/drift/issues`) with its status transitions, the
+         *     rule's description from this server's rule catalogue, the findings of its signature in
+         *     the run that first saw it and in the run that last saw it, the affected item's canonical
+         *     record in the baseline run (the stream's last PASS run before the issue first appeared)
+         *     and in the first run that saw it, and the configuration fingerprints of those two runs.
+         *     Stream and signature are query parameters because signatures contain `|` and streams `/`.
+         *
+         *     The issue, events and fingerprints come from the verified ledger. Findings and records
+         *     come from the run packs, each verified on this request (the same checks as
+         *     `GET /api/v1/runs/{runId}`); a pack that is missing, does not match the ledger or does
+         *     not verify contributes nothing, and its `pack.state` says why. Nothing is inferred: no
+         *     recommended action, no provider change links and no raw response bodies.
+         */
+        get: operations["getDriftIssue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/gaps": {
         parameters: {
             query?: never;
@@ -627,6 +658,166 @@ export interface components {
             issues: components["schemas"]["DriftIssue"][];
             /** @description Cursor of the next page; null on the last page. */
             nextCursor: string | null;
+        };
+        /** @description A rule of this server's reconciliation rule catalogue (the source of the generated table in RULES.md and `emctl rules`). */
+        RuleInfo: {
+            id: string;
+            name: string;
+            /** @description When the rule fires, in plain language. */
+            firesWhen: string;
+            /** @enum {string} */
+            class: "completeness" | "meaning" | "structure" | "identity" | "cosmetic" | "transport" | "expected";
+            /** @enum {string} */
+            severity: "critical" | "major" | "minor" | "info";
+            /** @description SWGDE 12-Q-001 / FSR-G-218 error category, or none. */
+            category: string;
+            /** @description The catalogue version the description comes from. */
+            ruleSet: string;
+        };
+        /** @description A finding with the issue's signature, as recorded in a verified pack (empty strings for fields the finding does not set). */
+        IssueFinding: {
+            rule: string;
+            class: string;
+            severity: string;
+            container: string;
+            /** @description Fixture item key. */
+            key: string;
+            childKey: string;
+            field: string;
+            providerId: string;
+            expected: string;
+            observed: string;
+            /** @description SHA-256 of the raw capture the item came from. */
+            rawRef: string;
+            explanation: string;
+            annotations: string[];
+            /** @description Known-limitation ID when the finding is expected. */
+            limitation: string;
+        };
+        /**
+         * @description Whether a run's pack could be used. `verified`: every verifier check passed on this
+         *     request. `missing`: no pack in the store. `mismatch`: manifest.json differs from the hash
+         *     in the ledger. `unverified`: a check failed. `unreadable`: a data file could not be read
+         *     as verified. Only a `verified` pack contributes findings and item records.
+         */
+        IssuePack: {
+            /** @enum {string} */
+            state: "verified" | "missing" | "mismatch" | "unverified" | "unreadable";
+            detail: string;
+        };
+        IssueRun: {
+            runId: components["schemas"]["RunId"];
+            seq: number;
+            /** Format: date-time */
+            at: string;
+            verdict: components["schemas"]["Verdict"];
+            pack: components["schemas"]["IssuePack"];
+            /** @description Findings of this run with the issue's signature; empty unless the pack is verified. */
+            findings: components["schemas"]["IssueFinding"][];
+        };
+        /** @description An evidence item in EvidenceMesh's canonical form (internal/model.Item), as the pack's collection.json holds it. */
+        CanonicalItem: {
+            key?: string;
+            kind: string;
+            container?: string;
+            parent?: string;
+            providerId?: string;
+            marker?: string;
+            fields: {
+                [key: string]: string;
+            } | null;
+            expect?: {
+                [key: string]: string;
+            };
+            deleted: boolean;
+            edited: boolean;
+            history?: ({
+                [key: string]: string;
+            } | null)[];
+            children?: components["schemas"]["CanonicalItem"][];
+            rawRef?: string;
+            position: number;
+        };
+        /** @description The recorded HTTP exchange whose raw capture produced the item (allow-listed response headers only; request headers are never recorded). */
+        ItemRequest: {
+            seq: number;
+            method: string;
+            /** @description Path and query, never credentials. */
+            endpoint: string;
+            status: number;
+            page: number;
+            startedAt: string;
+            durationMillis: number;
+            headers: {
+                [key: string]: string;
+            };
+        };
+        ItemSnapshot: {
+            runId: components["schemas"]["RunId"];
+            /** @description The collected item; null when the collection returned no item matching it. */
+            record: components["schemas"]["CanonicalItem"] | null;
+            /** @description Collected items that matched (more than 1 is a duplicate). */
+            matches: number;
+            request: components["schemas"]["ItemRequest"] | null;
+        };
+        AffectedItem: {
+            /** @description Fixture key; empty for a collected item that matches no fixture item. */
+            key: string;
+            kind: string;
+            container: string;
+            marker: string;
+            /** @description The item in the baseline run; null when there is no baseline, its pack is not verified, or the item has no counterpart there. */
+            before: components["schemas"]["ItemSnapshot"] | null;
+            /** @description The item in the run that first saw the issue; null when that pack is not verified. */
+            after: components["schemas"]["ItemSnapshot"] | null;
+        };
+        ConfigSide: {
+            runId: components["schemas"]["RunId"];
+            /** @description False for ledger entries written before fingerprints were recorded. */
+            recorded: boolean;
+            /** @description SHA-256 of the components (the manifest's configurationFingerprint); empty when not recorded. */
+            sha256: string;
+            components: {
+                [key: string]: string;
+            };
+        };
+        DriftIssueDetail: {
+            ledger: components["schemas"]["LedgerState"];
+            issue: components["schemas"]["DriftIssue"];
+            /** @description Null when this server's rule catalogue has no rule with the issue's ID. */
+            rule: components["schemas"]["RuleInfo"] | null;
+            /**
+             * Format: date-time
+             * @description Time of the run that first saw the signature.
+             */
+            firstSeenAt: string;
+            /**
+             * Format: date-time
+             * @description Time of the run that opened the current episode; null while resolved.
+             */
+            openSince: string | null;
+            /**
+             * Format: date-time
+             * @description Time of the run that resolved the issue; null unless resolved.
+             */
+            resolvedAt: string | null;
+            /** @description This issue's status transitions, in ledger order. */
+            events: components["schemas"]["DriftEvent"][];
+            /** @description The stream's last PASS run before the issue first appeared; null when there is none. */
+            baseline: components["schemas"]["IssueRun"] | null;
+            firstSeenRun: components["schemas"]["IssueRun"];
+            lastSeenRun: components["schemas"]["IssueRun"];
+            items: components["schemas"]["AffectedItem"][];
+            /** @description Affected items beyond the response's limit of 25. */
+            itemsOmitted: number;
+            configuration: {
+                baseline: components["schemas"]["ConfigSide"] | null;
+                firstSeen: components["schemas"]["ConfigSide"];
+                /** @description Both sides have a recorded fingerprint. */
+                compared: boolean;
+                /** @description Components that differ between the baseline and the first run that saw the issue; empty = nothing on our side changed (or not compared). */
+                changed: string[];
+            };
         };
         /**
          * @example {
@@ -1308,6 +1499,49 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             409: components["responses"]["LedgerChanged"];
             503: components["responses"]["LedgerUnverified"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getDriftIssue: {
+        parameters: {
+            query: {
+                /** @description The issue's stream (exact match). */
+                stream: string;
+                /** @description The issue's signature, `rule|container|key|childKey|field` (exact match). */
+                signature: string;
+            };
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The issue and what the verified ledger and packs hold about it. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriftIssueDetail"];
+                };
+            };
+            304: components["responses"]["NotModified"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            /** @description The ledger has no such stream, or tracks no issue with this signature in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
             default: components["responses"]["Error"];
         };
     };
