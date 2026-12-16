@@ -14,8 +14,11 @@
 #    It also writes the public methodology and limitations pages (`emctl public`), opened from disk.
 # 3. Starts emserver on a free loopback port (no authentication: read permission only), and a
 #    second emserver over the same store with an External Auditor grants file only (ADR-0013 §4):
-#    `emctl grants new --token` grants one run, and the auditor test sends that token. Runs the
-#    Playwright tests in web/e2e against them. The servers are always stopped (trap).
+#    `emctl grants new --token` grants one run, and the auditor test sends that token. A third
+#    emserver serves two organisations (`--orgs`, ADR-0018): "alpha" over the same store and watch
+#    directory, "beta" over a second, smaller store, each with its own API token file; the
+#    organisations test sends each organisation's token. Runs the Playwright tests in web/e2e
+#    against them. The servers are always stopped (trap).
 #
 # Run timestamps are the wall clock of the machine (only the scheduler clock is fixed), so the
 # tests read dates and run IDs from the API instead of hard-coding them.
@@ -158,11 +161,40 @@ PIDS+=($!)
 AUDITOR_URL=$(wait_for_line "$WORK/emserver-auditor.log" 'addr=http://127\.0\.0\.1:[0-9]+' | cut -d= -f2)
 echo "auditor emserver at $AUDITOR_URL (grant for ${E2E_RUNS[0]})"
 
+echo "== two-organisation emserver (ADR-0018): alpha = this store, beta = a second store; one token each"
+BETA=$WORK/beta-store
+cat >"$WORK/beta.yaml" <<YAML
+apiVersion: evidencemesh.io/v1
+kind: Schedule
+metadata:
+  name: e2e-beta
+spec:
+  confirmDelay: 10m
+  streams:
+    - {name: sim-files-core, fixture: "$REPO/fixtures/sim/sim-files-core.yaml", provider: sim, profile: baseline, interval: 24h, lockKey: sim-tenant}
+YAML
+"$EMCTL" schedule --spec "$WORK/beta.yaml" --store "$BETA" --once --now 2026-12-14T10:00:00Z >/dev/null
+mkdir -p "$WORK/orgs"
+ALPHA_TOKEN=$("$EMCTL" tokens new --name alpha-e2e --file "$WORK/orgs/alpha-tokens.jsonl" 2>/dev/null)
+BETA_TOKEN=$("$EMCTL" tokens new --name beta-e2e --file "$WORK/orgs/beta-tokens.jsonl" 2>/dev/null)
+cat >"$WORK/orgs/orgs.json" <<JSON
+{"version": 1, "organisations": [
+  {"id": "alpha", "name": "Alpha Lab (E2E)", "store": "$S", "watchDir": "$WATCH", "apiTokens": "alpha-tokens.jsonl"},
+  {"id": "beta", "name": "Beta Lab (E2E)", "store": "$BETA", "apiTokens": "beta-tokens.jsonl"}
+]}
+JSON
+"$EMCTL" orgs check --config "$WORK/orgs/orgs.json" >/dev/null
+"$WORK/bin/emserver" --orgs "$WORK/orgs/orgs.json" --addr 127.0.0.1:0 >"$WORK/emserver-orgs.log" 2>&1 &
+PIDS+=($!)
+ORGS_URL=$(wait_for_line "$WORK/emserver-orgs.log" 'addr=http://127\.0\.0\.1:[0-9]+' | cut -d= -f2)
+echo "two-organisation emserver at $ORGS_URL"
+
 echo "== Playwright tests"
 (
   cd web
   EM_E2E_BASE_URL=$BASE_URL EM_E2E_STORE=$S EM_E2E_EMVERIFY=$WORK/bin/emverify EM_E2E_PUBLIC_DIR=$WORK/public \
     EM_E2E_AUDITOR_URL=$AUDITOR_URL EM_E2E_AUDITOR_TOKEN=$AUDITOR_TOKEN EM_E2E_AUDITOR_RUN=${E2E_RUNS[0]} \
-    EM_E2E_AUDITOR_OTHER_RUN=${E2E_RUNS[1]} npx playwright test --trace off "${PW_ARGS[@]}"
+    EM_E2E_AUDITOR_OTHER_RUN=${E2E_RUNS[1]} EM_E2E_ORGS_URL=$ORGS_URL EM_E2E_ALPHA_TOKEN=$ALPHA_TOKEN \
+    EM_E2E_BETA_TOKEN=$BETA_TOKEN EM_E2E_BETA_STORE=$BETA npx playwright test --trace off "${PW_ARGS[@]}"
 )
 echo "E2E OK"

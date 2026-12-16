@@ -705,7 +705,7 @@ func TestHTTPServerTimeouts(t *testing.T) {
 func TestBusyWhenCancelled(t *testing.T) {
 	ts := newTestStore(t)
 	s := newServer(t, ts.root, Options{MaxConcurrentVerify: 1})
-	s.verify <- struct{}{} // every slot taken
+	s.orgs[0].verify <- struct{}{} // every slot taken
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/runs/"+ts.chat[0], nil).WithContext(ctx)
@@ -716,14 +716,14 @@ func TestBusyWhenCancelled(t *testing.T) {
 	rec = httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	problem(t, rec, http.StatusServiceUnavailable, ProblemBusy)
-	<-s.verify
+	<-s.orgs[0].verify
 }
 
 func TestPanicIsProblem(t *testing.T) {
 	s := newServer(t, t.TempDir(), Options{})
-	s.mux.HandleFunc("GET /api/v1/panic", func(http.ResponseWriter, *http.Request) { panic("boom") })
+	s.orgs[0].mux.HandleFunc("GET /api/v1/panic", func(http.ResponseWriter, *http.Request) { panic("boom") })
 	problem(t, get(t, s, "/api/v1/panic"), http.StatusInternalServerError, ProblemInternal)
-	s.mux.HandleFunc("GET /api/v1/abort", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+	s.orgs[0].mux.HandleFunc("GET /api/v1/abort", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
 	defer func() {
 		if v := recover(); v != http.ErrAbortHandler { //nolint:errorlint // identity check, as net/http does
 			t.Fatalf("recovered %v, want http.ErrAbortHandler re-panicked", v)

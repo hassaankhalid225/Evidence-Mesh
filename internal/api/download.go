@@ -176,7 +176,7 @@ func packZip(prefix string, files []packFile) ([]byte, error) {
 // gate is the run detail's: the pack must be present, its manifest.json must hash to the value the
 // ledger recorded, and the offline verifier must pass with the same trust inputs. A pack that
 // fails any of these is answered with 409 pack-not-verified and no bytes.
-func (s *Server) handlePack(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handlePack(w http.ResponseWriter, r *http.Request) *Problem {
 	if _, p := query(r); p != nil {
 		return p
 	}
@@ -239,7 +239,7 @@ func (s *Server) handlePack(w http.ResponseWriter, r *http.Request) *Problem {
 
 // runReport builds the run report data behind GET /api/v1/runs/{runId}/report and its PDF: only
 // for a pack that is present, matches the ledger's manifest hash and verifies.
-func (s *Server) runReport(r *http.Request) (*report.Data, string, *Problem) {
+func (s *orgServer) runReport(r *http.Request) (*report.Data, string, *Problem) {
 	if _, p := query(r); p != nil {
 		return nil, "", p
 	}
@@ -276,7 +276,7 @@ func (s *Server) runReport(r *http.Request) (*report.Data, string, *Problem) {
 	return d, run.RunID, nil
 }
 
-func (s *Server) handleReportPDF(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleReportPDF(w http.ResponseWriter, r *http.Request) *Problem {
 	d, runID, p := s.runReport(r)
 	if p != nil {
 		return p
@@ -289,7 +289,7 @@ func (s *Server) handleReportPDF(w http.ResponseWriter, r *http.Request) *Proble
 	return writeDownload(w, r, mediaPDF, runID+"-report.pdf", b)
 }
 
-func (s *Server) handleWeeklyReportPDF(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleWeeklyReportPDF(w http.ResponseWriter, r *http.Request) *Problem {
 	wk, p := s.weekly(r)
 	if p != nil {
 		return p

@@ -85,7 +85,7 @@ func addSession(t *testing.T, s *Server, sub, email, name string) string {
 	key, _ := sessionKey(id)
 	now := s.opts.Now()
 	s.auth.mu.Lock()
-	s.auth.sessions[key] = &session{subject: sub, email: email, name: name, created: now, lastSeen: now}
+	s.auth.sessions[key] = &session{org: s.orgs[0].id, subject: sub, email: email, name: name, created: now, lastSeen: now}
 	s.auth.mu.Unlock()
 	return id
 }
@@ -690,7 +690,7 @@ func TestPublicAndProtectedRoutes(t *testing.T) {
 	problem(t, do(t, s, http.MethodGet, "/api/v1/nope", "Authorization", "Bearer "+tok), http.StatusNotFound, ProblemNotFound)
 	problem(t, do(t, s, http.MethodPost, "/api/v1/runs", "Authorization", "Bearer "+tok), http.StatusMethodNotAllowed, ProblemMethodNotAllowed)
 	// The Host check still comes first.
-	hs := newServer(t, ts.root, Options{APITokensFile: s.auth.tokens.Path(), AllowedHosts: []string{"127.0.0.1:8080"}})
+	hs := newServer(t, ts.root, Options{APITokensFile: s.orgs[0].creds.tokens.Path(), AllowedHosts: []string{"127.0.0.1:8080"}})
 	problem(t, do(t, hs, http.MethodGet, "/api/v1/streams", "Host", "evil.example"), http.StatusForbidden, ProblemHostNotAllowed)
 	// No auth configured: /me says so.
 	if me := decode[MeResponse](t, get(t, newServer(t, ts.root, Options{}), "/api/v1/me")); !reflect.DeepEqual(me, MeResponse{Method: "none", Permissions: []string{"read"}}) {

@@ -9,7 +9,8 @@
   (RBAC), FR-ADM-05 / F-ADM-08 (External Auditor: pack-scoped, time-boxed), FR-API-04 ("API keys
   MUST be scoped (read, pack, alerts-admin)"), UJ-6 steps 2–3; THREAT_MODEL §3.8 and §3.8c.
 - **Related:** ADR-0010 (authentication; "scopes come with the write endpoints"), ADR-0012
-  (pack builder; slice 2 open questions 2, 3 and 8 are answered here).
+  (pack builder; slice 2 open questions 2, 3 and 8 are answered here), ADR-0018 (several
+  organisations on one server; §6 and §7 below say what changes with `--orgs`).
 
 ## Context
 - ADR-0010 built authentication: OIDC sign-in with an allow-list, and API tokens stored as
@@ -300,6 +301,15 @@ permission. An active **grant** lets one auditor read the runs it names, and not
 | Grant token (`ema_…`) | `--auditor-grants` | none; the runs of its grant on the four grant routes, until it expires or is revoked (§4) |
 | Anyone | no authentication configured (loopback, or `--no-auth-behind-proxy`) | `read` only. A future write permission is never granted to an unauthenticated caller, even behind a proxy |
 | Anyone | authentication configured, no valid session or token | 401 (ADR-0010) before any permission check |
+| Signed-in person | `emserver --orgs` (ADR-0018), the session's organisation has no roles file | **none**: with several organisations, membership is explicit, so the "no `--roles`: `read`" row does not apply; such an organisation admits no session at all (ADR-0018 §3) |
+| Anyone | `emserver --orgs` with no credential method, or with `--no-auth-behind-proxy` | the server does not start (usage error): with several organisations, authentication is required (ADR-0018 §2) |
+
+**With several organisations (`emserver --orgs`, ADR-0018; added 2026-12-16).** Every row above
+applies inside one organisation, with that organisation's token, roles and grants files in place
+of the flags. The credential decides the organisation before any permission is checked: an API
+token or grant token belongs to the organisation whose file holds its hash, and a session to the
+organisation it was bound to at sign-in. A role or scope therefore never reaches another
+organisation's data.
 
 **What happens to a person missing from the roles file.** The allow-list may admit a person whom
 the roles file does not name. They can still sign in; the decision is made per request, so
@@ -334,6 +344,10 @@ server's operator to give you one".
 | `GET /api/v1/feed.atom`, `feed.json`, `feed.rss` | `read` |
 | `GET /api/v1/weekly`, `weekly/report`, `weekly/report.pdf` | `read` |
 | Web app files (outside `/api/` and `/auth/`) | public (they hold no data; ADR-0010) |
+
+With `emserver --orgs` (ADR-0018) the table is the same for every organisation. No route takes an
+organisation: an `org` query parameter is refused with 400 by every route's strict query check,
+and `GET /auth/login` alone accepts `org`, to choose the organisation a session binds to.
 
 `/api/v1/me` needs no permission on purpose: it is how a caller who gets 403 elsewhere learns who
 the server thinks they are and what they may do.
@@ -447,7 +461,9 @@ considered and not chosen: registering a fixture set produces no pack.
   - the audit entry for every External Auditor view (FR-ADM-05; needs the audit log), granting
     from the app, and grants of server-side period packs (§4);
   - identity-provider group claims (§5, `UNVERIFIED`);
-  - organisations (FR-ADM-04): one store, one organisation.
+  - per-organisation OIDC issuers and allow-lists, and organisation administration over HTTP
+    (ADR-0018). Organisations themselves are built (FR-ADM-04; ADR-0018, amended 2026-12-16):
+    `emserver --orgs` serves several, each from its own store and credential files.
 - FR-ADM-02's acceptance criterion "UI hides disallowed actions" has nothing to hide yet: there
   are no actions. `/me`'s `permissions` gives the web app what it needs when there are.
 - People are listed in two places (allow-list flags and the roles file). Accepted: the allow-list

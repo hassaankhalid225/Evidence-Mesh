@@ -4,7 +4,8 @@ _Status: built, read-only, optional authentication (ADR-0010) and authorisation 
 
 The API is the foundation the web app (ADR-0005) will use. This first slice serves **one run
 store** read-only: test results, drift history, gaps, and the offline verifier's checks for each
-run. It does not run tests, sign anything or change the store.
+run. It does not run tests, sign anything or change the store. With `--orgs` one server serves
+several organisations, each from its own run store (see "Organisations" below, ADR-0018).
 
 - Contract: [`internal/api/openapi.yaml`](../../internal/api/openapi.yaml) (OpenAPI 3.1,
   hand-written, the source of truth). The server also serves it at `GET /api/v1/openapi.yaml`.
@@ -154,6 +155,61 @@ A grant lets one auditor read only the runs it names, until it expires. It gives
 - **What else a holder sees:** the run detail's `ledger` block (entry count and head hash of
   the whole ledger).
 
+## Organisations (ADR-0018, F-ADM-06, FR-ADM-04)
+
+`emserver --orgs FILE` serves several organisations from one process. Each has its own run
+store, key material, change watcher directory and credential files (API tokens, roles, auditor
+grants). `--orgs` replaces `--store` and the per-store flags (`--key`, `--tsa-root`,
+`--key-history`, `--watch-dir`, `--api-tokens`, `--roles`, `--auditor-grants`); combining them,
+or giving `--orgs` with no authentication or with `--no-auth-behind-proxy`, is a usage error
+(exit 2). The OIDC flags and `--addr`, `--allowed-host`, `--public-url` stay server-wide.
+
+```json
+{"version": 1, "organisations": [
+  {"id": "acme", "name": "Acme Forensics", "store": "acme/store",
+   "apiTokens": "acme/tokens.jsonl", "roles": "acme/roles.json", "auditorGrants": "acme/grants.jsonl",
+   "watchDir": "acme/watch", "keys": ["acme/root-key.pub.pem"]},
+  {"id": "beta", "name": "Beta Labs", "store": "beta/store", "apiTokens": "beta/tokens.jsonl"}
+]}
+```
+
+- **The file** (`internal/orgs`): strict JSON, at most 1 MiB, at most 1000 organisations.
+  - `id` matches `[a-z0-9][a-z0-9-]{0,62}`; `name` is 1–100 printable characters. Both are
+    unique.
+  - `store` is required, and each organisation needs at least one of `apiTokens`, `roles`
+    (with OIDC) and `auditorGrants`. The other fields are optional (`watchDir`, `keys`,
+    `tsaRoots`, `keyHistory`) and mean what the flag of the same name means.
+  - Relative paths are relative to the file's directory.
+  - Stores, watcher directories, token, roles, grants and key-history files must be distinct
+    (also through hard links and symbolic links). No store or watcher directory may lie inside
+    another organisation's. Public keys and TSA roots may be shared.
+  - No API token or grant token hash may appear in two organisations' files.
+  - `emctl orgs check --config FILE` runs every check without starting a server and prints the
+    organisations.
+- **The organisation comes from the credential, never from the request.** No route takes an
+  organisation; an `org` query parameter is `400` on every API route, and no header selects one.
+  - API token (`emt_…`) and grant token (`ema_…`): the organisation whose file holds the token's
+    hash. A hash found in two files (possible only if a file was edited after start) is refused
+    with `401` and logged as an error.
+  - Session: bound at sign-in. `GET /auth/login?org=<id>` asks for an organisation; the
+    callback binds it only when that organisation's roles file names the person. Without `org`,
+    the first organisation in the file that names the person is used. An unknown `org`, an
+    organisation that does not name the person, and a person named by none all get the same
+    `403` "Not allowed" page, so organisations cannot be discovered this way.
+  - With several organisations, a session needs a roles file entry: an organisation without a
+    roles file admits no session, and the single-store rule "no `--roles`: every allowed person
+    reads" does not apply.
+  - Switching organisation is a new sign-in, which replaces the browser's session.
+- **Inside an organisation** everything else is as for one store: the same routes, permissions,
+  roles, scopes and grants, read from that organisation's files. Log lines of an organisation's
+  handlers carry `org=<id>`.
+- **`GET /api/v1/me`** adds `organisation` (`{id, name}`) for every caller and, for a session,
+  `organisations`: every organisation whose roles file names the person, in file order. A
+  single-store server omits both.
+- **Shared between organisations:** the process, the OIDC client and allow-list, the session
+  and sign-in limits, the verification slots, the log stream and the operating-system user.
+  Use one `emserver` per organisation where that is not acceptable (THREAT_MODEL §3.8d).
+
 ## Endpoints
 
 | Method and path | What it returns |
@@ -189,8 +245,8 @@ Sign-in routes (browser flow, not part of the JSON contract in `openapi.yaml`; o
 
 | Method and path | What it does |
 |---|---|
-| `GET /auth/login?next=/path` | Starts the authorization code flow (PKCE S256, state, nonce kept server-side) and redirects (302) to the identity provider. Sets the short-lived `__Host-em_login` cookie that binds the flow to this browser. `next` must be a local path, else `/`. At most 1000 sign-ins in progress (503 `busy`); 503 `idp-unavailable` if discovery fails. |
-| `GET /auth/callback` | Checks state (single use, ≤ 10 min, bound to the browser) and `iss`, redeems the code, validates the ID token and the allow-list, starts a session and redirects (303) to `next`. Failures render a fixed HTML page: 403 "Not allowed" for the allow-list, 400/502 "Sign-in failed" otherwise. Reasons go to the server log only. |
+| `GET /auth/login?next=/path` | Starts the authorization code flow (PKCE S256, state, nonce kept server-side) and redirects (302) to the identity provider. Sets the short-lived `__Host-em_login` cookie that binds the flow to this browser. `next` must be a local path, else `/`. At most 1000 sign-ins in progress (503 `busy`); 503 `idp-unavailable` if discovery fails. With `--orgs` it also accepts `org=<id>` (at most once; a malformed ID is 400): the organisation the session should bind to (see "Organisations"). A single-store server answers `org` with 400. |
+| `GET /auth/callback` | Checks state (single use, ≤ 10 min, bound to the browser) and `iss`, redeems the code, validates the ID token and the allow-list, starts a session and redirects (303) to `next`. With `--orgs` it binds the session to an organisation that names the person, or answers "Not allowed". Failures render a fixed HTML page: 403 "Not allowed" for the allow-list (and, with `--orgs`, for no matching organisation), 400/502 "Sign-in failed" otherwise. Reasons go to the server log only. |
 | `POST /auth/logout` | Needs an `Origin` header naming this server (the redirect URL's origin or an allowed Host); otherwise 403 `origin-not-allowed`. Ends the session, clears the cookie, answers 204. Does not sign out of the identity provider. |
 
 Every ledger-backed response carries a `ledger` object (`verified: true`, entry count, head hash,
@@ -634,6 +690,39 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
 
   The contract test adds `200` and `403` samples for a grant token, a signed-in auditor with and
   without a grant, and the grant variant of `/me`.
+- **Organisations** (`orgs_test.go`, `internal/orgs`, `cmd/emctl/orgscmd_test.go`,
+  `cmd/emserver/main_test.go`, `web/e2e/orgs.spec.ts`), FR-ADM-04's acceptance:
+  - two organisations with their own stores (different runs), tokens, roles and grants files.
+    For **every route of the route table** (each `{runId}` filled with runs of both
+    organisations and an unknown one, each route's queries with identifiers of both, and an
+    `org` parameter naming the other) and every credential kind of each organisation (API
+    token, grant token, Owner session, External Auditor session), the two-organisation server
+    gives the same status, headers and body as a single-store server over that organisation's
+    store alone (for `/me`, apart from the organisation fields). The other organisation's run
+    IDs and ledger hash never appear in an answer unless the request named them. Requests also
+    carry an `X-EvidenceMesh-Org`, `X-Organisation` or `Forwarded` header naming the other
+    organisation, which nothing reads. A check fails the test if an organisation never sees
+    its own data;
+  - B's run with A's token or session is `404`, with A's grant token `403`; a grant of A that
+    names B's run gets `404`;
+  - a Go fuzz test (`FuzzOrgIsolation`) sends any route with arbitrary run, query and one
+    arbitrary header with either organisation's credentials and checks the same equality;
+  - tokens: each resolves to its own organisation, log lines carry `org=<id>`; a token or grant
+    token hash copied into the other organisation's file while running is `401` and logged; a
+    broken token file refuses only its own organisation's tokens; no token reaches the log;
+  - sessions through the fake identity provider: bound to the first organisation that names
+    the person, or to the one `org=` asks for; an unknown or foreign `org`, or a person named
+    nowhere, gets the same "Not allowed" page; a malformed `org` is `400`, and a single-store
+    server refuses `org`; a person removed from the roles file gets `403` with the session
+    still valid; `/me` lists the memberships;
+  - every non-public route answers `401` without a credential;
+  - an organisation's handlers refuse (`500`) an identity of another organisation on every
+    route;
+  - start-up refusals: shared stores, token, roles, grants or watcher paths, a store inside
+    another, the same token or grant in two organisations, duplicate IDs and names, no
+    authentication, OIDC without any roles file, an organisation nobody could reach; in
+    `internal/orgs` also hard links, symbolic links and about 30 malformed files;
+  - the single-store server is unchanged: every earlier test runs against it.
 - **Pagination and ETag** (`paging_test.go`): on a synthetic ledger (three streams, several events
   per entry, issues that appear, resolve and flip, gaps), every page walk with limits 1, 2, 3, 7 and
   500 and every filter returns exactly the unpaginated list in order, with full pages and no empty
@@ -688,7 +777,10 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
    - sessions in Postgres, so a restart does not sign everyone out and several instances can
      run;
    - a tamper-evident audit log (FR-ADM-03);
-   - per-tenant authorisation once the store is multi-tenant (ADR-0002).
+   - per-tenant authorisation once the store is multi-tenant (ADR-0002; several organisations
+     on one server, each with its own store, are built: ADR-0018);
+   - per-organisation OIDC issuers and allow-lists, and organisation administration over HTTP
+     (ADR-0018).
 2. **Write endpoints**: trigger a run, acknowledge an issue, build a period pack (ADR-0012
    slice 2 lists the open questions), register a fixture set version (`POST /api/v1/fixtures`,
    answering `409 immutable` for a registered version with other content, PRD FR-FIX-04; the

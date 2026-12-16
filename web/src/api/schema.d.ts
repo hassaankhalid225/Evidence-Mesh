@@ -61,6 +61,12 @@ export interface paths {
          *     permission, so a caller who gets `403` elsewhere can still see who the server thinks it
          *     is. A web client can call this first and, on `401`, send the browser to
          *     `/auth/login?next=<current path>`.
+         *
+         *     On a server with several organisations (`emserver --orgs`, ADR-0018) every caller also
+         *     gets `organisation`: the one its credential belongs to, which is the only organisation
+         *     whose data it can read. A signed-in person also gets `organisations`: every organisation
+         *     whose roles file names them, the current one included; signing in again with
+         *     `/auth/login?org=<id>` switches to another. A single-store server omits both.
          */
         get: operations["getMe"];
         put?: never;
@@ -760,6 +766,9 @@ export interface components {
             permissions: components["schemas"]["Permissions"];
             /** @description Only for an External Auditor on a server with a grants file. The person's active grants; empty when none is active. */
             grants?: components["schemas"]["MeGrant"][];
+            organisation?: components["schemas"]["MeOrganisation"];
+            /** @description Only on a server with several organisations (ADR-0018). The organisations whose roles files name the person, in the server's configuration order, the current one included. */
+            organisations?: components["schemas"]["MeOrganisation"][];
         } | {
             /** @enum {string} */
             method: "token";
@@ -769,6 +778,7 @@ export interface components {
             /** @description The token's scopes. A token created before scopes existed has `read`. */
             scopes: ("read" | "pack:generate" | "alerts:admin")[];
             permissions: components["schemas"]["Permissions"];
+            organisation?: components["schemas"]["MeOrganisation"];
         } | {
             /** @enum {string} */
             method: "grant";
@@ -784,10 +794,23 @@ export interface components {
             grants: components["schemas"]["MeGrant"][];
             /** @description Always empty. */
             permissions: string[];
+            organisation?: components["schemas"]["MeOrganisation"];
         } | {
             /** @enum {string} */
             method: "none";
             permissions: components["schemas"]["Permissions"];
+        };
+        /**
+         * @description An organisation of a server with several organisations (ADR-0018). Present in `Me` only
+         *     there. For `organisation`, the one the caller's credential belongs to: an API token or
+         *     grant token belongs to the organisation whose file holds it, a session to the one it was
+         *     signed in to.
+         */
+        MeOrganisation: {
+            /** @description The organisation's ID, as used in `/auth/login?org=<id>`. */
+            id: string;
+            /** @description Display name: 1-100 characters. */
+            name: string;
         };
         /** @description One active External Auditor grant of the caller (ADR-0013 §4). */
         MeGrant: {

@@ -1,7 +1,8 @@
 // Authentication is handled entirely by emserver (backend-for-frontend: OIDC login on the server,
 // an opaque HttpOnly session cookie). The app never sees a token. It only:
 //  - sends the browser to /auth/login when an API call answers 401, once;
-//  - shows who is signed in (GET /api/v1/me) and signs out (POST /auth/logout).
+//  - shows who is signed in (GET /api/v1/me) and signs out (POST /auth/logout);
+//  - on a server with several organisations, switches organisation by signing in again.
 
 /** Indirection so tests can observe navigation (jsdom does not implement location.assign). */
 export const nav = {
@@ -45,6 +46,16 @@ export function resetAuthRedirectState(): void {
   } catch {
     // ignore
   }
+}
+
+/**
+ * Where to send the window to switch organisation (ADR-0018): a new sign-in bound to that
+ * organisation. The server checks that the organisation's roles file names the person; the next
+ * page is the overview, because a path of the current organisation (a run, an issue) does not
+ * exist in another. The full page load also drops every cached answer of the current one.
+ */
+export function switchOrganisationUrl(orgId: string): string {
+  return `/auth/login?org=${encodeURIComponent(orgId)}&next=${encodeURIComponent("/")}`;
 }
 
 /** POST /auth/logout (same origin; the browser sends Origin), then go to "/". */

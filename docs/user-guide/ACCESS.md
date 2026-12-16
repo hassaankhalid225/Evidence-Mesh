@@ -1,8 +1,9 @@
 # Who can do what: roles and API token scopes
 
 _PRD FR-ADM-02, FR-ADM-05, FR-API-04, the RBAC matrix (§9.11). ADR-0010 (sign-in), ADR-0013
-(this page). Commands: `emserver --roles`, `emserver --auditor-grants`, `emctl tokens new
---scope`, `emctl grants`. API: `GET /api/v1/me`._
+(this page), ADR-0018 (several organisations). Commands: `emserver --roles`, `emserver
+--auditor-grants`, `emserver --orgs`, `emctl tokens new --scope`, `emctl grants`, `emctl orgs
+check`. API: `GET /api/v1/me`._
 
 `emserver` answers two questions for every request:
 
@@ -151,6 +152,80 @@ What to know:
 - In the web app, an auditor sees "Your auditor access" with the granted runs and their expiry,
   and no main navigation.
 
+## Several organisations on one server
+
+One `emserver` can serve several organisations, for example several customers or several labs.
+Each organisation has its **own run store and its own token, roles and grants files**. Nobody in
+one organisation can see another organisation's runs, packs, reports, drift, gaps, alert
+deliveries or change log.
+
+1. Give each organisation a directory with its store and files, and list them in an
+   organisations file, for example `/etc/evidencemesh/orgs.json`:
+
+   ```json
+   {"version": 1, "organisations": [
+     {"id": "acme", "name": "Acme Forensics", "store": "acme/store",
+      "apiTokens": "acme/tokens.jsonl", "roles": "acme/roles.json", "auditorGrants": "acme/grants.jsonl",
+      "watchDir": "acme/watch"},
+     {"id": "beta", "name": "Beta Labs", "store": "beta/store",
+      "apiTokens": "beta/tokens.jsonl", "roles": "beta/roles.json"}
+   ]}
+   ```
+
+   - `id` is short, lower case, letters, digits and `-` (it appears in logs and in the sign-in
+     link). `name` is what people see.
+   - Paths are relative to the organisations file's directory.
+   - The other fields mean what the `emserver` flag of the same name means: `keys` (`--key`),
+     `tsaRoots` (`--tsa-root`), `keyHistory` (`--key-history`), `watchDir` (`--watch-dir`).
+   - Two organisations may not use the same store, watcher directory or token, roles, grants or
+     key-history file, and one store may not lie inside another. Public keys and TSA roots may be
+     shared.
+   - Create tokens and grants as usual, each into its organisation's file:
+     `emctl tokens new --name ci --file /etc/evidencemesh/acme/tokens.jsonl`.
+
+2. Check the file before you start or restart the server:
+
+   ```
+   emctl orgs check --config /etc/evidencemesh/orgs.json
+   ```
+
+   It prints each organisation with its store and how many tokens, people and grants its files
+   hold, or the first problem it finds (including a token or grant that is in two organisations'
+   files).
+
+3. Start the server with `--orgs` instead of `--store`. The sign-in flags stay as they are; the
+   per-organisation flags (`--key`, `--tsa-root`, `--key-history`, `--watch-dir`, `--api-tokens`,
+   `--roles`, `--auditor-grants`) go into the file and cannot be given as well:
+
+   ```
+   emserver --orgs /etc/evidencemesh/orgs.json --addr 0.0.0.0:8080 --allowed-host em.example.com \
+     --oidc-issuer ... --oidc-allow-domain example.com --oidc-allow-domain beta.example
+   ```
+
+What to know:
+- **The organisation comes from how someone signs in, never from the address.**
+  - A token belongs to the organisation whose token file holds it (a grant token: whose grants
+    file holds it).
+  - A person signs in to one organisation at a time. They must be **named in that
+    organisation's roles file** (any role). With several organisations, the rule "everyone the
+    allow-list admits can read" does not apply: an organisation without a roles file admits no
+    one by sign-in.
+  - The allow-list flags are shared: they still decide who may sign in at all.
+- **People in more than one organisation** sign in to the first one in the file that names them.
+  The header shows the organisation's name and, when they belong to several, a list to switch.
+  Switching signs them in again (a link `/auth/login?org=<id>` does the same). Someone who is
+  not in the organisation they ask for sees "Not allowed", whether the organisation exists or
+  not.
+- **Authentication is required** with `--orgs`: there must be a way to sign in, or tokens, and
+  `--no-auth-behind-proxy` cannot be used.
+- **Run one scheduler per store** (`emctl schedule --store acme/store ...`), as before.
+- **What the organisations share:** the server process and its user account, the sign-in
+  settings, and the server's capacity. If a customer needs separate processes or user accounts,
+  run one `emserver --store` per organisation instead; that still works as before.
+- **Not built yet:** each organisation's own identity provider or allow-list, and managing
+  organisations from the web app. Edit the file and restart the server to add or remove an
+  organisation (token, roles and grants files are re-read without a restart, as before).
+
 ## Check what you can do
 
 `GET /api/v1/me` shows the caller, their role or scopes, and their permissions:
@@ -167,3 +242,10 @@ With a grant token, `/me` shows the grant:
 ```
 
 In the web app, a signed-in person's role is shown next to their name in the header.
+
+On a server with several organisations, `/me` also names the caller's organisation and, for a
+person, every organisation they belong to:
+
+```
+{"method":"session",...,"organisation":{"id":"beta","name":"Beta Labs"},"organisations":[{"id":"acme","name":"Acme Forensics"},{"id":"beta","name":"Beta Labs"}]}
+```

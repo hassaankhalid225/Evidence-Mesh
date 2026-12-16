@@ -29,7 +29,7 @@ type FixturesResponse struct {
 // and every run into the store registers its sets first). A registry file that does not read
 // as valid, unique entries is 503 fixture-registry-unverified: the server never serves part of
 // a registry it cannot trust.
-func (s *Server) handleFixtures(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleFixtures(w http.ResponseWriter, r *http.Request) *Problem {
 	if _, p := query(r); p != nil {
 		return p
 	}

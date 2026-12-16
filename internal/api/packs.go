@@ -213,7 +213,7 @@ func parsePeriodBound(v, name string) (time.Time, *Problem) {
 	return t.UTC(), nil
 }
 
-func (s *Server) handlePackPreview(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handlePackPreview(w http.ResponseWriter, r *http.Request) *Problem {
 	q, p := query(r, "from", "to", "streams")
 	if p != nil {
 		if strings.HasPrefix(p.Detail, "unknown query parameter") {
@@ -269,7 +269,7 @@ func (s *Server) handlePackPreview(w http.ResponseWriter, r *http.Request) *Prob
 	return writeJSONTagged(w, r, s.packPreview(snap, sel, all.Streams, streams != nil))
 }
 
-func (s *Server) packPreview(snap *snapshot, sel *bundle.Selection, allStreams []string, requested bool) PackPreview {
+func (s *orgServer) packPreview(snap *snapshot, sel *bundle.Selection, allStreams []string, requested bool) PackPreview {
 	out := PackPreview{Ledger: snap.state,
 		Period:    PackPeriod{From: sel.From.Format(time.RFC3339), To: sel.To.Format(time.RFC3339), EndInclusive: true},
 		Selection: PackSelection{StreamsRequested: requested, Streams: nonNilStrings(sel.Streams), LeftOut: []string{}},
@@ -385,7 +385,7 @@ func (s *Server) packPreview(snap *snapshot, sel *bundle.Selection, allStreams [
 // readManifest reads a run's manifest.json and parses it only when its SHA-256 is the one the
 // verified ledger recorded, so every value taken from it is pinned by the ledger. The pack itself
 // is verified by emverify (P08) once the period pack is built.
-func (s *Server) readManifest(runID, want string) (PackState, *evidence.Manifest) {
+func (s *orgServer) readManifest(runID, want string) (PackState, *evidence.Manifest) {
 	dir := s.store.RunDir(runID)
 	st, err := os.Stat(dir)
 	if err != nil || !st.IsDir() || !runIDRE.MatchString(runID) {

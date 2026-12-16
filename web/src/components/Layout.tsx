@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, Outlet, useRouter } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { healthQuery, meQuery } from "../api/queries";
-import { signOut } from "../lib/auth";
-import { FEED_URL, JSON_FEED_URL, OPENAPI_URL, type Me, type MeGrant } from "../api/client";
+import { nav as browser, signOut, switchOrganisationUrl } from "../lib/auth";
+import { FEED_URL, JSON_FEED_URL, OPENAPI_URL, type Me, type MeGrant, type MeOrganisation } from "../api/client";
 import {
   applyTheme,
   readThemePreference,
@@ -125,6 +125,59 @@ function AuditorAccess() {
   );
 }
 
+/** The caller's organisation on a server with several organisations (ADR-0018); undefined otherwise. */
+function organisationOf(me: Me | undefined): MeOrganisation | undefined {
+  return me && me.method !== "none" ? me.organisation : undefined;
+}
+
+/**
+ * The organisation whose data the app shows, on a server with several organisations. A signed-in
+ * person named by several organisations' roles files can switch: the server binds a new sign-in
+ * to the chosen organisation (the credential, never a request parameter, selects the data). API
+ * tokens and grant tokens belong to one organisation and cannot switch.
+ */
+function CurrentOrganisation() {
+  const me = useQuery(meQuery());
+  const [choice, setChoice] = useState<string | null>(null);
+  const org = organisationOf(me.data);
+  if (!org) return null;
+  const options = me.data?.method === "session" ? (me.data.organisations ?? []) : [];
+  if (options.length < 2) {
+    return (
+      <span className="text-sm">
+        Organisation: <strong className="break-all">{org.name}</strong>
+      </span>
+    );
+  }
+  const selected = choice ?? org.id;
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <label className="flex items-center gap-2">
+        <span>Organisation</span>
+        <select
+          className="rounded border border-border-strong bg-bg px-2 py-1 text-sm text-fg"
+          value={selected}
+          onChange={(e) => setChoice(e.target.value)}
+        >
+          {options.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        type="button"
+        disabled={selected === org.id}
+        className="rounded border border-border-strong bg-bg px-2 py-1 text-sm font-medium text-fg hover:bg-surface-2 disabled:opacity-60"
+        onClick={() => browser.assign(switchOrganisationUrl(selected))}
+      >
+        Switch (signs in again)
+      </button>
+    </div>
+  );
+}
+
 /** The signed-in user and a sign-out button; nothing when the server has no authentication. */
 function CurrentUser() {
   const me = useQuery(meQuery());
@@ -229,6 +282,7 @@ export function Layout({ children }: { children?: ReactNode }) {
               </ul>
             </nav>
           )}
+          <CurrentOrganisation />
           <CurrentUser />
           <ThemeSelect />
         </div>

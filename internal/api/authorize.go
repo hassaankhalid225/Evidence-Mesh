@@ -74,18 +74,23 @@ func forbidden(detail string) *Problem {
 // resolvePermissions fills in the permissions of an authenticated identity. For a session it
 // reads the roles file (which is re-read when it changes), so a role change or removal takes
 // effect on the next request without signing in again.
-func (s *Server) resolvePermissions(id *identity) {
+func (s *orgServer) resolvePermissions(id *identity) {
 	switch id.method {
 	case "token":
 		id.perms = id.scopes
 	case "grant":
 		id.perms = nil // a grant gives no permission; authorize checks its runs
 	case "session":
-		if s.auth.roles == nil {
-			id.perms = sessionDefaultPermissions
+		if s.creds.roles == nil {
+			// A single store without a roles file: every allowed person reads (ADR-0013 §6). With
+			// several organisations a session is only bound to one whose roles file names the
+			// person (ADR-0018 §3), so this is never reached there; it would mean nothing.
+			if !s.multi {
+				id.perms = sessionDefaultPermissions
+			}
 			return
 		}
-		role, ok, err := s.auth.roles.Lookup(id.subject, id.email, id.emailVerified)
+		role, ok, err := s.creds.roles.Lookup(id.subject, id.email, id.emailVerified)
 		switch {
 		case err != nil:
 			id.roleErr = err
@@ -94,8 +99,8 @@ func (s *Server) resolvePermissions(id *identity) {
 		}
 		// Grants held by a person count only for the External Auditor role: a grant never adds to
 		// another role, and a person the roles file does not name gets nothing from a grant.
-		if id.role == authz.ExternalAuditor && s.auth.grants != nil {
-			id.grants, id.grantErr = s.auth.grants.ForPerson(id.subject, id.email, id.emailVerified, s.opts.Now())
+		if id.role == authz.ExternalAuditor && s.creds.grants != nil {
+			id.grants, id.grantErr = s.creds.grants.ForPerson(id.subject, id.email, id.emailVerified, s.opts.Now())
 		}
 	}
 }
@@ -114,13 +119,20 @@ func hasPermission(ps []authz.Permission, p authz.Permission) bool {
 //
 // runScoped is true for the routes in grantRoutes: there, an External Auditor grant that names
 // the request's {runId} admits a caller without the permission.
-func (s *Server) authorize(w http.ResponseWriter, r *http.Request, perm authz.Permission, runScoped bool) *Problem {
+func (s *orgServer) authorize(w http.ResponseWriter, r *http.Request, perm authz.Permission, runScoped bool) *Problem {
 	if perm == permPublic {
 		return nil
 	}
 	id, _ := r.Context().Value(identityKey{}).(*identity)
+	if id != nil && id.org != s.id {
+		// Defence in depth (ADR-0018 §2): the front hands a request only to the organisation its
+		// credential belongs to. Anything else is a bug, and nothing is served.
+		s.log.Error("request reached another organisation's handlers; refused", "credentialOrg", id.org, "subject", id.subject,
+			"method", r.Method, "path", r.URL.Path)
+		return internalError()
+	}
 	if id == nil {
-		if s.auth == nil && (perm == permAuthenticated || hasPermission(unauthenticatedPermissions, perm)) {
+		if !s.authOn && (perm == permAuthenticated || hasPermission(unauthenticatedPermissions, perm)) {
 			return nil
 		}
 		s.log.Warn("permission denied", "reason", "no authenticated caller", "permission", string(perm), "method", r.Method, "path", r.URL.Path)
@@ -129,7 +141,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, perm authz.Pe
 	if perm == permAuthenticated || hasPermission(id.perms, perm) {
 		return nil
 	}
-	if id.method == "grant" || (id.role == authz.ExternalAuditor && s.auth.grants != nil) {
+	if id.method == "grant" || (id.role == authz.ExternalAuditor && s.creds.grants != nil) {
 		return s.authorizeGrant(w, r, id, perm, runScoped)
 	}
 	var reason, detail string
@@ -141,7 +153,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, perm authz.Pe
 		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer error="insufficient_scope", scope="%s"`, perm))
 	case id.roleErr != nil:
 		reason = "roles file unavailable"
-		s.log.Error("roles file cannot be used; nobody has a role until it is fixed", "file", s.auth.roles.Path(), "err", id.roleErr)
+		s.log.Error("roles file cannot be used; nobody has a role until it is fixed", "file", s.creds.roles.Path(), "err", id.roleErr)
 		detail = "your role on this server cannot be determined; ask the server's operator"
 	case id.role == "":
 		reason = "no role in the roles file"
@@ -159,7 +171,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, perm authz.Pe
 // role): a GET of a route in grantRoutes whose {runId} an active grant names is allowed, and
 // nothing else. The grants were checked against the server's clock for this request
 // (authenticate, resolvePermissions), so an expired or revoked grant is not among them.
-func (s *Server) authorizeGrant(w http.ResponseWriter, r *http.Request, id *identity, perm authz.Permission, runScoped bool) *Problem {
+func (s *orgServer) authorizeGrant(w http.ResponseWriter, r *http.Request, id *identity, perm authz.Permission, runScoped bool) *Problem {
 	run := r.PathValue("runId")
 	if runScoped && perm == authz.Read && id.grantErr == nil {
 		for _, g := range id.grants {
@@ -175,7 +187,7 @@ func (s *Server) authorizeGrant(w http.ResponseWriter, r *http.Request, id *iden
 	switch {
 	case id.grantErr != nil:
 		reason = "grants file unavailable"
-		s.log.Error("auditor grants file cannot be used; refusing every grant", "file", s.auth.grants.Path(), "err", id.grantErr)
+		s.log.Error("auditor grants file cannot be used; refusing every grant", "file", s.creds.grants.Path(), "err", id.grantErr)
 		detail = "your auditor access cannot be determined; ask the server's operator"
 	case len(id.grants) == 0:
 		reason = "no active auditor grant"

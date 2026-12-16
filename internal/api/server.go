@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,16 +10,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"path"
-	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
-	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
-	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/orgs"
 	"github.com/hassaankhalid225/evidence-mesh/internal/watch"
 )
 
@@ -108,20 +102,22 @@ type Options struct {
 	SPA fs.FS
 }
 
-// Server is the read-only HTTP API over one run store. It is safe for concurrent use.
+// Server is the read-only HTTP API over one run store, or over several organisations' run stores
+// (NewMulti, ADR-0018). It is safe for concurrent use.
+//
+// The Server itself is the front: security headers, the Host check, the web app's files, the
+// public routes and authentication. Every other route is served by one organisation's handlers
+// (orgServer), chosen from the caller's credential; each organisation's handlers hold its store,
+// trust material, credential files and ledger cache, and nothing of any other organisation.
 type Server struct {
-	store   bundle.Store
-	opts    Options
-	trusted []ed25519.PublicKey // operator-supplied keys, parsed at start
-	roots   *x509.CertPool      // operator-supplied TSA roots, parsed at start
-	log     *slog.Logger
-	verify  chan struct{} // semaphore for pack verification
-	routes  []route
-	mux     *http.ServeMux
-	auth    *authState // nil: no authentication configured
-
-	mu    sync.Mutex
-	cache *snapshot // last verified ledger, keyed by the SHA-256 of the file bytes
+	opts   Options
+	log    *slog.Logger
+	auth   *authState   // shared sign-in state (OIDC, sessions); nil: no authentication configured
+	orgs   []*orgServer // in configuration order; exactly one for New
+	byID   map[string]*orgServer
+	multi  bool           // built by NewMulti
+	routes []route        // the route table, bound to the first organisation (the same for every one)
+	public *http.ServeMux // the public routes: health, the OpenAPI document and /auth/*
 }
 
 type route struct {
@@ -134,18 +130,24 @@ type route struct {
 }
 
 // New returns a server for the run store at storeDir. The directory must exist. Operator-supplied
-// trust material in opts is parsed now; a malformed key or root is an error.
+// trust material in opts is parsed now; a malformed key or root is an error. The store is served
+// as one organisation (internal ID "default") and the server behaves as it did before
+// organisations existed (ADR-0018 §5).
 func New(storeDir string, opts Options) (*Server, error) {
 	if storeDir == "" {
 		return nil, errors.New("api: store directory is required")
 	}
-	st, err := os.Stat(storeDir)
-	if err != nil {
-		return nil, fmt.Errorf("api: store: %w", err)
+	if opts.RolesFile != "" && opts.OIDC == nil {
+		return nil, errors.New("api: a roles file needs OIDC sign-in (roles are for people; API tokens have scopes)")
 	}
-	if !st.IsDir() {
-		return nil, fmt.Errorf("api: store %s is not a directory", storeDir)
-	}
+	org := OrgOptions{ID: orgs.DefaultID, Store: storeDir, TrustedKeysPEM: opts.TrustedKeysPEM, TSARootsPEM: opts.TSARootsPEM,
+		KeyHistory: opts.KeyHistory, WatchDir: opts.WatchDir, APITokensFile: opts.APITokensFile, RolesFile: opts.RolesFile,
+		AuditorGrantsFile: opts.AuditorGrantsFile}
+	return build([]OrgOptions{org}, opts, false)
+}
+
+// build makes the server for list (one organisation for New, any number for NewMulti).
+func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 	if opts.MaxLedgerBytes <= 0 {
 		opts.MaxLedgerBytes = DefaultMaxLedgerBytes
 	}
@@ -164,91 +166,127 @@ func New(storeDir string, opts Options) (*Server, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	s := &Server{store: bundle.Store{Root: filepath.Clean(storeDir)}, opts: opts, log: opts.Logger,
-		verify: make(chan struct{}, opts.MaxConcurrentVerify)}
-	for i, b := range opts.TrustedKeysPEM {
-		k, err := evidence.ParsePublicKeyPEM(b)
-		if err != nil {
-			return nil, fmt.Errorf("api: trusted key %d: %w", i+1, err)
-		}
-		s.trusted = append(s.trusted, k)
-	}
 	if opts.SPA != nil {
 		if _, err := fs.Stat(opts.SPA, "index.html"); err != nil {
 			return nil, fmt.Errorf("api: web app has no index.html: %w", err)
 		}
 	}
-	if len(opts.TSARootsPEM) > 0 {
-		s.roots = x509.NewCertPool()
-		for i, b := range opts.TSARootsPEM {
-			if !s.roots.AppendCertsFromPEM(b) {
-				return nil, fmt.Errorf("api: TSA root %d is not a PEM certificate", i+1)
-			}
+	s := &Server{opts: opts, log: opts.Logger, multi: multi, byID: map[string]*orgServer{}}
+	if multi {
+		if err := checkOrgs(list, opts); err != nil {
+			return nil, err
 		}
 	}
-	s.routes = []route{
-		{http.MethodGet, "/api/v1/health", permPublic, s.handleHealth},
-		{http.MethodGet, "/api/v1/openapi.yaml", permPublic, s.handleOpenAPI},
-		{http.MethodGet, "/api/v1/me", permAuthenticated, s.handleMe},
-		{http.MethodGet, "/api/v1/streams", authz.Read, s.handleStreams},
-		{http.MethodGet, "/api/v1/runs", authz.Read, s.handleRuns},
-		{http.MethodGet, "/api/v1/runs/{runId}", authz.Read, s.handleRun},
-		{http.MethodGet, "/api/v1/runs/{runId}/report", authz.Read, s.handleReport},
-		{http.MethodGet, "/api/v1/runs/{runId}/report.pdf", authz.Read, s.handleReportPDF},
-		{http.MethodGet, "/api/v1/runs/{runId}/pack", authz.Read, s.handlePack},
-		{http.MethodGet, "/api/v1/drift/events", authz.Read, s.handleDriftEvents},
-		{http.MethodGet, "/api/v1/drift/issues", authz.Read, s.handleDriftIssues},
-		{http.MethodGet, "/api/v1/drift/issues/detail", authz.Read, s.handleDriftIssueDetail},
-		// Change Event export renders data a reader already sees; it signs and stores nothing
-		// (ADR-0013 §7, "Change Event export").
-		{http.MethodGet, "/api/v1/drift/issues/change-event", authz.Read, s.handleChangeEvent},
-		{http.MethodGet, "/api/v1/gaps", authz.Read, s.handleGaps},
-		{http.MethodGet, "/api/v1/packs/preview", authz.Read, s.handlePackPreview},
-		{http.MethodGet, "/api/v1/heads", authz.Read, s.handleHeads},
-		// The fixture registry lists names, versions and hashes of the fixture sets runs used:
-		// part of what a reader of the results already sees in each run's manifest.
-		{http.MethodGet, "/api/v1/fixtures", authz.Read, s.handleFixtures},
-		{http.MethodGet, "/api/v1/changes", authz.Read, s.handleChanges},
-		{http.MethodGet, "/api/v1/feed.atom", authz.Read, s.handleFeed},
-		{http.MethodGet, "/api/v1/feed.json", authz.Read, s.handleJSONFeed},
-		{http.MethodGet, "/api/v1/feed.rss", authz.Read, s.handleRSSFeed},
-		{http.MethodGet, "/api/v1/weekly", authz.Read, s.handleWeekly},
-		{http.MethodGet, "/api/v1/weekly/report", authz.Read, s.handleWeeklyReport},
-		{http.MethodGet, "/api/v1/weekly/report.pdf", authz.Read, s.handleWeeklyReportPDF},
-		// The alert delivery history names the configured destinations and how they answer:
-		// subscription management (ADR-0013 §1, "Manage subscriptions"), not a test result.
-		{http.MethodGet, "/api/v1/alerts/deliveries", authz.AlertsAdmin, s.handleAlertDeliveries},
+	credentials := false
+	for _, o := range list {
+		credentials = credentials || o.APITokensFile != "" || o.AuditorGrantsFile != ""
 	}
-	if s.auth, err = newAuth(&opts); err != nil {
+	var err error
+	if s.auth, err = newAuth(&opts, opts.OIDC != nil || credentials); err != nil {
 		return nil, err
 	}
-	all := s.routes
+	verify := make(chan struct{}, opts.MaxConcurrentVerify)
+	for _, oo := range list {
+		o, err := newOrgServer(oo, opts, multi, s.auth != nil, verify)
+		if err != nil {
+			return nil, err
+		}
+		s.orgs = append(s.orgs, o)
+		s.byID[o.id] = o
+	}
+	if multi {
+		if err := checkOrgCredentials(s.orgs, opts.OIDC != nil); err != nil {
+			return nil, err
+		}
+	}
+	s.routes = s.routeTable(s.orgs[0])
+	public := []route{}
+	for _, rt := range s.routes {
+		if rt.Perm == permPublic {
+			public = append(public, rt)
+		}
+	}
 	if s.auth != nil && s.auth.provider != nil {
 		// The sign-in flow is not part of the JSON API contract (openapi.yaml); see API.md.
-		all = append(all[:len(all):len(all)],
+		public = append(public,
 			route{http.MethodGet, PathLogin, permPublic, s.handleLogin},
 			route{http.MethodGet, PathCallback, permPublic, s.handleCallback},
 			route{http.MethodPost, PathLogout, permPublic, s.handleLogout})
 	}
-	s.mux = http.NewServeMux()
-	for _, rt := range all {
+	s.public = http.NewServeMux()
+	for _, rt := range public {
 		if err := checkRoutePerm(rt); err != nil {
 			return nil, err
 		}
-		h, perm, runScoped := rt.Handler, rt.Perm, grantRoutes[rt.Pattern]
-		// The one place permissions are enforced (ADR-0013): every route goes through authorize
-		// before its handler runs.
-		s.mux.HandleFunc(rt.Method+" "+rt.Pattern, func(w http.ResponseWriter, r *http.Request) {
-			if p := s.authorize(w, r, perm, runScoped); p != nil {
-				writeProblem(w, p)
-				return
-			}
+		h := rt.Handler
+		s.public.HandleFunc(rt.Method+" "+rt.Pattern, func(w http.ResponseWriter, r *http.Request) {
 			if p := h(w, r); p != nil {
 				writeProblem(w, p)
 			}
 		})
 	}
+	for _, o := range s.orgs {
+		o.mux = http.NewServeMux()
+		for _, rt := range s.routeTable(o) {
+			if err := checkRoutePerm(rt); err != nil {
+				return nil, err
+			}
+			if rt.Perm == permPublic {
+				continue // served by the front, with no organisation
+			}
+			h, perm, runScoped := rt.Handler, rt.Perm, grantRoutes[rt.Pattern]
+			// The one place permissions are enforced (ADR-0013): every route goes through authorize
+			// before its handler runs.
+			o.mux.HandleFunc(rt.Method+" "+rt.Pattern, func(w http.ResponseWriter, r *http.Request) {
+				if p := o.authorize(w, r, perm, runScoped); p != nil {
+					writeProblem(w, p)
+					return
+				}
+				if p := h(w, r); p != nil {
+					writeProblem(w, p)
+				}
+			})
+		}
+	}
 	return s, nil
+}
+
+// routeTable is the route table with every non-public handler bound to organisation o. Public
+// handlers belong to the front and see no organisation.
+func (s *Server) routeTable(o *orgServer) []route {
+	return []route{
+		{http.MethodGet, "/api/v1/health", permPublic, s.handleHealth},
+		{http.MethodGet, "/api/v1/openapi.yaml", permPublic, s.handleOpenAPI},
+		{http.MethodGet, "/api/v1/me", permAuthenticated, o.handleMe},
+		{http.MethodGet, "/api/v1/streams", authz.Read, o.handleStreams},
+		{http.MethodGet, "/api/v1/runs", authz.Read, o.handleRuns},
+		{http.MethodGet, "/api/v1/runs/{runId}", authz.Read, o.handleRun},
+		{http.MethodGet, "/api/v1/runs/{runId}/report", authz.Read, o.handleReport},
+		{http.MethodGet, "/api/v1/runs/{runId}/report.pdf", authz.Read, o.handleReportPDF},
+		{http.MethodGet, "/api/v1/runs/{runId}/pack", authz.Read, o.handlePack},
+		{http.MethodGet, "/api/v1/drift/events", authz.Read, o.handleDriftEvents},
+		{http.MethodGet, "/api/v1/drift/issues", authz.Read, o.handleDriftIssues},
+		{http.MethodGet, "/api/v1/drift/issues/detail", authz.Read, o.handleDriftIssueDetail},
+		// Change Event export renders data a reader already sees; it signs and stores nothing
+		// (ADR-0013 §7, "Change Event export").
+		{http.MethodGet, "/api/v1/drift/issues/change-event", authz.Read, o.handleChangeEvent},
+		{http.MethodGet, "/api/v1/gaps", authz.Read, o.handleGaps},
+		{http.MethodGet, "/api/v1/packs/preview", authz.Read, o.handlePackPreview},
+		{http.MethodGet, "/api/v1/heads", authz.Read, o.handleHeads},
+		// The fixture registry lists names, versions and hashes of the fixture sets runs used:
+		// part of what a reader of the results already sees in each run's manifest.
+		{http.MethodGet, "/api/v1/fixtures", authz.Read, o.handleFixtures},
+		{http.MethodGet, "/api/v1/changes", authz.Read, o.handleChanges},
+		{http.MethodGet, "/api/v1/feed.atom", authz.Read, o.handleFeed},
+		{http.MethodGet, "/api/v1/feed.json", authz.Read, o.handleJSONFeed},
+		{http.MethodGet, "/api/v1/feed.rss", authz.Read, o.handleRSSFeed},
+		{http.MethodGet, "/api/v1/weekly", authz.Read, o.handleWeekly},
+		{http.MethodGet, "/api/v1/weekly/report", authz.Read, o.handleWeeklyReport},
+		{http.MethodGet, "/api/v1/weekly/report.pdf", authz.Read, o.handleWeeklyReportPDF},
+		// The alert delivery history names the configured destinations and how they answer:
+		// subscription management (ADR-0013 §1, "Manage subscriptions"), not a test result.
+		{http.MethodGet, "/api/v1/alerts/deliveries", authz.AlertsAdmin, o.handleAlertDeliveries},
+	}
 }
 
 // Handler returns the HTTP handler: security headers, Host check, routing, and problem+json for
@@ -322,22 +360,34 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveSPA(w, r) // the app's files hold no data; its API calls are authenticated
 		return
 	}
-	if s.auth != nil && !isPublic(r.URL.Path) {
-		id, p := s.authenticate(w, r)
+	if isPublic(r.URL.Path) {
+		serveRoute(w, r, s.public) // no organisation: health, the OpenAPI document, sign-in
+		return
+	}
+	// The organisation comes from the credential, never from the request (ADR-0018): a server
+	// without authentication has exactly one organisation (New; NewMulti requires authentication).
+	org := s.orgs[0]
+	if s.auth != nil {
+		o, id, p := s.authenticate(w, r)
 		if p != nil {
 			h.Set("WWW-Authenticate", "Bearer")
 			writeProblem(w, p)
 			return
 		}
+		org = o
 		r = r.WithContext(context.WithValue(r.Context(), identityKey{}, id))
 	}
-	if _, pattern := s.mux.Handler(r); pattern == "" {
-		// Unknown route or wrong method: let the mux decide which (404 or 405 with Allow), then
-		// answer with problem+json instead of its text/plain body.
+	serveRoute(w, r, org.mux)
+}
+
+// serveRoute dispatches r on mux. An unknown route or wrong method gets problem+json: the mux
+// decides which (404, or 405 with Allow) and its text/plain body is replaced.
+func serveRoute(w http.ResponseWriter, r *http.Request, mux *http.ServeMux) {
+	if _, pattern := mux.Handler(r); pattern == "" {
 		rec := &statusRecorder{header: http.Header{}}
-		s.mux.ServeHTTP(rec, r)
+		mux.ServeHTTP(rec, r)
 		if allow := rec.header.Get("Allow"); allow != "" {
-			h.Set("Allow", allow)
+			w.Header().Set("Allow", allow)
 		}
 		if rec.status == http.StatusMethodNotAllowed {
 			writeProblem(w, newProblem(http.StatusMethodNotAllowed, ProblemMethodNotAllowed,
@@ -347,7 +397,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, notFound("no such resource"))
 		return
 	}
-	s.mux.ServeHTTP(w, r)
+	mux.ServeHTTP(w, r)
 }
 
 func (s *Server) hostAllowed(host string) bool {
@@ -383,7 +433,7 @@ func writeJSON(w http.ResponseWriter, v any) *Problem {
 }
 
 // acquire takes a verification slot, or gives up when the client goes away.
-func (s *Server) acquire(r *http.Request) (func(), *Problem) {
+func (s *orgServer) acquire(r *http.Request) (func(), *Problem) {
 	select {
 	case s.verify <- struct{}{}:
 		return func() { <-s.verify }, nil

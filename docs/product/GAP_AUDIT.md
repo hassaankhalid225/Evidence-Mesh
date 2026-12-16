@@ -48,6 +48,10 @@ audit as of `979dfd4` and are not re-counted; these rows moved:
   F-FEED-02 / FR-FEED-02 offline spec checks and public changelog feeds.
 - **Built (head `b10df75`):** FR-EVD-04 fingerprint diff between any two runs in the UI;
   F-EVD-04 build digest, dependency versions and TSA identity (SKU and region still need tenants).
+- **Built (head `a3fea15`):** F-REC-04 / FR-REC-05 dual-path reconciliation for the simulator and
+  Gmail (`rs-1.5.0`); Purview/Vault/Slack-export paths still need tenants.
+- **Built:** F-ADM-06 / FR-ADM-04 organisation isolation (ADR-0018; audit-log isolation waits on the
+  audit log).
 - **Partly built:** F-ADM-08 External Auditor grants (scoped, expiring, CLI-managed; no audit
   entry per view until the audit log exists).
 - **Partly built:** FR-FIX-04 (immutable registry enforced in `emctl` and three stores; no HTTP
