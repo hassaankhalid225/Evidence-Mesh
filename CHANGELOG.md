@@ -5,6 +5,29 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Windows file locks** (ADR-0014 addendum). `internal/filelock` now locks with `LockFileEx` /
+  `UnlockFileEx` on Windows (exclusive; `Acquire` waits, `TryAcquire` uses
+  `LOCKFILE_FAIL_IMMEDIATELY`), so `emctl schedule` (scheduler and `--worker` processes),
+  `demo --store/--ledger`, `alerts`, `watch poll|link`, the fixture registry and key directory
+  creation run on Windows with the same protection against a second process as on Linux and
+  macOS, instead of being refused. The lock covers one byte beyond the holder note, so messages
+  still name the holding process. Platforms with neither `flock(2)` nor `LockFileEx` (solaris,
+  illumos, aix, plan9, wasm) still refuse. Build constraints are now explicit for the three cases
+  (unix flock, windows, other).
+  - CI job **`go-windows`** (`windows-latest`, `GOTOOLCHAIN=local`, actions pinned by SHA): `go vet`
+    for Windows, the tests of `internal/filelock`, `internal/drift`, `internal/fixture/registry`,
+    `internal/watch`, `internal/scheduler`, and the multi-process tests of `cmd/emctl`.
+  - New `filelock` tests: a waiting `Acquire` returns once the holder releases; the holder note
+    is readable while the lock is held; platforms without a lock refuse with `ErrUnsupported`.
+    The cross-process test retries for up to 10 s after the child exits, because Windows releases
+    a dead process's locks "depending upon available system resources" (Microsoft Learn).
+  - **Dependency:** `golang.org/x/sys` **v0.41.0** (pinned in `go.mod`/`go.sum`; newest release
+    that builds with Go 1.24, later ones require Go 1.25). Linked only into Windows builds; the
+    Linux and macOS binaries and their SBOMs are unchanged.
+  - Not verified on a Windows machine before merge: the code was cross-compiled
+    (`GOOS=windows go vet ./...`, `go test -c`); the `go-windows` job is its first real run. That
+    `LockFileEx` reports a held lock as `ERROR_LOCK_VIOLATION` is UNVERIFIED from documentation
+    and tested there.
 - **Dual official-path runs** (PRD F-REC-04, FR-REC-05; ADR-0017), rule set **`rs-1.5.0`**.
   - The signed plan can pre-register a second official path to the same containers
     (`plan.pathB`: same provider, evidence type, containers and deleted-item setting, another
