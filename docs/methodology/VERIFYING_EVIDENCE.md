@@ -38,7 +38,8 @@ mitigations are a public methodology, independent time-stamping and the raw seed
 
 ## Inputs you need
 
-- The pack directory.
+- The pack directory, or a ZIP archive of it (for example `<runId>.zip` downloaded from the web
+  app). See "Verifying a ZIP archive" below.
 - **The publisher's public key, obtained independently** (for example from the publisher's
   website, contract, or a key published out of band). A pack ships its own key in `keys/`, but a
   key taken from inside the pack proves integrity only, not authorship. If the publisher rotates
@@ -261,16 +262,101 @@ never recorded gaps (or whose scheduler did not run at all) leaves none. Compare
 schedule you were told about: a stream with fewer runs than its schedule implies and no gap entries
 for the difference is a question to ask the publisher.
 
+## Verifying a ZIP archive
+
+`emverify` accepts a ZIP archive wherever it accepts a pack directory, for run packs and period
+packs, and for `--previous`:
+
+```
+emverify --key root.pub.pem --tsa-root tsa-root.pem --key-history history.jsonl run_<id>.zip
+emverify --key root.pub.pem --tsa-root tsa-root.pem period-pack.zip
+emverify --key root.pub.pem --tsa-root tsa-root.pem --previous Q3-pack.zip Q4-pack.zip
+```
+
+An archive is recognised by its ZIP signature (`PK\x03\x04`, or `PK\x05\x06` for an empty
+archive, which is then refused) at the start of the file, not by its name. Each file is decompressed once into memory
+and the checks run on those bytes. Nothing is extracted to disk, so the bytes verified are exactly
+the bytes in the archive. Reference implementation: `internal/packzip`.
+
+**Layout.** Every entry must sit under one top-level directory: `<runId>/…` in the archives the
+server writes (`GET /api/v1/runs/{runId}/pack`), or any name of ASCII letters, digits, `.`, `_`
+and `-` (at most 128 bytes, not starting with `.`). An archive with `bundle.json` directly under
+that directory is a period pack. Every file must be a file of that pack's layout (V13 for a run
+pack; P09 for a period pack, with each `runs/<runId>/` holding a run pack). These rules are the
+same functions the server uses when it writes the archive, so the two cannot drift apart.
+
+**Archive rules.** The archive is refused before anything is verified, with exit status `2` and
+the reason, if:
+
+- an entry is a symbolic link, device, pipe or anything else that is not a regular file. A
+  directory entry is accepted only if it is empty and is the top-level directory or a directory
+  of a file in the archive (`zip -r` writes these);
+- a name is empty, absolute (`/…`), contains a `..`, `.` or empty segment, a backslash, a colon
+  or a control character, is not valid UTF-8, or is longer than 512 bytes;
+- two names are equal, or equal when letter case is ignored (Unicode simple case folding). They
+  would overwrite each other when unzipped on Windows or macOS;
+- an entry is encrypted, or compressed with anything other than Store or Deflate;
+- an entry is outside the pack layout, or the entries are not all under one top-level directory;
+- a limit below is exceeded, whether the header says so or the data decompresses to more than
+  its header declares (a zip bomb).
+
+**Limits** (constants in `internal/packzip`):
+
+| Limit | Value | Why |
+|---|---|---|
+| Entries (files and directory entries) | 100,000 | The server writes at most 65,535 files per run pack; a period pack holds many run packs |
+| One file, uncompressed | 256 MiB | The server's limit for one pack file and for a whole run pack download |
+| All files, uncompressed | 1 GiB | Everything is held in memory |
+| Central directory (the archive's list of entries) | 64 MiB | Read from the end records and checked before the list is parsed |
+
+A pack over a limit is not wrong. Unzip it (below) and verify the directory.
+
+**Check Z01.** For an archive, the report ends with `Z01 ZIP archive read safely; entries match
+their CRC-32`. It names the pack kind, the top-level directory and the number of files and bytes.
+If an entry's bytes do not match the CRC-32 recorded in the archive, Z01 fails and verification
+fails. The evidence checks still run on the bytes as read, so the report also names the check
+the changed file breaks (for example V12 for `collection.json`).
+
+**Zipping a period pack.** Zip the pack's folder, not its contents, so that every entry is under
+one top-level directory:
+
+```
+cd path/to          # the folder that holds period-pack/
+zip -r -X period-pack.zip period-pack
+```
+
+(`-X` leaves out extra file attributes. They are not needed, and the archive is accepted either way.)
+
+**Manual alternative.** You can unzip the archive yourself and verify the directory, for example
+when it is over a limit, or to use your own re-implementation of this procedure:
+
+```
+zipinfo run_<id>.zip                 # list every entry first
+mkdir fresh-empty-dir
+unzip -d fresh-empty-dir run_<id>.zip
+emverify --key root.pub.pem --tsa-root tsa-root.pem fresh-empty-dir/run_<id>
+```
+
+Unzip tools differ in how they treat unsafe entries. Some restore symbolic links, and on a
+case-insensitive file system two names that differ only in case overwrite each other. So list
+the archive first: every line of `zipinfo` should start with `-` (a regular file) or `d` (a
+directory), never `l` (a symbolic link). Every name should be under the one top-level folder,
+without `..` or a leading `/`. Unzip into a new, empty directory. The checks still hold for the
+unzipped directory: V13 and P09 refuse files outside the layout, and every file is hashed. But
+`emverify` reads a symbolic link in a directory as the file it points to.
+
 ## Using the reference tool
 
 ```
 emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/pack
 emverify --key root.pub.pem --tsa-root tsa-root.pem --key-history history.jsonl path/to/pack
+emverify --key root.pub.pem --tsa-root tsa-root.pem --key-history history.jsonl run_<id>.zip
 emverify --json path/to/pack > report.json
 emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/period-pack
 ```
 
-Exit status: `0` verified, `1` verification failed, `2` usage or I/O error.
+Exit status: `0` verified, `1` verification failed, `2` usage or I/O error, or a ZIP archive
+refused under the rules above (nothing was verified).
 
 ## Known limitations of format v1
 

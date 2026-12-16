@@ -141,7 +141,7 @@ machine's pre-installed Playwright; adding `@playwright/test` E2E is the next st
   whole pages by hash; see `docs/architecture/API.md`, "Drift issue detail").
 - No period-pack generation or download (UJ-4 steps 4–7): the Packs page is a read-only preview, and
   the pack is built with the `emctl bundle` command it shows, on a machine that holds the signing
-  key (ADR-0012). Run packs download as ZIP; `emverify` takes the unzipped directory, not the ZIP.
+  key (ADR-0012). Run packs download as ZIP; `emverify` verifies the ZIP directly or the unzipped directory.
 - The pack preview does not show the clause map or the customer requirement profile (UJ-4 steps 2–3):
   the API has neither yet.
 - `Change.link` from external feeds is not validated server-side; the app only renders http(s) links.

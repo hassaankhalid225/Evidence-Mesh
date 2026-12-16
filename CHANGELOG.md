@@ -258,6 +258,18 @@ versioning: [SemVer](https://semver.org/).
   - alert delivery, change-watcher polls and links, the scheduler's weekly report and the
     creation of a store's first key and development TSA each hold a lock;
   - checkpointed campaign steps are deferred (ADR-0014).
+- `emverify` verifies a ZIP archive directly (PRD UJ-7, FR-WEB-03 "download → emverify passes"):
+  `emverify [flags] PACK` takes a run pack or period pack as a directory or a ZIP, recognised by
+  its signature; `--previous` too. The archive is read under strict rules (regular files under
+  one top-level directory and inside the pack layout; no `..`, absolute paths, backslashes,
+  colons, symbolic links, duplicate or case-colliding names, encryption, or methods other than
+  Store and Deflate) and limits (100,000 entries, 256 MiB per file, 1 GiB in all, 64 MiB of
+  central directory); a refused archive exits 2 with the reason. Files are decompressed once into
+  memory and verified there (`evidence.VerifyFS`, `bundle.VerifyFS`), never extracted. New check
+  Z01 reports the archive and fails on a CRC-32 mismatch. `internal/packzip` holds the writer the
+  server uses for `GET /api/v1/runs/{runId}/pack` and the reader, sharing one set of layout rules
+  (`evidence.PackPathAllowed`, `bundle.PathAllowed`). Documented in VERIFYING_EVIDENCE.md
+  ("Verifying a ZIP archive"), with the manual `unzip` alternative.
 
 ### Changed
 - A locked ledger append (`drift.LedgerFile`) verifies only the entries added since the process
@@ -275,6 +287,10 @@ versioning: [SemVer](https://semver.org/).
   such characters replaced by U+FFFD.
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots
   before it as one missed gap.
+- `emverify --previous` with a path that is neither a directory nor a ZIP archive is now a usage
+  error (exit 2) instead of a failed P10 (exit 1).
+- The verifiers read packs through `io/fs` (`evidence.VerifyFS`, `bundle.VerifyFS`,
+  `capture.FS`); `evidence.Verify(dir)` and `bundle.Verify(dir)` are unchanged wrappers.
 
 ### Security
 - The M365, Slack and Gmail HTTP clients never follow redirects, so credentials go only to the

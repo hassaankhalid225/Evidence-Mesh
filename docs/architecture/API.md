@@ -325,10 +325,13 @@ pack-not-verified` and no bytes; `GET /api/v1/runs/{runId}` lists the failing ch
   templates, without the extended-timestamp extra field Go adds when `Modified` is set); no extra
   fields, comments or data descriptors; "version 2.0", MS-DOS host. The same pack gives
   byte-identical archives (tested across requests and servers).
-- **Verifying it.** `emverify` takes a directory, not a ZIP: unzip, then `emverify --key
-  root.pub.pem --tsa-root tsa-root.pem <runId>` with trust obtained independently. The handler
-  tests unzip every archive and run `evidence.Verify` (the verifier `emverify` runs) on it. A ZIP
-  argument to `emverify` (PRD UJ-7 step 3) is not built.
+- **Verifying it.** `emverify` verifies the downloaded ZIP as it is: `emverify --key
+  root.pub.pem --tsa-root tsa-root.pem <runId>.zip`, with trust obtained independently. The
+  archive is written by `packzip.Write` and read back by `emverify` through `packzip.Read`, which
+  share the layout rules (`evidence.PackPathAllowed`), so the server cannot write an archive the
+  verifier refuses. `cmd/emverify/zip_test.go` downloads every run's pack through the handler and
+  runs `emverify` on the ZIP (PRD FR-WEB-03, UJ-7 step 3). Unzipping and verifying the directory
+  still works (VERIFYING_EVIDENCE.md, "Verifying a ZIP archive").
 
 **The PDFs** are rendered by the deterministic writer of ADR-0011 from exactly the data the HTML
 endpoints use: the run report behind the same gate (`409` for a missing, mismatched or failing
@@ -355,8 +358,8 @@ checks the pack again on every download, so a pack that changed after the page w
 refused with a problem document instead of the file.
 
 **Not built.** Period packs (`emctl bundle`) are not built, stored or served: the server only
-previews one (`GET /api/v1/packs/preview`, below; ADR-0012). No ZIP of the period pack, no
-`emverify pack.zip`.
+previews one (`GET /api/v1/packs/preview`, below; ADR-0012). No ZIP of the period pack is
+served; `emverify` verifies a period pack zipped by hand (`zip -r`, VERIFYING_EVIDENCE.md).
 
 ## Period pack preview
 
