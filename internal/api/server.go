@@ -96,6 +96,13 @@ type Options struct {
 	// authz.ParseRoles, re-read when it changes. It needs OIDC. Without it, every person the
 	// allow-list admits has the permission "read" only.
 	RolesFile string
+	// AuditorGrantsFile, when set, enables External Auditor grants (ADR-0013 §4, FR-ADM-05): the
+	// JSON Lines file written by `emctl grants` (internal/grant), re-read when it changes. A grant
+	// lets one auditor read only the runs it names until it expires. A grant held by a person
+	// applies only when the roles file gives that person the role External Auditor; a grant token
+	// (Authorization: Bearer ema_…) needs neither OIDC nor a roles file. Expiry is checked on
+	// every request against Now.
+	AuditorGrantsFile string
 	// SPA is the built web app (index.html and assets/), served without authentication for every
 	// path outside /api/ and /auth/. Nil = no web app (emserver built without the webui tag).
 	SPA fs.FS
@@ -228,11 +235,11 @@ func New(storeDir string, opts Options) (*Server, error) {
 		if err := checkRoutePerm(rt); err != nil {
 			return nil, err
 		}
-		h, perm := rt.Handler, rt.Perm
+		h, perm, runScoped := rt.Handler, rt.Perm, grantRoutes[rt.Pattern]
 		// The one place permissions are enforced (ADR-0013): every route goes through authorize
 		// before its handler runs.
 		s.mux.HandleFunc(rt.Method+" "+rt.Pattern, func(w http.ResponseWriter, r *http.Request) {
-			if p := s.authorize(w, r, perm); p != nil {
+			if p := s.authorize(w, r, perm, runScoped); p != nil {
 				writeProblem(w, p)
 				return
 			}

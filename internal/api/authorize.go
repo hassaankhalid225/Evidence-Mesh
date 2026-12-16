@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 )
@@ -19,7 +20,10 @@ import (
 //   - without a roles file, every person the sign-in allow-list admits has "read" only (the
 //     behaviour before ADR-0013);
 //   - with no authentication configured (loopback, or --no-auth-behind-proxy), callers have
-//     "read" only: no future write permission is ever granted to an unauthenticated caller.
+//     "read" only: no future write permission is ever granted to an unauthenticated caller;
+//   - an External Auditor grant (a grant token, or a signed-in External Auditor named by an
+//     active grant) gives no permission. It lets the caller read only the runs the grant names,
+//     on the routes in grantRoutes, until the grant expires or is revoked (ADR-0013 §4).
 
 // Pseudo-permissions for routes that need no real permission.
 const (
@@ -29,6 +33,17 @@ const (
 	// caller who gets 403 elsewhere can still see who the server thinks it is).
 	permAuthenticated authz.Permission = "(authenticated)"
 )
+
+// grantRoutes are the only routes an External Auditor grant opens, each for the runs the grant
+// names: a run's detail, its HTML and PDF report and its evidence pack. Each needs "read" and has
+// the {runId} wildcard (checkRoutePerm). Nothing else is open to a grant: no list, no drift, no
+// feed, no preview, since each of those shows runs or streams the grant does not name.
+var grantRoutes = map[string]bool{
+	"/api/v1/runs/{runId}":            true,
+	"/api/v1/runs/{runId}/report":     true,
+	"/api/v1/runs/{runId}/report.pdf": true,
+	"/api/v1/runs/{runId}/pack":       true,
+}
 
 // unauthenticatedPermissions are what a caller has when the server has no authentication method.
 var unauthenticatedPermissions = []authz.Permission{authz.Read}
@@ -46,6 +61,8 @@ func checkRoutePerm(rt route) error {
 		return fmt.Errorf("api: route %s %s declares the unknown permission %q", rt.Method, rt.Pattern, rt.Perm)
 	case (rt.Perm == permPublic) != isPublic(rt.Pattern):
 		return fmt.Errorf("api: route %s %s: permission %q disagrees with the public paths", rt.Method, rt.Pattern, rt.Perm)
+	case grantRoutes[rt.Pattern] && (rt.Method != http.MethodGet || rt.Perm != authz.Read || !strings.Contains(rt.Pattern, "{runId}")):
+		return fmt.Errorf("api: route %s %s: an auditor grant route must be a GET of one run that needs %q", rt.Method, rt.Pattern, authz.Read)
 	}
 	return nil
 }
@@ -61,6 +78,8 @@ func (s *Server) resolvePermissions(id *identity) {
 	switch id.method {
 	case "token":
 		id.perms = id.scopes
+	case "grant":
+		id.perms = nil // a grant gives no permission; authorize checks its runs
 	case "session":
 		if s.auth.roles == nil {
 			id.perms = sessionDefaultPermissions
@@ -72,6 +91,11 @@ func (s *Server) resolvePermissions(id *identity) {
 			id.roleErr = err
 		case ok:
 			id.role, id.perms = role, authz.RolePermissions(role)
+		}
+		// Grants held by a person count only for the External Auditor role: a grant never adds to
+		// another role, and a person the roles file does not name gets nothing from a grant.
+		if id.role == authz.ExternalAuditor && s.auth.grants != nil {
+			id.grants, id.grantErr = s.auth.grants.ForPerson(id.subject, id.email, id.emailVerified, s.opts.Now())
 		}
 	}
 }
@@ -87,7 +111,10 @@ func hasPermission(ps []authz.Permission, p authz.Permission) bool {
 
 // authorize returns nil when the request's caller has perm, else a 403 problem. The reason is
 // logged; the detail names the missing permission, never anything about other people.
-func (s *Server) authorize(w http.ResponseWriter, r *http.Request, perm authz.Permission) *Problem {
+//
+// runScoped is true for the routes in grantRoutes: there, an External Auditor grant that names
+// the request's {runId} admits a caller without the permission.
+func (s *Server) authorize(w http.ResponseWriter, r *http.Request, perm authz.Permission, runScoped bool) *Problem {
 	if perm == permPublic {
 		return nil
 	}
@@ -101,6 +128,9 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, perm authz.Pe
 	}
 	if perm == permAuthenticated || hasPermission(id.perms, perm) {
 		return nil
+	}
+	if id.method == "grant" || (id.role == authz.ExternalAuditor && s.auth.grants != nil) {
+		return s.authorizeGrant(w, r, id, perm, runScoped)
 	}
 	var reason, detail string
 	switch {
@@ -122,5 +152,46 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, perm authz.Pe
 	}
 	s.log.Warn("permission denied", "reason", reason, "subject", id.subject, "role", string(id.role), "token", id.tokenName,
 		"permission", string(perm), "method", r.Method, "path", r.URL.Path)
+	return forbidden(detail)
+}
+
+// authorizeGrant decides for an External Auditor (a grant token, or a signed-in person with that
+// role): a GET of a route in grantRoutes whose {runId} an active grant names is allowed, and
+// nothing else. The grants were checked against the server's clock for this request
+// (authenticate, resolvePermissions), so an expired or revoked grant is not among them.
+func (s *Server) authorizeGrant(w http.ResponseWriter, r *http.Request, id *identity, perm authz.Permission, runScoped bool) *Problem {
+	run := r.PathValue("runId")
+	if runScoped && perm == authz.Read && id.grantErr == nil {
+		for _, g := range id.grants {
+			if g.Covers(run) {
+				// Recorded in the server log only: the tamper-evident audit entry for each view
+				// (FR-ADM-05) waits for the audit log (FR-ADM-03).
+				s.log.Info("auditor grant used", "grant", g.Name, "subject", id.subject, "run", run, "method", r.Method, "path", r.URL.Path)
+				return nil
+			}
+		}
+	}
+	var reason, detail string
+	switch {
+	case id.grantErr != nil:
+		reason = "grants file unavailable"
+		s.log.Error("auditor grants file cannot be used; refusing every grant", "file", s.auth.grants.Path(), "err", id.grantErr)
+		detail = "your auditor access cannot be determined; ask the server's operator"
+	case len(id.grants) == 0:
+		reason = "no active auditor grant"
+		detail = fmt.Sprintf("the role %q reads only the runs an active auditor grant names, and you have none (none was given, or it expired or was revoked); ask the server's operator", authz.ExternalAuditor)
+	case runScoped && perm == authz.Read:
+		reason = "run not in the auditor grant"
+		detail = "your auditor grant does not cover this run"
+	default:
+		reason = "route not open to auditor grants"
+		detail = "auditor access covers only the runs a grant names: GET /api/v1/runs/{runId}, its report, report.pdf and pack"
+	}
+	if id.method == "grant" {
+		// RFC 6750 §3.1: the token does not enable access to this resource.
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+	}
+	s.log.Warn("permission denied", "reason", reason, "subject", id.subject, "role", string(id.role),
+		"permission", string(perm), "run", run, "method", r.Method, "path", r.URL.Path)
 	return forbidden(detail)
 }

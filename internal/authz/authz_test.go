@@ -129,7 +129,7 @@ func TestPermissionsAndScopes(t *testing.T) {
 		t.Fatal("unknown role grants something")
 	}
 	if len(RolePermissions(ExternalAuditor)) != 0 {
-		t.Fatal("External Auditor must have no permission until pack-scoped grants exist (ADR-0013)")
+		t.Fatal("External Auditor must have no permission: its access is run-scoped grants, not a permission (ADR-0013 §4)")
 	}
 	// The returned slice is a copy.
 	ps := RolePermissions(Viewer)

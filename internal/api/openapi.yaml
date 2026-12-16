@@ -28,11 +28,20 @@ info:
     token created before scopes existed has `read`). A signed-in person has the permissions of
     their role in the server's roles file (`emserver --roles`), after the PRD's RBAC matrix
     (Owner, Admin, Quality Reviewer, Analyst, Viewer, External Auditor); a person the file does
-    not name has none, and `External Auditor` has none until pack-scoped grants exist. Without
-    a roles file every allowed person has `read`. A caller without the permission gets `403`
-    with problem type `forbidden`; for an API token the answer also carries
+    not name has none, and `External Auditor` has none. Without a roles file every allowed
+    person has `read`. A caller without the permission gets `403` with problem type
+    `forbidden`; for an API token the answer also carries
     `WWW-Authenticate: Bearer error="insufficient_scope", scope="<permission>"` (RFC 6750
     §3.1). `GET /api/v1/me` reports the caller's role or scopes and permissions.
+
+    **External Auditor grants (ADR-0013 §4, FR-ADM-05).** With `emserver --auditor-grants`, an
+    operator can let one auditor read only named runs until an expiry time (`emctl grants`). The
+    grant is held by a signed-in person whose role is `External Auditor`, or by a grant token
+    (`Authorization: Bearer ema_…`). It gives no permission: it opens exactly four operations,
+    `getRun`, `getRunReport`, `getRunReportPDF` and `getRunPack`, and only for a `runId` the
+    grant names. Every other operation, and every other run, answers `403`. An expired or revoked
+    grant token answers `401`; a signed-in auditor whose grants expired gets `403`. Expiry is
+    checked on every request. `GET /api/v1/me` lists the caller's active grants.
 
     **Other protections.** The server checks the `Host` header against an allow-list
     (DNS-rebinding protection), sends no CORS headers, and sets `Content-Security-Policy`,
@@ -130,9 +139,13 @@ paths:
         The authenticated caller: a signed-in person (`method: session`, with the session's
         expiry, which moves forward with each request up to the absolute limit, and the role from
         the roles file when there is one) or an API token (`method: token`, with the token's name
-        and scopes; `subject` is `token:<name>`). `method: none` means the server has no
-        authentication configured. `permissions` lists what the caller may do (ADR-0013); it may
-        be empty (a person with no role, an External Auditor). This operation needs no
+        and scopes; `subject` is `token:<name>`), or an External Auditor grant token
+        (`method: grant`, with the grant's name, expiry and runs; `subject` is `grant:<name>`).
+        `method: none` means the server has no authentication configured. `permissions` lists
+        what the caller may do (ADR-0013); it may be empty (a person with no role, an External
+        Auditor, a grant token). `grants` lists the caller's active External Auditor grants: the
+        runs it may read and until when (present for a grant token, and for a signed-in External
+        Auditor when the server has a grants file, possibly empty). This operation needs no
         permission, so a caller who gets `403` elsewhere can still see who the server thinks it
         is. A web client can call this first and, on `401`, send the browser to
         `/auth/login?next=<current path>`.
@@ -228,6 +241,8 @@ paths:
       security: [{sessionCookie: []}, {bearerToken: []}]
       summary: One run, with the offline verifier's checks
       description: |
+        An External Auditor grant that names this run also opens this operation (ADR-0013 §4);
+        a grant opens no other run.
         The ledger's record of the run, a summary of its signed manifest, and the result of
         verifying its pack now (the same checks as `emverify`). The verifier's trust inputs come
         from the operator (flags given to `emserver`), else the store's `keys/` directory, else
@@ -254,6 +269,8 @@ paths:
       security: [{sessionCookie: []}, {bearerToken: []}]
       summary: HTML Validation Evidence Report of one run
       description: |
+        An External Auditor grant that names this run also opens this operation (ADR-0013 §4);
+        a grant opens no other run.
         The same report as `emctl report --pack`. It is produced only for a pack that verifies
         and whose `manifest.json` matches the hash recorded in the ledger; otherwise `409`. The
         page has no scripts: `Content-Security-Policy` allows inline styles only and sandboxes
@@ -287,6 +304,8 @@ paths:
       security: [{sessionCookie: []}, {bearerToken: []}]
       summary: Validation Evidence Report of one run as PDF
       description: |
+        An External Auditor grant that names this run also opens this operation (ADR-0013 §4);
+        a grant opens no other run.
         The same report as `GET /api/v1/runs/{runId}/report`, from the same data and behind the
         same gate (the pack is present, its `manifest.json` matches the ledger and it verifies on
         this request; otherwise `409`), rendered as PDF by the deterministic writer of ADR-0011
@@ -325,6 +344,8 @@ paths:
       security: [{sessionCookie: []}, {bearerToken: []}]
       summary: The run's sealed evidence pack as a ZIP
       description: |
+        An External Auditor grant that names this run also opens this operation (ADR-0013 §4);
+        a grant opens no other run.
         The files of the run's evidence pack (docs/architecture/EVIDENCE_PACK_SPEC.md §2) in one
         ZIP archive, under the directory `<runId>/`. Served only when the pack is present, its
         `manifest.json` matches the hash the ledger recorded, and the offline verifier passes on
@@ -1041,8 +1062,11 @@ components:
     bearerToken:
       type: http
       scheme: bearer
-      bearerFormat: "emt_ followed by 43 base64url characters"
-      description: An API token created with `emctl tokens new`. The server stores its SHA-256 only.
+      bearerFormat: "emt_ or ema_ followed by 43 base64url characters"
+      description: |
+        An API token created with `emctl tokens new` (`emt_…`), or an External Auditor grant
+        token created with `emctl grants new --token` (`ema_…`, ADR-0013 §4). The server stores
+        their SHA-256 only.
   parameters:
     RunId:
       name: runId
@@ -1121,11 +1145,13 @@ components:
         The caller is authenticated but does not have the permission the operation needs
         (ADR-0013): an API token without the scope, a signed-in person whose role does not grant
         it, a person the roles file does not name, or any person while the roles file cannot be
-        read. Problem type `forbidden`. The detail names the missing permission.
+        read; or an External Auditor whose active grants do not name this run, or who calls an
+        operation no grant opens. Problem type `forbidden`. The detail names the missing
+        permission, or says that the auditor grant does not cover the request.
       headers:
         WWW-Authenticate:
-          description: Sent only when the caller is an API token (RFC 6750 §3.1).
-          schema: {type: string, pattern: "^Bearer error=\"insufficient_scope\", scope=\"[a-z:]+\"$"}
+          description: Sent only when the caller is an API token (with the missing scope) or an auditor grant token (RFC 6750 §3.1).
+          schema: {type: string, pattern: "^Bearer error=\"insufficient_scope\"(, scope=\"[a-z:]+\")?$"}
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
@@ -1323,6 +1349,10 @@ components:
               type: string
               enum: [Owner, Admin, Quality Reviewer, Analyst, Viewer, External Auditor]
             permissions: {$ref: "#/components/schemas/Permissions"}
+            grants:
+              description: Only for an External Auditor on a server with a grants file. The person's active grants; empty when none is active.
+              type: array
+              items: {$ref: "#/components/schemas/MeGrant"}
         - type: object
           description: An API token.
           additionalProperties: false
@@ -1337,12 +1367,45 @@ components:
               items: {type: string, enum: [read, "pack:generate", "alerts:admin"]}
             permissions: {$ref: "#/components/schemas/Permissions"}
         - type: object
+          description: An External Auditor grant token (ADR-0013 §4). It has no permission; it reads only the runs its grant names.
+          additionalProperties: false
+          required: [method, subject, grantName, expiresAt, grants, permissions]
+          properties:
+            method: {type: string, enum: [grant]}
+            subject: {type: string, pattern: "^grant:", description: "grant:<grantName>"}
+            grantName: {type: string}
+            expiresAt: {type: string, format: date-time, description: "When the grant expires."}
+            grants:
+              description: Exactly the token's own grant.
+              type: array
+              minItems: 1
+              maxItems: 1
+              items: {$ref: "#/components/schemas/MeGrant"}
+            permissions:
+              description: Always empty.
+              type: array
+              maxItems: 0
+              items: {type: string}
+        - type: object
           description: The server has no authentication configured; such a caller has `read` only.
           additionalProperties: false
           required: [method, permissions]
           properties:
             method: {type: string, enum: [none]}
             permissions: {$ref: "#/components/schemas/Permissions"}
+    MeGrant:
+      description: One active External Auditor grant of the caller (ADR-0013 §4).
+      type: object
+      additionalProperties: false
+      required: [name, runs, expiresAt]
+      properties:
+        name: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
+        runs:
+          description: The runs the grant opens (detail, report, PDF and pack), sorted.
+          type: array
+          minItems: 1
+          items: {$ref: "#/components/schemas/RunId"}
+        expiresAt: {type: string, format: date-time, description: "From this time the grant is refused."}
     Verdict:
       type: string
       description: |
