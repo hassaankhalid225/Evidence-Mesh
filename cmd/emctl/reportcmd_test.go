@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/hassaankhalid225/evidence-mesh/internal/report"
 	"github.com/hassaankhalid225/evidence-mesh/internal/report/pdf"
 )
 
@@ -37,6 +41,24 @@ func TestReportCommand(t *testing.T) {
 	html, err := os.ReadFile(p1 + ".report.html") // #nosec G304 -- test temp dir
 	if err != nil || !strings.Contains(string(html), "Period Validation Evidence Report") {
 		t.Fatalf("period report HTML: %v", err)
+	}
+	if _, err := os.Stat(p1 + ".report.json"); err == nil {
+		t.Error("JSON written without --format json")
+	}
+
+	// --format json: the same report as period-report/v1, next to the pack by default.
+	code, out, e = runCLI(append([]string{"report", "--period", p1, "--format", "json"}, trust...)...)
+	if code != 0 || !strings.Contains(out, p1+".report.json (2 runs") {
+		t.Fatalf("period report JSON: %d %q %q", code, out, e)
+	}
+	checkPeriodJSON(t, p1+".report.json", 2)
+	if code, _, e := runCLI(append([]string{"report", "--period", p1, "--format", "json", "--out", filepath.Join(dir, "p1.json")}, trust...)...); code != 0 {
+		t.Fatalf("period report JSON --out: %s", e)
+	}
+	a, _ := os.ReadFile(p1 + ".report.json")           // #nosec G304 -- test temp dir
+	b, _ := os.ReadFile(filepath.Join(dir, "p1.json")) // #nosec G304 -- test temp dir
+	if !bytes.Equal(dropGeneratedAt(a), dropGeneratedAt(b)) {
+		t.Error("two JSON reports of the same pack differ in more than the report time")
 	}
 
 	// The second period pack continues the first.
@@ -79,6 +101,9 @@ func TestReportCommand(t *testing.T) {
 		{"report", "--pack", runs[0], "--period", p1},
 		{"report", "--pack", runs[0], "--previous", p1},
 		{"report", "--pack", runs[0], "--heads", heads},
+		{"report", "--pack", runs[0], "--format", "json"},
+		{"report", "--period", p1, "--format", "json", "--pdf"},
+		{"report", "--period", p1, "--format", "xml"},
 		{"heads", "extra"},
 	} {
 		if code, _, _ := runCLI(args...); code != 2 {
@@ -100,9 +125,52 @@ func TestReportCommand(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "bad.html")); err == nil {
 		t.Fatal("a report was written for a pack that does not verify")
 	}
+	if code, _, _ := runCLI(append([]string{"report", "--period", p1, "--format", "json", "--out", filepath.Join(dir, "bad.json")}, trust...)...); code != 1 {
+		t.Fatal("JSON report of a tampered period pack accepted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "bad.json")); err == nil {
+		t.Fatal("a JSON report was written for a pack that does not verify")
+	}
 	if got := pdfPath("x/report"); got != "x/report.pdf" {
 		t.Errorf("pdfPath without extension: %q", got)
 	}
+}
+
+// checkPeriodJSON checks a period-report/v1 file: schema, run count, and every section with
+// clauseRefs or an explicit clauseNone (FR-EVD-06). The full schema test is in internal/report.
+func checkPeriodJSON(t *testing.T, path string, runs int) {
+	t.Helper()
+	b, err := os.ReadFile(path) // #nosec G304 -- test temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Schema string `json:"schema"`
+		Totals struct {
+			Runs int `json:"runs"`
+		} `json:"totals"`
+		Sections []struct {
+			ID         string    `json:"id"`
+			ClauseRefs []string  `json:"clauseRefs"`
+			ClauseNone *struct{} `json:"clauseNone"`
+		} `json:"sections"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Schema != report.PeriodReportSchemaURI || doc.Totals.Runs != runs || len(doc.Sections) != len(report.PeriodSections) {
+		t.Fatalf("%s: schema %q, %d runs, %d sections", path, doc.Schema, doc.Totals.Runs, len(doc.Sections))
+	}
+	for i, s := range doc.Sections {
+		if s.ID != report.PeriodSections[i].ID || (len(s.ClauseRefs) == 0) == (s.ClauseNone == nil) {
+			t.Errorf("%s: section %d: %+v", path, i, s)
+		}
+	}
+}
+
+// dropGeneratedAt removes the report time, the one value that depends on when the report is made.
+func dropGeneratedAt(b []byte) []byte {
+	return regexp.MustCompile(`"(generatedAt|reportDate)": "[^"]*"`).ReplaceAll(b, nil)
 }
 
 func checkPDF(t *testing.T, path, want string) {

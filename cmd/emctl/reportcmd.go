@@ -18,7 +18,8 @@ import (
 )
 
 // cmdReport renders a human-readable HTML validation report from a run pack (--pack) or from a
-// period pack (--period), and with --pdf also the same report as PDF (ADR-0011). The pack is
+// period pack (--period), and with --pdf also the same report as PDF (ADR-0011). For a period
+// pack, --format json writes the same report as JSON (schema period-report/v1) instead. The pack is
 // verified first; no report is produced for a pack that does not verify. The report is written
 // outside the pack (a pack may contain only its documented files).
 func cmdReport(_ context.Context, args []string, stdout, stderr io.Writer) error {
@@ -28,8 +29,9 @@ func cmdReport(_ context.Context, args []string, stdout, stderr io.Writer) error
 	period := fs.String("period", "", "period pack directory (from `emctl bundle`)")
 	previous := fs.String("previous", "", "with --period: the earlier period pack, to show continuity (P10)")
 	heads := fs.String("heads", "", "with --period: the publisher's published ledger heads (heads.jsonl), to show P11")
-	out := fs.String("out", "", "output HTML file (default: <pack>.report.html next to the pack)")
+	out := fs.String("out", "", "output file (default: <pack>.report.html, or .report.json with --format json, next to the pack)")
 	withPDF := fs.Bool("pdf", false, "also write the report as PDF, next to the HTML file (same name, .pdf)")
+	format := fs.String("format", "html", "html, or json (with --period only: the period report as JSON, schema period-report/v1)")
 	key := fs.String("key", "", "independently obtained publisher (root) public key (PEM)")
 	root := fs.String("tsa-root", "", "trusted TSA root certificate (PEM)")
 	history := fs.String("key-history", "", "independently obtained publisher key history (history.jsonl)")
@@ -41,6 +43,15 @@ func cmdReport(_ context.Context, args []string, stdout, stderr io.Writer) error
 		fs.Usage()
 		return errUsage
 	}
+	if *format != "html" && *format != "json" {
+		fmt.Fprintf(stderr, "--format %q: use html or json\n", *format)
+		return errUsage
+	}
+	asJSON := *format == "json"
+	if asJSON && (*period == "" || *withPDF) {
+		fmt.Fprintln(stderr, "--format json is for --period only, and not with --pdf (render the PDF in a separate call)")
+		return errUsage
+	}
 	opts, err := verifyOptions(*key, *root, *history)
 	if err != nil {
 		return err
@@ -49,8 +60,11 @@ func cmdReport(_ context.Context, args []string, stdout, stderr io.Writer) error
 	dst := *out
 	if dst == "" {
 		dst = filepath.Clean(src) + ".report.html"
+		if asJSON {
+			dst = filepath.Clean(src) + ".report.json"
+		}
 	}
-	var html, pdfBytes []byte
+	var doc, pdfBytes []byte // doc: the HTML, or the JSON with --format json
 	var summary string
 	if *period != "" {
 		checks := report.PeriodChecks{Previous: *previous}
@@ -63,7 +77,11 @@ func cmdReport(_ context.Context, args []string, stdout, stderr io.Writer) error
 		if err != nil {
 			return err
 		}
-		if html, err = report.RenderPeriodHTML(d); err != nil {
+		render := report.RenderPeriodHTML
+		if asJSON {
+			render = report.RenderPeriodJSON
+		}
+		if doc, err = render(d); err != nil {
 			return err
 		}
 		if *withPDF {
@@ -78,7 +96,7 @@ func cmdReport(_ context.Context, args []string, stdout, stderr io.Writer) error
 		if err != nil {
 			return err
 		}
-		if html, err = report.RenderHTML(d); err != nil {
+		if doc, err = report.RenderHTML(d); err != nil {
 			return err
 		}
 		if *withPDF {
@@ -88,8 +106,8 @@ func cmdReport(_ context.Context, args []string, stdout, stderr io.Writer) error
 		}
 		summary = fmt.Sprintf("verdict %s, %d trust warnings", d.Manifest.Results.Verdict, len(d.Warnings))
 	}
-	// Everything is rendered before anything is written; HTML first, then the PDF.
-	if err := os.WriteFile(dst, html, 0o600); err != nil {
+	// Everything is rendered before anything is written; HTML (or JSON) first, then the PDF.
+	if err := os.WriteFile(dst, doc, 0o600); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "wrote %s (%s)\n", dst, summary)
