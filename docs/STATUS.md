@@ -352,6 +352,23 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   stable code (`FDL-*`), floats are refused, 16 negative fixtures; a `sizes` generator at size
   thresholds declared per kind (only M365 attachments so far; 3 MB read as 3×1024×1024 UNVERIFIED).
 - **`--as-of`** on `emctl report`: byte-identical run and period reports for a fixed time.
+- **Browser E2E tests** (`make e2e`, `web/e2e`, 28 Playwright tests in Chromium against emserver
+  on a simulated store): matrix + axe in both themes, pack ZIP → `emverify`, FAIL run cannot be
+  excluded, Change Event in 3 clicks, keyboard journeys, CSP. Found and fixed two accessibility
+  bugs (focus after navigation, checkbox target size). CI job `e2e`.
+- **Settle window and stability re-read** (FR-SEED-02, FR-SEED-05; rule set `rs-1.2.0`): the
+  seed read-back polls within a pre-registered, provider-specific window (sim 2 s; M365, Gmail,
+  Slack not configured: no documented value cited); before a COMP-001 drift is confirmed the
+  item is re-read by ID, and an item gone from our own tenant is `tenant-instability-suspected`
+  (SEED_INCOMPLETE), never provider drift.
+- **Every released rule set verifies** (F-ENG-07): append-only registry (`rs-1.0.0`, `rs-1.1.0`,
+  `rs-1.2.0`) with frozen catalogue hash and per-behaviour switches; V14 recomputes under the
+  pack's own rule set; an unknown rule set fails with a specific message; real packs from each
+  rule set are committed as test data. `emverify --rule-sets`.
+- **Synthetic-content validator** (FR-FIX-06, NFR-PRIV-01): fixtures may only use reserved test
+  domains (RFC 2606/6761), documentation IP ranges and fabricated personas; phone-number-like
+  strings refused unless allow-listed (fictional ranges UNVERIFIED). New `FDL-*` codes.
+- **Feature audit** (`docs/product/GAP_AUDIT.md`, PRD status column refreshed 2026-12-16).
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).
@@ -376,7 +393,7 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 5. Pack builder slice 2 (ADR-0012): token scopes and roles are done (ADR-0013); next the
    tamper-evident audit log (FR-ADM-03; its mechanism waits on the patent-attorney check), then an async generation
    endpoint with server-side signing (KMS).
-6. Seed verification for the real connectors (`provider.SeedVerifier` for M365, Slack, Gmail:
+6. Finding traceability (FR-ENG-06, as rule set `rs-1.3.0`): in progress. Seed verification for the real connectors (`provider.SeedVerifier` for M365, Slack, Gmail:
    a documented direct read by ID for each, cited) and a provider-specific settle window before
    the read-back (FR-SEED-02); then the FR-SEED-05 stability re-read before a drift is confirmed.
 7. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP,
