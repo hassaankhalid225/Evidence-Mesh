@@ -10,6 +10,7 @@ import {
   type DriftIssueQuery,
   type DriftIssuesQuery,
   type GapsQuery,
+  type PackPreviewQuery,
   type PageFilters,
   type RunsQuery,
   type WeeklyQuery,
@@ -28,6 +29,7 @@ export const keys = {
   heads: ["ledger", "heads"] as const,
   changes: (q: ChangesQuery) => ["changes", q] as const,
   weekly: (q: WeeklyQuery) => ["ledger", "weekly", q] as const,
+  packPreview: (q: PackPreviewQuery) => ["ledger", "packs", "preview", q] as const,
 };
 
 export const healthQuery = () => queryOptions({ queryKey: keys.health, queryFn: ({ signal }) => api.health(signal) });
@@ -75,6 +77,10 @@ export const changesQuery = (q: ChangesQuery) =>
 
 export const weeklyQuery = (q: WeeklyQuery) =>
   queryOptions({ queryKey: keys.weekly(q), queryFn: ({ signal }) => api.weekly(q, signal) });
+
+/** The period pack preview (read-only; the server builds and signs nothing). */
+export const packPreviewQuery = (q: PackPreviewQuery) =>
+  queryOptions({ queryKey: keys.packPreview(q), queryFn: ({ signal }) => api.packPreview(q, signal) });
 
 /** Problems after which no response computed from the drift ledger may be shown any more. */
 const LEDGER_FATAL = new Set(["ledger-unverified"]);

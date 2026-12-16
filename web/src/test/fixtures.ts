@@ -410,3 +410,124 @@ export function issueDetail(): S["DriftIssueDetail"] {
     changeLinks: { state: "not-configured", links: [] },
   };
 }
+
+export const RUN_FLAKY = "run_5c1d2e3f405162738495a6b7c8d9e0f1";
+const CHAT = "sim/chat/sim-chat-core/sim-list-all";
+const MAIL = "sim/mail/sim-mail-core/sim-list-all";
+const fp = "c".repeat(64);
+const plan = (run: string): S["PackPlan"] => ({
+  planPayloadSha256: run.slice(4).padEnd(64, "0"),
+  fixture: { name: "sim-chat-core", version: "1.0.0" },
+  recipe: "sim-list-all",
+  ruleSet: "rs-1.0.0",
+  engineVersion: "0.1.0",
+  collectorVersion: "sim-0.1.0",
+});
+const packRun = (runId: string, at: string, verdict: S["Verdict"], flaky = false, seq = 1): S["PackRun"] => ({
+  runId,
+  seq,
+  stream: CHAT,
+  at,
+  verdict,
+  manifestSha256: "d".repeat(64),
+  flaky,
+  pack: { present: true, manifestSha256: "d".repeat(64), matchesLedger: true },
+  configurationFingerprint: fp,
+  plan: plan(runId),
+});
+
+/** GET /api/v1/packs/preview for 2026-12-01 to 2026-12-01 (one UTC day), all streams. */
+export function packPreview(): S["PackPreview"] {
+  return {
+    ledger,
+    period: { from: "2026-12-01T00:00:00Z", to: "2026-12-02T00:00:00Z", endInclusive: true },
+    selection: { streamsRequested: false, streams: [CHAT, MAIL], leftOut: [] },
+    completeness: {
+      runsCanBeExcluded: false,
+      statement:
+        "Every run the ledger records for the selected streams inside the period is in the pack, whatever its result: failing (FAIL), INCONCLUSIVE and flaky runs cannot be excluded (PRD FR-EVD-07).",
+      narrowing:
+        "The only way to change what is in the pack is to narrow the period or the streams. The narrowing is recorded.",
+      runs: 3,
+      pass: 1,
+      warn: 0,
+      fail: 1,
+      inconclusive: 0,
+      flaky: 1,
+      gapSlots: 2,
+    },
+    runs: [
+      packRun(RUN_PASS, "2026-12-01T09:00:02Z", "PASS", false, 0),
+      packRun(RUN_FAIL, "2026-12-01T10:00:02Z", "FAIL", false, 1),
+      packRun(RUN_FLAKY, "2026-12-01T11:00:02Z", "PASS", true, 2),
+    ],
+    summary: [
+      {
+        stream: CHAT,
+        runs: 3,
+        pass: 2,
+        warn: 0,
+        fail: 1,
+        inconclusive: 0,
+        flaky: 1,
+        firstRun: "2026-12-01T09:00:02Z",
+        lastRun: "2026-12-01T11:00:02Z",
+        gapSlots: 2,
+      },
+      {
+        stream: MAIL,
+        runs: 0,
+        pass: 0,
+        warn: 0,
+        fail: 0,
+        inconclusive: 0,
+        flaky: 0,
+        firstRun: null,
+        lastRun: null,
+        gapSlots: 0,
+      },
+    ],
+    gaps: gaps.gaps.slice(0, 1),
+    driftEvents: [
+      {
+        seq: 1,
+        stream: CHAT,
+        signature: "MEAN-002|general|m-edited||edited",
+        rule: "MEAN-002",
+        from: "",
+        to: "suspected",
+        runId: RUN_FAIL,
+        at: "2026-12-01T10:00:02Z",
+        configChanged: [],
+      },
+    ],
+    openIssuesAtPeriodEnd: [],
+    planVersions: [
+      {
+        fixture: { name: "sim-chat-core", version: "1.0.0" },
+        recipe: "sim-list-all",
+        ruleSet: "rs-1.0.0",
+        engineVersion: "0.1.0",
+        collectorVersion: "sim-0.1.0",
+        streams: [CHAT],
+        runs: [RUN_PASS, RUN_FAIL, RUN_FLAKY],
+      },
+    ],
+    configurations: [
+      { recorded: true, sha256: fp, components: { engine: "e".repeat(64) }, runs: [RUN_PASS, RUN_FAIL, RUN_FLAKY] },
+    ],
+    limitationsRegistry: { version: "lr-1.0.0", hash: `sha256:${"f".repeat(64)}` },
+    blockers: [],
+    commands: {
+      bundle:
+        'emctl bundle --store "$EM_STORE" --out "$EM_PACK_DIR" --from 2026-12-01T00:00:00Z --to 2026-12-02T00:00:00Z',
+      verify: 'emverify --key "$EM_PUBLISHER_KEY" --tsa-root "$EM_TSA_ROOT" "$EM_PACK_DIR"',
+      variables: [
+        { name: "EM_STORE", meaning: "The run store on the machine that holds the signing key." },
+        { name: "EM_PACK_DIR", meaning: "A new directory for the period pack." },
+      ],
+      note: "Run the commands on a machine that holds the publisher's signing key (the server holds none).",
+    },
+    wording: "Objective test results for the listed test streams and period.",
+  };
+}

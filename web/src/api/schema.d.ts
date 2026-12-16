@@ -306,6 +306,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/packs/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a period Validation Evidence Pack for a period and streams would contain (read-only)
+         * @description A preview of the period Validation Evidence Pack (PRD UJ-4 step 3, FR-EVD-05, FR-EVD-07,
+         *     ADR-0012 slice 1). The server builds and signs nothing: it holds no signing key. The
+         *     response lists every run of the period with its verdict, the recorded gaps, the drift
+         *     events, the open issues at the period end, the plan versions and configuration
+         *     fingerprints, the known-limitations registry version and hash, and the `emctl bundle` and
+         *     `emverify` commands that build and check this pack on a machine that holds the key.
+         *
+         *     The run set is computed by the same code that `emctl bundle` uses to write the pack's
+         *     index and that `emverify` uses to check it (P05, P06), applied to the ledger that verified
+         *     on this request. **There is no parameter that excludes a run**: failing, INCONCLUSIVE and
+         *     flaky runs inside the period are always in the pack. Any other query parameter (for
+         *     example `exclude`) is `400`. The only ways to change the content are the period and the
+         *     streams, and the pack records both (the signed index states them; the pack ships the
+         *     whole ledger).
+         *
+         *     Runs are in ledger order (oldest first). Plan versions are read from each run's
+         *     `manifest.json` only when its SHA-256 equals the hash the ledger recorded; the packs
+         *     themselves are verified by `emverify` (P08) once the period pack is built.
+         */
+        get: operations["previewPeriodPack"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/heads": {
         parameters: {
             query?: never;
@@ -1168,6 +1205,183 @@ export interface components {
             /** @description Cursor of the next page; null on the last page. */
             nextCursor: string | null;
         };
+        /** @description The run's pre-registered plan and versions, from its manifest.json (only when that file matches the ledger's hash). */
+        PackPlan: {
+            /** @description SHA-256 of the signed plan's payload, as the manifest records it. */
+            planPayloadSha256: string;
+            fixture: {
+                name: string;
+                version: string;
+            };
+            recipe: string;
+            ruleSet: string;
+            engineVersion: string;
+            collectorVersion: string;
+        };
+        /**
+         * @description One run the pack would contain. Every run is included; none can be excluded.
+         * @example {
+         *       "runId": "run_0123456789abcdef0123456789abcdef",
+         *       "seq": 1,
+         *       "stream": "sim/chat/sim-chat-core/sim-list-all",
+         *       "at": "2026-12-01T10:00:02Z",
+         *       "verdict": "FAIL",
+         *       "manifestSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+         *       "flaky": false,
+         *       "pack": {
+         *         "present": true,
+         *         "manifestSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+         *         "matchesLedger": true
+         *       },
+         *       "configurationFingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+         *       "plan": {
+         *         "planPayloadSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+         *         "fixture": {
+         *           "name": "sim-chat-core",
+         *           "version": "1.0.0"
+         *         },
+         *         "recipe": "sim-list-all",
+         *         "ruleSet": "rs-1.0.0",
+         *         "engineVersion": "0.1.0",
+         *         "collectorVersion": "sim-0.1.0"
+         *       }
+         *     }
+         */
+        PackRun: {
+            runId: components["schemas"]["RunId"];
+            /** @description Ledger entry number. */
+            seq: number;
+            stream: string;
+            /**
+             * Format: date-time
+             * @description The manifest's verified RFC 3161 time.
+             */
+            at: string;
+            verdict: components["schemas"]["Verdict"];
+            manifestSha256: components["schemas"]["Sha256"];
+            /** @description True when, right after this run was recorded, its stream had a drift issue in status flaky. */
+            flaky: boolean;
+            pack: components["schemas"]["PackState"];
+            /** @description SHA-256 of the configuration fingerprint the ledger recorded for the run; null for entries written before fingerprints existed. */
+            configurationFingerprint: string | null;
+            plan: components["schemas"]["PackPlan"] | null;
+        };
+        PackStreamSummary: {
+            stream: string;
+            runs: number;
+            pass: number;
+            warn: number;
+            fail: number;
+            inconclusive: number;
+            /** @description Runs marked flaky (see PackRun.flaky). */
+            flaky: number;
+            /**
+             * Format: date-time
+             * @description Null when the stream has no run in the period.
+             */
+            firstRun: string | null;
+            /** Format: date-time */
+            lastRun: string | null;
+            gapSlots: number;
+        };
+        /** @description One distinct set of plan versions among the runs, with the runs that used it, in order of first use. */
+        PackPlanVersion: {
+            fixture: {
+                name: string;
+                version: string;
+            };
+            recipe: string;
+            ruleSet: string;
+            engineVersion: string;
+            collectorVersion: string;
+            streams: string[];
+            runs: components["schemas"]["RunId"][];
+        };
+        /** @description One distinct configuration fingerprint among the runs, in order of first use. */
+        PackConfiguration: {
+            /** @description False for runs whose ledger entry has no fingerprint. */
+            recorded: boolean;
+            /** @description Empty when not recorded. */
+            sha256: string;
+            /** @description Component name to SHA-256; empty when not recorded. */
+            components: {
+                [key: string]: string;
+            };
+            runs: components["schemas"]["RunId"][];
+        };
+        /** @description What a period Validation Evidence Pack for this period and these streams would contain. */
+        PackPreview: {
+            ledger: components["schemas"]["LedgerState"];
+            period: {
+                /** Format: date-time */
+                from: string;
+                /** Format: date-time */
+                to: string;
+                /**
+                 * @description Both ends are inclusive, as in emctl bundle.
+                 * @enum {boolean}
+                 */
+                endInclusive: true;
+            };
+            selection: {
+                /** @description False: every stream the ledger records up to the period end. */
+                streamsRequested: boolean;
+                /** @description Streams the pack covers, sorted. */
+                streams: string[];
+                /** @description Streams the ledger records up to the period end that the pack does not cover. */
+                leftOut: string[];
+            };
+            completeness: {
+                /** @enum {boolean} */
+                runsCanBeExcluded: false;
+                /** @description Fixed text: failing, INCONCLUSIVE and flaky runs cannot be excluded (FR-EVD-07). */
+                statement: string;
+                /** @description Fixed text: narrowing the period or the streams is the only way to change the content, and it is recorded. */
+                narrowing: string;
+                runs: number;
+                pass: number;
+                warn: number;
+                fail: number;
+                inconclusive: number;
+                flaky: number;
+                gapSlots: number;
+            };
+            runs: components["schemas"]["PackRun"][];
+            /** @description Per covered stream, sorted by stream (the pack index's summary, plus flaky). */
+            summary: components["schemas"]["PackStreamSummary"][];
+            gaps: components["schemas"]["Gap"][];
+            /** @description Drift status transitions caused by the pack's runs, in ledger order. */
+            driftEvents: components["schemas"]["DriftEvent"][];
+            /** @description Issues of the covered streams that are suspected, confirmed or flaky after the ledger is replayed up to the period end. */
+            openIssuesAtPeriodEnd: components["schemas"]["DriftIssue"][];
+            planVersions: components["schemas"]["PackPlanVersion"][];
+            configurations: components["schemas"]["PackConfiguration"][];
+            /**
+             * @description This server's known-limitations registry (docs/methodology/LIMITATIONS.md). Each run's
+             *     signed plan embeds the limitations that run applied; the version and hash say which
+             *     registry state this server has.
+             */
+            limitationsRegistry: {
+                version: string;
+                hash: string;
+            };
+            /** @description Reasons why emctl bundle would refuse this selection, or why the pack it builds would fail emverify; empty when the server sees none. */
+            blockers: string[];
+            commands: {
+                /** @description The emctl bundle command for a POSIX shell; values quoted where needed. */
+                bundle: string;
+                /** @description The emverify command that checks the pack. */
+                verify: string;
+                /** @description Environment variables the commands use as placeholders. */
+                variables: {
+                    name: string;
+                    meaning: string;
+                }[];
+                note: string;
+            };
+            /** @description What a period pack is and is not (the pack index's wording). */
+            wording: string;
+        };
         /** @enum {string} */
         WeeklyStatus: "drift-detected" | "under-confirmation" | "pass" | "inconclusive" | "not-tested";
         WeeklyEvent: {
@@ -1890,6 +2104,74 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             409: components["responses"]["LedgerChanged"];
             503: components["responses"]["LedgerUnverified"];
+            default: components["responses"]["Error"];
+        };
+    };
+    previewPeriodPack: {
+        parameters: {
+            query: {
+                /**
+                 * @description Period start, inclusive. RFC 3339 in whole seconds (any offset; the response gives it in UTC), as `emctl bundle --from`.
+                 * @example 2026-12-01T00:00:00Z
+                 */
+                from: string;
+                /**
+                 * @description Period end, inclusive, after `from`. RFC 3339 in whole seconds, as `emctl bundle --to`.
+                 * @example 2027-01-01T00:00:00Z
+                 */
+                to: string;
+                /**
+                 * @description Comma-separated, distinct stream names (`provider/evidenceType/fixture/recipe`), as
+                 *     `emctl bundle --streams`. Without it, the pack covers every stream the ledger records up
+                 *     to the period end, including streams with no run in the period. A stream the ledger has
+                 *     not recorded up to the period end is `400`.
+                 */
+                streams?: string;
+            };
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preview, computed from the verified ledger. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackPreview"];
+                };
+            };
+            304: components["responses"]["NotModified"];
+            /**
+             * @description `from` or `to` missing or malformed, `to` not after `from`, a malformed stream list, a
+             *     stream the ledger does not record up to the period end, or an unknown query parameter.
+             *     There is no parameter that excludes a run; `exclude` and any other unknown name are
+             *     refused with that explanation.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "https://evidencemesh.io/problems/bad-request",
+                     *       "title": "Bad Request",
+                     *       "status": 400,
+                     *       "detail": "unknown query parameter \"exclude\" (allowed: from, to, streams). There is no parameter that excludes a run: every recorded run of the period and streams is in the pack (FR-EVD-07). Narrow the period (from, to) or the streams instead; the narrowing is recorded in the pack."
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            503: components["responses"]["Unavailable"];
             default: components["responses"]["Error"];
         };
     };

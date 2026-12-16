@@ -9,7 +9,9 @@ import { DriftIssuePage } from "./routes/DriftIssue";
 import { GapsPage } from "./routes/Gaps";
 import { ChangesPage } from "./routes/Changes";
 import { WeeklyPage } from "./routes/Weekly";
+import { PacksPage } from "./routes/Packs";
 import { ISO_WEEK_RE } from "./lib/isoweek";
+import { isUtcDate } from "./lib/period";
 import { nonNegInt, oneOf, parseSearch, str, stringifySearch } from "./lib/search";
 
 export const VERDICTS = ["PASS", "WARN", "FAIL", "INCONCLUSIVE"] as const;
@@ -39,6 +41,13 @@ export interface ChangesSearch {
 
 export interface WeeklySearch {
   week?: string | undefined;
+}
+
+/** Packs page: first and last day (UTC dates, YYYY-MM-DD) and comma-separated streams. */
+export interface PacksSearch {
+  from?: string | undefined;
+  to?: string | undefined;
+  streams?: string | undefined;
 }
 
 const rootRoute = createRootRoute({ component: Layout, notFoundComponent: NotFoundPage });
@@ -106,6 +115,21 @@ const weeklyRoute = createRoute({
   component: WeeklyPage,
 });
 
+const packsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/packs",
+  validateSearch: (s: Record<string, unknown>): PacksSearch => {
+    const from = str(s["from"], 10);
+    const to = str(s["to"], 10);
+    return {
+      from: from && isUtcDate(from) ? from : undefined,
+      to: to && isUtcDate(to) ? to : undefined,
+      streams: str(s["streams"], 8192),
+    };
+  },
+  component: PacksPage,
+});
+
 const routeTree = rootRoute.addChildren([
   overviewRoute,
   runsRoute,
@@ -114,6 +138,7 @@ const routeTree = rootRoute.addChildren([
   driftIssueRoute,
   gapsRoute,
   weeklyRoute,
+  packsRoute,
   changesRoute,
 ]);
 

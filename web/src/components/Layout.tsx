@@ -13,12 +13,13 @@ import {
 } from "../lib/theme";
 import { FeedIcon } from "./icons";
 
-const nav: { to: "/" | "/runs" | "/drift" | "/gaps" | "/weekly" | "/changes"; label: string }[] = [
+const nav: { to: "/" | "/runs" | "/drift" | "/gaps" | "/weekly" | "/packs" | "/changes"; label: string }[] = [
   { to: "/", label: "Overview" },
   { to: "/runs", label: "Runs" },
   { to: "/drift", label: "Drift" },
   { to: "/gaps", label: "Gaps" },
   { to: "/weekly", label: "Weekly" },
+  { to: "/packs", label: "Packs" },
   { to: "/changes", label: "Provider changes" },
 ];
 
