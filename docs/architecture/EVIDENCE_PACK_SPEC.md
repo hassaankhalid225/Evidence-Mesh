@@ -644,6 +644,43 @@ Each carries its clause tags in the margin (FR-EVD-06; `report.PeriodSections`).
 | O | Signed manifests, time-stamps and raw-data access | Every check outcome, ledger head and hash, and where the raw data lies in the pack |
 | P | Clause map | Every section's clause tags and who supplies it, plus the records only the customer completes (review, risk assessment, statement on validity) |
 
+#### 12.6.1 JSON form (`period-report/v1`)
+
+`emctl report --period DIR --format json` writes the same report as JSON
+(`report.RenderPeriodJSON`; default file `<pack>.report.json`). It is encoded from the same
+`PeriodData` as the HTML and PDF; nothing is recomputed, and like them it is not part of the signed
+pack. Schema: `internal/report/period-report-v1.schema.json` (JSON Schema draft 2020-12, `$id`
+`https://evidencemesh.io/schemas/period-report/v1`), embedded in the binaries
+(`report.PeriodReportSchema`). An incompatible change gets a new schema ID.
+
+| Field | Meaning |
+|---|---|
+| `schema` | `https://evidencemesh.io/schemas/period-report/v1` |
+| `title`, `notice`, `wording` | Fixed title; what the document is and is not; the signed index's `wording` |
+| `pack` | `bundleId`, `indexSchema`, `periodFrom`, `periodTo`, `sealedAt` (RFC 3161 time of the signed index) |
+| `scope.streams` | The streams the pack covers (index `streams`) |
+| `generator` | `name` (`EvidenceMesh`) and `version` (the build version) |
+| `methodology` | Methodology `version` and `document` (`docs/methodology/METHODOLOGY.md`) |
+| `ruleSets` | Rule sets named in the run manifests, sorted |
+| `generatedAt` | When the report was generated (section A's report date) |
+| `totals`, `trustWarnings` | The headline counts and the checks that passed with a warning |
+| `sections` | Exactly the 16 sections A–P above, in that order |
+
+Each section is `{id, letter, title, clauseRefs, clauseNone?, suppliedBy, empty, emptyStatement,
+data}`. `clauseRefs` are the section's clause tags, the same as the HTML/PDF margin (FR-EVD-06);
+when no clause applies, `clauseRefs` is `[]` and `clauseNone.reason` says why (only section P).
+`empty` is true when the section has no period-specific entries; `emptyStatement` then states it
+("None: …"), and is `""` otherwise. `data` holds the section's content with a fixed shape per
+section; a list with no entries is `[]`, and a value that does not exist (a quiet stream's first
+run, an undefined rate) is `null`. Rates keep the report's form (`"96.66%"`, truncated to two
+decimals) next to their `part` and `whole`.
+
+Output is deterministic: fields in a fixed order, no maps, lists in the model's order, two-space
+indentation and one trailing newline. The same pack, trust inputs and report time give the same
+bytes; only `generatedAt` and section A's `reportDate` depend on when the report is made. The
+schema fixes the sections' order, IDs, letters and titles; tests validate real period packs
+against it, lint every section for a clause tag or an explicit none, and pin a golden file.
+
 ## 13. Published ledger heads (`heads.jsonl`, ADR-0009)
 
 Not part of any pack: obtained independently and passed to `emverify --heads` (check P11).

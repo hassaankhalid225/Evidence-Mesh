@@ -95,6 +95,10 @@ development TSA, which are for demos only.
 - `emctl report --period "$EM_PACK_DIR" --out report.html` renders the period report with the
   clause map. Add `--pdf` for a PDF. `--previous <earlier pack>` shows continuity (P10).
   `--heads <heads.jsonl>` shows P11.
+- `emctl report --period "$EM_PACK_DIR" --format json --out report.json` writes the same report
+  as JSON (schema `period-report/v1`, EVIDENCE_PACK_SPEC.md §12.6.1) for your own tools: every
+  section A–P with its clause tags as `clauseRefs`. `--previous` and `--heads` work the same way;
+  `--pdf` is not combined with `--format json`. The default output stays HTML.
 - `emctl templates` writes the unsigned customer templates: end-user requirements, statement of
   completion, change impact assessment, reviewer attestation (`TEMPLATES.md`). Your unit completes
   and signs them; they are not part of the pack.

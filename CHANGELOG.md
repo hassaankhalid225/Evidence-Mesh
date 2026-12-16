@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- Period Validation Evidence Report as JSON: `emctl report --period DIR --format json` writes
+  schema `period-report/v1` (`internal/report/period-report-v1.schema.json`, embedded) from the
+  same model as the HTML and PDF. Every FR-EVD-05 section A–P is present in order with its clause
+  tags as `clauseRefs`, or `[]` with an explicit `clauseNone` reason (FR-EVD-06), plus `empty` and
+  `emptyStatement`. Deterministic bytes (golden test); wording lint on every string; tests validate
+  real period packs against the schema. EVIDENCE_PACK_SPEC.md §12.6.1.
 - Public demo on Vercel (ADR-0015): `scripts/vercel-demo.sh` stages a read-only demo (the real API and web app over a simulated run store, public keys only, a "simulated data" banner) and deploys it with `--deploy`; `deploy/vercel/server` refuses any non-simulated stream or private key.
 - Project brief, Phase 0 research, product concept and PRD, ADR-0000…0005, GATE log.
 - Fixture Definition Language v1 and three simulated fixture sets (mail, chat, files).
