@@ -783,3 +783,33 @@ func TestStatusMeaning(t *testing.T) {
 		}
 	}
 }
+
+// PRD FR-EVD-04 / FR-DRF-06: "Did our configuration change?" answers yes for a changed build
+// digest or dependency list, and no when only the TSA identity differs (it cannot change what a
+// run collects).
+func TestConfigurationAttributionBuildAndTSA(t *testing.T) {
+	cfg := func(build, deps, tsa string) map[string]string {
+		return map[string]string{"recipe": "r", "build": build, "dependencies": deps, "tsa": tsa}
+	}
+	for _, c := range []struct {
+		name    string
+		first   map[string]string
+		answer  string
+		changed []string
+	}{
+		{"build digest", cfg("b2", "d1", "t1"), ConfigChanged, []string{"build"}},
+		{"dependency versions", cfg("b1", "d2", "t1"), ConfigChanged, []string{"dependencies"}},
+		{"TSA only", cfg("b1", "d1", "t2"), ConfigUnchanged, []string{}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := &drift.Ledger{Entries: []drift.Entry{
+				{Observation: drift.Observation{Stream: "s", RunID: "run_a", Verdict: reconcile.Pass, Config: cfg("b1", "d1", "t1")}},
+				{Observation: drift.Observation{Stream: "s", RunID: "run_b", Verdict: reconcile.Fail, Config: c.first}},
+			}}
+			got := configuration(l, "s", "run_b")
+			if got.Answer != c.answer || !reflect.DeepEqual(got.Changed, c.changed) {
+				t.Fatalf("answer %s changed %v, want %s %v", got.Answer, got.Changed, c.answer, c.changed)
+			}
+		})
+	}
+}

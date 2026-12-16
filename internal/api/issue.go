@@ -257,7 +257,7 @@ func compareConfig(baseline, firstSeen string, configs map[string]map[string]str
 	c.Baseline = &b
 	if b.Recorded && c.FirstSeen.Recorded {
 		c.Compared = true
-		c.Changed = nonNilStrings(evidence.DiffFingerprints(b.Components, c.FirstSeen.Components))
+		c.Changed = nonNilStrings(evidence.AttributableChanges(b.Components, c.FirstSeen.Components))
 	}
 	return c
 }
