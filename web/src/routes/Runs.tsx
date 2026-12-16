@@ -17,6 +17,7 @@ import {
   PageHeader,
   secondaryButtonClass,
 } from "../components/Page";
+import { HelpTip } from "../components/HelpTip";
 import { QueryView } from "../components/QueryView";
 import { field, StreamFilter } from "../components/StreamFilter";
 import { Time } from "../components/Time";
@@ -124,9 +125,12 @@ function RunsFilters({ search, providers }: { search: RunsSearch; providers: str
     >
       <StreamFilter value={search.stream} />
       <div className="flex flex-col gap-1">
-        <label htmlFor="filter-verdict" className={labelClass}>
-          Verdict
-        </label>
+        <span className="flex items-center gap-1">
+          <label htmlFor="filter-verdict" className={labelClass}>
+            Verdict
+          </label>
+          <HelpTip term="verdict" />
+        </span>
         <select id="filter-verdict" name="verdict" defaultValue={search.verdict ?? ""} className={inputClass}>
           <option value="">All verdicts</option>
           {VERDICTS.map((v) => (
@@ -273,7 +277,13 @@ export function RunsPage() {
       value: (r) => r.driftSignatures,
       cell: (r) => r.driftSignatures,
     },
-    { id: "driftEvents", header: "Drift events", numeric: true, value: (r) => r.driftEvents, cell: (r) => r.driftEvents },
+    {
+      id: "driftEvents",
+      header: "Drift events",
+      numeric: true,
+      value: (r) => r.driftEvents,
+      cell: (r) => r.driftEvents,
+    },
     { id: "seq", header: "Ledger entry", numeric: true, value: (r) => r.seq, cell: (r) => r.seq },
   ];
 
@@ -330,8 +340,8 @@ export function RunsPage() {
                       </Link>
                     }
                   >
-                    The ledger records no run for this stream, verdict, provider and period. Widen the period or
-                    choose &ldquo;All&rdquo; in a filter.
+                    The ledger records no run for this stream, verdict, provider and period. Widen the period or choose
+                    &ldquo;All&rdquo; in a filter.
                   </Empty>
                 }
               />

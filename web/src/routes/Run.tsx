@@ -13,6 +13,7 @@ import { runQuery } from "../api/queries";
 import { Badge, VerdictBadge } from "../components/Badge";
 import { CopyButton } from "../components/CopyButton";
 import { Hash } from "../components/Hash";
+import { HelpTip } from "../components/HelpTip";
 import { ExternalIcon } from "../components/icons";
 import { LedgerPanel } from "../components/LedgerPanel";
 import {
@@ -30,7 +31,7 @@ import { Time } from "../components/Time";
 
 const route = getRouteApi("/runs/$runId");
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <>
       <dt className="font-semibold">{label}</dt>
@@ -285,7 +286,11 @@ function RunBody({ d }: { d: RunDetail }) {
       </div>
       <VerifyHint d={d} />
 
-      <Section title="Verification" id="verification-heading">
+      <Section
+        title="Verification"
+        id="verification-heading"
+        help={<HelpTip term="verifier" label="a verifier check" />}
+      >
         <div className="space-y-3">
           <VerificationSummary d={d} />
           <TableRegion label="Verifier checks">
@@ -337,7 +342,11 @@ function RunBody({ d }: { d: RunDetail }) {
         </div>
       </Section>
 
-      <Section title="Ledger record" id="ledger-record-heading">
+      <Section
+        title="Ledger record"
+        id="ledger-record-heading"
+        help={<HelpTip term="ledger" label="the drift ledger" />}
+      >
         <Fields>
           <Field label="Stream">
             <code className="font-mono break-all">{d.run.stream}</code>
@@ -462,7 +471,14 @@ function RunBody({ d }: { d: RunDetail }) {
               <Field label="Result hash">
                 <Hash value={m.resultHash} what="result hash" />
               </Field>
-              <Field label="Configuration fingerprint">
+              <Field
+                label={
+                  <>
+                    Configuration fingerprint{" "}
+                    <HelpTip term="fingerprint" label="a configuration fingerprint" />
+                  </>
+                }
+              >
                 <Hash value={m.configurationFingerprint} what="configuration fingerprint" />{" "}
                 <span className="text-muted">
                   ({m.configurationComponents.length} components)
@@ -603,6 +619,7 @@ export function RunPage() {
             Run <span className="font-mono text-xl break-all">{runId}</span>
           </>
         }
+        summary="This run's verdict, findings, verifier checks and downloads."
         actions={<CopyButton value={runId} what="run ID" className="h-8 w-8 border border-border-strong" />}
       >
         The ledger&apos;s record of this run, a summary of its signed manifest,

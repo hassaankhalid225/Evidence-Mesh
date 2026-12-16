@@ -295,7 +295,7 @@ export function ChangesPage() {
   const filtered = Boolean(search.candidates || search.source);
   return (
     <>
-      <PageHeader title="Provider changes">
+      <PageHeader title="Provider changes" summary="What providers announced about their APIs.">
         <p>
           What providers published about their APIs (changelog items and API description differences), recorded by the
           change watcher in a hash-chained log, newest first. A drift candidate is something for a person to read, not a

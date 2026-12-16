@@ -12,9 +12,12 @@ export function PageHeader({
   summary,
   actions,
   eyebrow,
+  help,
   children,
 }: {
   title: ReactNode;
+  /** An inline help button (HelpTip), shown after the heading, outside it. */
+  help?: ReactNode;
   /** One plain sentence: what this page shows. */
   summary?: ReactNode;
   actions?: ReactNode;
@@ -26,13 +29,16 @@ export function PageHeader({
     <div className="mb-6 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
       <div className="min-w-0 max-w-4xl flex-1 space-y-1.5">
         {eyebrow ? <p className="text-xs font-semibold tracking-wide text-muted uppercase">{eyebrow}</p> : null}
-        <h1
-          id="page-title"
-          tabIndex={-1}
-          className="text-2xl leading-tight font-semibold tracking-tight text-fg focus:outline-none"
-        >
-          {title}
-        </h1>
+        <div className="flex items-center gap-1.5">
+          <h1
+            id="page-title"
+            tabIndex={-1}
+            className="text-2xl leading-tight font-semibold tracking-tight text-fg focus:outline-none"
+          >
+            {title}
+          </h1>
+          {help}
+        </div>
         {summary ? <p className="text-base text-fg">{summary}</p> : null}
         {children ? <div className="max-w-3xl space-y-2 text-sm text-muted">{children}</div> : null}
       </div>
@@ -48,6 +54,7 @@ export function Section({
   children,
   actions,
   description,
+  help,
   plain = false,
 }: {
   title: string;
@@ -55,6 +62,8 @@ export function Section({
   children: ReactNode;
   actions?: ReactNode;
   description?: ReactNode;
+  /** An inline help button (HelpTip), shown after the heading, outside it. */
+  help?: ReactNode;
   /** No card frame (for sections that are only a table or a list of cards). */
   plain?: boolean;
 }) {
@@ -65,9 +74,12 @@ export function Section({
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h2 id={id} className="text-base font-semibold text-fg">
-            {title}
-          </h2>
+          <div className="flex items-center gap-1">
+            <h2 id={id} className="text-base font-semibold text-fg">
+              {title}
+            </h2>
+            {help}
+          </div>
           {description ? <p className="mt-0.5 max-w-3xl text-sm text-muted">{description}</p> : null}
         </div>
         {actions ? <div className="em-no-print flex flex-wrap items-center gap-2">{actions}</div> : null}
@@ -118,7 +130,8 @@ export function Empty({ children, title, action }: { children: ReactNode; title?
 export const cardClass = "rounded-lg border border-border bg-bg shadow-card";
 
 /** A filter bar: the server-side filters of a list. */
-export const filterBarClass = "mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-border bg-bg p-4 shadow-card";
+export const filterBarClass =
+  "mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-border bg-bg p-4 shadow-card";
 
 export const inputClass =
   "min-h-9 rounded-md border border-border-strong bg-bg px-2.5 py-1.5 text-sm text-fg placeholder:text-muted";
@@ -150,7 +163,11 @@ export function Field({ label, children }: { label: ReactNode; children: ReactNo
 }
 
 /** Summary tiles (counts). */
-export function Tiles({ tiles }: { tiles: { label: string; value: ReactNode; hint?: ReactNode; tone?: "fail" | "warn" }[] }) {
+export function Tiles({
+  tiles,
+}: {
+  tiles: { label: string; value: ReactNode; hint?: ReactNode; tone?: "fail" | "warn" }[];
+}) {
   return (
     <dl className="mb-(--em-gap) grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
       {tiles.map((t) => (

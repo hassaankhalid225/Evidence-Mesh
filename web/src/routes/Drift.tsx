@@ -14,6 +14,7 @@ import {
   secondaryButtonClass,
   Section,
 } from "../components/Page";
+import { HelpTip } from "../components/HelpTip";
 import { QueryView } from "../components/QueryView";
 import { DataTable, type Column } from "../components/DataTable";
 import { SavedViews } from "../components/ListControls";
@@ -208,7 +209,7 @@ export function DriftPage() {
 
   return (
     <>
-      <PageHeader title="Drift">
+      <PageHeader title="Drift" summary="Findings that appeared, repeated or went away across the runs of a stream.">
         Drift detected across runs of the same test stream, replayed from the verified ledger with fixed rules: a
         finding signature is suspected when it first appears, confirmed when it persists, resolved when it disappears,
         and flaky when its presence keeps flipping. These are test results, not statements about the provider.
@@ -235,9 +236,12 @@ export function DriftPage() {
           }}
         >
           <div className="flex flex-col gap-1">
-            <label htmlFor="filter-status" className="text-xs font-semibold">
-              Issue status
-            </label>
+            <span className="flex items-center gap-1">
+              <label htmlFor="filter-status" className="text-xs font-semibold">
+                Issue status
+              </label>
+              <HelpTip term="driftStatus" label="a drift status" />
+            </span>
             <select id="filter-status" name="status" defaultValue={status} className={inputClass}>
               {ISSUE_STATUSES.map((s) => (
                 <option key={s} value={s}>

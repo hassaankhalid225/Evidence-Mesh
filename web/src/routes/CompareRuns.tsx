@@ -166,7 +166,11 @@ function RunsCompared({ da, db }: { da: RunDetail; db: RunDetail }) {
                 {d.verification.ok ? <Badge tone="pass">verifies</Badge> : <Badge tone="fail">does not verify</Badge>}
               </td>
               <td className={td}>
-                <Hash value={d.manifest?.configurationFingerprint ?? ""} empty="not shown" what="configuration fingerprint" />
+                <Hash
+                  value={d.manifest?.configurationFingerprint ?? ""}
+                  empty="not shown"
+                  what="configuration fingerprint"
+                />
               </td>
             </tr>
           ))}
@@ -443,7 +447,7 @@ export function CompareRunsPage() {
       <p className="mb-2 text-sm">
         <Link to="/runs">All runs</Link>
       </p>
-      <PageHeader title="Compare runs">
+      <PageHeader title="Compare runs" summary="What changed on our side between two runs.">
         The configuration fingerprints of any two runs, component by component, from each run&apos;s signed manifest as
         the server verified it on this request. A component that changed says EvidenceMesh&apos;s own configuration (or
         the test&apos;s fixture, recipe or tenant settings) differs between the runs; it is not a test result.

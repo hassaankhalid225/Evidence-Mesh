@@ -13,6 +13,7 @@ import { WeeklyPage } from "./routes/Weekly";
 import { PacksPage } from "./routes/Packs";
 import { AlertDeliveriesPage, AlertDeliveryPage } from "./routes/AlertDeliveries";
 import { SettingsPage } from "./routes/Settings";
+import { HelpPage } from "./routes/Help";
 import { ISO_WEEK_RE } from "./lib/isoweek";
 import { isUtcDate } from "./lib/period";
 import { nonNegInt, oneOf, parseSearch, str, stringifySearch } from "./lib/search";
@@ -214,6 +215,8 @@ const alertDeliveryRoute = createRoute({
   component: AlertDeliveryPage,
 });
 
+const helpRoute = createRoute({ getParentRoute: () => rootRoute, path: "/help", component: HelpPage });
+
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/settings", component: SettingsPage });
 
 const routeTree = rootRoute.addChildren([
@@ -229,6 +232,7 @@ const routeTree = rootRoute.addChildren([
   changesRoute,
   alertDeliveriesRoute,
   alertDeliveryRoute,
+  helpRoute,
   settingsRoute,
 ]);
 

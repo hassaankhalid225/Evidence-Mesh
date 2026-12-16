@@ -142,7 +142,10 @@ describe("Tables: columns and CSV export", () => {
     fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
     expect(click).toHaveBeenCalledTimes(1);
     const text = await defined(blobs[0]).text();
-    const lines = text.replace(/^\uFEFF/, "").trimEnd().split("\r\n");
+    const lines = text
+      .replace(/^\uFEFF/, "")
+      .trimEnd()
+      .split("\r\n");
     expect(lines[0]).toBe('Run,"Time (manifest, RFC 3161)",Stream,Verdict,Drift signatures,Drift events,Ledger entry');
     expect(lines).toHaveLength(2);
     expect(lines[1]).toContain(fx.RUN_FAIL);

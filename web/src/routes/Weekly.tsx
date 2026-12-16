@@ -354,7 +354,10 @@ export function WeeklyPage() {
   const report = useQuery(weeklyQuery(search.week ? { week: search.week } : {}));
   return (
     <>
-      <PageHeader title="Weekly Drift Report">
+      <PageHeader
+        title="Weekly Drift Report"
+        summary="One week of test results per stream, as a report you can download."
+      >
         One ISO week (UTC) of test results per stream, computed by the server from the verified ledger and, when
         configured, the verified provider change log. Without a chosen week, the last complete week is shown.
       </PageHeader>

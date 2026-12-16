@@ -24,6 +24,7 @@ import {
   th,
   thNum,
 } from "../components/Page";
+import { HelpTip } from "../components/HelpTip";
 import { QueryView } from "../components/QueryView";
 import { field } from "../components/StreamFilter";
 import { Time } from "../components/Time";
@@ -583,8 +584,8 @@ function PreviewBody({ p }: { p: PackPreview }) {
       <Section title="Known-limitations registry" id="pack-limits-heading">
         <p className="text-sm">
           Registry <code className="font-mono">{p.limitationsRegistry.version}</code>, hash{" "}
-          <Hash value={p.limitationsRegistry.hash} empty="not available" what="limitations registry hash" />. Each run&apos;s signed plan lists the
-          limitations that run applied.
+          <Hash value={p.limitationsRegistry.hash} empty="not available" what="limitations registry hash" />. Each
+          run&apos;s signed plan lists the limitations that run applied.
         </p>
       </Section>
       <blockquote className="mb-6 border-l-4 border-border-strong pl-3 text-sm">{p.wording}</blockquote>
@@ -614,7 +615,11 @@ export function PacksPage() {
   const search = route.useSearch();
   return (
     <>
-      <PageHeader title="Period Validation Evidence Pack">
+      <PageHeader
+        title="Period Validation Evidence Pack"
+        summary="Preview the validation evidence of a period before it is built."
+        help={<HelpTip term="periodPack" label="a period pack" />}
+      >
         Preview what a period pack would contain: every run of the chosen days and streams, with its verdict, and the
         commands that build and check the pack. The server only reads; the pack is built and signed by{" "}
         <code className="font-mono">emctl bundle</code> on a machine that holds the publisher&apos;s signing key.

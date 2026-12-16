@@ -9,6 +9,7 @@ import { GapIcon } from "../components/icons";
 import { LedgerPanel } from "../components/LedgerPanel";
 import { Empty, PageHeader, Section, TableRegion, td, tdNum, th, thNum } from "../components/Page";
 import { ProblemAlert } from "../components/Problem";
+import { HelpTip } from "../components/HelpTip";
 import { QueryView } from "../components/QueryView";
 import { Time } from "../components/Time";
 import { splitStream } from "../lib/format";
@@ -421,14 +422,18 @@ export function OverviewPage() {
   const ledgerBroken = streams.error instanceof ApiError && streams.error.problemName === "ledger-unverified";
   return (
     <>
-      <PageHeader title="Overview">
+      <PageHeader title="Overview" summary="The latest test result for every provider and evidence type.">
         Test results per test stream, computed from the drift ledger after it verified completely on this request.
       </PageHeader>
       <QueryView query={streams} label="stream summaries">
         {(data) => (
           <>
             <Totals streams={data.streams} />
-            <Section title="Provider × evidence type" id="matrix-heading">
+            <Section
+              title="Provider × evidence type"
+              id="matrix-heading"
+              help={<HelpTip term="verdict" label="a verdict" />}
+            >
               <MatrixTable streams={data.streams} />
             </Section>
             <Section title="Test streams" id="streams-heading">

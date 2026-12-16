@@ -22,7 +22,7 @@ test.describe("User control", () => {
 
     await page.reload();
     await pageReady(page, "Runs");
-    await expect(page.getByLabel("Verdict")).toHaveValue("FAIL");
+    await expect(page.getByLabel("Verdict", { exact: true })).toHaveValue("FAIL");
     await expect(page.getByRole("searchbox", { name: "Search runs" })).toHaveValue("chat");
     await expect(table.getByRole("columnheader", { name: /ledger entry/i })).toHaveAttribute("aria-sort", "ascending");
     await expect(page.getByText("2 runs ticked.")).toBeVisible();

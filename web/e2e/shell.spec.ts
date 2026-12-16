@@ -67,6 +67,30 @@ test.describe("App shell", () => {
     await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
   });
 
+  test("Getting started and inline help: keyboard operable, no serious axe violations in light and dark", async ({
+    page,
+  }) => {
+    await page.goto("/help");
+    await pageReady(page, "Getting started");
+    await expectNoSeriousA11yViolations(page, "Getting started");
+    await page.goto("/runs");
+    await pageReady(page, "Runs");
+    const tip = page.getByRole("button", { name: "What is verdict?" });
+    await tip.focus();
+    await page.keyboard.press("Enter");
+    await expect(tip).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByText(/decided only by fixed, versioned rules/)).toBeVisible();
+    await expectNoSeriousA11yViolations(page, "inline help open");
+    await page.keyboard.press("Escape");
+    await expect(tip).toHaveAttribute("aria-expanded", "false");
+    await expect(tip).toBeFocused();
+    await page.getByRole("combobox", { name: "Theme" }).selectOption("dark");
+    await page.goto("/help");
+    await pageReady(page, "Getting started");
+    await expectNoSeriousA11yViolations(page, "Getting started (dark)");
+    await page.getByRole("combobox", { name: "Theme" }).selectOption("system");
+  });
+
   test.describe("on a phone (390 x 844)", () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
     test("the sidebar is a drawer: opened from the menu button, closed with Escape, page inert meanwhile", async ({

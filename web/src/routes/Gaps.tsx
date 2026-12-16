@@ -65,7 +65,7 @@ export function GapsPage() {
   const control = useTableControl();
   return (
     <>
-      <PageHeader title="Gaps">
+      <PageHeader title="Gaps" summary="Scheduled test slots that had no run.">
         Scheduled slots of a stream that had no run. Gaps are recorded in the ledger so missing days stay visible; they
         are never listed as runs.
       </PageHeader>

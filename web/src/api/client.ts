@@ -94,13 +94,22 @@ export class ApiError extends Error {
   readonly problem: ProblemDetails | null;
   /** The request path (relative). */
   readonly path: string;
+  /** The server's request ID (X-Request-Id response header), when it sent one: quote it to the operator. */
+  readonly requestId: string | null;
 
-  constructor(message: string, status: number, problem: ProblemDetails | null, path: string) {
+  constructor(
+    message: string,
+    status: number,
+    problem: ProblemDetails | null,
+    path: string,
+    requestId: string | null = null,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.problem = problem;
     this.path = path;
+    this.requestId = requestId;
   }
 
   get problemName(): string {
@@ -133,6 +142,12 @@ export function apiUrl(path: string, query?: Record<string, string | number | bo
 }
 
 /** GETs JSON from the API. Throws ApiError for anything but a 2xx JSON response. */
+/** The X-Request-Id header, when present and printable (at most 128 characters). */
+function requestIdOf(res: Response): string | null {
+  const v = res.headers.get("X-Request-Id");
+  return v && /^[\x21-\x7e]{1,128}$/.test(v) ? v : null;
+}
+
 export async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
@@ -149,6 +164,7 @@ export async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> 
     throw new ApiError("The API could not be reached.", 0, null, url);
   }
   const contentType = res.headers.get("Content-Type") ?? "";
+  const requestId = requestIdOf(res);
   if (!res.ok) {
     let problem: ProblemDetails | null = null;
     if (contentType.includes("application/problem+json") || contentType.includes("application/json")) {
@@ -159,15 +175,15 @@ export async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> 
         // not a problem document; reported with the status only
       }
     }
-    throw new ApiError(problem?.detail ?? `HTTP ${res.status}`, res.status, problem, url);
+    throw new ApiError(problem?.detail ?? `HTTP ${res.status}`, res.status, problem, url, requestId);
   }
   if (!contentType.includes("application/json")) {
-    throw new ApiError(`Unexpected response type "${contentType}".`, res.status, null, url);
+    throw new ApiError(`Unexpected response type "${contentType}".`, res.status, null, url, requestId);
   }
   try {
     return (await res.json()) as T;
   } catch {
-    throw new ApiError("The response is not valid JSON.", res.status, null, url);
+    throw new ApiError("The response is not valid JSON.", res.status, null, url, requestId);
   }
 }
 

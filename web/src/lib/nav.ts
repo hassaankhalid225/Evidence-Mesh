@@ -11,6 +11,7 @@ export type NavPath =
   | "/packs"
   | "/changes"
   | "/alerts"
+  | "/help"
   | "/settings";
 
 export type NavIconName =
@@ -117,6 +118,13 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Help and settings",
     items: [
       {
+        to: "/help",
+        label: "Getting started",
+        description: "What the dashboard shows, the usual path, and what each term means",
+        icon: "help",
+        key: "h",
+      },
+      {
         to: "/settings",
         label: "Settings",
         description: "Theme, density, time zone, page size and saved views (this browser only)",
@@ -130,7 +138,7 @@ export const NAV_GROUPS: NavGroup[] = [
 export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 
 /** Pages an External Auditor (grant only, no "read") can use: the rest answer 403. */
-export const AUDITOR_PATHS: readonly NavPath[] = ["/settings"];
+export const AUDITOR_PATHS: readonly NavPath[] = ["/help", "/settings"];
 
 export function navItem(to: NavPath): NavItem {
   const item = NAV_ITEMS.find((n) => n.to === to);

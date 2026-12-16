@@ -246,7 +246,9 @@ export function AlertDeliveriesPage() {
   const control = useTableControl();
   return (
     <>
-      <PageHeader title="Alert deliveries">{pageIntro}</PageHeader>
+      <PageHeader title="Alert deliveries" summary="Alerts sent to webhooks, chat and email, and whether they arrived.">
+        {pageIntro}
+      </PageHeader>
       <div className={filterBarClass}>
         <form
           role="search"
