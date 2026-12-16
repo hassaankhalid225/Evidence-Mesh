@@ -334,12 +334,9 @@ func WeeklyJSON(w *Weekly) ([]byte, error) {
 // RenderWeeklyHTML renders the report and refuses output that breaks the wording rules.
 func RenderWeeklyHTML(w *Weekly) ([]byte, error) {
 	t, err := template.New("weekly.html.tmpl").Funcs(template.FuncMap{
-		"day": func(s string) string { return strings.Replace(strings.TrimSuffix(s, "Z"), "T", " ", 1) + " UTC" },
-		"statusLabel": func(s string) string {
-			return map[string]string{WeeklyDriftDetected: "Drift detected", WeeklyUnderConfirmation: "Under confirmation",
-				WeeklyPass: "Pass", WeeklyInconclusive: "Inconclusive", WeeklyNotTested: "Not tested"}[s]
-		},
-		"join": strings.Join,
+		"day":         utcDay,
+		"statusLabel": weeklyStatusLabel,
+		"join":        strings.Join,
 	}).ParseFS(templates, "templates/weekly.html.tmpl", "templates/style.tmpl")
 	if err != nil {
 		return nil, err
@@ -352,4 +349,10 @@ func RenderWeeklyHTML(w *Weekly) ([]byte, error) {
 		return nil, fmt.Errorf("report: forbidden wording in weekly report: %v", v)
 	}
 	return buf.Bytes(), nil
+}
+
+// weeklyStatusLabel is the display label of a weekly stream status.
+func weeklyStatusLabel(s string) string {
+	return map[string]string{WeeklyDriftDetected: "Drift detected", WeeklyUnderConfirmation: "Under confirmation",
+		WeeklyPass: "Pass", WeeklyInconclusive: "Inconclusive", WeeklyNotTested: "Not tested"}[s]
 }

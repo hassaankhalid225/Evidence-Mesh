@@ -9,6 +9,7 @@ import (
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/report"
+	"github.com/hassaankhalid225/evidence-mesh/internal/report/pdf"
 )
 
 func TestWeeklyCommand(t *testing.T) {
@@ -48,6 +49,16 @@ func TestWeeklyCommand(t *testing.T) {
 	if err != nil || !strings.Contains(string(h), "sim/chat/sim-chat-core/sim-list-all") {
 		t.Fatalf("html: %v", err)
 	}
+	p, err := os.ReadFile(filepath.Join(out, "weekly-"+week+".pdf")) // #nosec G304 -- test temp dir
+	if err != nil || !strings.HasPrefix(string(p), "%PDF-") || !strings.Contains(stdout, "weekly-"+week+".pdf") {
+		t.Fatalf("pdf: %v %q", err, stdout)
+	}
+	if err := pdf.Validate(p); err != nil {
+		t.Fatal(err)
+	}
+	if pages, err := pdf.ExtractText(p); err != nil || !strings.Contains(strings.Join(pages, "\n"), "sim/chat/sim-chat-core/sim-list-all") {
+		t.Fatalf("pdf text: %v", err)
+	}
 
 	// The same report from --ledger is byte-identical.
 	out2 := filepath.Join(dir, "reports2")
@@ -57,6 +68,9 @@ func TestWeeklyCommand(t *testing.T) {
 	j2, _ := os.ReadFile(filepath.Join(out2, "weekly-"+week+".json")) // #nosec G304 -- test temp dir
 	if string(j) != string(j2) {
 		t.Error("--ledger and --store reports differ")
+	}
+	if p2, _ := os.ReadFile(filepath.Join(out2, "weekly-"+week+".pdf")); string(p) != string(p2) { // #nosec G304 -- test temp dir
+		t.Error("--ledger and --store PDFs differ")
 	}
 
 	// The following week has no runs.
@@ -103,7 +117,7 @@ func TestScheduleWritesWeekly(t *testing.T) {
 	if out := run("2026-12-15T09:00:00Z", reports); !strings.Contains(out, "weekly   2026-W50:") {
 		t.Fatalf("first job: %q", out)
 	}
-	for _, f := range []string{"weekly-2026-W50.json", "weekly-2026-W50.html"} {
+	for _, f := range []string{"weekly-2026-W50.json", "weekly-2026-W50.html", "weekly-2026-W50.pdf"} {
 		if _, err := os.Stat(filepath.Join(reports, f)); err != nil {
 			t.Fatal(err)
 		}
@@ -111,6 +125,31 @@ func TestScheduleWritesWeekly(t *testing.T) {
 	// Written once per week.
 	if out := run("2026-12-15T09:15:00Z", reports); strings.Contains(out, "weekly ") {
 		t.Fatalf("second job wrote again: %q", out)
+	}
+	// A missing PDF (interrupted write, or a report from before PDF output) is rendered from the
+	// JSON already there, and it is the same file the report command wrote.
+	pdfPath := filepath.Join(reports, "weekly-2026-W50.pdf")
+	orig, err := os.ReadFile(pdfPath) // #nosec G304 -- test temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(pdfPath); err != nil {
+		t.Fatal(err)
+	}
+	if out := run("2026-12-15T09:30:00Z", reports); !strings.Contains(out, "PDF written from the existing JSON") {
+		t.Fatalf("PDF backfill: %q", out)
+	}
+	if again, err := os.ReadFile(pdfPath); err != nil || string(again) != string(orig) { // #nosec G304 -- test temp dir
+		t.Fatalf("PDF from the JSON differs from the PDF from the ledger: %v", err)
+	}
+	if err := os.Remove(pdfPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(reports, "weekly-2026-W50.json"), []byte(`{"schema":"other"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := run("2026-12-15T09:45:00Z", reports); !strings.Contains(out, "weekly   2026-W50 PDF not written (will retry)") {
+		t.Fatalf("bad JSON: %q", out)
 	}
 	// A failure is reported and does not stop collection.
 	blocked := filepath.Join(dir, "blocked")

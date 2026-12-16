@@ -7,9 +7,10 @@ collection method and has to show, week by week, that someone checked it.
 The report contains **test results**. It is not a statement that any method or tool is fit for
 purpose and not a statement about any provider's product quality; every report carries that note.
 
-Code: `internal/report/weekly.go`, `internal/report/templates/weekly.html.tmpl`;
-commands: `emctl weekly`, `emctl schedule --weekly-out DIR`; API: `GET /api/v1/weekly` (JSON) and
-`GET /api/v1/weekly/report` (HTML), computed on each request (`docs/architecture/API.md`).
+Code: `internal/report/weekly.go`, `internal/report/templates/weekly.html.tmpl`,
+`internal/report/pdfreport.go` (PDF, ADR-0011); commands: `emctl weekly`, `emctl schedule
+--weekly-out DIR`; API: `GET /api/v1/weekly` (JSON) and `GET /api/v1/weekly/report` (HTML),
+computed on each request (`docs/architecture/API.md`).
 
 ## 1. What goes in
 
@@ -63,10 +64,20 @@ anyone holding that ledger can recompute it with `emctl weekly`.
 
 ## 4. Output
 
-`<out>/weekly-<week>.json` (schema `https://evidencemesh.io/schemas/weekly-drift-report/v1`) and
-`<out>/weekly-<week>.html`. The HTML is self-contained (inline CSS, no scripts, no external
-resources; it passes the same lint as the other reports) and prints cleanly, so a PDF is one
-"Print to PDF" away. A server-side PDF is not built (§6).
+`<out>/weekly-<week>.html`, `<out>/weekly-<week>.json` (schema
+`https://evidencemesh.io/schemas/weekly-drift-report/v1`) and `<out>/weekly-<week>.pdf`, written in
+that order after all three are rendered. The HTML is self-contained (inline CSS, no scripts, no
+external resources). The PDF (A4, ADR-0011) has the same content, a running header, "Page N of M"
+and the scope note in the footer of every page. Both pass the same wording lint as the other
+reports.
+
+The PDF is deterministic: it is rendered from the report data alone (no clock; the weekly report
+has no generation date, so the PDF has no `/CreationDate`; the file identifier is a hash of the
+content), so the same ledger gives a byte-identical PDF, and its SHA-256 can be recorded. Rendering
+the PDF from the JSON file gives the same bytes. The PDF uses the standard PDF fonts with their
+Latin character set: `→` is written `->`, and characters outside the set (for example CJK or emoji
+in a provider change title) appear as `[U+XXXX]`, with a note at the end of the report; the JSON
+and HTML keep the original text. The PDF is **not** PDF/A (ADR-0011 lists what is missing).
 
 JSON outline:
 
@@ -92,13 +103,17 @@ bin/emctl schedule --spec fixtures/schedules/sim-daily.yaml --store .em/store --
 
 `emctl schedule --weekly-out` writes the report of the last complete week by the scheduler clock,
 unless `weekly-<week>.json` is already there (the HTML is written first, so a present JSON file
-means both are complete). Failures are printed (`weekly   2026-W50 not written (will retry)`) and
-retried after the next job; they never stop test collection.
+means the HTML is complete too). If the JSON is there but the PDF is not (an interrupted write, or a
+week reported before PDF output existed), the PDF is rendered from that JSON
+(`weekly   2026-W50: PDF written from the existing JSON -> …`). Failures are printed
+(`weekly   2026-W50 not written (will retry)`, or `… PDF not written (will retry)`) and retried
+after the next job; they never stop test collection.
 
 ## 6. Not built yet
 
-- **PDF output.** FR-ALR-04 asks for PDF + JSON. The HTML is print-ready; a PDF renderer with no
-  browser dependency is still open.
+- **PDF/A.** The PDF (built, ADR-0011) does not embed its fonts and has no XMP metadata or
+  output intent, so it is not PDF/A; that is a documented follow-up.
+- **PDF from the API.** `GET /api/v1/weekly` serves JSON and HTML only.
 - **Delivery.** The report is written to files. Sending it (email, chat, API) is future work, as
   for alerts (`ALERTS.md` §5).
 - **Per-subscription reports.** v1 has one run store per customer; per-subscription filtering

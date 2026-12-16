@@ -157,8 +157,9 @@ a failure is printed and retried later, and never stops test collection.
   `watch    N source(s): … new change(s), … drift candidate(s), … failed`
   (`CHANGE_WATCHER.md` §7).
 - `--weekly-out DIR` writes the Weekly Drift Report of the last complete ISO week (by the scheduler
-  clock) into `DIR` once, so a report appears after the first job of each Monday (UTC). The output
-  line is `weekly   2026-W50: … drift detected, … under confirmation, … not tested -> …html`
+  clock) into `DIR` once (HTML, JSON and PDF), so a report appears after the first job of each
+  Monday (UTC). The output line is
+  `weekly   2026-W50: … drift detected, … under confirmation, … not tested -> …html`
   (`WEEKLY_REPORT.md`).
 
 ## 7. What is not built yet

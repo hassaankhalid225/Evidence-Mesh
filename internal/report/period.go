@@ -149,16 +149,11 @@ func summariseFindings(fs []reconcile.Finding) (int, string) {
 // RenderPeriodHTML renders the period report and refuses output that breaks the wording rules.
 func RenderPeriodHTML(d *PeriodData) ([]byte, error) {
 	t, err := template.New("period.html.tmpl").Funcs(template.FuncMap{
-		"lower": strings.ToLower,
-		"short": func(s string) string {
-			if len(s) > 20 {
-				return s[:20] + "…"
-			}
-			return s
-		},
+		"lower":     strings.ToLower,
+		"short":     func(s string) string { return shorten(s, 20) },
 		"join":      strings.Join,
 		"pct":       pct,
-		"day":       func(s string) string { return strings.Replace(strings.TrimSuffix(s, "Z"), "T", " ", 1) + " UTC" },
+		"day":       utcDay,
 		"label":     func(s drift.Status) string { return strings.ToUpper(string(s)) },
 		"gapReason": gapReason,
 	}).ParseFS(templates, "templates/period.html.tmpl", "templates/style.tmpl")
