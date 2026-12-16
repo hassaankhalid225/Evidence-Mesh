@@ -4,8 +4,8 @@ import (
 	"crypto/ed25519"
 	"crypto/x509"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -37,15 +37,19 @@ func (t Trust) SignerValidAt(keyID string, at time.Time) error {
 }
 
 // ResolveTrust applies the same rules as Verify (V01, V04) to a directory with keys/ and tsa/.
-func ResolveTrust(dir string, opts VerifyOptions) Trust {
+func ResolveTrust(dir string, opts VerifyOptions) Trust { return ResolveTrustFS(os.DirFS(dir), opts) }
+
+// ResolveTrustFS is ResolveTrust for a pack held by fsys (a directory, or the in-memory copy of a
+// ZIP archive).
+func ResolveTrustFS(fsys fs.FS, opts VerifyOptions) Trust {
 	t := Trust{Keys: map[string]ed25519.PublicKey{}}
 	shipped := map[string]ed25519.PublicKey{}
-	entries, _ := os.ReadDir(filepath.Join(dir, DirKeys))
+	entries, _ := fs.ReadDir(fsys, DirKeys)
 	for _, e := range entries {
 		if DirKeys+"/"+e.Name() == FileKeyHistory {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(dir, DirKeys, e.Name()))
+		b, err := fs.ReadFile(fsys, DirKeys+"/"+e.Name())
 		var pub ed25519.PublicKey
 		if err == nil {
 			pub, err = ParsePublicKeyPEM(b)
@@ -63,7 +67,7 @@ func ResolveTrust(dir string, opts VerifyOptions) Trust {
 		t.Keys, t.KeysShipped = shipped, true
 	}
 	t.Roots = opts.TSARoots
-	if b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(FileTSARoot))); err == nil {
+	if b, err := fs.ReadFile(fsys, FileTSARoot); err == nil {
 		pool, perr := PoolFromPEM(b)
 		if perr != nil {
 			t.RootErr = perr
@@ -75,7 +79,7 @@ func ResolveTrust(dir string, opts VerifyOptions) Trust {
 	if t.KeysShipped {
 		anchors = nil
 	}
-	t.History, t.HistorySource, t.HistoryErr = resolveKeyHistory(dir, opts, anchors, t.Roots)
+	t.History, t.HistorySource, t.HistoryErr = resolveKeyHistory(fsys, opts, anchors, t.Roots)
 	if t.History != nil {
 		merged := map[string]ed25519.PublicKey{}
 		for id, k := range t.Keys {

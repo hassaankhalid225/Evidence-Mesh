@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -147,6 +148,53 @@ func (s Dir) List() ([]string, error) {
 	err := filepath.WalkDir(s.Root, func(p string, de os.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if !de.IsDir() && validDigest(de.Name()) {
+			out = append(out, de.Name())
+		}
+		return nil
+	})
+	sort.Strings(out)
+	return out, err
+}
+
+// ErrReadOnly is returned by Put on a read-only store.
+var ErrReadOnly = errors.New("capture: read-only store")
+
+// FS is a read-only Store over a file system laid out like Dir (<d[0:2]>/<d> at its root): a
+// pack's captures/ directory read through os.DirFS, or inside the in-memory copy of a ZIP archive
+// (internal/packzip). Get re-hashes on every read, as Dir does; List lists every file whose name
+// is a digest, wherever it sits, as Dir does, so a misplaced capture still shows up.
+type FS struct{ FS fs.FS }
+
+// Put always fails: an FS store is read-only.
+func (s FS) Put([]byte) (string, error) { return "", ErrReadOnly }
+
+func (s FS) Get(digest string) ([]byte, error) {
+	if !validDigest(digest) {
+		return nil, fmt.Errorf("capture: invalid digest %q", digest)
+	}
+	b, err := fs.ReadFile(s.FS, digest[:2]+"/"+digest)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, digest)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("capture: read: %w", err)
+	}
+	if Digest(b) != digest {
+		return nil, fmt.Errorf("%w: %s", ErrCorrupt, digest)
+	}
+	return b, nil
+}
+
+func (s FS) List() ([]string, error) {
+	var out []string
+	err := fs.WalkDir(s.FS, ".", func(_ string, de fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
 			return err

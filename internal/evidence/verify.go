@@ -7,8 +7,8 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -78,10 +78,14 @@ func (r *Report) warn(id, title, detail string) {
 
 // Verify checks a pack directory completely and offline. It never stops at the first failure: the
 // report lists every check so an examiner can see exactly what holds and what does not.
-func Verify(dir string, opts VerifyOptions) *Report {
+func Verify(dir string, opts VerifyOptions) *Report { return VerifyFS(os.DirFS(dir), opts) }
+
+// VerifyFS is Verify for a pack held by fsys: a directory (os.DirFS), or the in-memory copy of a
+// ZIP archive (internal/packzip), so that the bytes verified are exactly the archive's bytes.
+func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 	rep := &Report{}
 	read := func(rel string) []byte {
-		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		b, err := fs.ReadFile(fsys, rel)
 		if err != nil {
 			rep.add("V00", "read "+rel, false, err.Error())
 			return nil
@@ -97,7 +101,7 @@ func Verify(dir string, opts VerifyOptions) *Report {
 	// Shipped keys are always checked for consistency (file name = key ID), even when not trusted.
 	shipped := map[string]ed25519.PublicKey{}
 	badKeys := []string{}
-	entries, _ := os.ReadDir(filepath.Join(dir, DirKeys))
+	entries, _ := fs.ReadDir(fsys, DirKeys)
 	for _, e := range entries {
 		if DirKeys+"/"+e.Name() == FileKeyHistory {
 			continue
@@ -125,7 +129,7 @@ func Verify(dir string, opts VerifyOptions) *Report {
 	if len(opts.TrustedKeys) == 0 {
 		anchors = nil // shipped trust: the history's root is accepted as is (V01 already warns)
 	}
-	hist, histSrc, histErr := resolveKeyHistory(dir, opts, anchors, earlyRoots(dir, opts))
+	hist, histSrc, histErr := resolveKeyHistory(fsys, opts, anchors, earlyRoots(fsys, opts))
 	if hist != nil {
 		merged := map[string]ed25519.PublicKey{}
 		for id, k := range trusted {
@@ -138,8 +142,8 @@ func Verify(dir string, opts VerifyOptions) *Report {
 	}
 
 	// 2. Plan and manifest signatures + canonical payloads.
-	planPayload, planEnv := verifyEnvelopeFile(rep, "V02", "Plan signature", read(FilePlanEnvelope), PayloadTypePlan, trusted, DirResolver(dir))
-	manPayload, manEnv := verifyEnvelopeFile(rep, "V03", "Manifest signature", read(FileManifestEnvelope), PayloadTypeManifest, trusted, DirResolver(dir))
+	planPayload, planEnv := verifyEnvelopeFile(rep, "V02", "Plan signature", read(FilePlanEnvelope), PayloadTypePlan, trusted, FSResolver(fsys))
+	manPayload, manEnv := verifyEnvelopeFile(rep, "V03", "Manifest signature", read(FileManifestEnvelope), PayloadTypeManifest, trusted, FSResolver(fsys))
 	var plan Plan
 	var man Manifest
 	if planPayload != nil {
@@ -159,7 +163,7 @@ func Verify(dir string, opts VerifyOptions) *Report {
 
 	// 3. Timestamps.
 	roots := opts.TSARoots
-	shippedRoot, rootErr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(FileTSARoot)))
+	shippedRoot, rootErr := fs.ReadFile(fsys, FileTSARoot)
 	var shippedPool *x509.CertPool
 	if rootErr == nil {
 		var err error
@@ -230,7 +234,7 @@ func Verify(dir string, opts VerifyOptions) *Report {
 	}
 
 	// 6. Captures: every file hashes to its name; set root matches; every reference resolves.
-	store := capture.Dir{Root: filepath.Join(dir, DirCaptures)}
+	var store capture.Store = capture.FS{FS: subFS(fsys, DirCaptures)}
 	digests, _ := store.List()
 	bad := 0
 	for _, d := range digests {
@@ -250,7 +254,7 @@ func Verify(dir string, opts VerifyOptions) *Report {
 			missing++
 		}
 	}
-	unexpected := unexpectedFiles(dir)
+	unexpected := unexpectedFiles(fsys)
 	rep.add("V13", "Raw captures integrity", bad == 0 && missing == 0 && len(unexpected) == 0 &&
 		capRoot == man.Evidence.CapturesRoot && len(digests) == man.Evidence.CaptureCount,
 		fmt.Sprintf("%d files, %d corrupt, %d referenced but missing, %d unexpected files %v, root %s",
@@ -280,14 +284,12 @@ func Verify(dir string, opts VerifyOptions) *Report {
 	return rep
 }
 
-// unexpectedFiles lists files that are not part of the documented pack layout. A pack must contain
-// nothing a reader could mistake for evidence that the manifest does not commit to.
-func unexpectedFiles(dir string) []string {
-	known := map[string]bool{FilePlan: true, FilePlanEnvelope: true, FilePlanTimestamp: true, FileManifest: true,
-		FileManifestEnvelope: true, FileManifestTS: true, FileGroundTruth: true, FileCollection: true,
-		FileTSARoot: true, FileVerifyGuide: true}
+// unexpectedFiles lists files that are not part of the documented pack layout (PackPathAllowed).
+// A pack must contain nothing a reader could mistake for evidence that the manifest does not
+// commit to.
+func unexpectedFiles(fsys fs.FS) []string {
 	var out []string
-	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			out = append(out, "unreadable:"+p)
 			return nil //nolint:nilerr // reported as unexpected; keep walking to list everything
@@ -295,20 +297,28 @@ func unexpectedFiles(dir string) []string {
 		if d.IsDir() {
 			return nil
 		}
-		rel, _ := filepath.Rel(dir, p)
-		rel = filepath.ToSlash(rel)
-		parts := strings.Split(rel, "/")
-		switch {
-		case known[rel]:
-		case len(parts) == 2 && parts[0] == DirKeys && strings.HasSuffix(parts[1], ".pub.pem"):
-		case rel == FileKeyHistory:
-		case len(parts) == 3 && parts[0] == DirCaptures && isLowerHex64(parts[2]) && parts[1] == parts[2][:2]:
-		default:
-			out = append(out, rel)
+		if !PackPathAllowed(p) {
+			out = append(out, p)
 		}
 		return nil
 	})
 	return out
+}
+
+// subFS returns the subtree dir of fsys. fs.Sub fails only for an invalid dir, which the
+// constant callers never pass; an empty filesystem is returned then, so every read fails visibly.
+func subFS(fsys fs.FS, dir string) fs.FS {
+	sub, err := fs.Sub(fsys, dir)
+	if err != nil {
+		return emptyFS{}
+	}
+	return sub
+}
+
+type emptyFS struct{}
+
+func (emptyFS) Open(name string) (fs.File, error) {
+	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 }
 
 func isLowerHex64(s string) bool {

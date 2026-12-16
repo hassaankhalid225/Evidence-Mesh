@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"time"
 
@@ -183,13 +184,19 @@ func extends(l *drift.Ledger, h Head) (bool, string) {
 // not applicable to this pack (they are reported, not checked). Heads are verified with the same
 // trust as the pack (supplied keys, TSA roots and key history).
 func (r *Report) CheckPublishedHeads(dir string, heads []byte, opts evidence.VerifyOptions) {
+	r.CheckPublishedHeadsFS(os.DirFS(dir), heads, opts)
+}
+
+// CheckPublishedHeadsFS is CheckPublishedHeads for a period pack held by fsys (a directory or the
+// in-memory copy of a ZIP archive).
+func (r *Report) CheckPublishedHeadsFS(fsys fs.FS, heads []byte, opts evidence.VerifyOptions) {
 	defer r.finish()
 	const id, title = "P11", "Ledger extends every published head"
 	if r.ledger == nil {
 		r.add(id, title, false, "this period pack's ledger did not verify")
 		return
 	}
-	vh, err := VerifyHeads(heads, evidence.ResolveTrust(dir, opts))
+	vh, err := VerifyHeads(heads, evidence.ResolveTrustFS(fsys, opts))
 	if err != nil {
 		r.add(id, title, false, "published heads do not verify: "+err.Error())
 		return
