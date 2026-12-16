@@ -15,7 +15,7 @@
 //	emctl tokens   new --name NAME --file FILE | list --file FILE | revoke --name NAME --file FILE
 //	emctl drift    [--ledger FILE]
 //	emctl profiles
-//	emctl report   --pack DIR | --period DIR [--previous DIR] [--heads FILE] [--out FILE] [--key PUB.pem] [--tsa-root ROOT.pem] [--key-history FILE]
+//	emctl report   --pack DIR | --period DIR [--previous DIR] [--heads FILE] [--out FILE] [--pdf] [--key PUB.pem] [--tsa-root ROOT.pem] [--key-history FILE]
 //	emctl rules    [--write docs/architecture/RULES.md]
 //
 // Everything here runs offline against the built-in simulated provider unless --tsa-url is given.
@@ -51,10 +51,10 @@ func commands() []command {
 		{"heads", "sign and append the run store's current ledger head to its heads file (publish it daily)", cmdHeads},
 		{"alerts", "send alerts for drift transitions and gaps recorded since the last delivery (text, signed webhook, Slack, Teams, email)", cmdAlerts},
 		{"watch", "change watcher: poll provider changelogs and API descriptions, suggest and record links to drift, write the drift feed", cmdWatch},
-		{"weekly", "write the Weekly Drift Report (JSON + HTML) for an ISO week from a verified ledger and change log", cmdWeekly},
+		{"weekly", "write the Weekly Drift Report (HTML, JSON and PDF) for an ISO week from a verified ledger and change log", cmdWeekly},
 		{"tokens", "create, list or revoke API tokens for emserver --api-tokens (the file holds hashes; a token is shown once)", cmdTokens},
 		{"drift", "verify a drift ledger and list open drift issues (--ledger FILE)", cmdDrift},
-		{"report", "render an HTML validation report from a verified run pack (--pack) or period pack (--period)", cmdReport},
+		{"report", "render an HTML validation report from a verified run pack (--pack) or period pack (--period); --pdf also writes it as PDF", cmdReport},
 		{"rules", "print the reconciliation rule catalogue (--write FILE updates RULES.md)", cmdRules},
 	}
 }

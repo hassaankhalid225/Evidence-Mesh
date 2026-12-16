@@ -50,7 +50,8 @@ step "5. Provider drift after seeding: edit flag silently removed from the API"
 [[ "$(verdict_of "$WORK/drift")" == FAIL ]] || fail "drift was not detected"
 "$BIN/emverify" "$WORK/drift/sim-chat-core" | tail -1
 "$BIN/emctl" report --pack "$WORK/drift/sim-chat-core" --out "$WORK/drift-report.html" \
-  --key "$WORK/drift/keys/signing-key.pub.pem" --tsa-root "$WORK/drift/dev-tsa-root.pem"
+  --key "$WORK/drift/keys/signing-key.pub.pem" --tsa-root "$WORK/drift/dev-tsa-root.pem" --pdf
+[[ "$(head -c 5 "$WORK/drift-report.pdf")" == "%PDF-" ]] || fail "run report PDF not written"
 if "$BIN/emctl" report --pack "$WORK/tampered" --out "$WORK/x.html" >/dev/null 2>&1; then
   fail "report produced for a tampered pack"
 fi
@@ -110,9 +111,10 @@ echo "-- next period: one more run with the new key, a second pack, and continui
   --key-history "$STORE/keys/history.jsonl" --previous "$WORK/period" --heads "$STORE/heads.jsonl" "$WORK/period2" \
   | grep -E '^\[.*(P02|P08|P10|P11)|RESULT' || fail "second period pack (runs signed by two keys) does not verify, continue the first or extend the published head"
 "$BIN/emctl" report --period "$WORK/period2" --previous "$WORK/period" --heads "$STORE/heads.jsonl" --key "$STORE/keys/root-key.pub.pem" \
-  --tsa-root "$STORE/keys/dev-tsa-root.pem" --key-history "$STORE/keys/history.jsonl"
+  --tsa-root "$STORE/keys/dev-tsa-root.pem" --key-history "$STORE/keys/history.jsonl" --pdf
 grep -q "Period Validation Evidence Report" "$WORK/period2.report.html" || fail "period report not written"
 grep -q "Published ledger heads checked (P11)" "$WORK/period2.report.html" || fail "period report lacks the P11 result"
+[[ "$(head -c 5 "$WORK/period2.report.pdf")" == "%PDF-" ]] || fail "period report PDF not written"
 
 step "8. Scheduler: a suspected drift is re-collected 10 minutes later, not a day later (simulated clock)"
 SSTORE="$WORK/sched-store"
@@ -144,10 +146,14 @@ echo "drift confirmed by a scheduled confirmation run, 15 minutes after it was f
 echo "-- weekly drift report for the week of the confirmation run (FR-ALR-04)"
 LAST_AT=$(tail -1 "$SSTORE/ledger.jsonl" | grep -o '"observation":{"at":"[^"]*"' | cut -d'"' -f6)
 WEEK=$(date -u -d "$LAST_AT" +%G-W%V 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$LAST_AT" +%G-W%V) # GNU or BSD date
-"$BIN/emctl" weekly --store "$SSTORE" --week "$WEEK" --out "$WORK/weekly" | head -1
+"$BIN/emctl" weekly --store "$SSTORE" --week "$WEEK" --out "$WORK/weekly"
 grep -q '"status": "drift-detected"' "$WORK/weekly/weekly-$WEEK.json" || fail "weekly report does not show the confirmed drift"
+[[ "$(head -c 5 "$WORK/weekly/weekly-$WEEK.pdf")" == "%PDF-" ]] || fail "weekly report PDF not written"
+echo "-- the weekly PDF is deterministic: the same ledger gives a byte-identical file"
+"$BIN/emctl" weekly --store "$SSTORE" --week "$WEEK" --out "$WORK/weekly-again" >/dev/null
+cmp -s "$WORK/weekly/weekly-$WEEK.pdf" "$WORK/weekly-again/weekly-$WEEK.pdf" || fail "weekly PDF differs between two renders"
 
 step "9. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts and a weekly drift report.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts and a weekly drift report (HTML, JSON and a deterministic PDF).\n'

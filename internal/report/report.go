@@ -147,23 +147,10 @@ func readJSON(path string, v any) error {
 // RenderHTML renders the report and refuses output that breaks the wording rules.
 func RenderHTML(d *Data) ([]byte, error) {
 	t, err := template.New("report.html.tmpl").Funcs(template.FuncMap{
-		"join":  strings.Join,
-		"lower": strings.ToLower,
-		"short": func(s string) string {
-			if len(s) > 16 {
-				return s[:16] + "…"
-			}
-			return s
-		},
-		"subject": func(f reconcile.Finding) string {
-			parts := []string{}
-			for _, p := range []string{f.Container, f.Key, f.ChildKey, f.Field} {
-				if p != "" {
-					parts = append(parts, p)
-				}
-			}
-			return strings.Join(parts, " / ")
-		},
+		"join":    strings.Join,
+		"lower":   strings.ToLower,
+		"short":   func(s string) string { return shorten(s, 16) },
+		"subject": subject,
 	}).ParseFS(templates, "templates/report.html.tmpl", "templates/style.tmpl")
 	if err != nil {
 		return nil, err
@@ -176,4 +163,28 @@ func RenderHTML(d *Data) ([]byte, error) {
 		return nil, fmt.Errorf("report: wording rules violated (FR-EVD-12): %q in %q", v[0].Term, v[0].Sentence)
 	}
 	return buf.Bytes(), nil
+}
+
+// shorten cuts s to n bytes followed by an ellipsis (used for hex digests).
+func shorten(s string, n int) string {
+	if len(s) > n {
+		return s[:n] + "…"
+	}
+	return s
+}
+
+// subject names what a finding is about: container / key / child key / field.
+func subject(f reconcile.Finding) string {
+	parts := []string{}
+	for _, p := range []string{f.Container, f.Key, f.ChildKey, f.Field} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return strings.Join(parts, " / ")
+}
+
+// utcDay shows an RFC 3339 UTC time as "2026-12-15 09:00:00 UTC".
+func utcDay(s string) string {
+	return strings.Replace(strings.TrimSuffix(s, "Z"), "T", " ", 1) + " UTC"
 }

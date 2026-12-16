@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -27,7 +28,7 @@ func cmdWeekly(_ context.Context, args []string, stdout, stderr io.Writer) error
 	ledgerPath := flags.String("ledger", "", "drift ledger file (instead of --store)")
 	week := flags.String("week", "", "ISO week, e.g. 2026-W50 (default: the last complete week, UTC)")
 	watchDir := flags.String("watch-dir", "", "change watcher directory (default: <store>/watch when it exists)")
-	out := flags.String("out", ".", "directory for weekly-<week>.json and weekly-<week>.html")
+	out := flags.String("out", ".", "directory for weekly-<week>.html, .json and .pdf")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -60,7 +61,7 @@ func cmdWeekly(_ context.Context, args []string, stdout, stderr io.Writer) error
 	s := w.Summary
 	fmt.Fprintf(stdout, "weekly drift report %s: %d stream(s): %d drift detected, %d under confirmation, %d pass, %d inconclusive, %d not tested; %d provider change(s)\n",
 		w.Week, s.Streams, s.DriftDetected, s.UnderConfirmation, s.Pass, s.Inconclusive, s.NotTested, len(w.Changes))
-	fmt.Fprintf(stdout, "wrote %s.json and %s.html\n", base, base)
+	fmt.Fprintf(stdout, "wrote %s.html, %s.json and %s.pdf\n", base, base, base)
 	return nil
 }
 
@@ -79,8 +80,8 @@ func storeWatchDir(store string) (string, error) {
 }
 
 // writeWeekly verifies the ledger (and the change log in watchDir, when given), builds the report
-// for week and writes <out>/weekly-<week>.json and .html. It returns the report and the path
-// without extension.
+// for week and writes <out>/weekly-<week>.html, .json and .pdf. It returns the report and the
+// path without extension.
 func writeWeekly(ledgerPath, watchDir, week, out string) (*report.Weekly, string, error) {
 	l, err := drift.LoadFile(ledgerPath, drift.DefaultPolicy)
 	if err != nil {
@@ -109,15 +110,21 @@ func writeWeekly(ledgerPath, watchDir, week, out string) (*report.Weekly, string
 	if err != nil {
 		return nil, "", err
 	}
+	p, err := report.RenderWeeklyPDF(w)
+	if err != nil {
+		return nil, "", err
+	}
 	if err := os.MkdirAll(out, 0o750); err != nil {
 		return nil, "", err
 	}
 	base := filepath.Join(out, "weekly-"+w.Week)
-	// HTML first: the JSON file marks the week as done for `emctl schedule --weekly-out`.
+	// Everything is rendered before anything is written. HTML first, then the JSON, which marks
+	// the week as done for `emctl schedule --weekly-out`, then the PDF (if the PDF write fails,
+	// maybeWeekly renders it again from the JSON).
 	for _, f := range []struct {
 		name string
 		b    []byte
-	}{{base + ".html", h}, {base + ".json", j}} {
+	}{{base + ".html", h}, {base + ".json", j}, {base + ".pdf", p}} {
 		if err := os.WriteFile(f.name, f.b, 0o600); err != nil {
 			return nil, "", err
 		}
@@ -130,8 +137,19 @@ func writeWeekly(ledgerPath, watchDir, week, out string) (*report.Weekly, string
 // Failures are printed and retried after the next job; they never stop test collection.
 func maybeWeekly(store, watchDir, out string, now time.Time, stdout io.Writer) bool {
 	week := report.LastCompleteWeek(now)
-	if _, err := os.Stat(filepath.Join(out, "weekly-"+week+".json")); err == nil {
-		return false
+	base := filepath.Join(out, "weekly-"+week)
+	if _, err := os.Stat(base + ".json"); err == nil {
+		if _, err := os.Stat(base + ".pdf"); err == nil {
+			return false
+		}
+		// The JSON is there but the PDF is not (an interrupted write, or a report written before
+		// PDF output existed): render the PDF from that JSON, so the two always agree.
+		if err := weeklyPDFFromJSON(base); err != nil {
+			fmt.Fprintf(stdout, "weekly   %s PDF not written (will retry): %v\n", week, err)
+			return false
+		}
+		fmt.Fprintf(stdout, "weekly   %s: PDF written from the existing JSON -> %s.pdf\n", week, base)
+		return true
 	}
 	if watchDir == "" {
 		d, err := storeWatchDir(store)
@@ -149,4 +167,24 @@ func maybeWeekly(store, watchDir, out string, now time.Time, stdout io.Writer) b
 	fmt.Fprintf(stdout, "weekly   %s: %d drift detected, %d under confirmation, %d not tested -> %s.html\n",
 		week, w.Summary.DriftDetected, w.Summary.UnderConfirmation, w.Summary.NotTested, base)
 	return true
+}
+
+// weeklyPDFFromJSON renders <base>.pdf from the report in <base>.json.
+func weeklyPDFFromJSON(base string) error {
+	b, err := os.ReadFile(base + ".json")
+	if err != nil {
+		return err
+	}
+	var w report.Weekly
+	if err := json.Unmarshal(b, &w); err != nil {
+		return fmt.Errorf("%s.json: %w", base, err)
+	}
+	if w.Schema != report.WeeklySchema {
+		return fmt.Errorf("%s.json: schema %q, want %q", base, w.Schema, report.WeeklySchema)
+	}
+	p, err := report.RenderWeeklyPDF(&w)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(base+".pdf", p, 0o600)
 }

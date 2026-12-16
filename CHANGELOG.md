@@ -117,6 +117,14 @@ versioning: [SemVer](https://semver.org/).
   verified before the comparison, so `503 ledger-unverified` is never hidden by a `304`.
 - Web app: "Load more" on the Drift and Gaps pages (`useInfiniteQuery`); a `409 ledger-changed`
   hides the pages loaded so far and offers to load the list again from the first page.
+- PDF reports (PRD F-EVD-05, FR-ALR-04; ADR-0011): a deterministic, standard-library-only PDF writer
+  (`internal/report/pdf`: A4 layout, tables whose header repeats after a page break, clause-map
+  margin column, "Page N of M", structural check and text extraction) and `report.RenderPDF`,
+  `RenderPeriodPDF`, `RenderWeeklyPDF` with the same wording, clause maps and scope statements as
+  the HTML, checked by the same wording lint. The same data gives a byte-identical file.
+  `emctl weekly` and `emctl schedule --weekly-out` also write `weekly-<week>.pdf`;
+  `emctl report --pdf` writes the run or period report as PDF next to the HTML and prints its
+  SHA-256. Not PDF/A yet (fonts not embedded).
 
 ### Changed
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots
