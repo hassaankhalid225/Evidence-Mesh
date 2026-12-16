@@ -78,7 +78,8 @@ func TestRunReportPDF(t *testing.T) {
 		"FSR Code 24.8.1–24.8.2", "CLAUSE MAP", "To be completed by the recipient", "Trust warnings from offline verification",
 		"V14 Results recomputed independently", evidence.WordingText, "A. Identification and scope", "F. Raw data and integrity",
 		d.Manifest.ResultHash, d.Manifest.RunID+" (plan "+d.Plan.PlanID+")", "This result does not cover", d.DoesNotApply[3],
-		"Where they differ, the signed pack is authoritative.", d.Manifest.CollectionStarted+" -> "+d.Manifest.CollectionEnded)
+		"Where they differ, the signed pack is authoritative.", d.Manifest.CollectionStarted+" -> "+d.Manifest.CollectionEnded,
+		"Evidence: the request rows of collection.json")
 	if !bytes.Contains(b, []byte("/CreationDate (D:20261215000000+00'00)")) {
 		t.Error("CreationDate is not the report date from the data")
 	}

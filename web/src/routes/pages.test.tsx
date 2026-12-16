@@ -527,6 +527,8 @@ describe("Drift issue detail", () => {
     expect(within(runs).getAllByText("pack verified")).toHaveLength(3);
     const findings = screen.getByRole("table", { name: /findings with this signature/i });
     expect(within(findings).getAllByText(/collection does not show it as edited/)).toHaveLength(1);
+    // Each finding names its category, request rows and raw capture (FR-ENG-06).
+    expect(within(findings).getByText("misinterpretation; request 3; capture 939393939393…")).toBeInTheDocument();
     const items = screen.getByRole("table", { name: /items the issue names/i });
     expect(within(items).getByText("EM1-ae843708-m-edited")).toBeInTheDocument();
 
