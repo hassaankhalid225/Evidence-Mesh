@@ -140,8 +140,8 @@ func RenderPDF(d *Data) ([]byte, error) {
 		lt := pdf.Table{Columns: []pdf.Column{{Header: "ID", Width: 1}, {Header: "Rule", Width: 0.9}, {Header: "Scope", Width: 1.1},
 			{Header: "Reason", Width: 2.2}, {Header: "Source", Width: 1.8}}}
 		for _, l := range d.Plan.Limitations {
-			lt.Rows = append(lt.Rows, []pdf.Text{pdf.Plain(l.ID), pdf.Plain(l.Rule), pdf.Plain(strings.TrimSpace(l.Kind + " " + l.Field)),
-				pdf.Plain(l.Reason), pdf.Line(pdf.M(l.Source))})
+			lt.Rows = append(lt.Rows, []pdf.Text{pdf.Plain(l.ID), pdf.Plain(l.Rule), pdf.Plain(l.Scope()),
+				pdf.Plain(l.Reason), pdf.Line(pdf.M(l.Cite()))})
 		}
 		doc.Table(lt)
 	} else {
