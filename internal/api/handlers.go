@@ -89,7 +89,7 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) *Problem 
 	return nil
 }
 
-func (s *Server) handleStreams(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleStreams(w http.ResponseWriter, r *http.Request) *Problem {
 	if _, p := query(r); p != nil {
 		return p
 	}
@@ -140,7 +140,7 @@ func parseTime(q url.Values, name string) (time.Time, *Problem) {
 	return t, nil
 }
 
-func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleRuns(w http.ResponseWriter, r *http.Request) *Problem {
 	q, p := query(r, "stream", "verdict", "from", "to", "limit", "cursor")
 	if p != nil {
 		return p
@@ -203,7 +203,7 @@ func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) *Problem {
 }
 
 // runFromPath validates the run ID path segment and finds the run in the verified ledger.
-func (s *Server) runFromPath(r *http.Request) (*snapshot, RunSummary, *Problem) {
+func (s *orgServer) runFromPath(r *http.Request) (*snapshot, RunSummary, *Problem) {
 	id := r.PathValue("runId")
 	if !runIDRE.MatchString(id) {
 		return nil, RunSummary{}, badRequest("run IDs have the form run_ followed by 32 lowercase hex digits")
@@ -221,7 +221,7 @@ func (s *Server) runFromPath(r *http.Request) (*snapshot, RunSummary, *Problem) 
 
 // verifyOptions resolves the verifier's trust inputs for this request (see TrustSources).
 // Store files are re-read every time so a key rotation recorded in the store's history is seen.
-func (s *Server) verifyOptions() (evidence.VerifyOptions, TrustSources, *Problem) {
+func (s *orgServer) verifyOptions() (evidence.VerifyOptions, TrustSources, *Problem) {
 	opts := evidence.VerifyOptions{}
 	src := TrustSources{PublisherKey: "pack", TSARoot: "pack", KeyHistory: "pack"}
 	keys := filepath.Join(s.store.Root, DirStoreKeys)
@@ -281,7 +281,7 @@ func (s *Server) verifyOptions() (evidence.VerifyOptions, TrustSources, *Problem
 }
 
 // packState hashes manifest.json on disk and compares it with the ledger.
-func (s *Server) packState(dir string, run RunSummary) PackState {
+func (s *orgServer) packState(dir string, run RunSummary) PackState {
 	st, err := os.Stat(dir)
 	if err != nil || !st.IsDir() {
 		return PackState{}
@@ -304,11 +304,11 @@ func timePtr(t time.Time) *string {
 }
 
 // redact removes the store's absolute location from verifier details (they can name files).
-func (s *Server) redact(detail string) string {
+func (s *orgServer) redact(detail string) string {
 	return strings.ReplaceAll(detail, s.store.Root+string(os.PathSeparator), "")
 }
 
-func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleRun(w http.ResponseWriter, r *http.Request) *Problem {
 	if _, p := query(r); p != nil {
 		return p
 	}
@@ -404,7 +404,7 @@ func issueKeys(xs []reconcile.SeedIssue) []string {
 	return out
 }
 
-func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleReport(w http.ResponseWriter, r *http.Request) *Problem {
 	d, runID, p := s.runReport(r)
 	if p != nil {
 		return p
@@ -423,7 +423,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) *Problem {
 	return nil
 }
 
-func (s *Server) handleDriftEvents(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleDriftEvents(w http.ResponseWriter, r *http.Request) *Problem {
 	q, p := query(r, "stream", "limit", "cursor")
 	if p != nil {
 		return p
@@ -447,7 +447,7 @@ func (s *Server) handleDriftEvents(w http.ResponseWriter, r *http.Request) *Prob
 
 var issueStatuses = map[string]bool{"open": true, "all": true, "suspected": true, "confirmed": true, "flaky": true, "resolved": true}
 
-func (s *Server) handleDriftIssues(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleDriftIssues(w http.ResponseWriter, r *http.Request) *Problem {
 	q, p := query(r, "stream", "status", "limit", "cursor")
 	if p != nil {
 		return p
@@ -481,7 +481,7 @@ func (s *Server) handleDriftIssues(w http.ResponseWriter, r *http.Request) *Prob
 	return writeJSONTagged(w, r, resp)
 }
 
-func (s *Server) handleGaps(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleGaps(w http.ResponseWriter, r *http.Request) *Problem {
 	q, p := query(r, "stream", "limit", "cursor")
 	if p != nil {
 		return p

@@ -36,7 +36,7 @@ func TestChangeEventEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newServer(t, ts.root, Options{WatchDir: dir})
-	opts, _, p := s.verifyOptions()
+	opts, _, p := s.orgs[0].verifyOptions()
 	if p != nil {
 		t.Fatal(p)
 	}

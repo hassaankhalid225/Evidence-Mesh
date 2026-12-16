@@ -79,7 +79,7 @@ func apiAttempt(a alert.Attempt) AlertDeliveryAttempt {
 		ErrorClass: a.ErrorClass, Error: alert.Redact(a.Error), RetryInMs: a.RetryInMs, NotBefore: a.NotBefore}
 }
 
-func (s *Server) handleAlertDeliveries(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleAlertDeliveries(w http.ResponseWriter, r *http.Request) *Problem {
 	q, p := query(r, "state", "deliveryId", "limit")
 	if p != nil {
 		return p

@@ -27,7 +27,7 @@ const (
 	changeEventHTML = "html"
 )
 
-func (s *Server) handleChangeEvent(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleChangeEvent(w http.ResponseWriter, r *http.Request) *Problem {
 	q, p := query(r, "stream", "signature", "format")
 	if p != nil {
 		return p

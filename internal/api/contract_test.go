@@ -327,7 +327,11 @@ func TestContractRoutesMatchSpec(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, pattern := s.mux.Handler(req); pattern != k {
+		mux := s.orgs[0].mux
+		if isPublic(p) {
+			mux = s.public
+		}
+		if _, pattern := mux.Handler(req); pattern != k {
 			t.Errorf("%s dispatches to %q", k, pattern)
 		}
 	}
@@ -462,7 +466,7 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	bearer := []string{"Authorization", "Bearer " + token}
 	// Authorisation (ADR-0013): a token without the read scope, and a server with a roles file
 	// with a Quality Reviewer and an External Auditor with no grants file (no permission).
-	genOnly, err := apitoken.AddScoped(authed.auth.tokens.Path(), "gen-only", fixedNow, time.Time{}, []string{"pack:generate"})
+	genOnly, err := apitoken.AddScoped(authed.orgs[0].creds.tokens.Path(), "gen-only", fixedNow, time.Time{}, []string{"pack:generate"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +485,7 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		o.RolesFile = writeRoles(t, `{"version":1,"people":[{"subject":"qr","role":"Quality Reviewer"}]}`)
 	})
 	histReviewer := []string{"Cookie", SessionCookie + "=" + addSession(t, withHistory, "qr", "", "")}
-	alertsTok, err := apitoken.AddScoped(authed.auth.tokens.Path(), "alerts", fixedNow, time.Time{}, []string{"alerts:admin"})
+	alertsTok, err := apitoken.AddScoped(authed.orgs[0].creds.tokens.Path(), "alerts", fixedNow, time.Time{}, []string{"alerts:admin"})
 	if err != nil {
 		t.Fatal(err)
 	}

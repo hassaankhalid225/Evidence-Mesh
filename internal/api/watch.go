@@ -72,11 +72,11 @@ func watchUnverified(err error) *Problem {
 		fmt.Sprintf("the change watcher's log does not verify: %v", err))
 }
 
-func (s *Server) noWatcher() *Problem {
+func (s *orgServer) noWatcher() *Problem {
 	return notFound("no change watcher is configured on this server (emserver --watch-dir)")
 }
 
-func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleChanges(w http.ResponseWriter, r *http.Request) *Problem {
 	q, p := query(r, "source", "candidates", "limit", "before")
 	if p != nil {
 		return p
@@ -156,13 +156,13 @@ func toChangeEntry(seq int, c watch.Change) ChangeEntry {
 
 // handleFeed serves the Atom drift feed (FR-DRF-07): drift events from the verified ledger and,
 // when a watcher is configured, provider drift candidates and recorded links.
-func (s *Server) handleFeed(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleFeed(w http.ResponseWriter, r *http.Request) *Problem {
 	return s.serveFeed(w, r, watch.RenderDriftFeed, mediaAtom)
 }
 
 // feedSite is the configured public site and the given feed's own URL (empty when no public URL
 // is configured: nothing is taken from the request's Host header).
-func (s *Server) feedSite(path string) watch.FeedSite {
+func (s *orgServer) feedSite(path string) watch.FeedSite {
 	if s.opts.PublicURL == "" {
 		return watch.FeedSite{}
 	}
@@ -170,7 +170,7 @@ func (s *Server) feedSite(path string) watch.FeedSite {
 }
 
 // handleJSONFeed serves the same drift feed as JSON Feed 1.1 (F-FEED-02).
-func (s *Server) handleJSONFeed(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleJSONFeed(w http.ResponseWriter, r *http.Request) *Problem {
 	site := s.feedSite("/api/v1/feed.json")
 	return s.serveFeed(w, r, func(name string, ev []drift.Event, ch []watch.Change, l []watch.Link) ([]byte, error) {
 		return watch.RenderDriftJSONFeed(name, site, ev, ch, l)
@@ -179,7 +179,7 @@ func (s *Server) handleJSONFeed(w http.ResponseWriter, r *http.Request) *Problem
 
 // handleRSSFeed serves the same drift feed as RSS 2.0 (F-FEED-02). RSS requires an absolute
 // channel link, so without a configured public URL the feed does not exist here (404).
-func (s *Server) handleRSSFeed(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleRSSFeed(w http.ResponseWriter, r *http.Request) *Problem {
 	if s.opts.PublicURL == "" {
 		if _, p := query(r); p != nil {
 			return p
@@ -194,7 +194,7 @@ func (s *Server) handleRSSFeed(w http.ResponseWriter, r *http.Request) *Problem 
 
 type feedRenderer func(name string, events []drift.Event, changes []watch.Change, links []watch.Link) ([]byte, error)
 
-func (s *Server) serveFeed(w http.ResponseWriter, r *http.Request, render feedRenderer, media string) *Problem {
+func (s *orgServer) serveFeed(w http.ResponseWriter, r *http.Request, render feedRenderer, media string) *Problem {
 	if _, p := query(r); p != nil {
 		return p
 	}

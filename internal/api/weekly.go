@@ -12,7 +12,7 @@ import (
 // directory), exactly as `emctl weekly` computes it, so both give the same content.
 
 // weekly builds the report for the week in the query (default: the last complete week).
-func (s *Server) weekly(r *http.Request) (*report.Weekly, *Problem) {
+func (s *orgServer) weekly(r *http.Request) (*report.Weekly, *Problem) {
 	q, p := query(r, "week")
 	if p != nil {
 		return nil, p
@@ -47,7 +47,7 @@ func (s *Server) weekly(r *http.Request) (*report.Weekly, *Problem) {
 	return wk, nil
 }
 
-func (s *Server) handleWeekly(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleWeekly(w http.ResponseWriter, r *http.Request) *Problem {
 	wk, p := s.weekly(r)
 	if p != nil {
 		return p
@@ -55,7 +55,7 @@ func (s *Server) handleWeekly(w http.ResponseWriter, r *http.Request) *Problem {
 	return writeJSONTagged(w, r, wk)
 }
 
-func (s *Server) handleWeeklyReport(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleWeeklyReport(w http.ResponseWriter, r *http.Request) *Problem {
 	wk, p := s.weekly(r)
 	if p != nil {
 		return p

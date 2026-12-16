@@ -37,7 +37,7 @@ func addVerifiedSession(t *testing.T, s *Server, sub, email string) string {
 	key, _ := sessionKey(id)
 	now := s.opts.Now()
 	s.auth.mu.Lock()
-	s.auth.sessions[key] = &session{subject: sub, email: email, emailVerified: true, created: now, lastSeen: now}
+	s.auth.sessions[key] = &session{org: s.orgs[0].id, subject: sub, email: email, emailVerified: true, created: now, lastSeen: now}
 	s.auth.mu.Unlock()
 	return id
 }
@@ -211,15 +211,17 @@ func TestNoRolesFileKeepsRead(t *testing.T) {
 func checkPerm(t *testing.T, s *Server, req *http.Request, cookie string, perm authz.Permission) *Problem {
 	t.Helper()
 	rec := httptest.NewRecorder()
+	org := s.orgs[0]
 	if cookie != "" {
 		req.Header.Set("Cookie", SessionCookie+"="+cookie)
-		id, p := s.authenticate(rec, req)
+		o, id, p := s.authenticate(rec, req)
 		if p != nil {
 			t.Fatalf("authenticate: %+v", p)
 		}
+		org = o
 		req = req.WithContext(context.WithValue(req.Context(), identityKey{}, id))
 	}
-	return s.authorize(rec, req, perm, false)
+	return org.authorize(rec, req, perm, false)
 }
 
 // Reserved permissions follow the matrix: an Owner may generate packs, a Viewer may not; with no

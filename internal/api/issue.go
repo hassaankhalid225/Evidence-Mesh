@@ -56,7 +56,7 @@ type issuePack struct {
 
 func (p *issuePack) ok() bool { return p.state.State == packVerified }
 
-func (s *Server) handleDriftIssueDetail(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleDriftIssueDetail(w http.ResponseWriter, r *http.Request) *Problem {
 	q, p := query(r, "stream", "signature")
 	if p != nil {
 		return p
@@ -159,7 +159,7 @@ func (s *Server) handleDriftIssueDetail(w http.ResponseWriter, r *http.Request) 
 // issueChangeLinks reads the links recorded for one issue from the change watcher. Links are a
 // person's statements, shown with their name and rationale; they decide nothing. If either log
 // does not verify, no link is shown (the issue itself is still served).
-func (s *Server) issueChangeLinks(stream, sig string) IssueChangeLinks {
+func (s *orgServer) issueChangeLinks(stream, sig string) IssueChangeLinks {
 	out := IssueChangeLinks{State: ChangeLinksNotConfigured, Links: []IssueChangeLink{}}
 	if s.opts.WatchDir == "" {
 		return out
@@ -277,7 +277,7 @@ func toIssueFinding(f reconcile.Finding) IssueFinding {
 // readIssuePack verifies a run's pack and, when it verifies, reads its manifest, ground truth and
 // collection. The two data files are hashed as read and must equal the hashes in the verified
 // manifest, so a file replaced after verification is never used.
-func (s *Server) readIssuePack(run RunSummary, opts evidence.VerifyOptions) *issuePack {
+func (s *orgServer) readIssuePack(run RunSummary, opts evidence.VerifyOptions) *issuePack {
 	dir := s.store.RunDir(run.RunID)
 	ps := s.packState(dir, run)
 	switch {

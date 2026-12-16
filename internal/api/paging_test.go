@@ -170,7 +170,7 @@ func expected[T any](t *testing.T, list []T, keep func(T) bool) []string {
 func TestPaginationWalksEveryItemInOrder(t *testing.T) {
 	root := synthStore(t, synthLedger(t, 90, "a"))
 	s := newServer(t, root, Options{})
-	snap, p := s.loadSnapshot()
+	snap, p := s.orgs[0].loadSnapshot()
 	if p != nil {
 		t.Fatal(p)
 	}
@@ -283,7 +283,7 @@ func TestPaginationBadCursors(t *testing.T) {
 		f[i] = v
 		return enc(strings.Join(f, "|"))
 	}
-	snap, _ := s.loadSnapshot()
+	snap, _ := s.orgs[0].loadSnapshot()
 	seq, _ := strconv.Atoi(fields[3])
 	for name, c := range map[string]struct {
 		target string

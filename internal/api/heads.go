@@ -43,7 +43,7 @@ type HeadsResponse struct {
 	Trust *TrustSources `json:"trust,omitempty"`
 }
 
-func (s *Server) handleHeads(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleHeads(w http.ResponseWriter, r *http.Request) *Problem {
 	if _, p := query(r); p != nil {
 		return p
 	}
