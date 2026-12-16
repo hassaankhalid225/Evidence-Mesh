@@ -194,10 +194,14 @@ function RunsFilters({ search, providers }: { search: RunsSearch; providers: str
 export function RunsPage() {
   const search = route.useSearch();
   const patch = usePatchSearch();
-  const control = useTableControl();
+  const table = useTableControl();
+  // The search goes to the server (q searches every run, not just this page), so a new search
+  // starts again from the first page.
+  const control = { ...table, setQ: (q: string | undefined) => patch({ q, cursor: undefined }) };
   const limit = usePageSize(search.limit);
   const runs = useQuery(
     runsQuery({
+      ...(search.q ? { q: search.q } : {}),
       ...(search.stream ? { stream: search.stream } : {}),
       ...(search.verdict ? { verdict: search.verdict } : {}),
       ...(search.from ? { from: `${search.from}T00:00:00Z` } : {}),
@@ -320,7 +324,8 @@ export function RunsPage() {
                 columns={columns}
                 control={control}
                 noun={["run", "runs"]}
-                searchPlaceholder="Search run ID, stream or verdict…"
+                serverSearch
+                searchPlaceholder="Search every run by run ID or stream…"
                 toolbar={
                   <>
                     <SavedViews page="/runs" />

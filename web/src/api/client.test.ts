@@ -41,6 +41,35 @@ describe("getJSON", () => {
     expect(e.problem?.detail).toContain("does not match its hash");
   });
 
+  it("keeps the server's request ID from the X-Request-Id header, else from the problem's requestId", async () => {
+    const body = JSON.stringify({
+      type: "https://evidencemesh.io/problems/busy",
+      title: "Service Unavailable",
+      status: 503,
+      detail: "busy",
+      requestId: "0123456789abcdef0123456789abcdef",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(body, {
+            status: 503,
+            headers: { "Content-Type": "application/problem+json", "X-Request-Id": "fedcba9876543210fedcba9876543210" },
+          }),
+      ),
+    );
+    let e = (await getJSON("/api/v1/runs").catch((x: unknown) => x)) as ApiError;
+    expect(e.requestId).toBe("fedcba9876543210fedcba9876543210");
+    respond(503, body, "application/problem+json");
+    e = (await getJSON("/api/v1/runs").catch((x: unknown) => x)) as ApiError;
+    expect(e.requestId).toBe("0123456789abcdef0123456789abcdef");
+    // Not printable: not shown.
+    respond(503, body.replace("0123456789abcdef0123456789abcdef", "a b"), "application/problem+json");
+    e = (await getJSON("/api/v1/runs").catch((x: unknown) => x)) as ApiError;
+    expect(e.requestId).toBeNull();
+  });
+
   it("keeps the status when the error body is not a problem document", async () => {
     respond(502, "<html>bad gateway</html>", "text/html");
     const e = (await getJSON("/api/v1/streams").catch((x: unknown) => x)) as ApiError;

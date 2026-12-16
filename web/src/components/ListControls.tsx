@@ -8,19 +8,24 @@ import { BookmarkIcon, CloseIcon } from "./icons";
 import { inputClass, toolButtonClass } from "./Page";
 import { Popover } from "./Popover";
 
-/** Items per request to the server. Changing it starts the list again from the first page. */
+/**
+ * Items per request to the server. Changing it starts the list again from the first page. `label`
+ * names it when a page has more than one list ("Issues per page", "Events per page").
+ */
 export function PageSizeSelect({
   value,
   onChange,
   id,
+  label = "Per page",
 }: {
   value: PageSize;
   onChange: (v: PageSize) => void;
   id: string;
+  label?: string;
 }) {
   return (
     <label htmlFor={id} className="flex items-center gap-1.5 text-sm text-muted">
-      <span>Per page</span>
+      <span>{label}</span>
       <select
         id={id}
         value={value}

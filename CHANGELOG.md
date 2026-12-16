@@ -63,6 +63,28 @@ versioning: [SemVer](https://semver.org/).
   - Docs: `docs/user-guide/KMS_SIGNING.md` (setup and the least-privilege IAM policy:
     `kms:Sign` with `ED25519_SHA_512`/`RAW` conditions and `kms:GetPublicKey` on one key);
     THREAT_MODEL §3.2a, R6 closed, R21 added.
+- **Request IDs** (API). Every response carries `X-Request-Id` (128 random bits from
+  `crypto/rand`, 32 hex digits, new per request), errors included; every problem document repeats
+  it as `requestId`; emserver writes one `request` log line per request with the ID, method, path
+  (without query), status, size and duration, and never a header, token, cookie or body. A
+  client-supplied `X-Request-Id` is ignored. Documented in `openapi.yaml` (header on every
+  response) and `docs/architecture/API.md` ("Request IDs"); the web app's error panels show the
+  ID (from the header, else from the problem's `requestId`).
+- **Runs search over every run** (API and web). `GET /api/v1/runs?q=` keeps runs where each word
+  of `q` is a case-insensitive substring of the run ID or stream (at most 200 bytes; same order,
+  works with the cursor and the other filters). The web Runs search box now sends `q`, so it finds
+  runs beyond the loaded page; a new search starts from the first page.
+- **Rows per page on Drift and Gaps** (web). The drift issues, drift events and gaps lists ask the
+  server for the Settings page size, and each has its own selector ("Issues per page" `limit`,
+  "Events per page" `elimit`, gaps `limit`), kept in the URL; a new size reloads that list from
+  its first page. The API already paged these lists (`limit` 1–500, default 100) and is
+  unchanged; a contract test pins every list's documented limits to the server's and checks that
+  all accept the web app's largest page size (200).
+- **Smaller first download** (web). Every page is a separate chunk loaded on first use
+  (`lazyRouteComponent`, a dynamic import), with the page skeleton while a slow chunk loads. The
+  entry chunk is 397 kB (125 kB gzip), down from 560 kB, so Vite no longer warns; `npm run
+  check:bundle` (part of `npm run check`) keeps it within 500 kB. emserver embeds and serves the
+  chunks unchanged under the same CSP.
 - **Dual official-path runs** (PRD F-REC-04, FR-REC-05; ADR-0017), rule set **`rs-1.5.0`**.
   - The signed plan can pre-register a second official path to the same containers
     (`plan.pathB`: same provider, evidence type, containers and deleted-item setting, another

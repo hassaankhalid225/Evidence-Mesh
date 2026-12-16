@@ -32,6 +32,22 @@ export function LoadingBlock({ label, rows = 3 }: { label: string; rows?: number
 }
 
 /**
+ * The placeholder of a page whose code is still loading (the router's pending component, see
+ * src/router.tsx): a heading bar and the same skeleton rows as a page's data loading state.
+ */
+export function RoutePending() {
+  return (
+    <div className="space-y-6">
+      <div aria-hidden="true" className="space-y-2">
+        <div className="em-skeleton h-8 w-64 max-w-full" />
+        <div className="em-skeleton h-5 w-96 max-w-full" />
+      </div>
+      <LoadingBlock label="this page" rows={5} />
+    </div>
+  );
+}
+
+/**
  * Renders a query's data, or its error, or a loading state. An error always wins over data:
  * TanStack Query keeps the last successful data when a refetch fails, and showing it next to (or
  * instead of) the error would present stale data as current. For the same reason a page never

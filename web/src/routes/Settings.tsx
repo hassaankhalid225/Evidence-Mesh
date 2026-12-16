@@ -242,7 +242,7 @@ export function SettingsPage() {
         <Radios<PageSize>
           name="pageSize"
           legend="Rows per page"
-          description="How many runs or provider changes each request asks the server for. A page's own Per page choice wins."
+          description="How many runs, drift issues, drift events, gaps or provider changes each request asks the server for. A page's own Per page choice wins."
           value={prefs.pageSize}
           onChange={(pageSize) => setPrefs({ pageSize })}
           choices={PAGE_SIZES.map((n) => ({ value: n, label: String(n) }))}

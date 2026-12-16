@@ -674,6 +674,11 @@ export interface components {
             title: string;
             status: number;
             detail: string;
+            /**
+             * @description The `X-Request-Id` of the response that carried this problem (an RFC 9457 §3.2
+             *     extension member). Every problem this server sends has it.
+             */
+            requestId?: string;
         };
         /**
          * @description JSON Feed 1.1 (https://www.jsonfeed.org/version/1.1/, accessed 2026-12-16). Only the
@@ -2142,6 +2147,7 @@ export interface components {
          */
         Unauthenticated: {
             headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
                 /** @description Always `Bearer`, with no parameters. */
                 "WWW-Authenticate"?: "Bearer";
                 [name: string]: unknown;
@@ -2168,6 +2174,7 @@ export interface components {
          */
         Forbidden: {
             headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
                 /** @description Sent only when the caller is an API token (with the missing scope) or an auditor grant token (RFC 6750 §3.1). */
                 "WWW-Authenticate"?: string;
                 [name: string]: unknown;
@@ -2187,6 +2194,7 @@ export interface components {
         /** @description Any other error, for example 403 (Host header not allowed) or 405 (this API is read-only). */
         Error: {
             headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
                 [name: string]: unknown;
             };
             content: {
@@ -2196,6 +2204,7 @@ export interface components {
         /** @description A malformed or unknown query parameter, or a malformed run ID. */
         BadRequest: {
             headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
                 [name: string]: unknown;
             };
             content: {
@@ -2213,6 +2222,7 @@ export interface components {
         /** @description The response would be identical to the one whose `ETag` the request sent in `If-None-Match`. No body. */
         NotModified: {
             headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
                 ETag: components["headers"]["ETag"];
                 [name: string]: unknown;
             };
@@ -2225,6 +2235,7 @@ export interface components {
          */
         LedgerChanged: {
             headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
                 [name: string]: unknown;
             };
             content: {
@@ -2242,6 +2253,7 @@ export interface components {
         /** @description The ledger has no such run. */
         NotFound: {
             headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
                 [name: string]: unknown;
             };
             content: {
@@ -2251,6 +2263,7 @@ export interface components {
         /** @description The drift ledger does not verify (or is missing while runs exist); no ledger data is served. */
         LedgerUnverified: {
             headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
                 [name: string]: unknown;
             };
             content: {
@@ -2268,6 +2281,7 @@ export interface components {
         /** @description The ledger does not verify, the store's trust files are unreadable, or the request was cancelled while waiting for a verification slot. */
         Unavailable: {
             headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
                 [name: string]: unknown;
             };
             content: {
@@ -2293,6 +2307,14 @@ export interface components {
     };
     requestBodies: never;
     headers: {
+        /**
+         * @description The request ID: 128 random bits from a cryptographic source, as 32 lowercase hex digits,
+         *     new for every request and sent on every response, errors included. A problem document
+         *     repeats it as `requestId`. The server logs it on its request log line (method, path
+         *     without query, status, size, duration), so quote it when reporting a problem to the
+         *     operator. An `X-Request-Id` sent by the client is ignored.
+         */
+        XRequestId: string;
         /** @description Strong entity tag, the SHA-256 of the exact response body in hex, in double quotes. */
         ETag: string;
         /**
@@ -2323,6 +2345,7 @@ export interface operations {
             /** @description The server is running. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     "Content-Security-Policy": components["headers"]["ContentSecurityPolicy"];
                     "X-Content-Type-Options": components["headers"]["XContentTypeOptions"];
                     [name: string]: unknown;
@@ -2354,6 +2377,7 @@ export interface operations {
             /** @description The OpenAPI 3.1 document the server implements. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2376,6 +2400,7 @@ export interface operations {
             /** @description The caller. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2420,6 +2445,7 @@ export interface operations {
             /** @description Stream summaries from the verified ledger. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
@@ -2445,6 +2471,14 @@ export interface operations {
                 from?: string;
                 /** @description Only runs at or before this time (RFC 3339). */
                 to?: string;
+                /**
+                 * @description Text search over every run in the ledger, not just one page: only runs where each
+                 *     whitespace-separated word of `q` is a substring of the run ID or of the stream,
+                 *     ignoring case (for example `chat 3f2a`). Combines with the other filters and with
+                 *     paging (send the same `q` with the cursor); the order is unchanged. At most 200
+                 *     bytes; empty means no search.
+                 */
+                q?: string;
                 limit?: number;
                 /** @description The `nextCursor` of the previous page. */
                 cursor?: string;
@@ -2461,6 +2495,7 @@ export interface operations {
             /** @description One page of runs. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
@@ -2491,6 +2526,7 @@ export interface operations {
             /** @description The run and its verification result. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2520,6 +2556,7 @@ export interface operations {
             /** @description The report. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     "Content-Security-Policy": components["headers"]["ContentSecurityPolicy"];
                     "X-Content-Type-Options": components["headers"]["XContentTypeOptions"];
                     [name: string]: unknown;
@@ -2535,6 +2572,7 @@ export interface operations {
             /** @description The pack is missing, does not match the ledger, or does not verify. */
             409: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2563,6 +2601,7 @@ export interface operations {
             /** @description The report as PDF. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     "Repr-Digest": components["headers"]["ReprDigest"];
                     "Content-Disposition": components["headers"]["ContentDisposition"];
@@ -2580,6 +2619,7 @@ export interface operations {
             /** @description The pack is missing, does not match the ledger, or does not verify. */
             409: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2608,6 +2648,7 @@ export interface operations {
             /** @description The pack as a ZIP archive. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     "Repr-Digest": components["headers"]["ReprDigest"];
                     "Content-Disposition": components["headers"]["ContentDisposition"];
@@ -2630,6 +2671,7 @@ export interface operations {
              */
             409: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2666,6 +2708,7 @@ export interface operations {
             /** @description One page of drift events, oldest first. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
@@ -2710,6 +2753,7 @@ export interface operations {
             /** @description One page of issues as replayed from the verified ledger, sorted by stream then signature. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
@@ -2746,6 +2790,7 @@ export interface operations {
             /** @description The issue and what the verified ledger and packs hold about it. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
@@ -2760,6 +2805,7 @@ export interface operations {
             /** @description The ledger has no such stream, or tracks no issue with this signature in it. */
             404: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2792,6 +2838,7 @@ export interface operations {
             /** @description The Change Event, as an attachment named `change-event-<id>.json` or `.html`. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     "Content-Disposition": components["headers"]["ContentDisposition"];
                     "Content-Security-Policy": components["headers"]["ContentSecurityPolicy"];
@@ -2809,6 +2856,7 @@ export interface operations {
             /** @description The ledger has no such stream, or tracks no issue with this signature in it. */
             404: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2821,6 +2869,7 @@ export interface operations {
              */
             409: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2830,6 +2879,7 @@ export interface operations {
             /** @description The ledger or the change watcher's logs do not verify, the store's trust files are unreadable, or no verification slot was free. */
             503: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2865,6 +2915,7 @@ export interface operations {
             /** @description One page of gaps recorded in the verified ledger, oldest first. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
@@ -2914,6 +2965,7 @@ export interface operations {
             /** @description The preview, computed from the verified ledger. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
@@ -2930,6 +2982,7 @@ export interface operations {
              */
             400: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2965,6 +3018,7 @@ export interface operations {
             /** @description The verified heads, oldest first (file order). */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
@@ -2979,6 +3033,7 @@ export interface operations {
             /** @description The ledger or the heads file does not verify, or no independent trust is available. */
             503: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -3003,6 +3058,7 @@ export interface operations {
             /** @description The registered fixture set versions (empty when none is registered). */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
@@ -3031,6 +3087,7 @@ export interface operations {
             /** @description The fixture registry file does not verify. */
             503: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -3063,6 +3120,7 @@ export interface operations {
             /** @description One page of change entries. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
@@ -3078,6 +3136,7 @@ export interface operations {
             /** @description The change log does not verify; no entries are served. */
             503: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -3099,6 +3158,7 @@ export interface operations {
             /** @description The feed. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -3111,6 +3171,7 @@ export interface operations {
             /** @description The ledger or the change watcher's logs do not verify. */
             503: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -3132,6 +3193,7 @@ export interface operations {
             /** @description The feed. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -3144,6 +3206,7 @@ export interface operations {
             /** @description The ledger or the change watcher's logs do not verify. */
             503: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -3165,6 +3228,7 @@ export interface operations {
             /** @description The feed. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -3178,6 +3242,7 @@ export interface operations {
             /** @description The ledger or the change watcher's logs do not verify. */
             503: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -3205,6 +3270,7 @@ export interface operations {
             /** @description The report. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
@@ -3219,6 +3285,7 @@ export interface operations {
             /** @description The ledger or the change watcher's change log does not verify. */
             503: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -3243,6 +3310,7 @@ export interface operations {
             /** @description The report. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     "Content-Security-Policy": components["headers"]["ContentSecurityPolicy"];
                     "X-Content-Type-Options": components["headers"]["XContentTypeOptions"];
                     [name: string]: unknown;
@@ -3257,6 +3325,7 @@ export interface operations {
             /** @description The ledger or the change watcher's change log does not verify. */
             503: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -3284,6 +3353,7 @@ export interface operations {
             /** @description The report as PDF. */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     ETag: components["headers"]["ETag"];
                     "Repr-Digest": components["headers"]["ReprDigest"];
                     "Content-Disposition": components["headers"]["ContentDisposition"];
@@ -3300,6 +3370,7 @@ export interface operations {
             /** @description The ledger or the change watcher's change log does not verify. */
             503: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -3327,6 +3398,7 @@ export interface operations {
             /** @description The delivery history (empty, with `recorded` false, when nothing was ever delivered). */
             200: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -3339,6 +3411,7 @@ export interface operations {
             /** @description No delivery with this deliveryId (and state, when given) in the history. */
             404: {
                 headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
                     [name: string]: unknown;
                 };
                 content: {

@@ -7,12 +7,12 @@ import { GapIcon } from "../components/icons";
 import { LedgerPanel } from "../components/LedgerPanel";
 import { flattenPages, LoadMore, PagedError } from "../components/Paged";
 import { DataTable, type Column } from "../components/DataTable";
-import { SavedViews } from "../components/ListControls";
+import { PageSizeSelect, SavedViews } from "../components/ListControls";
 import { buttonClass, Empty, filterBarClass, PageHeader, secondaryButtonClass } from "../components/Page";
 import { QueryView } from "../components/QueryView";
 import { field, StreamFilter } from "../components/StreamFilter";
 import { Time } from "../components/Time";
-import { useTableControl } from "../lib/listParams";
+import { usePageSize, usePatchSearch, useTableControl } from "../lib/listParams";
 
 const route = getRouteApi("/gaps");
 
@@ -60,7 +60,11 @@ const gapColumns: Column<Gap>[] = [
 export function GapsPage() {
   const search = route.useSearch();
   const navigate = useNavigate();
-  const options = gapsQuery(search.stream ? { stream: search.stream } : {});
+  const patch = usePatchSearch();
+  // Rows per request: the URL's (the selector), else the Settings default. Part of the query key,
+  // so a new size loads the list again from its first page.
+  const limit = usePageSize(search.limit);
+  const options = gapsQuery({ ...(search.stream ? { stream: search.stream } : {}), limit });
   const gaps = useInfiniteQuery(options);
   const control = useTableControl();
   return (
@@ -86,7 +90,7 @@ export function GapsPage() {
             Apply filter
           </button>
           {search.stream ? (
-            <Link to="/gaps" search={{}} className={secondaryButtonClass}>
+            <Link to="/gaps" search={{ limit: search.limit }} className={secondaryButtonClass}>
               Clear filter
             </Link>
           ) : null}
@@ -111,6 +115,7 @@ export function GapsPage() {
                 control={control}
                 noun={["gap", "gaps"]}
                 searchPlaceholder="Search stream, reason or detail…"
+                toolbar={<PageSizeSelect id="gaps-page-size" value={limit} onChange={(v) => patch({ limit: v })} />}
                 empty={<Empty>No gaps are recorded for this selection: every scheduled slot has a run.</Empty>}
               />
               {items.length > 0 ? (

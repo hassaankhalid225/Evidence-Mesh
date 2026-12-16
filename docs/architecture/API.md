@@ -218,7 +218,7 @@ or giving `--orgs` with no authentication or with `--no-auth-behind-proxy`, is a
 | `GET /api/v1/openapi.yaml` | The OpenAPI document (`application/yaml`). |
 | `GET /api/v1/me` | The caller: `{method: "session", subject, email?, name?, expiresAt, role?, permissions, grants?}` for a signed-in person (`role` from the roles file; `grants` for an External Auditor on a server with a grants file), `{method: "token", subject: "token:<name>", tokenName, scopes, permissions}` for an API token, `{method: "grant", subject: "grant:<name>", grantName, expiresAt, grants, permissions: []}` for an External Auditor grant token, `{method: "none", permissions: ["read"]}` when the server has no authentication configured. Each `grants` entry is `{name, runs, expiresAt}`. Needs no permission, so a caller refused elsewhere can see why. |
 | `GET /api/v1/streams` | Per stream: run count, PASS/WARN/FAIL/INCONCLUSIVE counts (SEED_INCOMPLETE runs are counted as inconclusive), first run time, last run (ID, time, verdict), last PASS run (`lastPass`, null when the stream never passed), open drift issues, gap slots. Sorted by stream. |
-| `GET /api/v1/runs?stream=&verdict=&from=&to=&limit=&cursor=` | Runs from the ledger, newest first; `verdict` is one of PASS, WARN, FAIL, INCONCLUSIVE, SEED_INCOMPLETE (manifest time, then run ID, descending). `limit` 1–200, default 50. Opaque cursor (base64url of the last run's time and ID); a page starts strictly after it, so runs recorded later never shift a page. |
+| `GET /api/v1/runs?stream=&verdict=&from=&to=&q=&limit=&cursor=` | Runs from the ledger, newest first; `verdict` is one of PASS, WARN, FAIL, INCONCLUSIVE, SEED_INCOMPLETE (manifest time, then run ID, descending). `q` searches every run in the ledger, not one page: a run matches when each whitespace-separated word of `q` is a substring of its run ID or its stream, ignoring case (the web app's table search rule); at most 200 bytes, blank = no search; it combines with the other filters and with the cursor and leaves the order unchanged. The handler already scans the verified ledger's runs for the other filters, so the search needs no index. `limit` 1–200, default 50. Opaque cursor (base64url of the last run's time and ID); a page starts strictly after it, so runs recorded later never shift a page. |
 | `GET /api/v1/runs/{runId}` | The ledger record, the pack on disk compared with the ledger's manifest hash, a summary of the signed manifest (including `seedCheck`: seeded items read back, verified, and the keys of those missing or mismatched; null when no seed verification was performed; `criteriaAssessment`: the outcome, counts and IDs of the per-assertion acceptance criteria not met, null when the plan pre-registers none; `build`: the sealing binary's module, Go version, build settings, executable SHA-256 and dependency modules; `tsaIdentity`: the TSA signing certificate and policy seen in `plan.tsr`, both null for packs sealed before they were recorded; `dualPath`: for a dual official-path run (ADR-0017, rule set `rs-1.5.0`), each path's recipe, method, verdict, counts, findings by rule and drift signatures outside documented limitations, and the cross-path comparison (items in both, only in A, only in B, values compared, disagreements, verdict, XPATH signatures), null for a single-path run; and `configurationComponents`: every configuration fingerprint component (PRD FR-EVD-04) with its SHA-256 and, when `described` is true, the readable value it hashes (`detail`, shown only when its canonical JSON hashes to the recorded component hash; a component this server does not know is listed by name and hash with `described: false`), in the engine's order and then by name), and the verifier's full check list (same checks as `emverify`), computed on this request. The web app compares two runs from these (`/runs/compare`). |
 | `GET /api/v1/runs/{runId}/report` | The HTML Validation Evidence Report (`report.Build` + `RenderHTML`, as `emctl report --pack`). |
 | `GET /api/v1/runs/{runId}/report.pdf` | The same report as PDF (`report.RenderPDF`, ADR-0011), same data and same gate. Attachment. See "Downloads" below. |
@@ -262,6 +262,12 @@ and gaps: ledger order, oldest first; issues: stream, then signature). Filters (
 apply as before and combine with paging.
 
 - `limit`: 1–500, default 100. Anything else is `400 bad-request`.
+
+  The runs list keeps its own `limit` range (1–200, default 50; its cursor is a time and run ID,
+  not a ledger position). The ranges are unchanged so existing clients keep working; every page
+  size the web app offers (25, 50, 100, 200, its rows-per-page setting) is accepted by all four
+  lists, and `TestContractListLimitsMatchServer` checks the documented ranges against the
+  handlers' constants.
 - `nextCursor` is **always present**: a string when more items match, `null` on the last page. A
   page with a next cursor is always full, and the last page is never an empty extra page.
 - `cursor`: the previous page's `nextCursor`, unchanged, with the same filters. It is opaque to
@@ -326,10 +332,35 @@ depends only on the registry file), and the Change Event export
 - Not tagged: `health`, `openapi.yaml`, `me`, the run detail (it re-verifies the pack each time),
   the HTML reports and the Atom feed.
 
+## Request IDs (`X-Request-Id`)
+
+Every response the server writes carries `X-Request-Id`: 128 bits from `crypto/rand`, as 32
+lowercase hex digits, new for every request (`internal/api/requestid.go`). That includes data,
+`304`, every problem document, the Host check's `403`, a recovered panic's `500`, the web app's
+files and the sign-in routes; it is set before routing, authentication or any handler runs.
+
+- **In problem documents**, as the RFC 9457 §3.2 extension member `requestId`, equal to the
+  header. A problem copied out of the browser therefore still names its request.
+- **In the log**: one `request` line per request (slog, info), written when the response is
+  complete, with `request_id`, `method`, `path`, `status`, `bytes` and `duration`. The path is
+  logged **without the query string** (the sign-in callback's query holds the authorisation code
+  and `state`); no header, cookie, token or body is logged. The other log lines of a request
+  (permission denied, an I/O error behind a `500`) come just before its request line; a
+  recovered panic's log line carries the same `request_id`.
+- **Client IDs are ignored.** An `X-Request-Id` sent by the client is neither echoed nor logged:
+  accepting one would let a caller choose what the server log says (log forging, making one
+  request look like another, colliding IDs on purpose). A reverse proxy that assigns its own IDs
+  keeps them in its own log.
+- The web app shows the ID in its error panels ("Request ID"), so a user can quote it to the
+  operator, who finds the request with `grep request_id=<id>` in emserver's log.
+- Not covered: a request `net/http` rejects before the handler runs (a malformed request line or
+  headers over `MaxHeaderBytes`) gets Go's own plain-text `400`/`431` without an ID.
+
 ## Errors
 
-RFC 9457 problem details (`application/problem+json`, `{type, title, status, detail}`) for every
-error, including unknown routes (404) and wrong methods (405 with `Allow`). Types are identifiers
+RFC 9457 problem details (`application/problem+json`, `{type, title, status, detail,
+requestId}`) for every error, including unknown routes (404) and wrong methods (405 with `Allow`).
+`requestId` is the response's `X-Request-Id` (see "Request IDs"). Types are identifiers
 under `https://evidencemesh.io/problems/` (the same convention as the schema IDs; RFC 9457
 §3.1.1 allows non-resolvable type URIs; the pages are not published).
 
@@ -611,7 +642,8 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
 - **Headers on every response:** `Content-Security-Policy` (JSON: `default-src 'none';
   frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox`), `X-Content-Type-Options:
   nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`,
-  `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy: same-origin`.
+  `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy: same-origin`; and
+  `X-Request-Id` (a fresh random ID; see "Request IDs").
 - **The report** is served with `default-src 'none'; style-src 'unsafe-inline'; … sandbox`. The
   template uses an inline `<style>` block and `style` attributes and has no scripts, images or
   forms. Scripts are blocked by `default-src 'none'` and by the sandbox. The sign-in pages
@@ -626,11 +658,21 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
   IdleTimeout 2 min, MaxHeaderBytes 32 KiB. A panic in a handler becomes a 500 problem. Calls to
   the identity provider: 10 s each, 1 MiB bodies, redirects only to the same host.
 - **Determinism.** Response structs fix the field order and every list is sorted, so the same
-  store gives byte-identical responses. The report's "generated at" time is the only clock input
+  store gives byte-identical responses (problem documents differ only in their random
+  `requestId`; data responses carry the ID in the header only, so their bodies and `ETag`s do
+  not change). The report's "generated at" time is the only clock input
   (`Options.Now`). Authentication never changes what an authenticated caller sees.
 
 ## Tests
 
+- **Request IDs** (`requestid_test.go`, `contract_test.go`): `X-Request-Id` on a 200, a 304, a
+  400, a 404, a 405, the Host check's 403 and the web app's files, 32 hex digits and never
+  repeated (also across 200 concurrent requests); every problem's `requestId` equals the header
+  (checked by every test that reads a problem); one `request` log line per request, in order,
+  with the ID, method, status and the path without its query; a client-supplied `X-Request-Id`,
+  a bearer token, a session cookie and a query string never reach the log. The contract test
+  checks that every sampled response declares the header in `openapi.yaml` and matches its
+  pattern.
 - **Contract** (`contract_test.go`): loads `openapi.yaml` with `gopkg.in/yaml.v3`. It checks that
   every path and method in the spec is routed and every route is in the spec. It then sends
   samples to every operation (200s plus 400/404/409/503 against real stores, some tampered) and

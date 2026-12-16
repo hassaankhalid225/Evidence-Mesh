@@ -7,6 +7,15 @@ import * as fx from "../test/fixtures";
 
 const twoRuns = { ...fx.runs, runs: [fx.runDetailPass().run, fx.runDetail().run], nextCursor: null };
 
+/** The server's q search (GET /api/v1/runs?q=): every word in the run ID or the stream, any case. */
+const serverSearch = (url: URL) => {
+  const words = (url.searchParams.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  return {
+    ...twoRuns,
+    runs: twoRuns.runs.filter((r) => words.every((w) => `${r.runId}\u0000${r.stream}`.toLowerCase().includes(w))),
+  };
+};
+
 const routes = (url: URL) => {
   switch (url.pathname) {
     case "/api/v1/health":
@@ -16,13 +25,15 @@ const routes = (url: URL) => {
     case "/api/v1/heads":
       return { body: fx.headsNone };
     case "/api/v1/runs":
-      return { body: twoRuns };
+      return { body: serverSearch(url) };
     case "/api/v1/drift/issues":
       return { body: fx.issues };
     case "/api/v1/drift/events":
       return { body: fx.events };
     case "/api/v1/changes":
       return { body: fx.changes };
+    case "/api/v1/gaps":
+      return { body: fx.gaps };
     default:
       return undefined;
   }
@@ -88,14 +99,32 @@ describe("Runs list: URL-backed search, sort and selection", () => {
     expect(screen.getByRole("columnheader", { name: /ledger entry/i })).not.toHaveAttribute("aria-sort");
   });
 
-  it("typing in the search updates the URL after a short pause", async () => {
-    mockApi(routes);
-    const { history } = renderApp("/runs");
+  it("typing in the search asks the server to search every run, from the first page", async () => {
+    const fetchMock = mockApi(routes);
+    const fragment = fx.RUN_FAIL.slice(4, 12).toUpperCase();
+    const { history } = renderApp("/runs?cursor=b2xkZXI");
     await runsTable();
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search runs" }), { target: { value: "FAIL" } });
-    await waitFor(() => expect(history.location.search).toContain("q=FAIL"));
-    expect(runIdsInTable(screen.getByRole("table", { name: /runs recorded/i }))).toEqual([fx.RUN_FAIL]);
-    expect(screen.getByText(/1 of 2 loaded runs match/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search runs" }), { target: { value: fragment } });
+    await waitFor(() => expect(history.location.search).toContain(`q=${fragment}`));
+    // A new search starts again from the first page.
+    expect(history.location.search).not.toContain("cursor=");
+    await waitFor(() =>
+      expect(runIdsInTable(screen.getByRole("table", { name: /runs recorded/i }))).toEqual([fx.RUN_FAIL]),
+    );
+    const call = fetchMock.mock.calls
+      .map(([u]) => new URL(String(u), "http://localhost"))
+      .find((u) => u.pathname === "/api/v1/runs" && u.searchParams.get("q"));
+    expect(call?.searchParams.get("q")).toBe(fragment);
+    expect(call?.searchParams.get("cursor")).toBeNull();
+    expect(screen.getByText(/1 run on this page match .* \(the server searched every run\)/)).toBeInTheDocument();
+  });
+
+  it("a server search that finds nothing keeps the search field so it can be changed", async () => {
+    mockApi(routes);
+    renderApp("/runs?q=no-such-run");
+    expect(await screen.findByText("No run matches the search and filters.")).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search runs" })).toHaveValue("no-such-run");
+    expect(screen.queryByRole("table", { name: /runs recorded/i })).toBeNull();
   });
 
   it("sends the verdict and date filters to the server and keeps the page size", async () => {
@@ -137,7 +166,7 @@ describe("Tables: columns and CSV export", () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() }));
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     mockApi(routes);
-    renderApp("/runs?q=FAIL");
+    renderApp(`/runs?q=${fx.RUN_FAIL.slice(4, 12)}`);
     await runsTable();
     fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
     expect(click).toHaveBeenCalledTimes(1);
@@ -258,6 +287,65 @@ describe("Drift page: both tables keep their own search in the URL", () => {
     });
     await waitFor(() => expect(history.location.search).not.toContain("eq="));
     expect(await screen.findByRole("table", { name: /drift status transitions/i })).toBeInTheDocument();
+  });
+});
+
+describe("Drift and Gaps: rows per page", () => {
+  /** The limit of every request to path, in order. */
+  const limits = (fetchMock: ReturnType<typeof mockApi>, path: string) =>
+    fetchMock.mock.calls
+      .map(([u]) => new URL(String(u), "http://localhost"))
+      .filter((u) => u.pathname === path)
+      .map((u) => u.searchParams.get("limit"));
+
+  it("Drift asks for the Settings page size for both lists", async () => {
+    window.localStorage.setItem("em-prefs", JSON.stringify({ pageSize: 25 }));
+    const fetchMock = mockApi(routes);
+    renderApp("/drift");
+    expect(await screen.findByRole("table", { name: /tracked drift issues/i })).toBeInTheDocument();
+    expect(await screen.findByRole("table", { name: /drift status transitions/i })).toBeInTheDocument();
+    expect(limits(fetchMock, "/api/v1/drift/issues")).toContain("25");
+    expect(limits(fetchMock, "/api/v1/drift/events")).toContain("25");
+    expect(screen.getByLabelText("Issues per page")).toHaveValue("25");
+    expect(screen.getByLabelText("Events per page")).toHaveValue("25");
+  });
+
+  it("Drift: each list's own selector wins, is kept in the URL and reloads that list", async () => {
+    const fetchMock = mockApi(routes);
+    const { history } = renderApp("/drift?limit=200&elimit=100");
+    expect(await screen.findByRole("table", { name: /tracked drift issues/i })).toBeInTheDocument();
+    expect(await screen.findByRole("table", { name: /drift status transitions/i })).toBeInTheDocument();
+    expect(limits(fetchMock, "/api/v1/drift/issues")).toEqual(["200"]);
+    expect(limits(fetchMock, "/api/v1/drift/events")).toEqual(["100"]);
+    fireEvent.change(screen.getByLabelText("Issues per page"), { target: { value: "50" } });
+    await waitFor(() => expect(history.location.search).toContain("limit=50"));
+    expect(history.location.search).toContain("elimit=100");
+    await waitFor(() => expect(limits(fetchMock, "/api/v1/drift/issues")).toContain("50"));
+    // The other list keeps its size, and no request carries a cursor from the old size.
+    expect(limits(fetchMock, "/api/v1/drift/events")).not.toContain("50");
+    const cursors = fetchMock.mock.calls
+      .map(([u]) => new URL(String(u), "http://localhost"))
+      .filter((u) => u.pathname.startsWith("/api/v1/drift/"))
+      .map((u) => u.searchParams.get("cursor"));
+    expect(cursors.every((c) => c === null)).toBe(true);
+  });
+
+  it("Gaps asks for the Settings page size, and its selector overrides it", async () => {
+    window.localStorage.setItem("em-prefs", JSON.stringify({ pageSize: 100 }));
+    const fetchMock = mockApi(routes);
+    const { history } = renderApp("/gaps");
+    expect(await screen.findByRole("table", { name: /scheduled slots/i })).toBeInTheDocument();
+    expect(limits(fetchMock, "/api/v1/gaps")).toEqual(["100"]);
+    fireEvent.change(screen.getByLabelText("Per page"), { target: { value: "200" } });
+    await waitFor(() => expect(history.location.search).toContain("limit=200"));
+    await waitFor(() => expect(limits(fetchMock, "/api/v1/gaps")).toContain("200"));
+  });
+
+  it("an invalid limit in the URL falls back to the Settings page size", async () => {
+    const fetchMock = mockApi(routes);
+    renderApp("/gaps?limit=7");
+    expect(await screen.findByRole("table", { name: /scheduled slots/i })).toBeInTheDocument();
+    expect(limits(fetchMock, "/api/v1/gaps")).toEqual(["50"]);
   });
 });
 
