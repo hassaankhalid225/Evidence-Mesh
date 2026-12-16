@@ -422,6 +422,11 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   auditor (signed-in subject/email or an `ema_` token stored hashed); everything else is refused.
   Not built: a tamper-evident audit entry per view (needs the audit log), grants from the web
   app, period-pack grants.
+- **Dual official-path runs** (F-REC-04 / FR-REC-05, ADR-0017; rule set **`rs-1.5.0`**, rules
+  XPATH-001/002): a run can collect the same containers through two pre-registered official
+  paths; each is reconciled against ground truth and against the other; the pack shows per-path
+  verdicts and divergent signatures. Simulator `export` path and Gmail `list` vs `list-raw`
+  (contract fake). Not built: Purview, Vault and Slack-export paths (need licensed tenants).
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).
