@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -164,7 +163,9 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 		opts.PublicURL = strings.TrimRight(opts.PublicURL, "/")
 	}
 	if opts.Logger == nil {
-		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+		// DiscardHandler reports every level disabled, so no log record (the per-request line
+		// included) is even formatted when nobody reads the log.
+		opts.Logger = slog.New(slog.DiscardHandler)
 	}
 	if opts.SPA != nil {
 		if _, err := fs.Stat(opts.SPA, "index.html"); err != nil {
