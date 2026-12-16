@@ -70,7 +70,9 @@ anyone holding that ledger can recompute it with `emctl weekly`.
 that order after all three are rendered. The HTML is self-contained (inline CSS, no scripts, no
 external resources). The PDF (A4, ADR-0011) has the same content, a running header, "Page N of M"
 and the scope note in the footer of every page. Both pass the same wording lint as the other
-reports.
+reports. The JSON is linted too (every string value except bare URLs), and so are the email's
+subject and text (§6): any of them that breaks the wording rules is refused, nothing is written
+or sent (PRD FR-EVD-12).
 
 The PDF is deterministic: it is rendered from the report data alone (no clock; the weekly report
 has no generation date, so the PDF has no `/CreationDate`; the file identifier is a hash of the

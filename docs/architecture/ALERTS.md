@@ -333,6 +333,21 @@ def verify(secret: bytes, ts: str, sig: str, body: bytes, tolerance=300) -> bool
 Alerts contain stream names, rule IDs and fixture item signatures from the synthetic test data,
 never customer data (there is none in v1) and never credentials.
 
+### Wording guard (PRD FR-EVD-12)
+
+Every sink lints its own rendering of an alert before sending it: the canonical JSON (webhook,
+JSONL), the Slack text, the Teams card, the email subject and body, and the text line
+(`alert.Lint`, using the shared forbidden-terms lint in `internal/wording`). Each line of a
+chat or email message is checked on its own, so a negation in one fact never excuses a term in
+another. A gap's `detail` is recorded verbatim (for example the last error of a failed run) and
+is set aside as quotation; everything else in an alert is EvidenceMesh's own wording or an
+identifier. An alert that breaks the rules is not sent: the delivery fails for good with error
+class `rejected` (§2), shows in the delivery history with the term and sentence, and can be
+redelivered once the wording is fixed. Tests check every alert kind and drift state in every
+channel, and that an injected term is refused by each sink before anything reaches the receiver.
+The weekly report email (`Email.SendMail`) is refused the same way when its subject or text
+breaks the rules.
+
 ## 5. Not built yet
 
 Alert digests and routes managed from the web app (the web app's Alert deliveries page shows the

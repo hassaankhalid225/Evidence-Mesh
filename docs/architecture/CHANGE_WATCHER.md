@@ -187,6 +187,12 @@ The feed is deterministic. The same inputs give the same bytes: items are sorted
 ID, and the feed's `updated` value is the newest item's time, not the clock. Every summary starts
 with the fixed note "Test results from EvidenceMesh known-answer testing of evidence collection."
 
+**Wording guard (PRD FR-EVD-12).** Each renderer lints the feed's own text before writing it: the
+feed title and description and every item's title and summary. A change entry's title and
+summary (the provider's words) and a link's rationale and linker (a named person's words) are
+published verbatim and set aside as quotation. A feed whose own wording uses a forbidden term is
+refused (`emctl watch feed` exits non-zero; the API answers with an error), in all three formats.
+
 **The two formats hold the same items.** One function builds the entries, and both renderers
 write them out, so an item has the same ID, title, time and text in either feed, in the same order.
 In the JSON feed (spec: https://www.jsonfeed.org/version/1.1/, accessed 2026-12-16):

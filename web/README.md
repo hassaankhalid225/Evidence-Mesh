@@ -9,7 +9,7 @@ the server did not serve on the current page visit. Stack decision: ADR-0005.
 
 | Route | API | What it shows |
 |---|---|---|
-| `/` | `GET /api/v1/streams`, `GET /api/v1/heads` | Totals, per-stream verdict counts, last run, open drift issues, gap slots; the verified ledger state; published ledger heads and whether the served ledger contains each (`consistent: false` is shown as an alert). |
+| `/` | `GET /api/v1/streams`, `GET /api/v1/heads` | Totals; the provider × evidence-type matrix (FR-WEB-01, UJ-1; `src/lib/matrix.ts`): rows are providers, columns evidence types, grouped from the stream names `provider/evidenceType/fixture/recipe`; each cell shows the most severe latest verdict of its streams as text and icon, the last run and the last PASS (the oldest of the streams' latest PASS, so every stream passed at or after it) with links, open drift issues and gap slots with links to the filtered Drift and Gaps pages; a combination without a test stream, or with no run, says "not tested"; the status rules are printed under the table. Per-stream verdict counts, last run, open drift issues, gap slots; the verified ledger state; published ledger heads and whether the served ledger contains each (`consistent: false` is shown as an alert). |
 | `/runs?stream=&verdict=&cursor=` | `GET /api/v1/runs` | Runs newest first, filters, cursor paging ("Next page", "First page"). |
 | `/runs/:runId` | `GET /api/v1/runs/{runId}` | Ledger verdict vs the verifier's recomputed verdict, all verifier checks, pack state, trust sources, signed manifest summary, link to the HTML report (`/api/v1/runs/{runId}/report`, new tab, never framed). When the pack verifies: "Download report (PDF)" (`/api/v1/runs/{runId}/report.pdf`) and "Download evidence pack (ZIP)" (`/api/v1/runs/{runId}/pack`), plain `<a href download>` links, and the `emverify` command for the unzipped pack. |
 | `/drift?status=&stream=` | `GET /api/v1/drift/issues`, `GET /api/v1/drift/events` | Issues (default `open`) and status transitions, each a cursor-paged list with "Load more" (`useInfiniteQuery`). |
@@ -137,8 +137,13 @@ machine's pre-installed Playwright; adding `@playwright/test` E2E is the next st
 
 ## Known API gaps (not worked around)
 
-- No provider x evidence-type matrix data beyond the stream string `provider/evidenceType/fixture/recipe`,
-  and no "completeness / meaning / structure" breakdown per stream (UJ-1 step 2).
+- The provider × evidence-type matrix is grouped from the stream string `provider/evidenceType/fixture/recipe`
+  on the client; the API has no "completeness / meaning / structure" breakdown per stream (UJ-1 step 2), no
+  per-cell drift state other than the count of open issues (the Drift page shows each issue's state), and no
+  filter on several streams, so a cell whose open issues or gaps span several streams links to the unfiltered
+  Drift or Gaps page. Rows list only providers the ledger records; the matrix has no list of expected
+  provider and evidence-type combinations. UJ-1 step 4 (filters, "affects my subscriptions only") is not
+  built.
 - The drift-issue detail shows canonical records, not raw provider JSON or page tokens (packs keep
   whole pages by hash; see `docs/architecture/API.md`, "Drift issue detail").
 - No period-pack generation or download (UJ-4 steps 4–7): the Packs page is a read-only preview, and

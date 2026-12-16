@@ -25,6 +25,19 @@ versioning: [SemVer](https://semver.org/).
   declared, with its source, in the provider's kind catalogue (`model.SizeThreshold`). The
   Microsoft 365 `mail.attachment` kind declares the single-request upload limit ("under 3 MB").
   FIXTURE_LANGUAGE.md §6.1.
+- Overview: provider × evidence-type matrix (PRD FR-WEB-01, UJ-1). Rows are providers, columns
+  evidence types, grouped from `GET /api/v1/streams` (no API change). Each cell shows the most
+  severe latest verdict of its test streams as text and icon (never colour alone), the last run
+  and last PASS with links, open drift issues and gap slots with links; a combination without a
+  test stream or without a run says "not tested". The status rules are printed with the table.
+- Forbidden-terms lint (PRD FR-EVD-12) on every outward text that lacked it: alerts in every
+  channel (webhook and JSONL JSON, Slack, Teams, email, text line), the Atom, JSON Feed and RSS
+  drift feeds, the weekly report JSON and email subject and text, the public changelog JSON, and
+  any mail sent by `Email.SendMail`. Each renderer lints its own output and refuses it; a refused
+  alert is a failed delivery (class `rejected`) in the delivery history. Verbatim third-party
+  text (a gap's recorded detail, a provider change's title and summary, a link's rationale) is set
+  aside as quotation, as the PRD wording rules allow. The lint moved to `internal/wording` (no
+  dependencies; `report.LintText` and `report.LintHTML` remain) and gained `LintJSON`.
 - Alert delivery retries and delivery history (PRD FR-ALR-03, ALERTS.md §2). Each alert to each
   destination is a delivery with a stable ID, sent by the signed webhook as `Idempotency-Key`.
   Within a dispatch a failing delivery is retried up to 4 times with exponential backoff and

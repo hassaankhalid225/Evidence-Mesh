@@ -62,11 +62,15 @@ The matrix is produced each time `emctl changelog` runs; run it daily, or let th
 keep it current (§5), for a daily matrix. The 48-hour window allows for a daily schedule with
 some delay.
 
-## 4. Determinism
+## 4. Determinism and wording
 
 The same ledger, change log, link log, delay and `--as-of` give the same bytes. Without
 `--as-of`, the as-of time is the current time, truncated to the second and recorded in the
 file (`asOf`, `cutoff`, `delay`). The file also names the ledger head it was computed from.
+
+`changelog.html` and `changelog.json` both pass the forbidden-terms lint (PRD FR-EVD-12): every
+visible text of the page and every string value of the JSON except bare URLs. If either breaks
+the rules, nothing is written.
 
 ## 5. Keeping it current
 
