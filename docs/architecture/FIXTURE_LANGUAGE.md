@@ -237,11 +237,13 @@ generators:
   item must come from the continuation. A `listing` cap is probed with the recipe's own page size.
 - **The check** (`limits.EvaluateProbe`, deterministic): each probe container must return exactly
   `ExpectedCount(seeded)` items — all of them for `page`, `min(seeded, cap)` for `listing` — and
-  every item not returned must be a COMP-001 finding, with no other finding about the container.
-  It changes no finding and no verdict. `emctl probe caps` runs the simulator's probes offline:
-  under the `silent-listing-cap` profile, cap−1 and cap return everything and cap+1 returns 25
-  with one COMP-001; under the baseline the cap+1 container returns 26, which the probe reports as
-  a difference from the registry (exit status 1).
+  every item not returned must be a COMP-001 finding, with no other finding about the container
+  (under rule set `rs-1.4.0` and later, for a `listing` cap, classed `expected` under the cap:
+  `docs/methodology/LIMITATIONS.md`). It changes no finding and no verdict. `emctl probe caps`
+  runs the simulator's probes offline, with the cap's own limitation: under the
+  `silent-listing-cap` profile, cap−1 and cap return everything and cap+1 returns 25 with one
+  COMP-001 classed expected (run verdict PASS); under the baseline the cap+1 container returns 26,
+  which the probe reports as a difference from the registry (exit status 1).
 
 Probe fixtures today: `fixtures/probes/sim/sim-chat-listing-cap.yaml` (runs offline);
 `fixtures/probes/m365/` (`$top` 1,000, delta `$filter` 5,000, `$search` 1,000);

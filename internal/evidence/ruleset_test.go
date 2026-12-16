@@ -33,10 +33,10 @@ import (
 //	rs-1.2.0: 3e66a31, seed-item-lost-during-collection: SEED_INCOMPLETE (settle window recorded,
 //	          stability re-read: tenant-instability-suspected)
 //	rs-1.3.0: bff3872, seed-item-lost: SEED_INCOMPLETE (findings carry evidence links)
-//	rs-1.4.0: the commit that introduced rs-1.4.0 (EVIDENCE_PACK_SPEC.md §10), seed-item-lost:
-//	          SEED_INCOMPLETE; and listing-cap/: `emctl demo --fixtures <dir holding only
-//	          fixtures/probes/sim/sim-chat-listing-cap.yaml> --drift silent-listing-cap`: PASS with
-//	          one COMP-001 finding classed expected under the documented cap sim-chat-listing-cap
+//	rs-1.4.0: 02db85c, seed-item-lost: SEED_INCOMPLETE; and listing-cap/: `emctl demo
+//	          --fixtures <dir holding only fixtures/probes/sim/sim-chat-listing-cap.yaml> --drift
+//	          silent-listing-cap`: PASS with one COMP-001 finding classed expected under the
+//	          documented cap sim-chat-listing-cap
 //
 // seed-item-lost loses one seeded file from the simulated tenant after seeding: FAIL under rs-1.0.0
 // (no seed verification), SEED_INCOMPLETE under rs-1.1.0. Only public keys and certificates are

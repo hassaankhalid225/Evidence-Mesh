@@ -1,7 +1,7 @@
 # Verifying an EvidenceMesh Validation Evidence Pack
 
 _Status: normative for pack format v1 (`run-manifest/v1`, `test-plan/v1`, released rule sets
-`rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0` and `rs-1.3.0`).
+`rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0` and `rs-1.4.0`).
 Reference implementation: `internal/evidence/verify.go`, CLI `emverify`._
 
 This document lets anyone check a pack **without EvidenceMesh software, without network access
@@ -122,7 +122,10 @@ Check that:
   in the read-back (`seedReadBack.settle`, per-read `round`, `readAt`, `earlierCaptureRefs`);
   under a rule set without the stability re-read there is no `plan.stabilityReRead`, no
   `results.stabilityCheck` and no `collection.json` → `stabilityReadBack`; under a rule set
-  without finding evidence links no finding in `results.findings` has a `category` or `requests`.
+  without finding evidence links no finding in `results.findings` has a `category` or `requests`;
+  under a rule set without listing caps (before `rs-1.4.0`) no `plan.limitations` entry has a
+  `beyondListingPosition` or an `accessDate`. Under any rule set, a `beyondListingPosition` is
+  never negative, and a listing cap names rule `COMP-001` and no field.
 
 | Rule set | Catalogue hash (`plan.ruleCatalogueHash`) | Verdicts | Semantics |
 |---|---|---|---|
@@ -130,9 +133,10 @@ Check that:
 | `rs-1.1.0` | same as `rs-1.0.0` | as `rs-1.0.0`, plus SEED_INCOMPLETE | `rs-1.0.0` plus seed verification (`results.seedCheck`), whose SEED_INCOMPLETE takes precedence over every other verdict (V14 below). The read-back is checked without a settle window. |
 | `rs-1.2.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.1.0` plus the pre-registered settle window of the seed read-back (`plan.seedSettle`) and the stability re-read of the items the collection missed (`results.stabilityCheck`; absent there: SEED_INCOMPLETE, `tenant-instability-suspected`). |
 | `rs-1.3.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.2.0` plus evidence links on every finding: its rule's `category` and the request rows (`requests`) and raw capture (`rawRef`) behind it, checked by V18. Verdicts are computed exactly as under `rs-1.2.0`. |
+| `rs-1.4.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.3.0` plus documented listing caps (PRD FR-ENG-04): a plan limitation with `beyondListingPosition` N classes as `expected` the COMP-001 finding of an item the cap documents as not returned (V14 below), so it does not fail the run; an item missing before the cap still does. |
 
 The catalogue (the list in `docs/architecture/RULES.md`, generated from
-`internal/reconcile/rules.go`) is the same 20 rules for all four.
+`internal/reconcile/rules.go`) is the same 20 rules for all five.
 
 **V11 Ground truth.** `ground-truth.json` must be canonical JSON. Its SHA-256 must equal
 `manifest.groundTruthSha256`. The RFC 6962 root over `items` (leaf = canonical JSON of each item,
@@ -171,6 +175,17 @@ must also equal `manifest.resultHash`, and the recomputed verdict must equal the
 Under `rs-1.3.0` and later, give every finding its evidence links as `EVIDENCE_PACK_SPEC.md` §6.1
 specifies (`category`, `requests`; for a new STRUCT-001 path, the first successful request whose
 response shows it); under earlier rule sets findings have none.
+Under `rs-1.4.0` and later, a `plan.limitations` entry with `beyondListingPosition` N (a documented
+listing cap) covers a COMP-001 finding of its provider and kind only for an item the cap documents
+as not returned: if the kind's catalogue entry in `ground-truth.json` declares a listing order
+(`creation`, or none given; `creation-desc`), order the container's items expected present by
+their creation order in the seed log (reversed for `creation-desc`); the item is covered when its
+0-based position is N or later. If the order is `unspecified`, the items not returned are covered
+only when exactly N of the container's n > N expected items were returned. A covered finding gets
+class `expected`, severity `info`, the limitation's ID, and the annotations
+`known-limitation: <reason> (<source> (accessed <date>))` and `listing-cap: …`
+(`EVIDENCE_PACK_SPEC.md` §6.1); COMP-005 page-boundary analysis leaves covered items out. Under
+earlier rule sets such an entry covers nothing.
 This is the check that catches a validly signed but **false** result.
 
 **V15 Readable copies.** `plan.json` and `manifest.json` must be byte-identical to the signed

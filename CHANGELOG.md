@@ -5,6 +5,26 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- Rule set **`rs-1.4.0`** (PRD FR-ENG-04): documented **listing caps** are known limitations. A
+  registry cap of behaviour `listing` generates a COMP-001 limitation (`limits.CapLimitation`) with
+  the cap's ID, kind, source, access date and `beyondListingPosition` = its number; a `page` cap
+  generates none. A plan registers it when its collector sends the capped request
+  (`limits.CapLimitations`; the simulator's cap only under the `silent-listing-cap` profile; the
+  Graph delta `$filter` and `$search` caps have no collector yet, so no plan carries them). Under
+  `rs-1.4.0` the engine classes `expected` only the COMP-001 finding of an item the cap documents
+  as not returned: at position N or later of the kind's documented listing order, or, where the
+  order is undocumented, every item not returned when exactly N were returned. An item missing
+  before the cap still fails the run. Covered items are left out of page-boundary analysis
+  (COMP-005), annotated `listing-cap: …`, and cite the source's access date. Same 20 rules and
+  catalogue hash; earlier rule sets recompute exactly as before, and V10 rejects a plan
+  limitation with `beyondListingPosition` or `accessDate` in a pack of an earlier rule set. New
+  optional plan fields `limitations[].accessDate` and `.beyondListingPosition`.
+- Committed `rs-1.4.0` test packs: `internal/evidence/testdata/rulesets/rs-1.4.0/` (the standard
+  `seed-item-lost` run) and `rs-1.4.0/listing-cap/` (the simulator's cap probe under
+  `silent-listing-cap`: PASS with one COMP-001 finding classed `expected`).
+- Run and period reports show each limitation's scope ("items after the first N of one container
+  listing") and its source with the access date; the period JSON (`period-report/v1`) gains
+  optional `accessDate` and `beyondListingPosition` in `limitations.declared[]`.
 - Silent-cap probes (PRD F-FIX-04, FR-FIX-05): registry entries of type **cap**
   (`model.CountCap`, `Caps()` next to each provider catalogue) with request, number, behaviour
   (`page`: the rest follows behind a continuation; `listing`: the rest is not returned), the
@@ -13,19 +33,22 @@ versioning: [SemVer](https://semver.org/).
   `LIMITATIONS.md` and `emctl limitations --json` list them. Entries: Graph `$top` 1,000,
   message delta `$filter` 5,000 and `$search` 1,000 (both without a collector yet); Gmail
   `maxResults` 500; Slack `limit` 999 and the 15-object non-Marketplace page; the simulator's own
-  25-item silent listing cap. A cap reclassifies no finding and no rule changed (rule set stays
-  `rs-1.3.0`).
+  25-item silent listing cap. (Introduced without reclassifying any finding under `rs-1.3.0`;
+  `rs-1.4.0`, above, classes the items beyond a listing cap as `expected`.)
 - Fixture `caps` generator (FIXTURE_LANGUAGE §5.1): containers of cap−1, cap and cap+1 items around
   a named registry cap (up to 10,000 items per container). Probe fixtures for every cap under
   `fixtures/probes/`. `emctl fixtures validate` refuses a probe whose cap is unknown or whose
   number, kind or provider differ from the registry.
 - `emctl probe caps`: runs the simulator's cap probes offline and applies the deterministic count
   check (`limits.EvaluateProbe`: exactly the documented count per container, the rest COMP-001
-  findings and nothing else); exit status 1 when a probe differs from the registry. `--coverage`
+  findings and nothing else; under `rs-1.4.0` those findings must also be classed `expected`
+  under the cap, counted as `covered`, and the cap probe's run verdict is PASS); exit status 1
+  when a probe differs from the registry. `--coverage`
   fails unless every cap has a probe crossing it (also a test, so CI).
 - Simulator knob `SilentListingCap` and profile `silent-listing-cap`: a listing returns at most 25
   items with no next cursor and an agreeing total. `emctl demo --fixtures fixtures/probes/sim
-  --drift silent-listing-cap` seals a verifiable FAIL pack with one COMP-001 finding.
+  --drift silent-listing-cap` seals a verifiable pack with one COMP-001 finding (PASS under
+  `rs-1.4.0`, the finding classed `expected`; the demo prints the registered cap on a `limits` line).
 - Scope manifests and `SCOPE_EXCESS` (PRD FR-SEED-04; part of F-EVD-04/FR-EVD-04 "granted
   scopes"). Every connector declares its least-privilege API scopes per role (seed, collect,
   verify), each cited to the provider's documentation with an access date
