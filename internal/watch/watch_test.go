@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -418,5 +419,68 @@ func TestSuggestLinksAndFeed(t *testing.T) {
 	}
 	if _, err := RenderDriftFeed("x", []drift.Event{{To: drift.Confirmed, At: "bad"}}, nil, nil); err == nil {
 		t.Error("bad event time accepted")
+	}
+
+	// JSON Feed 1.1 (F-FEED-02): the same items as the Atom feed, in the same order.
+	jf, err := RenderDriftJSONFeed("test", events[:3], changes, links)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(jf, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["version"] != "https://jsonfeed.org/version/1.1" || got["title"] != "EvidenceMesh drift feed: test" {
+		t.Errorf("feed header %v %v", got["version"], got["title"])
+	}
+	want, err := driftFeedItems(events[:3], changes, links)
+	if err != nil || len(want) != len(items) {
+		t.Fatalf("items %d (atom %d): %v", len(want), len(items), err)
+	}
+	var parsed JSONFeed
+	if err := json.Unmarshal(jf, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Items) != len(want) || parsed.Ext.FeedID != "urn:evidencemesh:feed:test" || parsed.Ext.Updated != "2026-12-15T09:10:00Z" {
+		t.Fatalf("json feed: %d items, ext %+v", len(parsed.Items), parsed.Ext)
+	}
+	for i, it := range parsed.Items {
+		// Required by the spec: a string id, and content_html or content_text.
+		if it.ID != want[i].ID || it.Title != want[i].Title || it.ContentText != want[i].Summary || it.DatePublished != want[i].Updated {
+			t.Errorf("item %d: json %+v want %+v", i, it, want[i])
+		}
+		if _, err := time.Parse(time.RFC3339, it.DatePublished); err != nil {
+			t.Errorf("item %d date: %v", i, err)
+		}
+		switch it.Ext.Kind {
+		case "drift":
+			if it.Ext.Stream == "" || it.Ext.Signature == "" || it.Ext.State == "" || it.URL != "" {
+				t.Errorf("drift item ext %+v url %q", it.Ext, it.URL)
+			}
+		case "change":
+			if it.Ext.ChangeID == "" || it.URL != "https://example.test/c/3" {
+				t.Errorf("change item ext %+v url %q", it.Ext, it.URL)
+			}
+		default:
+			t.Errorf("item %d kind %q", i, it.Ext.Kind)
+		}
+	}
+	if !strings.Contains(string(jf), `"linkedChanges": [`) || strings.Contains(string(jf), "suspected for") {
+		t.Errorf("json feed links or suspected:\n%s", jf)
+	}
+	if again, _ := RenderDriftJSONFeed("test", events[:3], changes, links); string(again) != string(jf) {
+		t.Error("json feed not deterministic")
+	}
+	empty, err := RenderDriftJSONFeed("x", nil, nil, nil)
+	if err != nil || !strings.Contains(string(empty), `"items": []`) || !strings.Contains(string(empty), "1970-01-01T00:00:00Z") {
+		t.Errorf("empty json feed: %v\n%s", err, empty)
+	}
+	if _, err := RenderDriftJSONFeed("x", []drift.Event{{To: drift.Confirmed, At: "bad"}}, nil, nil); err == nil {
+		t.Error("json feed: bad event time accepted")
+	}
+	// A change link that is not a web URL is not offered as the item URL.
+	odd := []Change{{ID: "c9", Title: "t", Published: "2026-12-01T00:00:00Z", Candidate: []string{"k"}, Link: "javascript:alert(1)"}}
+	if b, _ := RenderDriftJSONFeed("x", nil, odd, nil); strings.Contains(string(b), "javascript:") {
+		t.Errorf("non-web link published as url:\n%s", b)
 	}
 }

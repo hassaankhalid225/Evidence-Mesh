@@ -16,6 +16,7 @@ import (
 
 const (
 	mediaAtom          = "application/atom+xml"
+	mediaJSONFeed      = "application/feed+json" // https://www.jsonfeed.org/version/1.1/ (accessed 2026-12-16)
 	defaultChangeLimit = 50
 	maxChangeLimit     = 200
 	// FeedName is the name (and ID suffix) of the drift feed the server publishes.
@@ -156,6 +157,17 @@ func toChangeEntry(seq int, c watch.Change) ChangeEntry {
 // handleFeed serves the Atom drift feed (FR-DRF-07): drift events from the verified ledger and,
 // when a watcher is configured, provider drift candidates and recorded links.
 func (s *Server) handleFeed(w http.ResponseWriter, r *http.Request) *Problem {
+	return s.serveFeed(w, r, watch.RenderDriftFeed, mediaAtom)
+}
+
+// handleJSONFeed serves the same drift feed as JSON Feed 1.1 (F-FEED-02).
+func (s *Server) handleJSONFeed(w http.ResponseWriter, r *http.Request) *Problem {
+	return s.serveFeed(w, r, watch.RenderDriftJSONFeed, mediaJSONFeed)
+}
+
+type feedRenderer func(name string, events []drift.Event, changes []watch.Change, links []watch.Link) ([]byte, error)
+
+func (s *Server) serveFeed(w http.ResponseWriter, r *http.Request, render feedRenderer, media string) *Problem {
 	if _, p := query(r); p != nil {
 		return p
 	}
@@ -180,12 +192,12 @@ func (s *Server) handleFeed(w http.ResponseWriter, r *http.Request) *Problem {
 			return watchUnverified(err)
 		}
 	}
-	b, err := watch.RenderDriftFeed(FeedName, events, changes, links)
+	b, err := render(FeedName, events, changes, links)
 	if err != nil {
 		s.log.Error("render feed", "err", err)
 		return internalError()
 	}
-	w.Header().Set("Content-Type", mediaAtom)
+	w.Header().Set("Content-Type", media)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(b)
 	return nil

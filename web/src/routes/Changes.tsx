@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
-import { ApiError, FEED_URL, type Change, type ChangeList } from "../api/client";
+import { ApiError, FEED_URL, JSON_FEED_URL, type Change, type ChangeList } from "../api/client";
 import { changesQuery } from "../api/queries";
 import { Badge } from "../components/Badge";
 import { Hash } from "../components/Hash";
@@ -228,7 +228,8 @@ export function ChangesPage() {
         <p className="mt-2">
           <a href={FEED_URL} className="inline-flex items-center gap-1">
             <FeedIcon /> Subscribe to the Atom drift feed
-          </a>
+          </a>{" "}
+          or the <a href={JSON_FEED_URL}>JSON Feed version</a> (the same items).
         </p>
       </PageHeader>
       <form

@@ -380,6 +380,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/feed.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * JSON Feed drift feed
+         * @description The same items as the Atom drift feed (same IDs, titles, times and text, same order) in
+         *     JSON Feed 1.1 form (https://www.jsonfeed.org/version/1.1/). Each item also carries an
+         *     "_evidencemesh" extension object with its kind (drift or change), stream, signature,
+         *     rule, state, run, linked change IDs, or change ID and providers, so programs need not
+         *     parse the text. Deterministic: the same ledger and logs give the same bytes. Items are
+         *     test results, not statements about any provider.
+         */
+        get: operations["getDriftJSONFeed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/weekly": {
         parameters: {
             query?: never;
@@ -462,6 +487,59 @@ export interface components {
             title: string;
             status: number;
             detail: string;
+        };
+        /**
+         * @description JSON Feed 1.1 (https://www.jsonfeed.org/version/1.1/, accessed 2026-12-16). Only the
+         *     fields EvidenceMesh fills are listed. Keys starting with "_" are extensions, as the spec
+         *     allows.
+         */
+        JSONFeed: {
+            /** @enum {string} */
+            version: "https://jsonfeed.org/version/1.1";
+            title: string;
+            description: string;
+            authors: {
+                name: string;
+            }[];
+            /** @enum {string} */
+            language: "en";
+            items: components["schemas"]["JSONFeedItem"][];
+            _evidencemesh: {
+                /** @description The Atom feed's <id>. */
+                feedId: string;
+                /**
+                 * Format: date-time
+                 * @description The newest item's time; 1970-01-01T00:00:00Z when empty.
+                 */
+                updated: string;
+            };
+        };
+        JSONFeedItem: {
+            /** @description Stable; the same as the Atom entry's <id>. */
+            id: string;
+            /** @description Change entries only: the provider page the change log recorded. */
+            url?: string;
+            title: string;
+            /** @description The scope note and the test result in words. */
+            content_text: string;
+            /** Format: date-time */
+            date_published: string;
+            tags: string[];
+            _evidencemesh: {
+                /** @enum {string} */
+                kind: "drift" | "change";
+                stream?: string;
+                signature?: string;
+                rule?: string;
+                /** @enum {string} */
+                state?: "confirmed" | "flaky" | "resolved";
+                runId?: string;
+                configChanged?: string[];
+                linkedChanges?: string[];
+                changeId?: string;
+                providers?: string[];
+                candidateBecause?: string[];
+            };
         };
         Health: {
             /** @enum {string} */
@@ -1883,6 +1961,38 @@ export interface operations {
                 };
                 content: {
                     "application/atom+xml": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            /** @description The ledger or the change watcher's logs do not verify. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getDriftJSONFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The feed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/feed+json": components["schemas"]["JSONFeed"];
                 };
             };
             400: components["responses"]["BadRequest"];

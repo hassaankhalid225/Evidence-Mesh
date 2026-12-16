@@ -163,7 +163,9 @@ candidate is something for a person to read, not a finding.
 
 ## 6. Drift feed (FR-DRF-07)
 
-`emctl watch feed --ledger L --out feed.xml` writes an Atom feed.
+`emctl watch feed --ledger L --out feed.xml` writes an Atom 1.0 feed. With `--format json` it
+writes the same items as a JSON Feed 1.1 document (F-FEED-02). `emserver` serves both:
+`GET /api/v1/feed.atom` and `GET /api/v1/feed.json` (`application/feed+json`).
 
 **Included:**
 - drift events that reached `confirmed`, `flaky` or `resolved`. Suspected events are left out,
@@ -177,6 +179,25 @@ The feed is deterministic. The same inputs give the same bytes: items are sorted
 ID, and the feed's `updated` value is the newest item's time, not the clock. Every summary starts
 with the fixed note "Test results from EvidenceMesh known-answer testing of evidence collection."
 
+**The two formats hold the same items.** One function builds the entries, and both renderers
+write them out, so an item has the same ID, title, time and text in either feed, in the same order.
+In the JSON feed (spec: https://www.jsonfeed.org/version/1.1/, accessed 2026-12-16):
+
+| JSON Feed field | Value |
+|---|---|
+| `version` | `https://jsonfeed.org/version/1.1` |
+| `title`, `description`, `authors`, `language` | Feed name, the scope note, "EvidenceMesh", `en` |
+| item `id` | The Atom entry ID (`urn:evidencemesh:drift:…` or `urn:evidencemesh:change:…`), stable |
+| item `title`, `content_text` | The Atom title and summary |
+| item `date_published` | The Atom `updated` time (RFC 3339) |
+| item `tags` | The Atom categories |
+| item `url` | Change entries only, and only for an `http(s)` link from the change log |
+| `_evidencemesh` (feed) | `feedId` (the Atom feed ID) and `updated` (newest item, or the epoch when empty) |
+| `_evidencemesh` (item) | `kind` (`drift` or `change`); for drift: stream, signature, rule, state, run, configuration changes, linked change IDs; for changes: change ID, providers, the rules that flagged it |
+
+The spec allows extension keys that start with an underscore. A reader that does not know
+`_evidencemesh` ignores it. Programs can read the structured fields instead of parsing the text.
+
 
 ## 7. CLI
 
@@ -185,7 +206,7 @@ emctl watch poll    [--sources fixtures/watch/sources.yaml] [--dir .em/watch] [-
 emctl watch list    [--dir D] [--candidates]
 emctl watch suggest --ledger L [--dir D] [--window 168h]
 emctl watch link    --change ID --stream S --signature SIG --type T --linker NAME --rationale TEXT [--from-suggestion]
-emctl watch feed    --ledger L --out FILE [--name N]
+emctl watch feed    --ledger L --out FILE [--name N] [--format atom|json]
 
 # or, as part of the scheduler: poll after jobs, at most every --watch-interval
 emctl schedule --spec S --store DIR --watch-sources fixtures/watch/sources.yaml [--watch-dir DIR/watch] [--watch-interval 24h]

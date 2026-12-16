@@ -1,6 +1,6 @@
 # EvidenceMesh — STATUS
 
-_Last updated: 2026-12-15 (session 1, later)_
+_Last updated: 2026-12-16 (session 1, later)_
 
 ## Current phase
 **M1–M4 and M6 done offline; M7 web app first slice built.** Done so far:
@@ -217,7 +217,8 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   drift feed. M6 exit: a live poll captured 60 entries, among them the 2026-12-01 Gmail release
   note that the Gmail MCP server no longer returns RAW for messages with attachments (§8 of the
   doc explains it without guessing impact). `emserver --watch-dir` serves the change log
-  (`/api/v1/changes`) and the feed (`/api/v1/feed.atom`). `GET /api/v1/heads` verifies the
+  (`/api/v1/changes`) and the feed (`/api/v1/feed.atom`, and the same items as JSON Feed 1.1 at
+  `/api/v1/feed.json`, F-FEED-02). `GET /api/v1/heads` verifies the
   published ledger heads and says whether the served ledger still contains each.
 - **HTTP API, first slice** (`internal/api`, `cmd/emserver`, `docs/architecture/API.md`):
   read-only over one run store, with an OpenAPI 3.1 contract (`internal/api/openapi.yaml`) and a

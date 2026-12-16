@@ -19,7 +19,7 @@ const watchUsage = `usage:
   emctl watch list    [--dir DIR] [--candidates]
   emctl watch suggest [--dir DIR] --ledger FILE [--window 168h]
   emctl watch link    [--dir DIR] --change ID --stream S --signature SIG --type documented|undocumented|candidate --linker NAME --rationale TEXT
-  emctl watch feed    [--dir DIR] --ledger FILE --out FILE [--name NAME]`
+  emctl watch feed    [--dir DIR] --ledger FILE --out FILE [--name NAME] [--format atom|json]`
 
 // cmdWatch is the change watcher (M6): poll provider change publications, list change entries,
 // suggest and record links to drift, and render the drift feed.
@@ -134,10 +134,20 @@ func cmdWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return nil
 	case "feed":
 		ledger := fs.String("ledger", "", "drift ledger")
-		out := fs.String("out", "", "Atom file to write")
+		out := fs.String("out", "", "feed file to write")
 		name := fs.String("name", "default", "feed name (part of its ID)")
+		format := fs.String("format", "atom", "atom (Atom 1.0) or json (JSON Feed 1.1); both hold the same items")
 		if err := parseNoArgs(fs, args[1:], stderr); err != nil {
 			return err
+		}
+		render := watch.RenderDriftFeed
+		switch *format {
+		case "atom":
+		case "json":
+			render = watch.RenderDriftJSONFeed
+		default:
+			fmt.Fprintf(stderr, "unknown --format %q (atom or json)\n", *format)
+			return errUsage
 		}
 		if *out == "" {
 			fmt.Fprintln(stderr, watchUsage)
@@ -151,14 +161,14 @@ func cmdWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		if err != nil {
 			return err
 		}
-		b, err := watch.RenderDriftFeed(*name, events, changes, links)
+		b, err := render(*name, events, changes, links)
 		if err != nil {
 			return err
 		}
 		if err := os.WriteFile(*out, b, 0o600); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "drift feed written to %s (%d bytes)\n", *out, len(b))
+		fmt.Fprintf(stdout, "drift feed (%s) written to %s (%d bytes)\n", *format, *out, len(b))
 		return nil
 	}
 	fmt.Fprintln(stderr, watchUsage)

@@ -177,6 +177,7 @@ func New(storeDir string, opts Options) (*Server, error) {
 		{http.MethodGet, "/api/v1/heads", s.handleHeads},
 		{http.MethodGet, "/api/v1/changes", s.handleChanges},
 		{http.MethodGet, "/api/v1/feed.atom", s.handleFeed},
+		{http.MethodGet, "/api/v1/feed.json", s.handleJSONFeed},
 		{http.MethodGet, "/api/v1/weekly", s.handleWeekly},
 		{http.MethodGet, "/api/v1/weekly/report", s.handleWeeklyReport},
 		{http.MethodGet, "/api/v1/weekly/report.pdf", s.handleWeeklyReportPDF},

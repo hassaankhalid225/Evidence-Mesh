@@ -596,6 +596,33 @@ paths:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/feed.json:
+    get:
+      operationId: getDriftJSONFeed
+      tags: [watch]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: JSON Feed drift feed
+      description: |
+        The same items as the Atom drift feed (same IDs, titles, times and text, same order) in
+        JSON Feed 1.1 form (https://www.jsonfeed.org/version/1.1/). Each item also carries an
+        "_evidencemesh" extension object with its kind (drift or change), stream, signature,
+        rule, state, run, linked change IDs, or change ID and providers, so programs need not
+        parse the text. Deterministic: the same ledger and logs give the same bytes. Items are
+        test results, not statements about any provider.
+      responses:
+        "200":
+          description: The feed.
+          content:
+            application/feed+json:
+              schema: {$ref: "#/components/schemas/JSONFeed"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "503":
+          description: The ledger or the change watcher's logs do not verify.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
   /api/v1/weekly:
     get:
       operationId: getWeeklyReport
@@ -859,6 +886,74 @@ components:
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
+    JSONFeed:
+      description: |
+        JSON Feed 1.1 (https://www.jsonfeed.org/version/1.1/, accessed 2026-12-16). Only the
+        fields EvidenceMesh fills are listed. Keys starting with "_" are extensions, as the spec
+        allows.
+      type: object
+      additionalProperties: false
+      required: [version, title, description, authors, language, items, _evidencemesh]
+      properties:
+        version: {type: string, enum: ["https://jsonfeed.org/version/1.1"]}
+        title: {type: string}
+        description: {type: string}
+        authors:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name]
+            properties:
+              name: {type: string}
+        language: {type: string, enum: [en]}
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/JSONFeedItem"}
+        _evidencemesh:
+          type: object
+          additionalProperties: false
+          required: [feedId, updated]
+          properties:
+            feedId: {type: string, description: "The Atom feed's <id>."}
+            updated: {type: string, format: date-time, description: "The newest item's time; 1970-01-01T00:00:00Z when empty."}
+    JSONFeedItem:
+      type: object
+      additionalProperties: false
+      required: [id, title, content_text, date_published, tags, _evidencemesh]
+      properties:
+        id: {type: string, description: "Stable; the same as the Atom entry's <id>."}
+        url: {type: string, pattern: "^https?://", description: "Change entries only: the provider page the change log recorded."}
+        title: {type: string}
+        content_text: {type: string, description: "The scope note and the test result in words."}
+        date_published: {type: string, format: date-time}
+        tags:
+          type: array
+          items: {type: string}
+        _evidencemesh:
+          type: object
+          additionalProperties: false
+          required: [kind]
+          properties:
+            kind: {type: string, enum: [drift, change]}
+            stream: {type: string}
+            signature: {type: string}
+            rule: {type: string}
+            state: {type: string, enum: [confirmed, flaky, resolved]}
+            runId: {type: string}
+            configChanged:
+              type: array
+              items: {type: string}
+            linkedChanges:
+              type: array
+              items: {type: string}
+            changeId: {type: string}
+            providers:
+              type: array
+              items: {type: string}
+            candidateBecause:
+              type: array
+              items: {type: string}
     Health:
       type: object
       additionalProperties: false
