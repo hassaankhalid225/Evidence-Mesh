@@ -380,13 +380,18 @@ func TestRunDetailVerifies(t *testing.T) {
 			t.Error("checks not sorted by ID")
 		}
 	}
-	for _, id := range []string{"V01", "V02", "V03", "V14", "V17"} {
+	for _, id := range []string{"V01", "V02", "V03", "V14", "V17", "V19"} {
 		if !ids[id] {
 			t.Errorf("check %s missing", id)
 		}
 	}
 	if d.Manifest.Findings == 0 || len(d.Manifest.FindingsByRule) == 0 {
 		t.Fatalf("drifted run has no findings: %+v", d.Manifest)
+	}
+	// The drifted run's criteria assessment (PRD FR-EVD-03): some criterion is not met.
+	if a := d.Manifest.CriteriaAssessment; a == nil || a.Outcome != "not-all-met" || a.NotMet == 0 || len(a.NotMetIDs) != a.NotMet ||
+		a.Met+a.NotMet+a.NotAssessed != a.Criteria {
+		t.Fatalf("criteria assessment %+v", a)
 	}
 	// Deterministic: the same request gives the same bytes.
 	if again := get(t, s, "/api/v1/runs/"+ts.chat[1]); again.Body.String() != rec.Body.String() {

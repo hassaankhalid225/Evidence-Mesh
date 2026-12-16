@@ -1411,7 +1411,7 @@ components:
           items: {$ref: "#/components/schemas/RunSummary"}
         nextCursor: {type: [string, "null"], description: "Null on the last page."}
     Check:
-      description: One check of the offline verifier (V01-V18, see docs/methodology/VERIFYING_EVIDENCE.md).
+      description: One check of the offline verifier (V01-V19, see docs/methodology/VERIFYING_EVIDENCE.md).
       type: object
       additionalProperties: false
       required: [id, title, ok, warning, detail]
@@ -1457,7 +1457,8 @@ components:
       type: object
       additionalProperties: false
       required: [schema, runId, provider, evidenceType, tenant, fixture, recipe, ruleSet, engineVersion, collectorVersion,
-        collectionStarted, collectionEnded, counts, verdict, findings, findingsByRule, seedCheck, resultHash, configurationFingerprint, tsa, wording]
+        collectionStarted, collectionEnded, counts, verdict, findings, findingsByRule, seedCheck, criteriaAssessment, resultHash,
+        configurationFingerprint, tsa, wording]
       properties:
         schema: {type: string}
         runId: {$ref: "#/components/schemas/RunId"}
@@ -1503,10 +1504,33 @@ components:
           oneOf:
             - {$ref: "#/components/schemas/SeedCheck"}
             - {type: "null"}
+        criteriaAssessment:
+          description: >-
+            Assessment of compliance with the per-assertion acceptance criteria pre-registered in the plan (PRD FR-EVD-03),
+            recomputed offline by check V19; null when the plan pre-registers none (packs sealed before criteria version ac-1.0.0).
+          oneOf:
+            - {$ref: "#/components/schemas/CriteriaAssessment"}
+            - {type: "null"}
         resultHash: {type: string}
         configurationFingerprint: {type: string, description: "SHA-256 of the configuration fingerprint components."}
         tsa: {type: string}
         wording: {type: string}
+    CriteriaAssessment:
+      description: >-
+        Criterion-by-criterion outcome from the signed manifest. A criterion is met when its findings outside documented known
+        limitations do not exceed its pre-registered threshold; none is assessed in a SEED_INCOMPLETE run. The verdict is never
+        changed by it.
+      type: object
+      additionalProperties: false
+      required: [version, outcome, criteria, met, notMet, notAssessed, notMetIds]
+      properties:
+        version: {type: string, description: "Criteria version, e.g. ac-1.0.0."}
+        outcome: {type: string, enum: [all-met, not-all-met, not-assessed]}
+        criteria: {type: integer, minimum: 0, description: "Criteria pre-registered in the plan."}
+        met: {type: integer, minimum: 0}
+        notMet: {type: integer, minimum: 0}
+        notAssessed: {type: integer, minimum: 0}
+        notMetIds: {type: array, items: {type: string}, description: "IDs of the criteria not met, in plan order."}
     SeedCheck:
       description: Every seeded item read back by the provider ID recorded at seed time. When not complete, the verdict is SEED_INCOMPLETE.
       type: object

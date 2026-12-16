@@ -361,6 +361,16 @@ func manifestSummary(m *evidence.Manifest) *ManifestSummary {
 		ms.SeedCheck = &SeedSummary{Method: sc.Method, Items: sc.Items, Verified: sc.Verified, Complete: sc.Complete(),
 			Missing: issueKeys(sc.Missing), Mismatched: issueKeys(sc.Mismatched)}
 	}
+	if a := m.CriteriaAssessment; a != nil {
+		cs := &CriteriaSummary{Version: a.Version, Outcome: a.Outcome, Criteria: len(a.Criteria), Met: a.Met, NotMet: a.NotMet,
+			NotAssessed: a.NotAssessed, NotMetIDs: []string{}}
+		for _, c := range a.Criteria {
+			if c.Status == evidence.CriterionNotMet {
+				cs.NotMetIDs = append(cs.NotMetIDs, c.ID)
+			}
+		}
+		ms.CriteriaAssessment = cs
+	}
 	return ms
 }
 

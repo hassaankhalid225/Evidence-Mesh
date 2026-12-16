@@ -135,10 +135,26 @@ type ManifestSummary struct {
 	Findings          int            `json:"findings"`
 	FindingsByRule    []RuleCount    `json:"findingsByRule"`
 	SeedCheck         *SeedSummary   `json:"seedCheck"`
-	ResultHash        string         `json:"resultHash"`
-	FingerprintSHA256 string         `json:"configurationFingerprint"`
-	TSA               string         `json:"tsa"`
-	Wording           string         `json:"wording"`
+	// CriteriaAssessment is the manifest's assessment of compliance with the plan's
+	// per-assertion acceptance criteria (PRD FR-EVD-03, check V19); nil when none were
+	// pre-registered.
+	CriteriaAssessment *CriteriaSummary `json:"criteriaAssessment"`
+	ResultHash         string           `json:"resultHash"`
+	FingerprintSHA256  string           `json:"configurationFingerprint"`
+	TSA                string           `json:"tsa"`
+	Wording            string           `json:"wording"`
+}
+
+// CriteriaSummary is a run's criteria assessment (evidence.CriteriaAssessment): the outcome,
+// the counts and the IDs of the criteria not met.
+type CriteriaSummary struct {
+	Version     string   `json:"version"`
+	Outcome     string   `json:"outcome"`
+	Criteria    int      `json:"criteria"`
+	Met         int      `json:"met"`
+	NotMet      int      `json:"notMet"`
+	NotAssessed int      `json:"notAssessed"`
+	NotMetIDs   []string `json:"notMetIds"`
 }
 
 // SeedSummary is the run's seed verification outcome (reconcile.SeedCheck): how many seeded
