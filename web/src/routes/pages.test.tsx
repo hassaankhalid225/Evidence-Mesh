@@ -340,6 +340,22 @@ describe("Run detail", () => {
     await expectNoAxeViolations(container);
   });
 
+  it("shows the assessment of compliance with the pre-registered acceptance criteria", async () => {
+    mockApi(defaultRoutes);
+    renderApp(`/runs/${fx.RUN_FAIL}`);
+    expect(await screen.findByText(/1 of 17 pre-registered criteria not met/)).toBeInTheDocument();
+    expect(screen.getByText("AC-COMP-004")).toBeInTheDocument();
+  });
+
+  it("says when a run's plan pre-registers no acceptance criteria", async () => {
+    const d = fx.runDetail(true);
+    if (d.manifest === null) throw new Error("fixture has no manifest");
+    const older = { ...d, manifest: { ...d.manifest, criteriaAssessment: null } };
+    mockApi((url) => (url.pathname.startsWith("/api/v1/runs/run_") ? { body: older } : defaultRoutes(url)));
+    renderApp(`/runs/${fx.RUN_FAIL}`);
+    expect(await screen.findByText(/none pre-registered/)).toBeInTheDocument();
+  });
+
   it("shows a 404 problem for a run the ledger does not record", async () => {
     mockApi((url) =>
       url.pathname.startsWith("/api/v1/runs/run_")

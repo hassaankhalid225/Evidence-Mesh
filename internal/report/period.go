@@ -24,6 +24,46 @@ type PeriodRun struct {
 	VerdictClass string
 	Findings     int    // findings that are not documented limitations
 	Rules        string // rule IDs among those findings, e.g. "COMP-001 ×2, MEAN-002"
+	// Criteria is the run's assessment of compliance with its pre-registered acceptance criteria
+	// (PRD FR-EVD-03); nil when its plan pre-registers none.
+	Criteria *RunCriteria
+}
+
+// RunCriteria summarises one run's criteria assessment (manifest criteriaAssessment).
+type RunCriteria struct {
+	Outcome     string // all-met, not-all-met or not-assessed
+	Criteria    int
+	Met         int
+	NotMet      int
+	NotAssessed int
+	NotMetIDs   []string
+}
+
+// CriteriaText is the run's assessment in a few words, for the run tables.
+func (r PeriodRun) CriteriaText() string {
+	c := r.Criteria
+	switch {
+	case c == nil:
+		return "none pre-registered"
+	case c.Outcome == evidence.OutcomeNotAssessed:
+		return fmt.Sprintf("not assessed (%d)", c.Criteria)
+	case c.NotMet == 0:
+		return fmt.Sprintf("%d of %d met", c.Met, c.Criteria)
+	}
+	return fmt.Sprintf("%d of %d not met: %s", c.NotMet, c.Criteria, strings.Join(c.NotMetIDs, ", "))
+}
+
+func runCriteria(a *evidence.CriteriaAssessment) *RunCriteria {
+	if a == nil {
+		return nil
+	}
+	rc := &RunCriteria{Outcome: a.Outcome, Criteria: len(a.Criteria), Met: a.Met, NotMet: a.NotMet, NotAssessed: a.NotAssessed, NotMetIDs: []string{}}
+	for _, c := range a.Criteria {
+		if c.Status == evidence.CriterionNotMet {
+			rc.NotMetIDs = append(rc.NotMetIDs, c.ID)
+		}
+	}
+	return rc
 }
 
 // PeriodStream is one stream's row in the period summary.
@@ -59,6 +99,7 @@ type PeriodData struct {
 	RuleSets     []string             // E: rule sets recorded in the run manifests
 	Fixtures     []FixtureSummary     // F
 	Configs      []ConfigVersion      // G
+	Criteria     []CriteriaStream     // H: assessment of compliance with acceptance criteria
 	Performance  []PerfRow            // I
 	Flaky        []FlakyRow           // K
 	Inconclusive []PeriodRun          // K
@@ -129,6 +170,7 @@ func BuildPeriod(dir string, checks PeriodChecks, opts evidence.VerifyOptions, n
 		pr := PeriodRun{RunID: r.RunID, Stream: r.Stream, At: r.At, Verdict: r.Verdict, VerdictClass: strings.ToLower(string(r.Verdict))}
 		if m := manifests[r.RunID]; m != nil {
 			pr.Findings, pr.Rules = summariseFindings(m.Results.Findings)
+			pr.Criteria = runCriteria(m.CriteriaAssessment)
 		}
 		d.Runs = append(d.Runs, pr)
 		if !r.Verdict.Conclusive() { // INCONCLUSIVE or SEED_INCOMPLETE
@@ -158,6 +200,7 @@ func (d *PeriodData) addSections(dir string, rep *bundle.Report) error {
 	d.Plans = planVersions(streams, in)
 	d.Configs = configVersions(streams, in)
 	d.Performance = performance(streams, in)
+	d.Criteria = criteriaStreams(streams, in)
 	d.Flaky = flakySignatures(&d.Index, in)
 	d.Applied = appliedLimitations(in)
 	d.Observed = observedLimitations(in)
@@ -211,6 +254,8 @@ func RenderPeriodHTML(d *PeriodData) ([]byte, error) {
 		"sections":        func() []PeriodSection { return PeriodSections },
 		"customerRecords": func() []PeriodSection { return CustomerRecords },
 		"methodology":     func() string { return MethodologyVersion },
+		"status":          StatusLabel,
+		"criteriaVersion": func() string { return evidence.CriteriaVersion },
 	}).ParseFS(templates, "templates/period.html.tmpl", "templates/style.tmpl")
 	if err != nil {
 		return nil, err

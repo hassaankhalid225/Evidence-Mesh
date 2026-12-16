@@ -845,7 +845,7 @@ export interface components {
             /** @description Null on the last page. */
             nextCursor: string | null;
         };
-        /** @description One check of the offline verifier (V01-V18, see docs/methodology/VERIFYING_EVIDENCE.md). */
+        /** @description One check of the offline verifier (V01-V19, see docs/methodology/VERIFYING_EVIDENCE.md). */
         Check: {
             id: string;
             title: string;
@@ -912,11 +912,27 @@ export interface components {
             }[];
             /** @description Seed verification (PRD FR-SEED-02) before collection; null when none was performed. */
             seedCheck: components["schemas"]["SeedCheck"] | null;
+            /** @description Assessment of compliance with the per-assertion acceptance criteria pre-registered in the plan (PRD FR-EVD-03), recomputed offline by check V19; null when the plan pre-registers none (packs sealed before criteria version ac-1.0.0). */
+            criteriaAssessment: components["schemas"]["CriteriaAssessment"] | null;
             resultHash: string;
             /** @description SHA-256 of the configuration fingerprint components. */
             configurationFingerprint: string;
             tsa: string;
             wording: string;
+        };
+        /** @description Criterion-by-criterion outcome from the signed manifest. A criterion is met when its findings outside documented known limitations do not exceed its pre-registered threshold; none is assessed in a SEED_INCOMPLETE run. The verdict is never changed by it. */
+        CriteriaAssessment: {
+            /** @description Criteria version, e.g. ac-1.0.0. */
+            version: string;
+            /** @enum {string} */
+            outcome: "all-met" | "not-all-met" | "not-assessed";
+            /** @description Criteria pre-registered in the plan. */
+            criteria: number;
+            met: number;
+            notMet: number;
+            notAssessed: number;
+            /** @description IDs of the criteria not met, in plan order. */
+            notMetIds: string[];
         };
         /** @description Every seeded item read back by the provider ID recorded at seed time. When not complete, the verdict is SEED_INCOMPLETE. */
         SeedCheck: {

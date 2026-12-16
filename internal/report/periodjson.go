@@ -242,8 +242,39 @@ type configJSON struct {
 }
 
 type runsData struct {
-	Streams []streamResult `json:"streams"`
-	Runs    []runJSON      `json:"runs"`
+	Streams            []streamResult       `json:"streams"`
+	Runs               []runJSON            `json:"runs"`
+	AcceptanceCriteria []criteriaStreamJSON `json:"acceptanceCriteria"`
+}
+
+// criteriaStreamJSON is the assessment of compliance with acceptance criteria over one stream's
+// runs in the period (CriteriaStream).
+type criteriaStreamJSON struct {
+	Stream              string                  `json:"stream"`
+	Runs                int                     `json:"runs"`
+	RunsWithoutCriteria int                     `json:"runsWithoutCriteria"`
+	Criteria            []criteriaPeriodRowJSON `json:"criteria"`
+}
+
+type criteriaPeriodRowJSON struct {
+	ID          string `json:"id"`
+	Criterion   string `json:"criterion"`
+	Versions    int    `json:"criterionVersions"`
+	Runs        int    `json:"runs"`
+	Met         int    `json:"met"`
+	NotMet      int    `json:"notMet"`
+	NotAssessed int    `json:"notAssessed"`
+}
+
+// runCriteriaJSON is one run's criteria assessment (RunCriteria); null when its plan
+// pre-registers no per-assertion criteria.
+type runCriteriaJSON struct {
+	Outcome     string   `json:"outcome"`
+	Criteria    int      `json:"criteria"`
+	Met         int      `json:"met"`
+	NotMet      int      `json:"notMet"`
+	NotAssessed int      `json:"notAssessed"`
+	NotMetIDs   []string `json:"notMetIds"`
 }
 
 type streamResult struct {
@@ -260,13 +291,14 @@ type streamResult struct {
 }
 
 type runJSON struct {
-	RunID          string `json:"runId"`
-	Stream         string `json:"stream"`
-	At             string `json:"at"`
-	Verdict        string `json:"verdict"`
-	ManifestSHA256 string `json:"manifestSha256"`
-	Findings       int    `json:"findings"`
-	Rules          string `json:"rules"`
+	RunID          string           `json:"runId"`
+	Stream         string           `json:"stream"`
+	At             string           `json:"at"`
+	Verdict        string           `json:"verdict"`
+	ManifestSHA256 string           `json:"manifestSha256"`
+	Findings       int              `json:"findings"`
+	Rules          string           `json:"rules"`
+	Criteria       *runCriteriaJSON `json:"criteria"`
 }
 
 type performanceData struct {
@@ -609,14 +641,29 @@ func (d *PeriodData) manifestHashes() map[string]string {
 func runsJSON(runs []PeriodRun, hashes map[string]string) []runJSON {
 	out := []runJSON{}
 	for _, r := range runs {
-		out = append(out, runJSON{RunID: r.RunID, Stream: r.Stream, At: r.At, Verdict: string(r.Verdict),
-			ManifestSHA256: hashes[r.RunID], Findings: r.Findings, Rules: r.Rules})
+		rj := runJSON{RunID: r.RunID, Stream: r.Stream, At: r.At, Verdict: string(r.Verdict),
+			ManifestSHA256: hashes[r.RunID], Findings: r.Findings, Rules: r.Rules}
+		if c := r.Criteria; c != nil {
+			rj.Criteria = &runCriteriaJSON{Outcome: c.Outcome, Criteria: c.Criteria, Met: c.Met, NotMet: c.NotMet,
+				NotAssessed: c.NotAssessed, NotMetIDs: list(c.NotMetIDs)}
+		}
+		out = append(out, rj)
 	}
 	return out
 }
 
 func (d *PeriodData) runsJSON() (any, bool) {
-	h := runsData{Streams: []streamResult{}, Runs: runsJSON(d.Runs, d.manifestHashes())}
+	h := runsData{Streams: []streamResult{}, Runs: runsJSON(d.Runs, d.manifestHashes()), AcceptanceCriteria: []criteriaStreamJSON{}}
+	for _, cs := range d.Criteria {
+		if cs.Runs == 0 {
+			continue
+		}
+		cj := criteriaStreamJSON{Stream: cs.Stream, Runs: cs.Runs, RunsWithoutCriteria: cs.WithoutCriteria, Criteria: []criteriaPeriodRowJSON{}}
+		for _, r := range cs.Rows {
+			cj.Criteria = append(cj.Criteria, criteriaPeriodRowJSON(r))
+		}
+		h.AcceptanceCriteria = append(h.AcceptanceCriteria, cj)
+	}
 	for _, s := range d.Streams {
 		h.Streams = append(h.Streams, streamResult{Stream: s.Stream, Runs: s.Runs, Pass: s.Pass, Warn: s.Warn, Fail: s.Fail,
 			Inconclusive: s.Inconclusive, OpenIssues: s.OpenIssues, SlotsWithoutARun: s.GapSlots,

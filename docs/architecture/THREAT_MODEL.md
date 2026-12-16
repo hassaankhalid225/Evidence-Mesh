@@ -262,6 +262,7 @@ What the code does about a dishonest publisher today:
 | Change the recipe, fixture or rule set between plan and manifest | **V09**, **V10** | `Verify` |
 | Hide failing evidence by dropping captures | **V13** | `TestRemovedOrAddedCaptureIsDetected` |
 | Show findings that point at evidence the pack does not hold (a request row or capture that is not there, a wrong error category) | **V18** checks every finding's `requests`, `rawRef` and `category` against `collection.json`, the shipped captures and the rule catalogue; **V14** binds the links to the recomputation | `TestResignedBrokenFindingLinksFailV18` |
+| Overstate compliance with acceptance criteria (mark a criterion met that was not, drop or loosen a criterion after the plan was time-stamped, or attach an assessment the plan does not support) | The criteria are in the signed, time-stamped plan (V05, V07); **V19** checks they are well formed and recomputes the met / not-met assessment from the V14-recomputed results, comparing canonical bytes; an assessment without criteria (or criteria without an assessment) fails | `TestResignedAlteredAssessmentIsCaught`, `TestAssessmentWithoutCriteriaIsCaught` |
 
 What it does **not** stop (residual):
 

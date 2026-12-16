@@ -339,7 +339,15 @@
             "verdict": "PASS",
             "manifestSha256": "1111111111111111111111111111111111111111111111111111111111111111",
             "findings": 0,
-            "rules": ""
+            "rules": "",
+            "criteria": {
+              "outcome": "all-met",
+              "criteria": 2,
+              "met": 2,
+              "notMet": 0,
+              "notAssessed": 0,
+              "notMetIds": []
+            }
           },
           {
             "runId": "run_22222222222222222222222222222222",
@@ -348,7 +356,17 @@
             "verdict": "FAIL",
             "manifestSha256": "2222222222222222222222222222222222222222222222222222222222222222",
             "findings": 1,
-            "rules": "MEAN-002"
+            "rules": "MEAN-002",
+            "criteria": {
+              "outcome": "not-all-met",
+              "criteria": 2,
+              "met": 1,
+              "notMet": 1,
+              "notAssessed": 0,
+              "notMetIds": [
+                "AC-MEAN-002"
+              ]
+            }
           },
           {
             "runId": "run_33333333333333333333333333333333",
@@ -357,7 +375,35 @@
             "verdict": "INCONCLUSIVE",
             "manifestSha256": "3333333333333333333333333333333333333333333333333333333333333333",
             "findings": 2,
-            "rules": "COMP-001 ×2"
+            "rules": "COMP-001 ×2",
+            "criteria": null
+          }
+        ],
+        "acceptanceCriteria": [
+          {
+            "stream": "sim/chat.message/sim-chat-core@1.0.0/sim-list-all",
+            "runs": 3,
+            "runsWithoutCriteria": 1,
+            "criteria": [
+              {
+                "id": "AC-COMP-001",
+                "criterion": "Every expected item in scope is collected.",
+                "criterionVersions": 1,
+                "runs": 2,
+                "met": 2,
+                "notMet": 0,
+                "notAssessed": 0
+              },
+              {
+                "id": "AC-MEAN-002",
+                "criterion": "No \"Edit state or history lost\" non-conformity.",
+                "criterionVersions": 2,
+                "runs": 2,
+                "met": 1,
+                "notMet": 1,
+                "notAssessed": 0
+              }
+            ]
           }
         ]
       }
@@ -496,7 +542,8 @@
             "verdict": "INCONCLUSIVE",
             "manifestSha256": "3333333333333333333333333333333333333333333333333333333333333333",
             "findings": 2,
-            "rules": "COMP-001 ×2"
+            "rules": "COMP-001 ×2",
+            "criteria": null
           }
         ],
         "slotsWithoutARun": [

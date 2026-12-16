@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/report/pdf"
 )
 
@@ -236,6 +237,37 @@ func RenderPeriodPDF(d *PeriodData) ([]byte, error) {
 	} else {
 		none("None: no run was recorded in this period.")
 	}
+	doc.Heading(pdf.Plain("Assessment of compliance with acceptance criteria"))
+	doc.Para(pdf.Plain("Each run's plan pre-registers one explicit acceptance criterion per assertion; its manifest records, criterion by " +
+		"criterion, whether it was met (recomputed offline by check V19). The counts below are runs of the period. A criterion is not assessed " +
+		"in a SEED_INCOMPLETE run. The full criteria and the findings behind each outcome are in each run's report."))
+	for _, cs := range d.Criteria {
+		if cs.Runs == 0 {
+			continue
+		}
+		doc.Para(pdf.Line(pdf.M(cs.Stream)))
+		if len(cs.Rows) > 0 {
+			ct := pdf.Table{Columns: []pdf.Column{{Header: "ID", Width: 1.6}, {Header: "Criterion (as pre-registered)", Width: 4.2},
+				{Header: "Runs", Width: 0.6, Align: pdf.Right}, {Header: "Met", Width: 0.6, Align: pdf.Right},
+				{Header: "Not met", Width: 0.7, Align: pdf.Right}, {Header: "Not assessed", Width: 0.8, Align: pdf.Right}}}
+			for _, r := range cs.Rows {
+				text := pdf.Line(pdf.T(r.Criterion))
+				if r.Versions > 1 {
+					text = append(text, pdf.T(fmt.Sprintf(" (%d versions of this criterion in the period; first shown)", r.Versions)).In(pdf.Muted))
+				}
+				ct.Rows = append(ct.Rows, []pdf.Text{pdf.Line(pdf.M(r.ID)), text, pdf.Plain(strconv.Itoa(r.Runs)), pdf.Plain(strconv.Itoa(r.Met)),
+					pdf.Line(badCount(r.NotMet)), pdf.Plain(strconv.Itoa(r.NotAssessed))})
+			}
+			doc.Table(ct)
+		}
+		if cs.WithoutCriteria > 0 {
+			doc.Para(pdf.Plain(fmt.Sprintf("%d of %d run(s) of this stream have no per-assertion criteria: their plans were sealed before criteria version %s.",
+				cs.WithoutCriteria, cs.Runs, evidence.CriteriaVersion)))
+		}
+	}
+	if len(d.Runs) == 0 {
+		none("None: no run was recorded in this period.")
+	}
 
 	// I. Performance characteristics.
 	section("performance")
@@ -459,14 +491,15 @@ func runTable(runs []PeriodRun, withVerdict bool) pdf.Table {
 	if withVerdict {
 		cols = append(cols, pdf.Column{Header: "Result", Width: 0.9})
 	}
-	cols = append(cols, pdf.Column{Header: "Findings", Width: 0.65, Align: pdf.Right}, pdf.Column{Header: "Rules", Width: 1.3})
+	cols = append(cols, pdf.Column{Header: "Findings", Width: 0.65, Align: pdf.Right}, pdf.Column{Header: "Rules", Width: 1.3},
+		pdf.Column{Header: "Acceptance criteria", Width: 1.2})
 	t := pdf.Table{Columns: cols}
 	for _, r := range runs {
 		row := []pdf.Text{pdf.Line(pdf.M(utcDay(r.At))), pdf.Line(pdf.M(r.Stream)), pdf.Line(pdf.M(r.RunID))}
 		if withVerdict {
 			row = append(row, pdf.Line(pdf.B(string(r.Verdict)).In(verdictColor(r.VerdictClass))))
 		}
-		row = append(row, pdf.Plain(strconv.Itoa(r.Findings)), pdf.Plain(r.Rules))
+		row = append(row, pdf.Plain(strconv.Itoa(r.Findings)), pdf.Plain(r.Rules), pdf.Plain(r.CriteriaText()))
 		t.Rows = append(t.Rows, row)
 	}
 	return t

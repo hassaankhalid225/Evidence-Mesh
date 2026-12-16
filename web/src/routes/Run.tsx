@@ -280,6 +280,27 @@ function RunBody({ d }: { d: RunDetail }) {
                   </>
                 )}
               </Field>
+              <Field label="Acceptance criteria">
+                {m.criteriaAssessment === null ? (
+                  <span className="text-muted">none pre-registered (plan sealed before per-assertion criteria)</span>
+                ) : m.criteriaAssessment.outcome === "not-assessed" ? (
+                  <>
+                    <Badge tone="neutral">not assessed</Badge> {m.criteriaAssessment.criteria} criteria: seeded ground truth not
+                    proven intact
+                  </>
+                ) : m.criteriaAssessment.notMet === 0 ? (
+                  <>
+                    <Badge tone="pass">all met</Badge> {m.criteriaAssessment.met} of {m.criteriaAssessment.criteria}{" "}
+                    pre-registered criteria met
+                  </>
+                ) : (
+                  <>
+                    <Badge tone="fail">not met</Badge> {m.criteriaAssessment.notMet} of {m.criteriaAssessment.criteria}{" "}
+                    pre-registered criteria not met:{" "}
+                    <code className="font-mono">{m.criteriaAssessment.notMetIds.join(", ")}</code>
+                  </>
+                )}
+              </Field>
               <Field label="Result hash">
                 <Hash value={m.resultHash} />
               </Field>

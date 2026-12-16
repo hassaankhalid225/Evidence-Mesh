@@ -100,8 +100,20 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: a development TSA kept in the key directory (not trusted by third parties)")
 	ledgerPath := fs.String("ledger", "", "append each run to this drift ledger (JSONL, hash-chained) and print drift transitions")
 	storeDir := fs.String("store", "", "run store: keep every run's pack in <store>/runs/<runId> and the ledger in <store>/ledger.jsonl (for `emctl bundle`)")
+	profilePath := fs.String("requirement-profile", "", "customer requirement profile (JSON, requirement-profile/v1) applied to every plan's acceptance criteria; "+
+		"every criterion it names must exist in each fixture set's plan")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	var reqProfile *evidence.RequirementProfile
+	if *profilePath != "" {
+		b, err := os.ReadFile(*profilePath)
+		if err != nil {
+			return err
+		}
+		if reqProfile, err = evidence.ParseRequirementProfile(b); err != nil {
+			return err
+		}
 	}
 	profile, ok := sim.NamedProfiles()[*driftName]
 	if !ok {
@@ -171,7 +183,7 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	for _, s := range sets {
 		name := s.Metadata.Name
 		res, err := runSet(ctx, setRun{Prov: env.prov, Set: s, GroundTruth: gts[name], Captures: store,
-			Pub: pub, PackDir: filepath.Join(*out, name), Store: *storeDir, Ledger: ledger}, stdout)
+			Pub: pub, PackDir: filepath.Join(*out, name), Store: *storeDir, Ledger: ledger, Profile: reqProfile}, stdout)
 		if err != nil {
 			return err
 		}
@@ -237,6 +249,9 @@ type setRun struct {
 	Store string
 	// Ledger, when set, receives the run.
 	Ledger ledgerAppender
+	// Profile is the customer requirement profile applied to the plan's acceptance criteria
+	// (optional, PRD FR-EVD-03).
+	Profile *evidence.RequirementProfile
 }
 
 // ledgerAppender records a run in a drift ledger: a *drift.LedgerFile (appended and saved under
@@ -276,7 +291,8 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 	o, err := campaign.Run(ctx, campaign.Config{
 		Provider: r.Prov, GroundTruth: r.GroundTruth, Recipe: simRecipe(r.Set), Store: r.Captures,
 		Signer: r.Pub.Signer, TSA: r.Pub.TSA, TSARootPEM: r.Pub.TSARoot, KeyHistory: r.Pub.History, PackDir: dir,
-		TenantSettings: map[string]string{"retention": "none (simulated tenant)", "holds": "none"},
+		TenantSettings:     map[string]string{"retention": "none (simulated tenant)", "holds": "none"},
+		RequirementProfile: r.Profile,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("run %s: %w", name, err)

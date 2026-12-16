@@ -63,6 +63,12 @@ type Data struct {
 	// records no scope manifest. ScopeNote names the manifest and how grants were observed.
 	Scopes    []ScopeRow
 	ScopeNote string
+	// Per-assertion acceptance criteria (PRD FR-EVD-03): the plan's criteria with the manifest's
+	// assessment; empty for a pack sealed before criteria existed.
+	Criteria        []CriterionRow
+	CriteriaSummary string // one sentence (CriteriaAssessment.Summary), or NoCriteriaText
+	CriteriaMet     string // "23 / 23", or "–" when none are pre-registered
+	CriteriaProfile string
 }
 
 // ScopeRow is one role of the scope manifest table.
@@ -159,6 +165,13 @@ func Build(packDir string, opts evidence.VerifyOptions, now time.Time) (*Data, e
 		"The configuration recorded in section B, during the period between the two RFC 3161 time-stamps.")
 	d.DoesNotApply = doesNotCover()
 	d.Scopes, d.ScopeNote = scopeRows(rep.Manifest.Configuration.Scopes)
+	d.Criteria = criteriaRows(&plan, rep.Manifest, &gt)
+	d.CriteriaSummary, d.CriteriaMet = NoCriteriaText, "–"
+	if a := rep.Manifest.CriteriaAssessment; a != nil {
+		d.CriteriaSummary = a.Summary()
+		d.CriteriaMet = fmt.Sprintf("%d / %d", a.Met, len(a.Criteria))
+	}
+	d.CriteriaProfile = profileText(plan.AssertionCriteria)
 	return d, nil
 }
 
@@ -256,6 +269,8 @@ func RenderHTML(d *Data) ([]byte, error) {
 		"subject":  subject,
 		"category": category,
 		"evidence": evidenceLinks,
+		"status":   StatusLabel,
+		"purpose":  func() string { return evidence.PurposeBuiltNote },
 	}).ParseFS(templates, "templates/report.html.tmpl", "templates/style.tmpl")
 	if err != nil {
 		return nil, err

@@ -44,6 +44,21 @@ versioning: [SemVer](https://semver.org/).
   `rs-1.0.0`..`rs-1.3.0` verify as before (V19 "not recorded"). Simulator profile knobs
   `ExtraScopes` / `WithheldScopes` and the named profile `scope-excess`
   (`emctl demo --drift scope-excess`).
+- Per-assertion acceptance criteria (PRD FR-EVD-03 / F-EVD-03), criteria version **`ac-1.0.0`**
+  (no rule-set change; results, `resultHash` and verdicts unchanged): the signed plan
+  pre-registers one explicit criterion per assertion (`plan.assertionCriteria`), derived by a
+  fixed rule from the fixture and the rule catalogue: one per rule except transport (STRUCT-001
+  only with a registered baseline) and one per compared field of each kind, each with its
+  population ("100% of 209 expected items") and the purpose-built note (FSR-G-218 §7.3.3). An
+  optional customer requirement profile (`requirement-profile/v1`, `emctl demo
+  --requirement-profile FILE`) adds requirement references and thresholds; the plan records its
+  ID and SHA-256. The manifest records the met / not met / not assessed assessment
+  (`criteriaAssessment`, outside `results`). New verifier check **V19** "Acceptance criteria
+  assessed" checks the criteria and recomputes the assessment from the recomputed results; packs
+  without criteria (all committed rule-set test packs) pass it as "not applicable". Shown in the
+  run report (HTML and PDF sections C and E), the period report (HTML, PDF and period-report/v1
+  section H: `runs[].criteria`, `acceptanceCriteria`), the API run detail
+  (`manifest.criteriaAssessment`) and the web app's run page. EVIDENCE_PACK_SPEC §5.1, §6.2, V19.
 - Finding traceability (PRD FR-ENG-06, NFR-AUD-01), rule set **`rs-1.3.0`** (switch
   `FindingTrace`; same 20 rules and catalogue hash, no verdict changes): every finding carries
   its rule's error-taxonomy `category` and `requests`, the sequence numbers of the request rows in
