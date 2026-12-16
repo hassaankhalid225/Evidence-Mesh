@@ -11,11 +11,11 @@ the server did not serve on the current page visit. Stack decision: ADR-0005.
 |---|---|---|
 | `/` | `GET /api/v1/streams`, `GET /api/v1/heads` | Totals, per-stream verdict counts, last run, open drift issues, gap slots; the verified ledger state; published ledger heads and whether the served ledger contains each (`consistent: false` is shown as an alert). |
 | `/runs?stream=&verdict=&cursor=` | `GET /api/v1/runs` | Runs newest first, filters, cursor paging ("Next page", "First page"). |
-| `/runs/:runId` | `GET /api/v1/runs/{runId}` | Ledger verdict vs the verifier's recomputed verdict, all verifier checks, pack state, trust sources, signed manifest summary, link to the HTML report (`/api/v1/runs/{runId}/report`, new tab, never framed). |
+| `/runs/:runId` | `GET /api/v1/runs/{runId}` | Ledger verdict vs the verifier's recomputed verdict, all verifier checks, pack state, trust sources, signed manifest summary, link to the HTML report (`/api/v1/runs/{runId}/report`, new tab, never framed). When the pack verifies: "Download report (PDF)" (`/api/v1/runs/{runId}/report.pdf`) and "Download evidence pack (ZIP)" (`/api/v1/runs/{runId}/pack`), plain `<a href download>` links, and the `emverify` command for the unzipped pack. |
 | `/drift?status=&stream=` | `GET /api/v1/drift/issues`, `GET /api/v1/drift/events` | Issues (default `open`) and status transitions, each a cursor-paged list with "Load more" (`useInfiniteQuery`). |
 | `/drift/issue?stream=&signature=` | `GET /api/v1/drift/issues/detail` | One drift issue (UJ-2), linked from the Drift page's issues and events and the Weekly page's open issues. Header (status, rule, severity, class, error category, open since with its age at the time of the response, or resolved at; first/last seen; stream; signature). "What changed": the rule's catalogue text, the runs compared (baseline = last PASS before the issue first appeared, first and latest run that saw it) with each pack's state, the findings and the affected items. "Before / after": each item's canonical record side by side as a line diff of key-sorted JSON (`src/lib/diff.ts`, LCS, no dependency); changed lines carry `-`/`+` as text and "removed:"/"added:" for screen readers, never colour alone; the recorded request of each side. "Our configuration": says plainly whether any fingerprint component changed between baseline and first failing run, with the per-component hashes. "State history": the issue's transitions. Anything the server could not back (no baseline, a pack that does not verify, no item key) is stated, not filled in. |
 | `/gaps?stream=` | `GET /api/v1/gaps` | Scheduled slots with no run, with the reason in words; cursor-paged with "Load more". |
-| `/weekly?week=YYYY-Www` | `GET /api/v1/weekly` | Weekly Drift Report: week picker (previous / next started week / last complete week, the server's default), summary tiles, per-stream status (text + icon), provider changes flagged as drift candidates, the note and `statusRules` verbatim, link to `/api/v1/weekly/report?week=` (new tab). |
+| `/weekly?week=YYYY-Www` | `GET /api/v1/weekly` | Weekly Drift Report: week picker (previous / next started week / last complete week, the server's default), summary tiles, per-stream status (text + icon), provider changes flagged as drift candidates, the note and `statusRules` verbatim, link to `/api/v1/weekly/report?week=` (new tab), "Download PDF" (`/api/v1/weekly/report.pdf?week=`, `<a href download>`). |
 | `/changes?candidates=true&source=&before=` | `GET /api/v1/changes` | Provider change log, drift candidates, spec diffs, `nextBefore` paging. A 404 means "no change watcher configured". Links to `/api/v1/feed.atom`. |
 
 ## Honest-data rules (enforced in code and tests)
@@ -49,6 +49,12 @@ app never sees a token (`src/lib/auth.ts`).
   and a Sign out button (`POST /auth/logout`, same origin, then `/`). It shows nothing when `/me`
   answers `{"method":"none"}` (no authentication on the server), `{"method":"token"}`, 404 or 401.
 - The dev and preview servers proxy `/auth` as well as `/api`.
+- **Downloads** (evidence pack ZIP, report PDFs) are plain same-origin `<a href download>` links,
+  never fetched by the app: the browser sends the session cookie itself (SameSite=Lax, same
+  origin), the CSP below does not govern downloads, and the dev/preview proxy covers them under
+  `/api`. The server re-verifies the pack on each download; if the session has expired or the pack
+  no longer verifies, the server answers with a problem document (401 or 409) instead of the file,
+  and the app's login redirect does not apply to it.
 
 ## Security
 
@@ -131,5 +137,6 @@ machine's pre-installed Playwright; adding `@playwright/test` E2E is the next st
 - No provider x evidence-type matrix data beyond the stream string `provider/evidenceType/fixture/recipe`,
   and no "completeness / meaning / structure" breakdown per stream (UJ-1 step 2).
 - No drift-issue detail endpoint (before/after diff, request metadata, fingerprint diff, linked changes; UJ-2).
-- No pack download endpoint (FR-WEB-03 "signed-bundle download").
+- No period-pack download or pack builder (UJ-4): the server serves no period packs yet. Run packs
+  download as ZIP; `emverify` takes the unzipped directory, not the ZIP.
 - `Change.link` from external feeds is not validated server-side; the app only renders http(s) links.

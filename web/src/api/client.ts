@@ -180,5 +180,9 @@ export const api = {
 /** Links the app opens in a new tab or offers for subscription (never fetched by the app). */
 export const reportUrl = (runId: string) => `${API_BASE}/runs/${encodeURIComponent(runId)}/report`;
 export const weeklyReportUrl = (week: string) => apiUrl("/weekly/report", { week });
+/** Downloads (attachments): plain links, so the browser sends the same-origin session cookie. */
+export const packUrl = (runId: string) => `${API_BASE}/runs/${encodeURIComponent(runId)}/pack`;
+export const reportPdfUrl = (runId: string) => `${API_BASE}/runs/${encodeURIComponent(runId)}/report.pdf`;
+export const weeklyPdfUrl = (week: string) => apiUrl("/weekly/report.pdf", { week });
 export const FEED_URL = `${API_BASE}/feed.atom`;
 export const OPENAPI_URL = `${API_BASE}/openapi.yaml`;

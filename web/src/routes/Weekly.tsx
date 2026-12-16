@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
-import { weeklyReportUrl, type WeeklyReport, type WeeklyStatus, type WeeklyStream } from "../api/client";
+import { weeklyPdfUrl, weeklyReportUrl, type WeeklyReport, type WeeklyStatus, type WeeklyStream } from "../api/client";
 import { weeklyQuery } from "../api/queries";
 import { Badge, DriftStatusBadge, VerdictBadge, type Tone } from "../components/Badge";
 import { Hash } from "../components/Hash";
@@ -313,6 +313,9 @@ function WeeklyBody({ r }: { r: WeeklyReport }) {
         >
           Open the printable Weekly Drift Report <ExternalIcon />
           <span className="sr-only">(opens in a new tab)</span>
+        </a>
+        <a href={weeklyPdfUrl(r.week)} download className="font-semibold">
+          Download PDF <span className="sr-only">of the Weekly Drift Report for {r.week}</span>
         </a>
       </WeekNav>
       <Tiles r={r} />

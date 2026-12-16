@@ -97,6 +97,11 @@ describe("Weekly", () => {
       "href",
       "/api/v1/weekly/report?week=2026-W51",
     );
+    const pdf = screen.getByRole("link", { name: /download pdf of the weekly drift report for 2026-W51/i });
+    expect(pdf).toHaveAttribute("href", "/api/v1/weekly/report.pdf?week=2026-W51");
+    expect(pdf).toHaveAttribute("download");
+    pdf.focus();
+    expect(pdf).toHaveFocus();
     expect(screen.getByRole("link", { name: /previous week \(2026-W50\)/i })).toHaveAttribute(
       "href",
       "/weekly?week=2026-W50",

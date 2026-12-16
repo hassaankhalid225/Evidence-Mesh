@@ -155,6 +155,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{runId}/report.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Validation Evidence Report of one run as PDF
+         * @description The same report as `GET /api/v1/runs/{runId}/report`, from the same data and behind the
+         *     same gate (the pack is present, its `manifest.json` matches the ledger and it verifies on
+         *     this request; otherwise `409`), rendered as PDF by the deterministic writer of ADR-0011
+         *     (`emctl report --pack --pdf`). The PDF carries the report's generation time ("Date of
+         *     report" and `/CreationDate`), so its bytes and its `ETag` change with that time. Sent as
+         *     an attachment.
+         */
+        get: operations["getRunReportPDF"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{runId}/pack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The run's sealed evidence pack as a ZIP
+         * @description The files of the run's evidence pack (docs/architecture/EVIDENCE_PACK_SPEC.md §2) in one
+         *     ZIP archive, under the directory `<runId>/`. Served only when the pack is present, its
+         *     `manifest.json` matches the hash the ledger recorded, and the offline verifier passes on
+         *     this request with the same trust inputs as `GET /api/v1/runs/{runId}`; otherwise `409`
+         *     and no bytes. The server reads each file once (regular files at pack-layout paths only;
+         *     a symbolic link or any other file is refused), verifies exactly those bytes and archives
+         *     them, so the archive holds what verified. Deterministic: entries sorted by path, stored
+         *     without compression, fixed time 1980-01-01 00:00, no extra fields, so the same pack gives
+         *     the same bytes. Unzip it and run `emverify <runId>` on the directory, ideally with an
+         *     independently obtained `--key` and `--tsa-root`.
+         */
+        get: operations["getRunPack"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/drift/events": {
         parameters: {
             query?: never;
@@ -372,6 +426,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/weekly/report.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Weekly Drift Report of one ISO week (PDF)
+         * @description The same report as `GET /api/v1/weekly`, rendered as the PDF that `emctl weekly` writes
+         *     (ADR-0011). The weekly PDF has no date of its own, so the same week and inputs give the
+         *     same bytes and the same `ETag`. Sent as an attachment.
+         */
+        get: operations["getWeeklyReportPDF"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -382,7 +458,7 @@ export interface components {
              * Format: uri
              * @enum {string}
              */
-            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/ledger-changed";
+            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/ledger-changed" | "https://evidencemesh.io/problems/pack-too-large";
             title: string;
             status: number;
             detail: string;
@@ -1210,6 +1286,13 @@ export interface components {
     headers: {
         /** @description Strong entity tag, the SHA-256 of the exact response body in hex, in double quotes. */
         ETag: string;
+        /**
+         * @description RFC 9530 §3 `Repr-Digest`: the SHA-256 of the body as a Structured Fields Byte Sequence
+         *     (`sha-256=:<base64>:`). The same digest as the `ETag`, in another encoding.
+         */
+        ReprDigest: string;
+        /** @description `attachment; filename="<name>"` with an ASCII file name: `<runId>.zip`, `<runId>-report.pdf` or `weekly-<week>.pdf`. */
+        ContentDisposition: string;
         /** @description Set on every response. JSON responses allow nothing; the report allows inline styles only. */
         ContentSecurityPolicy: string;
         /** @description Always `nosniff`. */
@@ -1428,6 +1511,99 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
             /** @description The pack is missing, does not match the ledger, or does not verify. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getRunReportPDF: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path: {
+                /** @description A run ID as written by the evidence sealer. */
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report as PDF. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Repr-Digest": components["headers"]["ReprDigest"];
+                    "Content-Disposition": components["headers"]["ContentDisposition"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            304: components["responses"]["NotModified"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            /** @description The pack is missing, does not match the ledger, or does not verify. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getRunPack: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path: {
+                /** @description A run ID as written by the evidence sealer. */
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pack as a ZIP archive. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Repr-Digest": components["headers"]["ReprDigest"];
+                    "Content-Disposition": components["headers"]["ContentDisposition"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            304: components["responses"]["NotModified"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description Problem type `pack-not-verified`: the pack is missing, holds something other than
+             *     regular files of the pack layout, does not match the ledger, or does not verify.
+             *     Problem type `pack-too-large`: the pack is over the server's download limit (this
+             *     says nothing about whether it verifies).
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1786,6 +1962,48 @@ export interface operations {
                     "text/html": string;
                 };
             };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            /** @description The ledger or the change watcher's change log does not verify. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getWeeklyReportPDF: {
+        parameters: {
+            query?: {
+                /** @description An ISO 8601 week, e.g. 2026-W50 (Monday 00:00 UTC to the next Monday). Default the last complete week. */
+                week?: components["parameters"]["Week"];
+            };
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report as PDF. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Repr-Digest": components["headers"]["ReprDigest"];
+                    "Content-Disposition": components["headers"]["ContentDisposition"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             /** @description The ledger or the change watcher's change log does not verify. */

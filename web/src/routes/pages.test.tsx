@@ -188,6 +188,28 @@ describe("Run detail", () => {
     await expectNoAxeViolations(container);
   });
 
+  it("offers the evidence pack and the PDF report as plain download links", async () => {
+    const fetchMock = mockApi(defaultRoutes);
+    renderApp(`/runs/${fx.RUN_FAIL}`);
+    const pack = await screen.findByRole("link", { name: "Download evidence pack (ZIP)" });
+    expect(pack).toHaveAttribute("href", `/api/v1/runs/${fx.RUN_FAIL}/pack`);
+    expect(pack).toHaveAttribute("download");
+    expect(pack).not.toHaveAttribute("target");
+    const pdf = screen.getByRole("link", { name: "Download report (PDF)" });
+    expect(pdf).toHaveAttribute("href", `/api/v1/runs/${fx.RUN_FAIL}/report.pdf`);
+    expect(pdf).toHaveAttribute("download");
+    // Keyboard: both are ordinary links in the tab order.
+    for (const link of [pack, pdf]) {
+      expect(link.tabIndex).toBe(0);
+      link.focus();
+      expect(link).toHaveFocus();
+    }
+    expect(screen.getByText(new RegExp(`emverify --key root.pub.pem --tsa-root tsa-root.pem ${fx.RUN_FAIL}`))).toBeInTheDocument();
+    // The app never fetches the downloads itself; the browser does, with the session cookie.
+    const fetched = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(fetched.some((u) => u.endsWith("/pack") || u.endsWith(".pdf"))).toBe(false);
+  });
+
   it("states clearly when the pack does not verify and offers no report", async () => {
     mockApi((url) =>
       url.pathname.startsWith("/api/v1/runs/run_") ? { body: fx.runDetail(false) } : defaultRoutes(url),
@@ -197,6 +219,9 @@ describe("Run detail", () => {
     expect(within(alert).getByText("The pack does not verify.")).toBeInTheDocument();
     expect(within(alert).getByText(/1 of 3 checks failed/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /validation evidence report/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /download/i })).toBeNull();
+    expect(screen.getByText(/no report and no evidence pack download/i)).toBeInTheDocument();
+    expect(screen.queryByText(/emverify --key/)).toBeNull();
   });
 
   it("shows a 404 problem for a run the ledger does not record", async () => {
