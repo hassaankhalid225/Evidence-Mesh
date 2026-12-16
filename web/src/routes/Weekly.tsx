@@ -342,7 +342,7 @@ function WeeklyBody({ r }: { r: WeeklyReport }) {
         <Badge tone="pass">Ledger verified</Badge>
         <span>{r.ledger.entries} entries</span>
         <span className="min-w-0">
-          head <Hash value={r.ledger.headHash} empty="(empty ledger)" />
+          head <Hash value={r.ledger.headHash} empty="(empty ledger)" what="ledger head hash" />
         </span>
       </p>
     </>

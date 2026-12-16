@@ -513,10 +513,10 @@ function ConfigTable({ base, first, changed }: { base: ConfigSide; first: Config
               </th>
               <td className={td}>{changed.includes(n) ? <Badge tone="warn">changed</Badge> : <span>same</span>}</td>
               <td className={td}>
-                <Hash value={base.components[n] ?? ""} />
+                <Hash value={base.components[n] ?? ""} what={`baseline ${n}`} />
               </td>
               <td className={td}>
-                <Hash value={first.components[n] ?? ""} />
+                <Hash value={first.components[n] ?? ""} what={`first-seen ${n}`} />
               </td>
             </tr>
           ))}
@@ -571,11 +571,11 @@ function OurConfiguration({ d }: { d: DriftIssueDetail }) {
         {c.baseline ? (
           <Fields>
             <Field label="Baseline fingerprint">
-              <Hash value={c.baseline.sha256} empty="not recorded" /> <span className="text-muted">run</span>{" "}
+              <Hash value={c.baseline.sha256} empty="not recorded" what="baseline SHA-256" /> <span className="text-muted">run</span>{" "}
               <RunLink id={c.baseline.runId} />
             </Field>
             <Field label="First run that saw the issue">
-              <Hash value={c.firstSeen.sha256} empty="not recorded" /> <span className="text-muted">run</span>{" "}
+              <Hash value={c.firstSeen.sha256} empty="not recorded" what="first-seen SHA-256" /> <span className="text-muted">run</span>{" "}
               <RunLink id={c.firstSeen.runId} />
             </Field>
           </Fields>

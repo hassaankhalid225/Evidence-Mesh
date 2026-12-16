@@ -10,7 +10,7 @@ export function LedgerPanel({ ledger, compact = false }: { ledger: LedgerState; 
         <Badge tone="pass">Ledger verified</Badge>
         <span>{ledger.entries} entries</span>
         <span className="min-w-0">
-          head <Hash value={ledger.headHash} empty="(empty ledger)" />
+          head <Hash value={ledger.headHash} empty="(empty ledger)" what="ledger head hash" />
         </span>
       </p>
     );
@@ -28,11 +28,11 @@ export function LedgerPanel({ ledger, compact = false }: { ledger: LedgerState; 
         <dd className="tabular-nums">{ledger.entries}</dd>
         <dt className="font-semibold">Head hash</dt>
         <dd>
-          <Hash value={ledger.headHash} empty="(empty ledger)" />
+          <Hash value={ledger.headHash} empty="(empty ledger)" what="ledger head hash" />
         </dd>
         <dt className="font-semibold">File SHA-256</dt>
         <dd>
-          <Hash value={ledger.sha256} />
+          <Hash value={ledger.sha256} what="ledger SHA-256" />
         </dd>
         <dt className="font-semibold">Drift policy</dt>
         <dd>

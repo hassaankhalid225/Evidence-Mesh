@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAge, formatUTC, formatWait, safeHttpUrl, splitStream } from "./format";
+import { formatAge, formatLocal, formatUTC, formatWait, safeHttpUrl, splitStream, zoneOffsetNow } from "./format";
 import { nonNegInt, parseSearch, stringifySearch } from "./search";
 
 describe("formatUTC", () => {
@@ -77,3 +77,15 @@ describe("formatWait", () => {
     expect(formatWait(-1)).toBe("");
   });
 });
+
+describe("local time display", () => {
+  it("writes the zone's offset at that instant, never a bare local time", () => {
+    expect(formatLocal("2026-12-16T17:11:49Z", "Asia/Karachi")).toBe("2026-12-16 22:11:49 UTC+05:00");
+    expect(formatLocal("2026-07-01T12:00:00Z", "Europe/London")).toBe("2026-07-01 13:00:00 UTC+01:00");
+    expect(formatLocal("2026-12-01T12:00:00Z", "Europe/London")).toBe("2026-12-01 12:00:00 UTC+00:00");
+    expect(formatLocal("2026-12-01T12:00:00Z", "UTC")).toBe("2026-12-01 12:00:00 UTC+00:00");
+    expect(formatLocal("not a date", "UTC")).toBe("not a date");
+    expect(zoneOffsetNow("Asia/Kolkata", Date.parse("2026-12-01T00:00:00Z"))).toBe("UTC+05:30");
+  });
+});
+

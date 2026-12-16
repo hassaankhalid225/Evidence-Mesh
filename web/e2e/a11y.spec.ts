@@ -12,6 +12,7 @@ const NAV = [
   ["Period packs", "/packs", "Period Validation Evidence Pack"],
   ["Provider changes", "/changes", "Provider changes"],
   ["Alert deliveries", "/alerts", "Alert deliveries"],
+  ["Settings", "/settings", "Settings"],
 ] as const;
 
 test.describe("Theme", () => {

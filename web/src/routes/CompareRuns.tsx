@@ -166,7 +166,7 @@ function RunsCompared({ da, db }: { da: RunDetail; db: RunDetail }) {
                 {d.verification.ok ? <Badge tone="pass">verifies</Badge> : <Badge tone="fail">does not verify</Badge>}
               </td>
               <td className={td}>
-                <Hash value={d.manifest?.configurationFingerprint ?? ""} empty="not shown" />
+                <Hash value={d.manifest?.configurationFingerprint ?? ""} empty="not shown" what="configuration fingerprint" />
               </td>
             </tr>
           ))}
@@ -295,10 +295,10 @@ function ComponentsTable({ cmp }: { cmp: FingerprintComparison }) {
                 <StatusCell c={c} />
               </td>
               <td className={td}>
-                <Hash value={c.a?.sha256 ?? ""} empty="not recorded" />
+                <Hash value={c.a?.sha256 ?? ""} empty="not recorded" what="SHA-256 of run A" />
               </td>
               <td className={td}>
-                <Hash value={c.b?.sha256 ?? ""} empty="not recorded" />
+                <Hash value={c.b?.sha256 ?? ""} empty="not recorded" what="SHA-256 of run B" />
               </td>
             </tr>
           ))}

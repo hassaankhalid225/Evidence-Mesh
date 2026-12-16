@@ -5,6 +5,8 @@ import { nav, resetAuthRedirectState } from "../lib/auth";
 import { resetPrefsCacheForTests } from "../lib/prefs";
 import { clearToastsForTests } from "../lib/toast";
 import { resetUiForTests } from "../lib/ui";
+import { resetViewsForTests } from "../lib/views";
+import { resetColumnsForTests } from "../lib/columns";
 
 beforeEach(() => {
   // jsdom cannot navigate; tests assert on this spy instead.
@@ -21,6 +23,8 @@ afterEach(() => {
   resetPrefsCacheForTests();
   resetUiForTests();
   clearToastsForTests();
+  resetViewsForTests();
+  resetColumnsForTests();
 });
 
 // jsdom has no matchMedia.

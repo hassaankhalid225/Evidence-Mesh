@@ -10,7 +10,8 @@ export type NavPath =
   | "/weekly"
   | "/packs"
   | "/changes"
-  | "/alerts";
+  | "/alerts"
+  | "/settings";
 
 export type NavIconName =
   | "overview"
@@ -111,12 +112,25 @@ export const NAV_GROUPS: NavGroup[] = [
       },
     ],
   },
+  {
+    id: "support",
+    label: "Help and settings",
+    items: [
+      {
+        to: "/settings",
+        label: "Settings",
+        description: "Theme, density, time zone, page size and saved views (this browser only)",
+        icon: "settings",
+        key: "s",
+      },
+    ],
+  },
 ];
 
 export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 
 /** Pages an External Auditor (grant only, no "read") can use: the rest answer 403. */
-export const AUDITOR_PATHS: readonly NavPath[] = [];
+export const AUDITOR_PATHS: readonly NavPath[] = ["/settings"];
 
 export function navItem(to: NavPath): NavItem {
   const item = NAV_ITEMS.find((n) => n.to === to);

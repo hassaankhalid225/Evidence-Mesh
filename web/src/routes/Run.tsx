@@ -11,6 +11,7 @@ import {
 } from "../api/client";
 import { runQuery } from "../api/queries";
 import { Badge, VerdictBadge } from "../components/Badge";
+import { CopyButton } from "../components/CopyButton";
 import { Hash } from "../components/Hash";
 import { ExternalIcon } from "../components/icons";
 import { LedgerPanel } from "../components/LedgerPanel";
@@ -346,7 +347,7 @@ function RunBody({ d }: { d: RunDetail }) {
           </Field>
           <Field label="Ledger entry">{d.run.seq}</Field>
           <Field label="Manifest SHA-256 (ledger)">
-            <Hash value={d.run.manifestSha256} />
+            <Hash value={d.run.manifestSha256} what="manifest SHA-256" />
           </Field>
           <Field label="Drift signatures">{d.run.driftSignatures}</Field>
           <Field label="Drift events caused">{d.run.driftEvents}</Field>
@@ -363,7 +364,7 @@ function RunBody({ d }: { d: RunDetail }) {
             )}
           </Field>
           <Field label="Manifest SHA-256 (disk)">
-            <Hash value={d.pack.manifestSha256} empty="(no manifest)" />
+            <Hash value={d.pack.manifestSha256} empty="(no manifest)" what="pack manifest SHA-256" />
           </Field>
           <Field label="Matches the ledger">
             {d.pack.matchesLedger ? (
@@ -459,10 +460,10 @@ function RunBody({ d }: { d: RunDetail }) {
                 )}
               </Field>
               <Field label="Result hash">
-                <Hash value={m.resultHash} />
+                <Hash value={m.resultHash} what="result hash" />
               </Field>
               <Field label="Configuration fingerprint">
-                <Hash value={m.configurationFingerprint} />{" "}
+                <Hash value={m.configurationFingerprint} what="configuration fingerprint" />{" "}
                 <span className="text-muted">
                   ({m.configurationComponents.length} components)
                 </span>{" "}
@@ -602,6 +603,7 @@ export function RunPage() {
             Run <span className="font-mono text-xl break-all">{runId}</span>
           </>
         }
+        actions={<CopyButton value={runId} what="run ID" className="h-8 w-8 border border-border-strong" />}
       >
         The ledger&apos;s record of this run, a summary of its signed manifest,
         and the offline verifier&apos;s checks, computed by the server on this

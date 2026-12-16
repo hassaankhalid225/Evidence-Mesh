@@ -319,7 +319,7 @@ function RunsTable({ p }: { p: PackPreview }) {
               </td>
               <td className={td}>
                 {r.configurationFingerprint ? (
-                  <Hash value={r.configurationFingerprint} />
+                  <Hash value={r.configurationFingerprint} copy={false} />
                 ) : (
                   <span className="text-xs text-muted">not recorded</span>
                 )}
@@ -497,7 +497,7 @@ function PlanVersions({ p }: { p: PackPreview }) {
           {p.configurations.map((c, i) => (
             <li key={i}>
               {c.recorded ? (
-                <Hash value={c.sha256} />
+                <Hash value={c.sha256} what="SHA-256" />
               ) : (
                 <span className="text-muted">not recorded (older ledger entries)</span>
               )}
@@ -583,7 +583,7 @@ function PreviewBody({ p }: { p: PackPreview }) {
       <Section title="Known-limitations registry" id="pack-limits-heading">
         <p className="text-sm">
           Registry <code className="font-mono">{p.limitationsRegistry.version}</code>, hash{" "}
-          <Hash value={p.limitationsRegistry.hash} empty="not available" />. Each run&apos;s signed plan lists the
+          <Hash value={p.limitationsRegistry.hash} empty="not available" what="limitations registry hash" />. Each run&apos;s signed plan lists the
           limitations that run applied.
         </p>
       </Section>

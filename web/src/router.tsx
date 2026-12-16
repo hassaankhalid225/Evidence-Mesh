@@ -12,18 +12,35 @@ import { ChangesPage } from "./routes/Changes";
 import { WeeklyPage } from "./routes/Weekly";
 import { PacksPage } from "./routes/Packs";
 import { AlertDeliveriesPage, AlertDeliveryPage } from "./routes/AlertDeliveries";
+import { SettingsPage } from "./routes/Settings";
 import { ISO_WEEK_RE } from "./lib/isoweek";
 import { isUtcDate } from "./lib/period";
 import { nonNegInt, oneOf, parseSearch, str, stringifySearch } from "./lib/search";
+import { dayParam, limitParam, qParam, sortParam } from "./lib/listParams";
+import type { PageSize } from "./lib/prefs";
 
 export const VERDICTS = ["PASS", "WARN", "FAIL", "INCONCLUSIVE", "SEED_INCOMPLETE"] as const;
 export const ISSUE_STATUSES = ["open", "all", "suspected", "confirmed", "flaky", "resolved"] as const;
 export const DELIVERY_STATES = ["delivered", "pending", "failed"] as const;
 
-export interface RunsSearch {
+/** Client-side search and sort of a list table (see src/lib/listParams.ts). */
+export interface TableSearch {
+  q?: string | undefined;
+  sort?: string | undefined;
+}
+
+export interface RunsSearch extends TableSearch {
   stream?: string | undefined;
   verdict?: (typeof VERDICTS)[number] | undefined;
+  /** First and last UTC day (YYYY-MM-DD), both included. */
+  from?: string | undefined;
+  to?: string | undefined;
+  /** Narrows the loaded page to one provider (read from the stream name). */
+  provider?: string | undefined;
+  limit?: PageSize | undefined;
   cursor?: string | undefined;
+  /** Runs ticked for comparison: run_…~ledgerEntry, comma-separated. */
+  sel?: string | undefined;
 }
 /** Run comparison: the two run IDs as typed (checked on the page, so a bad ID is reported). */
 export interface CompareSearch {
@@ -31,7 +48,10 @@ export interface CompareSearch {
   b?: string | undefined;
 }
 
-export interface DriftSearch {
+export interface DriftSearch extends TableSearch {
+  /** Search and sort of the events table. */
+  eq?: string | undefined;
+  esort?: string | undefined;
   status?: (typeof ISSUE_STATUSES)[number] | undefined;
   stream?: string | undefined;
 }
@@ -42,7 +62,10 @@ export interface DriftIssueSearch {
 export interface StreamSearch {
   stream?: string | undefined;
 }
+export interface GapsSearch extends StreamSearch, TableSearch {}
 export interface ChangesSearch {
+  q?: string | undefined;
+  limit?: PageSize | undefined;
   candidates?: "true" | undefined;
   source?: string | undefined;
   before?: number | undefined;
@@ -60,13 +83,18 @@ export interface PacksSearch {
 }
 
 /** Alert deliveries page: only deliveries in this state (none: every state). */
-export interface AlertDeliveriesSearch {
+export interface AlertDeliveriesSearch extends TableSearch {
   state?: (typeof DELIVERY_STATES)[number] | undefined;
 }
 
 const rootRoute = createRootRoute({ component: Layout, notFoundComponent: NotFoundPage });
 
-const overviewRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: OverviewPage });
+const overviewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/",
+  validateSearch: (s: Record<string, unknown>): TableSearch => ({ q: qParam(s["q"]), sort: sortParam(s["sort"]) }),
+  component: OverviewPage,
+});
 
 const runsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -74,7 +102,14 @@ const runsRoute = createRoute({
   validateSearch: (s: Record<string, unknown>): RunsSearch => ({
     stream: str(s["stream"]),
     verdict: oneOf(s["verdict"], VERDICTS),
+    from: dayParam(s["from"]),
+    to: dayParam(s["to"]),
+    provider: str(s["provider"], 128),
+    limit: limitParam(s["limit"]),
     cursor: str(s["cursor"]),
+    sel: str(s["sel"], 512),
+    q: qParam(s["q"]),
+    sort: sortParam(s["sort"]),
   }),
   component: RunsPage,
 });
@@ -95,6 +130,10 @@ const driftRoute = createRoute({
   validateSearch: (s: Record<string, unknown>): DriftSearch => ({
     status: oneOf(s["status"], ISSUE_STATUSES),
     stream: str(s["stream"]),
+    q: qParam(s["q"]),
+    sort: sortParam(s["sort"]),
+    eq: qParam(s["eq"]),
+    esort: sortParam(s["esort"]),
   }),
   component: DriftPage,
 });
@@ -112,7 +151,11 @@ const driftIssueRoute = createRoute({
 const gapsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/gaps",
-  validateSearch: (s: Record<string, unknown>): StreamSearch => ({ stream: str(s["stream"]) }),
+  validateSearch: (s: Record<string, unknown>): GapsSearch => ({
+    stream: str(s["stream"]),
+    q: qParam(s["q"]),
+    sort: sortParam(s["sort"]),
+  }),
   component: GapsPage,
 });
 
@@ -123,6 +166,8 @@ const changesRoute = createRoute({
     candidates: oneOf(s["candidates"], ["true"] as const),
     source: str(s["source"]),
     before: nonNegInt(s["before"]),
+    limit: limitParam(s["limit"]),
+    q: qParam(s["q"]),
   }),
   component: ChangesPage,
 });
@@ -157,6 +202,8 @@ const alertDeliveriesRoute = createRoute({
   path: "/alerts",
   validateSearch: (s: Record<string, unknown>): AlertDeliveriesSearch => ({
     state: oneOf(s["state"], DELIVERY_STATES),
+    q: qParam(s["q"]),
+    sort: sortParam(s["sort"]),
   }),
   component: AlertDeliveriesPage,
 });
@@ -166,6 +213,8 @@ const alertDeliveryRoute = createRoute({
   path: "/alerts/$deliveryId",
   component: AlertDeliveryPage,
 });
+
+const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/settings", component: SettingsPage });
 
 const routeTree = rootRoute.addChildren([
   overviewRoute,
@@ -180,6 +229,7 @@ const routeTree = rootRoute.addChildren([
   changesRoute,
   alertDeliveriesRoute,
   alertDeliveryRoute,
+  settingsRoute,
 ]);
 
 export function createAppRouter(history?: RouterHistory) {

@@ -4,25 +4,60 @@ import { ApiError, FEED_URL, JSON_FEED_URL, type Change, type ChangeList } from 
 import { changesQuery } from "../api/queries";
 import { Badge } from "../components/Badge";
 import { Hash } from "../components/Hash";
-import { ExternalIcon, FeedIcon, InfoIcon } from "../components/icons";
+import { SearchField } from "../components/DataTable";
+import { DownloadIcon, ExternalIcon, FeedIcon, InfoIcon } from "../components/icons";
+import { PageSizeSelect, SavedViews } from "../components/ListControls";
 import {
   buttonClass,
   Empty,
+  filterBarClass,
   inputClass,
   PageHeader,
   secondaryButtonClass,
   TableRegion,
   td,
   th,
+  toolButtonClass,
 } from "../components/Page";
 import { ProblemAlert } from "../components/Problem";
 import { QueryView } from "../components/QueryView";
 import { field } from "../components/StreamFilter";
 import { Time } from "../components/Time";
-import { safeHttpUrl } from "../lib/format";
+import { csvFileName, downloadText, toCsv } from "../lib/csv";
+import { plural, safeHttpUrl } from "../lib/format";
+import { usePageSize, usePatchSearch } from "../lib/listParams";
+import { matchesQuery } from "../lib/table";
+import { toast } from "../lib/toast";
 
 const route = getRouteApi("/changes");
-const PAGE_SIZE = 50;
+
+/** The text an entry is searched by, and its CSV row. */
+const changeCsvHeader = [
+  "Entry",
+  "Kind",
+  "Drift candidate",
+  "Source",
+  "Providers",
+  "Title",
+  "Link",
+  "Published",
+  "Observed",
+  "Rules",
+];
+function changeCsvRow(c: Change): (string | number)[] {
+  return [
+    c.seq,
+    c.kind,
+    c.candidate.length > 0 ? "yes" : "no",
+    c.source,
+    c.providers.join(" "),
+    c.title,
+    safeHttpUrl(c.link) ?? "",
+    c.published ?? "",
+    c.observedAt,
+    c.candidate.join("; "),
+  ];
+}
 
 function NoWatcher() {
   return (
@@ -91,7 +126,7 @@ function ChangeEntry({ c }: { c: Change }) {
           <>
             <dt className="font-semibold">Spec SHA-256</dt>
             <dd>
-              <Hash value={c.specSha256} />
+              <Hash value={c.specSha256} what="spec SHA-256" />
             </dd>
           </>
         ) : null}
@@ -158,21 +193,68 @@ function ChangeEntry({ c }: { c: Change }) {
 }
 
 function ChangesBody({ data, search }: { data: ChangeList; search: ReturnType<typeof route.useSearch> }) {
+  const patch = usePatchSearch();
+  const shown = search.q
+    ? data.changes.filter((c) => matchesQuery([...changeCsvRow(c), c.summary ?? "", ...(c.categories ?? [])], search.q))
+    : data.changes;
+  const exportCsv = () => {
+    const name = csvFileName("provider-changes");
+    downloadText(name, toCsv(changeCsvHeader, shown.map(changeCsvRow)));
+    toast(`Exported ${plural(shown.length, "entry", "entries")} to ${name}.`);
+  };
+  const keep = { candidates: search.candidates, source: search.source, limit: search.limit, q: search.q };
   return (
     <div className="space-y-3">
+      {data.changes.length > 0 ? (
+        <div
+          className="em-no-print flex flex-wrap items-center gap-2"
+          role="toolbar"
+          aria-label="Provider changes: search and export"
+        >
+          <SearchField
+            value={search.q}
+            onChange={(q) => patch({ q })}
+            label="Search provider changes"
+            placeholder="Search title, source, provider or rule…"
+          />
+          <button
+            type="button"
+            onClick={exportCsv}
+            className={`${toolButtonClass} ml-auto`}
+            disabled={shown.length === 0}
+          >
+            <DownloadIcon />
+            Export CSV
+          </button>
+        </div>
+      ) : null}
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
         <Badge tone="pass">Change log verified</Badge>
         <span>{data.log.entries} entries</span>
         <span className="min-w-0">
-          head <Hash value={data.log.headHash} empty="(empty log)" />
+          head <Hash value={data.log.headHash} empty="(empty log)" what="change log head hash" />
         </span>
       </p>
       <h2 className="sr-only">Change entries</h2>
+      {search.q && data.changes.length > 0 ? (
+        <p className="text-xs text-muted" aria-live="polite">
+          {shown.length} of {plural(data.changes.length, "loaded entry", "loaded entries")} match &ldquo;{search.q}
+          &rdquo;.{" "}
+          <button type="button" className="text-accent underline" onClick={() => patch({ q: undefined })}>
+            Clear search
+          </button>
+        </p>
+      ) : null}
       {data.changes.length === 0 ? (
         <Empty>No change entries match these filters.</Empty>
+      ) : shown.length === 0 ? (
+        <Empty title="No loaded entry matches the search.">
+          Nothing on this page contains every word of &ldquo;{search.q}&rdquo;. Older entries may match: page back, or
+          clear the search.
+        </Empty>
       ) : (
         <ol className="space-y-3">
-          {data.changes.map((c) => (
+          {shown.map((c) => (
             <li key={c.id}>
               <ChangeEntry c={c} />
             </li>
@@ -181,20 +263,12 @@ function ChangesBody({ data, search }: { data: ChangeList; search: ReturnType<ty
       )}
       <nav aria-label="Pages of change entries" className="flex flex-wrap items-center gap-3">
         {search.before !== undefined ? (
-          <Link
-            to="/changes"
-            search={{ candidates: search.candidates, source: search.source }}
-            className={secondaryButtonClass}
-          >
+          <Link to="/changes" search={keep} className={secondaryButtonClass}>
             Newest entries
           </Link>
         ) : null}
         {data.nextBefore !== undefined ? (
-          <Link
-            to="/changes"
-            search={{ candidates: search.candidates, source: search.source, before: data.nextBefore }}
-            className={secondaryButtonClass}
-          >
+          <Link to="/changes" search={{ ...keep, before: data.nextBefore }} className={secondaryButtonClass}>
             Older entries
           </Link>
         ) : (
@@ -208,12 +282,14 @@ function ChangesBody({ data, search }: { data: ChangeList; search: ReturnType<ty
 export function ChangesPage() {
   const search = route.useSearch();
   const navigate = useNavigate();
+  const patch = usePatchSearch();
+  const limit = usePageSize(search.limit);
   const changes = useQuery(
     changesQuery({
       ...(search.candidates ? { candidates: search.candidates } : {}),
       ...(search.source ? { source: search.source } : {}),
       ...(search.before !== undefined ? { before: search.before } : {}),
-      limit: PAGE_SIZE,
+      limit,
     }),
   );
   const filtered = Boolean(search.candidates || search.source);
@@ -232,53 +308,66 @@ export function ChangesPage() {
           or the <a href={JSON_FEED_URL}>JSON Feed version</a> (the same items).
         </p>
       </PageHeader>
-      <form
-        role="search"
-        aria-label="Filter provider changes"
-        className="mb-4 flex flex-wrap items-end gap-3 rounded-md border border-border bg-surface p-3"
-        key={`${search.candidates ?? ""}|${search.source ?? ""}`}
-        onSubmit={(e) => {
-          e.preventDefault();
-          const source = field(e.currentTarget, "source");
-          const candidates = field(e.currentTarget, "candidates") === "true" ? ("true" as const) : undefined;
-          void navigate({ to: "/changes", search: { candidates, source: source || undefined } });
-        }}
-      >
-        <div className="flex items-center gap-2 self-center pt-4">
-          <input
-            id="filter-candidates"
-            name="candidates"
-            type="checkbox"
-            value="true"
-            defaultChecked={search.candidates === "true"}
-            className="h-4 w-4 accent-accent"
+      <div className={filterBarClass}>
+        <form
+          role="search"
+          aria-label="Filter provider changes"
+          className="flex flex-wrap items-end gap-3"
+          key={`${search.candidates ?? ""}|${search.source ?? ""}`}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const source = field(e.currentTarget, "source");
+            const candidates = field(e.currentTarget, "candidates") === "true" ? ("true" as const) : undefined;
+            void navigate({
+              to: "/changes",
+              search: { candidates, source: source || undefined, limit: search.limit, q: search.q },
+            });
+          }}
+        >
+          <div className="flex items-center gap-2 self-center pt-4">
+            <input
+              id="filter-candidates"
+              name="candidates"
+              type="checkbox"
+              value="true"
+              defaultChecked={search.candidates === "true"}
+              className="h-4 w-4 accent-accent"
+            />
+            <label htmlFor="filter-candidates" className="text-sm">
+              Drift candidates only
+            </label>
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="filter-source" className="text-xs font-semibold">
+              Source ID (exact)
+            </label>
+            <input
+              id="filter-source"
+              name="source"
+              type="text"
+              maxLength={512}
+              defaultValue={search.source ?? ""}
+              className={`${inputClass} w-64 font-mono`}
+            />
+          </div>
+          <button type="submit" className={buttonClass}>
+            Apply filters
+          </button>
+          {filtered ? (
+            <Link to="/changes" search={{ limit: search.limit, q: search.q }} className={secondaryButtonClass}>
+              Clear filters
+            </Link>
+          ) : null}
+        </form>
+        <div className="ml-auto flex flex-wrap items-center gap-2 self-center">
+          <SavedViews page="/changes" />
+          <PageSizeSelect
+            id="changes-page-size"
+            value={limit}
+            onChange={(v) => patch({ limit: v, before: undefined })}
           />
-          <label htmlFor="filter-candidates" className="text-sm">
-            Drift candidates only
-          </label>
         </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="filter-source" className="text-xs font-semibold">
-            Source ID (exact)
-          </label>
-          <input
-            id="filter-source"
-            name="source"
-            type="text"
-            maxLength={512}
-            defaultValue={search.source ?? ""}
-            className={`${inputClass} w-64 font-mono`}
-          />
-        </div>
-        <button type="submit" className={buttonClass}>
-          Apply filters
-        </button>
-        {filtered ? (
-          <Link to="/changes" search={{}} className={secondaryButtonClass}>
-            Clear filters
-          </Link>
-        ) : null}
-      </form>
+      </div>
       <QueryView
         query={changes}
         label="provider changes"
