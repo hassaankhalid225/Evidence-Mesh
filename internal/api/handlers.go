@@ -60,7 +60,11 @@ func query(r *http.Request, allowed ...string) (url.Values, *Problem) {
 		if len(q[k]) > 1 {
 			return nil, badRequest(fmt.Sprintf("query parameter %q given more than once", k))
 		}
-		if len(q[k][0]) > maxFilterLen {
+		limit := maxFilterLen
+		if k == "streams" { // the pack preview's comma-separated list of full stream names
+			limit = maxStreamsParamLen
+		}
+		if len(q[k][0]) > limit {
 			return nil, badRequest(fmt.Sprintf("query parameter %q is too long", k))
 		}
 	}
