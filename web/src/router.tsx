@@ -4,24 +4,33 @@ import { NotFoundPage } from "./routes/NotFound";
 import { OverviewPage } from "./routes/Overview";
 import { RunsPage } from "./routes/Runs";
 import { RunPage } from "./routes/Run";
+import { CompareRunsPage } from "./routes/CompareRuns";
 import { DriftPage } from "./routes/Drift";
 import { DriftIssuePage } from "./routes/DriftIssue";
 import { GapsPage } from "./routes/Gaps";
 import { ChangesPage } from "./routes/Changes";
 import { WeeklyPage } from "./routes/Weekly";
 import { PacksPage } from "./routes/Packs";
+import { AlertDeliveriesPage, AlertDeliveryPage } from "./routes/AlertDeliveries";
 import { ISO_WEEK_RE } from "./lib/isoweek";
 import { isUtcDate } from "./lib/period";
 import { nonNegInt, oneOf, parseSearch, str, stringifySearch } from "./lib/search";
 
-export const VERDICTS = ["PASS", "WARN", "FAIL", "INCONCLUSIVE"] as const;
+export const VERDICTS = ["PASS", "WARN", "FAIL", "INCONCLUSIVE", "SEED_INCOMPLETE"] as const;
 export const ISSUE_STATUSES = ["open", "all", "suspected", "confirmed", "flaky", "resolved"] as const;
+export const DELIVERY_STATES = ["delivered", "pending", "failed"] as const;
 
 export interface RunsSearch {
   stream?: string | undefined;
   verdict?: (typeof VERDICTS)[number] | undefined;
   cursor?: string | undefined;
 }
+/** Run comparison: the two run IDs as typed (checked on the page, so a bad ID is reported). */
+export interface CompareSearch {
+  a?: string | undefined;
+  b?: string | undefined;
+}
+
 export interface DriftSearch {
   status?: (typeof ISSUE_STATUSES)[number] | undefined;
   stream?: string | undefined;
@@ -50,6 +59,11 @@ export interface PacksSearch {
   streams?: string | undefined;
 }
 
+/** Alert deliveries page: only deliveries in this state (none: every state). */
+export interface AlertDeliveriesSearch {
+  state?: (typeof DELIVERY_STATES)[number] | undefined;
+}
+
 const rootRoute = createRootRoute({ component: Layout, notFoundComponent: NotFoundPage });
 
 const overviewRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: OverviewPage });
@@ -66,6 +80,14 @@ const runsRoute = createRoute({
 });
 
 const runRoute = createRoute({ getParentRoute: () => rootRoute, path: "/runs/$runId", component: RunPage });
+
+// A static segment ranks before the $runId parameter, so /runs/compare is never read as a run ID.
+const compareRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/runs/compare",
+  validateSearch: (s: Record<string, unknown>): CompareSearch => ({ a: str(s["a"], 64), b: str(s["b"], 64) }),
+  component: CompareRunsPage,
+});
 
 const driftRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -130,16 +152,34 @@ const packsRoute = createRoute({
   component: PacksPage,
 });
 
+const alertDeliveriesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/alerts",
+  validateSearch: (s: Record<string, unknown>): AlertDeliveriesSearch => ({
+    state: oneOf(s["state"], DELIVERY_STATES),
+  }),
+  component: AlertDeliveriesPage,
+});
+
+const alertDeliveryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/alerts/$deliveryId",
+  component: AlertDeliveryPage,
+});
+
 const routeTree = rootRoute.addChildren([
   overviewRoute,
   runsRoute,
   runRoute,
+  compareRoute,
   driftRoute,
   driftIssueRoute,
   gapsRoute,
   weeklyRoute,
   packsRoute,
   changesRoute,
+  alertDeliveriesRoute,
+  alertDeliveryRoute,
 ]);
 
 export function createAppRouter(history?: RouterHistory) {

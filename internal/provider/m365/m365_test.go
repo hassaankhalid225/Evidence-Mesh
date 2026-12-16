@@ -407,7 +407,7 @@ func TestNextLinkToOtherOriginRefused(t *testing.T) {
 		calls++
 		return testToken, nil
 	}))
-	_, err := p.send(context.Background(), http.MethodGet, "https://attacker.example/v1.0/users/x/messages?$skip=10", nil)
+	_, err := p.send(context.Background(), provider.RoleCollect, http.MethodGet, "https://attacker.example/v1.0/users/x/mailFolders/f/messages?$skip=10", nil)
 	if err == nil || !strings.Contains(err.Error(), "refusing") {
 		t.Fatalf("err = %v", err)
 	}
@@ -554,7 +554,7 @@ func TestPlainHTTPRefused(t *testing.T) {
 		calls++
 		return testToken, nil
 	}))
-	_, err := p.send(context.Background(), http.MethodGet, "http://graph.example/v1.0/users/x/messages", nil)
+	_, err := p.send(context.Background(), provider.RoleCollect, http.MethodGet, "http://graph.example/v1.0/users/x/mailFolders/f/messages", nil)
 	if err == nil || !strings.Contains(err.Error(), "https required") {
 		t.Fatalf("err = %v", err)
 	}
@@ -610,7 +610,7 @@ func TestOversizeResponseIsAnError(t *testing.T) {
 	p := standaloneGraph(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(bytes.Repeat([]byte("x"), 2048))
 	})
-	_, err := p.send(context.Background(), http.MethodGet, p.BaseURL+"/users/x/messages", nil)
+	_, err := p.send(context.Background(), provider.RoleCollect, http.MethodGet, p.BaseURL+"/users/x/mailFolders/f/messages", nil)
 	if err == nil || !strings.Contains(err.Error(), "truncated") {
 		t.Fatalf("err = %v, want refusal to record a truncated body", err)
 	}
@@ -684,7 +684,7 @@ func TestRedirectNotFollowed(t *testing.T) {
 	}))
 	defer origin.Close()
 	p := New(origin.URL+"/v1.0", testMailbox, TokenFunc(func(context.Context) (string, error) { return testToken, nil }))
-	ex, err := p.send(context.Background(), http.MethodGet, origin.URL+"/v1.0/users/x/messages", nil)
+	ex, err := p.send(context.Background(), provider.RoleCollect, http.MethodGet, origin.URL+"/v1.0/users/x/mailFolders/f/messages", nil)
 	if err == nil && ex.status != http.StatusFound {
 		t.Fatalf("redirect followed: status %d", ex.status)
 	}

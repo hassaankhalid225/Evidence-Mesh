@@ -45,6 +45,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 )
 
 // DefaultAuthority is the Microsoft Entra ID login host of the global cloud.
@@ -190,6 +192,10 @@ func (c *ClientCredentials) fetch(ctx context.Context) (string, time.Time, error
 		return "", time.Time{}, err
 	}
 	endpoint, _ := c.tokenURL()
+	authority, _ := url.Parse(strings.TrimRight(firstNonEmptyString(c.Authority, DefaultAuthority), "/")) // checked by tokenURL
+	if err := Endpoints().CheckURL(provider.RoleAuth, provider.OriginAuth, http.MethodPost, endpoint, authority.EscapedPath()); err != nil {
+		return "", time.Time{}, err
+	}
 	issued := c.now()
 	assertion, err := c.assertion(endpoint, issued)
 	if err != nil {
@@ -370,4 +376,11 @@ func ParseCertificateAndKey(pemBytes []byte) (*x509.Certificate, crypto.Signer, 
 		return nil, nil, errors.New("m365 auth: PEM must contain a CERTIFICATE and an RSA private key")
 	}
 	return cert, key, nil
+}
+
+func firstNonEmptyString(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

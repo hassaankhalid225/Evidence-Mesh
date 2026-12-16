@@ -1,6 +1,6 @@
 # EvidenceMesh — STATUS
 
-_Last updated: 2026-12-16 (session 1, later)_
+_Last updated: 2026-12-16 (session 1, later: seed verification)_
 
 ## Current phase
 **M1–M4 and M6 done offline; M7 web app built read-only (pack preview included).** Done so far:
@@ -25,6 +25,9 @@ _Last updated: 2026-12-16 (session 1, later)_
   the verifier's checks, drift, drift issue detail with a before/after diff and linked provider
   changes, gaps, weekly report, provider changes, downloads, and a **period pack preview**);
 - **customer templates** (DOCX + Markdown) for the customer's own validation records.
+
+**Public demo (simulated data only) is live:** https://evidencemesh-demo.vercel.app, deployed
+2026-12-16 with `scripts/vercel-demo.sh --deploy` (ADR-0015).
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
 Next: the KMS signer client (needs an AWS account), live connector runs (need the founder's
@@ -290,10 +293,145 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   any number of `emctl schedule --worker` processes on the PostgreSQL queue. Every ledger append
   takes `<ledger>.lock`, re-reads and verifies the whole chain and refuses a rewritten ledger,
   then writes atomically; before this, two writers silently lost entries (a test reproduces it).
+  The check is incremental: a writer keeps the SHA-256 of the prefix it verified and replays only
+  new lines, falling back to a full verification on any mismatch (about 5.5 ms per append on
+  5,000 entries instead of about 470 ms; a property test compares it with a full replay).
   Pack staging directories, key creation, the alert cursor, the watcher logs and the weekly
   output are locked or uniquely named too. Uses `flock(2)` from the standard library: Linux and
   macOS only. On Windows the commands that write a store now refuse to run (`emverify` and
   read-only commands still work); whether `flock` holds over NFS/SMB is `UNVERIFIED`.
+- **Change Event export** (F-DRF-07, FR-DRF-08, F-WEB-02; `docs/user-guide/CHANGE_EVENTS.md`):
+  `change-event/v1` JSON (with a JSON Schema) and HTML for one drift issue, from a verified
+  ledger and verified run packs only: what changed, state history, our-configuration comparison,
+  linked provider changes, a non-prescriptive recommended action per rule, and eight
+  customer-decision fields that are always empty. `emctl changeevent`,
+  `GET /api/v1/drift/issues/change-event` (permission `read`, ADR-0013 §7a; the founder may
+  prefer `pack:generate`, see the PRD matrix), and an "Export Change Event" section on the web
+  Drift issue page.
+- **Period report, complete** (FR-EVD-05/06, F-ENG-08): every FR-EVD-05 section A–P in HTML and
+  PDF with clause tags, including performance characteristics per stream (item and
+  child-object completeness, repeatability over the N conclusive runs; formulas in
+  METHODOLOGY.md §8). Values only from the verified period pack; pack format unchanged.
+- **`emverify` verifies a pack ZIP directly** (FR-CLI-02, UJ-7): run and period packs, read in
+  memory under strict archive rules and caps (no extraction), new check Z01; the server's pack
+  download and the reader share one layout rule (`internal/packzip`).
+- **Public demo on Vercel** (ADR-0015, `scripts/vercel-demo.sh`, `deploy/vercel/`): the real
+  API and web app over a simulated run store (a week of runs, one drift suspected → confirmed →
+  resolved), public keys only, a "simulated data" banner on every page; the demo server refuses
+  any non-`sim/` stream or private key. Staged and run locally; the first Vercel deploy needs the
+  founder's Vercel token.
+- **Seed verification and `SEED_INCOMPLETE`** (PRD FR-SEED-02, FR-DRF-03): before collection,
+  every seeded item is read back by the provider ID recorded at seed time (simulator:
+  `GET /api/items/{id}`). If any is missing or reads back with a different kind, container, parent
+  or deletion state, the run is `SEED_INCOMPLETE`: no PASS/FAIL, no drift-state change, a
+  `seed-incomplete` ops alert, and it counts as inconclusive in summaries. The plan pre-registers
+  the check, so stripping the read-back from a pack cannot turn the run into a FAIL; `emverify`
+  recomputes it. Rule set `rs-1.1.0` (same 20 rules). Try it: `emctl demo --drift seed-item-lost`.
+  Not yet: a settle window before the read-back, and read-back for the M365, Slack and Gmail
+  connectors (methodology §3a lists what it proves and does not).
+- **Period report as JSON** (FR-EVD-05/06): `emctl report --period DIR --format json` writes
+  `period-report/v1` (embedded JSON Schema): sections A–P in order, each with `clauseRefs` or a
+  `clauseNone` reason, from the same verified model as the HTML/PDF; golden-file tested.
+- **Item inclusion proofs** (F-EVD-11 / FR-EVD-13): `emctl proof --pack DIR|ZIP --item KEY`
+  exports a self-contained proof (`item-proof/v1`) that one item was part of a sealed run, without
+  the other items; `emverify --proof FILE` checks it offline (I01–I12) against the roots the signed
+  manifest already carries, so existing v1 packs can produce proofs. Merkle code checked against
+  the 98 transparency-dev/merkle reference probes (Apache-2.0 test data, attributed). Demo step 4b.
+- **Alert retries and delivery history** (FR-ALR-03): per-destination outbox, bounded retries with
+  exponential backoff and jitter, Retry-After honoured, no retry on permanent errors, a stable
+  `Idempotency-Key` per alert × destination, a terminal `failed` state after 24 h (ops alert,
+  `emctl alerts redeliver`), an append-only redacted history (`emctl alerts history`,
+  `GET /api/v1/alerts/deliveries`, permission `alerts:admin`). At-least-once, documented in
+  ALERTS.md §2. Web page "Alert deliveries" (read-only; 403 explains the `alerts:admin` need).
+- **Overview matrix** (FR-WEB-01): provider × evidence-type table with status text + icon, last
+  run, last PASS, open drift issues and gaps, "not tested" cells; built from `GET /api/v1/streams`.
+- **Wording guard everywhere** (FR-EVD-12): shared `internal/wording` lint now also guards every
+  alert channel (a refused alert is a permanent "rejected" delivery), the Atom/JSON/RSS drift
+  feeds, weekly JSON and email, and changelog JSON; provider text is quoted verbatim and skipped.
+- **Endpoint allow-list** (FR-REC-02): per-provider list of official endpoints (with doc source);
+  a runtime guard refuses any other request before a token is fetched, and a static scan fails the
+  build if provider code builds an unlisted path. Query parameters are not covered (threat model).
+- **Fixture loader codes and size generator** (FR-FIX-02, F-FIX-02): every loader refusal has a
+  stable code (`FDL-*`), floats are refused, 16 negative fixtures; a `sizes` generator at size
+  thresholds declared per kind (only M365 attachments so far; 3 MB read as 3×1024×1024 UNVERIFIED).
+- **`--as-of`** on `emctl report`: byte-identical run and period reports for a fixed time.
+- **Browser E2E tests** (`make e2e`, `web/e2e`, 28 Playwright tests in Chromium against emserver
+  on a simulated store): matrix + axe in both themes, pack ZIP → `emverify`, FAIL run cannot be
+  excluded, Change Event in 3 clicks, keyboard journeys, CSP. Found and fixed two accessibility
+  bugs (focus after navigation, checkbox target size). CI job `e2e`.
+- **Settle window and stability re-read** (FR-SEED-02, FR-SEED-05; rule set `rs-1.2.0`): the
+  seed read-back polls within a pre-registered, provider-specific window (sim 2 s; M365, Gmail,
+  Slack not configured: no documented value cited); before a COMP-001 drift is confirmed the
+  item is re-read by ID, and an item gone from our own tenant is `tenant-instability-suspected`
+  (SEED_INCOMPLETE), never provider drift.
+- **Every released rule set verifies** (F-ENG-07): append-only registry (`rs-1.0.0`, `rs-1.1.0`,
+  `rs-1.2.0`) with frozen catalogue hash and per-behaviour switches; V14 recomputes under the
+  pack's own rule set; an unknown rule set fails with a specific message; real packs from each
+  rule set are committed as test data. `emverify --rule-sets`.
+- **Synthetic-content validator** (FR-FIX-06, NFR-PRIV-01): fixtures may only use reserved test
+  domains (RFC 2606/6761), documentation IP ranges and fabricated personas; phone-number-like
+  strings refused unless allow-listed (fictional ranges UNVERIFIED). New `FDL-*` codes.
+- **Feature audit** (`docs/product/GAP_AUDIT.md`, PRD status column refreshed 2026-12-16).
+- **Finding traceability** (FR-ENG-06, NFR-AUD-01; rule set `rs-1.3.0`): every finding carries
+  an error category and links to the request rows and raw capture that produced it; verifier V18
+  checks the links (rs-1.3.0 packs only; older packs recompute unchanged). Evidence column in the
+  run report; category and request rows in the drift issue API and web page.
+- **Silent-cap probes** (F-FIX-04, FR-FIX-05): every documented count cap (Graph `$top` 1,000,
+  delta `$filter` 5,000, `$search` 1,000, Gmail `maxResults` 500, Slack `limit` 999 and the
+  15-object page, the simulator's 25-item listing cap) is a `cap` entry in the known-limitations
+  registry (`lr-1.1.0`) with source and access date, and has a probe fixture at cap−1, cap and
+  cap+1. `emctl probe caps [--coverage]` runs the deterministic count check; coverage is a test
+  in CI. No Teams/Drive probes; no live runs.
+- **Documented listing caps classed `expected`** (FR-ENG-04; rule set **`rs-1.4.0`**, switch
+  `ListingCaps`): an item missing beyond a documented listing cap is `expected` and does not fail
+  the run; one missing before the cap still fails. Where the provider does not document the
+  listing order, items are covered only when exactly N were returned. Earlier rule sets recompute
+  unchanged; committed `rs-1.4.0` packs include a listing-cap run (PASS, one expected finding).
+  No live cap is in any plan yet (no M365 delta or `$search` collector).
+- **Scope manifests and `SCOPE_EXCESS`** (FR-SEED-04, part of F-EVD-04): each connector declares
+  its least-privilege scopes per role with sources; each run records the granted scopes in the
+  signed manifest and the fingerprint; verifier **V19** recomputes the warning. M365 grants are
+  not observable (the token response carries none), so M365 packs record declarations only.
+- **Per-assertion acceptance criteria** (FR-EVD-03): the signed plan pre-registers one criterion
+  per rule and per compared field (criteria version `ac-1.0.0`, 100% criteria carry the FSR-G-218
+  §7.3.3 purpose-built note; optional customer requirement profile); the manifest records met /
+  not met per criterion; verifier **V20** recomputes it. Shown in the run and period reports, the
+  API and the web run page. Verdict and result hash unchanged.
+- **Fixture versioning enforced** (F-FIX-01, FR-FIX-01/03/04): JSON Schema for the Fixture
+  Definition Language (`emctl fixtures schema`), kept in step with the loader by tests; all 13
+  shipped sets pinned by version and hash; a CI job runs the golden hashes on Linux amd64/386,
+  macOS and Windows; an immutable fixture registry (store file, memory, PostgreSQL with triggers)
+  that refuses a changed set under a used version, checked before every `demo --store` and
+  `schedule` run; `GET /api/v1/fixtures`. Open: no `POST` returning `409 immutable` (write
+  endpoints wait on the audit log). Also fixed a concurrent-migration race in PostgreSQL.
+- **Public methodology and limitations pages** (F-WEB-08, ADR-0016): `emctl public` writes static,
+  accessible, deterministic HTML with every limitation's source and access date. Publishing them
+  is a founder decision.
+- **Feed checks** (F-FEED-02, FR-FEED-02): offline tests against JSON Feed 1.1 and RSS 2.0 (specs
+  read 2026-12-16); the public changelog now has its own JSON Feed and RSS. Not run through an
+  external validator (third-party service).
+- **Build, dependencies and TSA identity in the fingerprint** (F-EVD-04 / FR-EVD-04): the
+  sealing binary's executable SHA-256, Go build info and linked modules, and the TSA certificate
+  seen in `plan.tsr`, all checked by V16. A build or dependency change counts as "we changed";
+  a TSA renewal is not attributable. Not built: tenant SKU and region (need live tenants).
+- **Compare any two runs** (FR-EVD-04): `/runs/compare` in the web app lists every fingerprint
+  component of both runs and the differing values (shown only when they hash to the recorded
+  component hash); `configurationComponents` in the run detail API.
+- **External Auditor grants** (F-ADM-08, part buildable now): CLI-managed, expiring grants
+  (`emctl grants new|list|revoke`) open exactly the named runs' detail, reports and pack to one
+  auditor (signed-in subject/email or an `ema_` token stored hashed); everything else is refused.
+  Not built: a tamper-evident audit entry per view (needs the audit log), grants from the web
+  app, period-pack grants.
+- **Dual official-path runs** (F-REC-04 / FR-REC-05, ADR-0017; rule set **`rs-1.5.0`**, rules
+  XPATH-001/002): a run can collect the same containers through two pre-registered official
+  paths; each is reconciled against ground truth and against the other; the pack shows per-path
+  verdicts and divergent signatures. Simulator `export` path and Gmail `list` vs `list-raw`
+  (contract fake). Not built: Purview, Vault and Slack-export paths (need licensed tenants).
+- **Several organisations on one server** (F-ADM-06 / FR-ADM-04, ADR-0018): `emserver --orgs`
+  serves organisations each with its own store, keys and credential files; the organisation comes
+  from the credential, never from the request; a route-table test and a fuzz test prove no
+  cross-organisation reads. `emctl orgs check`. Not built: per-organisation sign-in providers,
+  organisation admin over HTTP, per-organisation audit log (no audit log yet).
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).
@@ -311,14 +449,19 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    `Sign` page, 2026-12-15). The KMS client still needs an AWS account to test against.
 3. M365 streams in `emctl schedule` once a tenant exists. Several scheduler processes per store
    are done (ADR-0014); deferred there: checkpointed campaign steps (revisit with live tenants),
-   Windows file locks (`LockFileEx`, needs a Windows CI runner), scheduler failover, and
-   incremental ledger verification (a locked append costs about 0.34 s on a 5,000-entry ledger).
+   Windows file locks (`LockFileEx`, needs a Windows CI runner) and scheduler failover.
+   Incremental ledger verification is done (a locked append on 5,000 entries: about 5.5 ms,
+   was about 470 ms).
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
 5. Pack builder slice 2 (ADR-0012): token scopes and roles are done (ADR-0013); next the
    tamper-evident audit log (FR-ADM-03; its mechanism waits on the patent-attorney check), then an async generation
    endpoint with server-side signing (KMS).
-6. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP,
-   veraPDF in CI); a first live Slack, Teams or email delivery. Feeds: run the three drift
+6. Seed verification for the real connectors (`provider.SeedVerifier` for M365, Slack, Gmail:
+   a documented direct read by ID for each, cited) and a provider-specific settle window before
+   the read-back (FR-SEED-02); then the FR-SEED-05 stability re-read before a drift is confirmed.
+7. Alerts and the weekly report: routes managed in the web app, PDF/A (embedded font, XMP,
+   veraPDF in CI); a first live Slack, Teams or email delivery; a web page for the alert
+   delivery history. Feeds: run the three drift
    feeds through an external validator (FR-FEED-02 acceptance; `UNVERIFIED` today). Change watcher: an OpenAPI YAML differ if ever needed.
 
 ## Founder actions (things only you can do)
@@ -394,6 +537,7 @@ make web-check      # web app (Node 22.12+): API type drift, typecheck, lint, te
 make web-dev        # web app on http://127.0.0.1:5173, with emserver running on :8080
 make build-full     # binaries with the web app embedded: bin/emserver --store DIR serves it at /
 bin/emctl demo --out .em/demo --drift edit-flag-removed   # simulate a provider change
+bin/emctl demo --out .em/demo --drift seed-item-lost      # seeded data lost: SEED_INCOMPLETE, not FAIL
 bin/emverify --key .em/demo/keys/signing-key.pub.pem --tsa-root .em/demo/dev-tsa-root.pem .em/demo/sim-chat-core
 bin/emctl defects   # seeded defect suite
 bin/emctl demo --out .em/demo --ledger .em/ledger.jsonl --drift reactions-dropped  # run twice to confirm drift

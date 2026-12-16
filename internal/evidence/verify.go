@@ -7,8 +7,8 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -78,10 +78,14 @@ func (r *Report) warn(id, title, detail string) {
 
 // Verify checks a pack directory completely and offline. It never stops at the first failure: the
 // report lists every check so an examiner can see exactly what holds and what does not.
-func Verify(dir string, opts VerifyOptions) *Report {
+func Verify(dir string, opts VerifyOptions) *Report { return VerifyFS(os.DirFS(dir), opts) }
+
+// VerifyFS is Verify for a pack held by fsys: a directory (os.DirFS), or the in-memory copy of a
+// ZIP archive (internal/packzip), so that the bytes verified are exactly the archive's bytes.
+func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 	rep := &Report{}
 	read := func(rel string) []byte {
-		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		b, err := fs.ReadFile(fsys, rel)
 		if err != nil {
 			rep.add("V00", "read "+rel, false, err.Error())
 			return nil
@@ -89,6 +93,398 @@ func Verify(dir string, opts VerifyOptions) *Report {
 		return b
 	}
 
+	sc := verifySignedCore(fsys, opts, rep, read)
+	planPayload, manPayload := sc.planPayload, sc.manPayload
+	var plan Plan
+	var man Manifest
+	if planPayload != nil {
+		_ = json.Unmarshal(planPayload, &plan)
+	}
+	if manPayload != nil {
+		if err := json.Unmarshal(manPayload, &man); err == nil {
+			rep.Manifest = &man
+		}
+	}
+
+	// Plain copies (plan.json, manifest.json) are for human convenience; they must be byte-identical
+	// to the signed payloads so nobody reading them is misled.
+	copiesOK := planPayload != nil && manPayload != nil &&
+		bytes.Equal(read(FilePlan), planPayload) && bytes.Equal(read(FileManifest), manPayload)
+	rep.add("V15", "Readable copies match signed payloads", copiesOK, FilePlan+", "+FileManifest)
+
+	if planPayload == nil || manPayload == nil {
+		rep.finish()
+		return rep
+	}
+
+	// 4. Plan ↔ manifest consistency.
+	rep.add("V08", "Manifest references this plan", sha256Hex(planPayload) == man.PlanPayloadSHA256, "planPayloadSha256")
+	// The ground-truth file hash (not only the items root) is pinned by the plan: it also covers the
+	// catalogue (comparison modes, what the provider is declared to expose) and the seed log.
+	same := plan.Fixture == man.Fixture && plan.GroundTruthRoot == man.GroundTruthRoot &&
+		plan.GroundTruthSHA256 == man.GroundTruthSHA256 &&
+		reflect.DeepEqual(plan.Recipe, man.Recipe) && plan.RuleSet == man.Versions.RuleSet
+	v09 := "fixture, ground truth (items root and full file hash incl. catalogue and seed log), recipe and rule set match the pre-registered plan"
+	// A dual-path run (ADR-0017): the second path is the pre-registered one.
+	if plan.PathB != nil || man.PathB != nil {
+		same = same && plan.PathB != nil && man.PathB != nil && reflect.DeepEqual(*plan.PathB, man.PathB.Recipe)
+		v09 += "; so does the second path (plan.pathB)"
+	}
+	rep.add("V09", "Method unchanged since plan", same, v09)
+	// V16: the fingerprint is recomputed from the manifest; a recorded build record is well
+	// formed and a recorded TSA identity is the one plan.tsr shows.
+	checkFingerprint(rep, fsys, &man)
+	// V19: the scope record (PRD FR-SEED-04) is consistent; configuration-level, so it does not
+	// depend on the rule set.
+	checkScopes(rep, &man)
+
+	// 5. Ground truth and collection files.
+	var gt provider.GroundTruth
+	var col provider.Collection
+	gtBytes := read(FileGroundTruth)
+	colBytes := read(FileCollection)
+	if gtBytes != nil && json.Unmarshal(gtBytes, &gt) != nil {
+		rep.add("V11", "Ground truth integrity", false, "ground-truth.json is not valid JSON")
+	} else if gtBytes != nil {
+		root, _ := ItemsRoot(gt.Items)
+		rep.add("V11", "Ground truth integrity", sha256Hex(gtBytes) == man.GroundTruthSHA256 && root == man.GroundTruthRoot && len(gt.Items) == plan.GroundTruthItems && isCanonical(gtBytes),
+			fmt.Sprintf("sha256 %s, merkle root %s, %d items (plan groundTruthItems %d)", short(sha256Hex(gtBytes)), short(root), len(gt.Items), plan.GroundTruthItems))
+	}
+	if colBytes != nil && json.Unmarshal(colBytes, &col) != nil {
+		rep.add("V12", "Collection integrity", false, "collection.json is not valid JSON")
+	} else if colBytes != nil {
+		root, _ := ItemsRoot(col.Items)
+		ok := sha256Hex(colBytes) == man.Evidence.CollectionSHA256 && root == man.Evidence.CollectionRoot && len(col.Items) == man.Evidence.CollectionItems && isCanonical(colBytes)
+		detail := fmt.Sprintf("sha256 %s, merkle root %s, %d items (manifest collectionItems %d)", short(sha256Hex(colBytes)), short(root), len(col.Items), man.Evidence.CollectionItems)
+		// The second path of a dual-path run (ADR-0017) is committed separately in manifest.pathB.
+		if col.PathB != nil || man.PathB != nil {
+			ok2 := col.PathB != nil && man.PathB != nil
+			if ok2 {
+				rootB, _ := ItemsRoot(col.PathB.Items)
+				ok2 = rootB == man.PathB.CollectionRoot && len(col.PathB.Items) == man.PathB.CollectionItems &&
+					len(col.PathB.Telemetry.Requests) == man.PathB.Requests && reflect.DeepEqual(col.PathB.Recipe, man.PathB.Recipe)
+				detail += fmt.Sprintf("; path B merkle root %s, %d items (manifest pathB.collectionItems %d)", short(rootB), len(col.PathB.Items), man.PathB.CollectionItems)
+			} else {
+				detail += "; collection.json and the manifest disagree on a second path"
+			}
+			ok = ok && ok2
+		}
+		rep.add("V12", "Collection integrity", ok, detail)
+	}
+
+	// V10: the rule set the pack names is a released one this verifier has, and nothing in the
+	// pack contradicts it. Results are recomputed under it (V14), never under a newer one.
+	rs, rsErr := reconcile.LookupRuleSet(plan.RuleSet)
+	if rsErr != nil {
+		rep.add("V10", v10Title, false, rsErr.Error())
+	} else {
+		problems := ruleSetProblems(rs, &plan, &man, &col)
+		rep.add("V10", v10Title, len(problems) == 0, ruleSetDetail(rs, &plan, problems))
+	}
+
+	// 6. Captures: every file hashes to its name; set root matches; every reference resolves.
+	var store capture.Store = capture.FS{FS: subFS(fsys, DirCaptures)}
+	digests, _ := store.List()
+	bad := 0
+	for _, d := range digests {
+		if _, err := store.Get(d); err != nil {
+			bad++
+		}
+	}
+	capRoot, _ := CapturesRoot(digests)
+	refs := referencedCaptures(&gt, &col)
+	missing := 0
+	have := map[string]bool{}
+	for _, d := range digests {
+		have[d] = true
+	}
+	for _, d := range refs {
+		if !have[d] {
+			missing++
+		}
+	}
+	unexpected := unexpectedFiles(fsys)
+	rep.add("V13", "Raw captures integrity", bad == 0 && missing == 0 && len(unexpected) == 0 &&
+		capRoot == man.Evidence.CapturesRoot && len(digests) == man.Evidence.CaptureCount,
+		fmt.Sprintf("%d files, %d corrupt, %d referenced but missing, %d unexpected files %v, root %s",
+			len(digests), bad, missing, len(unexpected), unexpected, short(capRoot)))
+
+	// 7. Independent recomputation of results from ground truth + collection, under the rule set
+	// the pack names (V10): its catalogue and verdict semantics, not this build's newest ones.
+	if rsErr != nil {
+		rep.add("V14", "Results recomputed independently", false,
+			"not recomputed: the pack's rule set is not known to this verifier (V10); "+rsErr.Error())
+		rep.finish()
+		return rep
+	}
+	opt := reconcile.Options{Limitations: plan.Limitations, SeedVerification: plan.SeedVerification != "",
+		SeedSettle: plan.SeedSettle, StabilityReRead: plan.StabilityReRead != ""}
+	if len(plan.BaselineSchema) > 0 {
+		cur, sources, err := reconcile.FingerprintSources(&col, store)
+		if err != nil {
+			rep.add("V14", "Results recomputed independently", false, "schema fingerprint: "+err.Error())
+			rep.finish()
+			return rep
+		}
+		opt.BaselineSchema, opt.CurrentSchema, opt.CurrentSchemaSources = plan.BaselineSchema, cur, sources
+	}
+	res := reconcile.ReconcileUnder(rs, &gt, &col, opt)
+	rep.Recomputed = res
+	rh, _ := ResultHash(res)
+	// The results shown in the manifest must be the ones the result hash commits to; otherwise a
+	// re-signed manifest could display a different verdict than the one recomputed.
+	shown, _ := ResultHash(&man.Results)
+	v14 := fmt.Sprintf("recomputed under %s: verdict %s with %d findings; manifest shows %s; hashes recomputed %s, shown %s, recorded %s",
+		rs.ID, res.Verdict, len(res.Findings), man.Results.Verdict, short(rh), short(shown), short(man.ResultHash))
+	if line := reconcile.PathsSummary(res); line != "" {
+		// Dual-path run (ADR-0017): both paths and their comparison are recomputed; the result
+		// hash commits to them.
+		v14 += "; recomputed " + line
+	}
+	rep.add("V14", "Results recomputed independently", rh == man.ResultHash && shown == man.ResultHash && res.Verdict == man.Results.Verdict, v14)
+
+	// 8. Finding evidence links (PRD FR-ENG-06, NFR-AUD-01), from rs-1.3.0.
+	if rs.FindingTrace {
+		ok, detail := checkFindingLinks(rs, man.Results.Findings, &col, have)
+		rep.add("V18", "Finding evidence links resolve", ok, detail)
+	} else {
+		rep.add("V18", "Finding evidence links resolve", true,
+			"not applicable: findings carry no evidence links under "+rs.ID+" (from rs-1.3.0); V10 rejects any that are present")
+	}
+
+	// 9. Per-assertion acceptance criteria (PRD FR-EVD-03): the recorded assessment is the one the
+	// explicit rules give for the pre-registered criteria and the recomputed results.
+	ok, detail := checkCriteria(&plan, &man, rs, res, &gt)
+	rep.add("V20", "Acceptance criteria assessed", ok, detail)
+	rep.finish()
+	return rep
+}
+
+const v10Title = "Rule set released and known to this verifier"
+
+// ruleSetProblems lists what in the plan, manifest and collection contradicts the released rule
+// set rs: a catalogue hash other than the rule set's frozen one, or a verdict or a
+// seed-verification record that an engine using rs cannot produce (for example SEED_INCOMPLETE in
+// an rs-1.0.0 pack). Empty when consistent.
+func ruleSetProblems(rs reconcile.RuleSet, plan *Plan, man *Manifest, col *provider.Collection) []string {
+	var out []string
+	if plan.RuleCatalogueHash != rs.CatalogueSHA256 {
+		out = append(out, fmt.Sprintf("plan.ruleCatalogueHash %s is not the catalogue of %s (%s)",
+			short(plan.RuleCatalogueHash), rs.ID, short(rs.CatalogueSHA256)))
+	}
+	if got, err := rs.ComputeCatalogueSHA256(); err != nil || got != rs.CatalogueSHA256 {
+		out = append(out, fmt.Sprintf("this verifier's copy of the %s catalogue is damaged", rs.ID))
+	}
+	if !rs.Gives(man.Results.Verdict) {
+		out = append(out, fmt.Sprintf("manifest verdict %q cannot be given under %s (verdicts %v)", man.Results.Verdict, rs.ID, rs.Verdicts()))
+	}
+	if !rs.SeedCheck && plan.SeedVerification != "" {
+		out = append(out, fmt.Sprintf("plan.seedVerification is set, but seed verification is not part of %s", rs.ID))
+	}
+	if !rs.SeedCheck && man.Results.SeedCheck != nil {
+		out = append(out, fmt.Sprintf("results.seedCheck is present, but seed verification is not part of %s", rs.ID))
+	}
+	if !rs.SeedCheck && col.SeedReadBack != nil {
+		out = append(out, fmt.Sprintf("collection.json has a seedReadBack, but seed verification is not part of %s", rs.ID))
+	}
+	if !rs.SettleWindow {
+		if plan.SeedSettle != nil {
+			out = append(out, fmt.Sprintf("plan.seedSettle is set, but the settle window is not part of %s", rs.ID))
+		}
+		if settleRecorded(col.SeedReadBack) {
+			out = append(out, fmt.Sprintf("collection.json records a seed settle window or settle rounds, which are not part of %s", rs.ID))
+		}
+	}
+	if !rs.StabilityReRead {
+		if plan.StabilityReRead != "" {
+			out = append(out, fmt.Sprintf("plan.stabilityReRead is set, but the stability re-read is not part of %s", rs.ID))
+		}
+		if man.Results.StabilityCheck != nil {
+			out = append(out, fmt.Sprintf("results.stabilityCheck is present, but the stability re-read is not part of %s", rs.ID))
+		}
+		if col.StabilityReadBack != nil {
+			out = append(out, fmt.Sprintf("collection.json has a stabilityReadBack, but the stability re-read is not part of %s", rs.ID))
+		}
+	}
+	if !rs.FindingTrace {
+		for _, f := range man.Results.Findings {
+			if f.Category != "" || f.Requests != nil {
+				out = append(out, fmt.Sprintf("results.findings carry evidence links (category, requests), which are not part of %s", rs.ID))
+				break
+			}
+		}
+	}
+	for i, l := range plan.Limitations {
+		switch {
+		case !rs.ListingCaps && (l.BeyondListingPosition != 0 || l.AccessDate != ""):
+			out = append(out, fmt.Sprintf("plan.limitations[%d] (%s) has beyondListingPosition or accessDate, but listing caps are not part of %s", i, l.ID, rs.ID))
+		case l.BeyondListingPosition < 0:
+			out = append(out, fmt.Sprintf("plan.limitations[%d] (%s) has a negative beyondListingPosition %d", i, l.ID, l.BeyondListingPosition))
+		case l.ListingCap() && (l.Rule != "COMP-001" || l.Field != ""):
+			out = append(out, fmt.Sprintf("plan.limitations[%d] (%s) is a listing cap but names rule %s field %q: a listing cap covers only COMP-001", i, l.ID, l.Rule, l.Field))
+		}
+	}
+	out = append(out, dualPathProblems(rs, plan, man, col)...)
+	if man.Results.RuleSet != plan.RuleSet {
+		out = append(out, fmt.Sprintf("results.ruleSet %q differs from plan.ruleSet %q", man.Results.RuleSet, plan.RuleSet))
+	}
+	return out
+}
+
+// dualPathProblems lists what contradicts rs about a second official path (ADR-0017): any trace
+// of one under a rule set without DualPath (before rs-1.5.0); under one with it, a second path
+// recorded in some places and not in others, a pair of recipes that are not two comparable paths,
+// a listing cap in a dual-path plan, or a path-B collection carrying a seed read-back, a stability
+// re-read or a further path.
+func dualPathProblems(rs reconcile.RuleSet, plan *Plan, man *Manifest, col *provider.Collection) []string {
+	var out []string
+	tagged := false
+	for _, f := range man.Results.Findings {
+		if f.Path != "" {
+			tagged = true
+			break
+		}
+	}
+	if !rs.DualPath {
+		for _, x := range []struct {
+			present bool
+			what    string
+		}{
+			{plan.PathB != nil, "plan.pathB"}, {man.PathB != nil, "manifest.pathB"}, {col.PathB != nil, "collection.json pathB"},
+			{man.Results.Paths != nil, "results.paths"}, {man.Results.CrossPath != nil, "results.crossPath"}, {tagged, "results.findings[].path"},
+		} {
+			if x.present {
+				out = append(out, fmt.Sprintf("%s is present, but dual-path reconciliation is not part of %s", x.what, rs.ID))
+			}
+		}
+		return out
+	}
+	dual := plan.PathB != nil
+	if (man.PathB != nil) != dual || (col.PathB != nil) != dual || (man.Results.Paths != nil) != dual || (man.Results.CrossPath != nil) != dual {
+		out = append(out, fmt.Sprintf("a second path is recorded inconsistently (plan.pathB %v, manifest.pathB %v, collection.json pathB %v, results.paths %v, results.crossPath %v)",
+			dual, man.PathB != nil, col.PathB != nil, man.Results.Paths != nil, man.Results.CrossPath != nil))
+	}
+	if !dual {
+		if tagged {
+			out = append(out, "results.findings carry a path, but the plan registers no second path")
+		}
+		return out
+	}
+	if err := provider.CheckPathPair(plan.Recipe, *plan.PathB); err != nil {
+		out = append(out, err.Error())
+	}
+	for i, l := range plan.Limitations {
+		if l.ListingCap() {
+			out = append(out, fmt.Sprintf("plan.limitations[%d] (%s) is a listing cap, which a dual-path plan cannot carry (a limitation names no collection method)", i, l.ID))
+		}
+	}
+	if b := col.PathB; b != nil && (b.SeedReadBack != nil || b.StabilityReadBack != nil || b.PathB != nil) {
+		out = append(out, "collection.json pathB carries a seed read-back, a stability re-read or a further path; those are recorded once, on the top-level collection")
+	}
+	for _, f := range man.Results.Findings {
+		cross := strings.HasPrefix(f.Rule, "XPATH-")
+		if (cross && f.Path != "") || (!cross && f.Path != reconcile.PathA && f.Path != reconcile.PathB) {
+			out = append(out, fmt.Sprintf("finding %s has path %q: in a dual-path run a path finding names path A or B and a cross-path finding none", f.Rule, f.Path))
+			break
+		}
+	}
+	return out
+}
+
+// settleRecorded reports whether a seed read-back carries settle-window data (rs-1.2.0 and later).
+func settleRecorded(rb *provider.SeedReadBack) bool {
+	if rb == nil {
+		return false
+	}
+	if rb.Settle != nil {
+		return true
+	}
+	for _, r := range rb.Items {
+		if r.Round != 0 || r.ReadAt != "" || len(r.EarlierCaptureRefs) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func ruleSetDetail(rs reconcile.RuleSet, plan *Plan, problems []string) string {
+	if len(problems) > 0 {
+		return plan.RuleSet + ": " + strings.Join(problems, "; ")
+	}
+	return fmt.Sprintf("%s, catalogue %s; results are recomputed under %s (this verifier knows %s)",
+		rs.ID, short(rs.CatalogueSHA256), rs.ID, strings.Join(reconcile.ReleasedRuleSetIDs(), ", "))
+}
+
+// checkFindingLinks checks that every finding shown in the manifest carries its rule's
+// error-taxonomy category in rule set rs, and that every request row it links is a row of collection.json whose
+// capture (if any) is shipped in the pack, as is the finding's own raw capture. have is the set of
+// capture digests in the pack.
+//
+// In a dual-path run (ADR-0017) a finding of path B links rows of collection.json → pathB; a
+// finding of path A, a cross-path finding or a single-path finding links rows of collection.json.
+func checkFindingLinks(rs reconcile.RuleSet, findings []reconcile.Finding, col *provider.Collection, have map[string]bool) (bool, string) {
+	rowsOf := func(c *provider.Collection) map[int]provider.RequestRecord {
+		m := map[int]provider.RequestRecord{}
+		if c != nil {
+			for _, r := range c.Telemetry.Requests {
+				m[r.Seq] = r
+			}
+		}
+		return m
+	}
+	rowsA, rowsB := rowsOf(col), rowsOf(col.PathB)
+	var bad []string
+	links := 0
+	for i, f := range findings {
+		where := fmt.Sprintf("finding %d (%s)", i, f.Rule)
+		rows, file := rowsA, FileCollection
+		if f.Path == reconcile.PathB {
+			rows, file = rowsB, FileCollection+" pathB"
+		}
+		if r, ok := rs.Rule(f.Rule); !ok || f.Category != r.Category {
+			bad = append(bad, where+": category does not match the rule")
+		}
+		if f.RawRef != "" {
+			links++
+			if !have[f.RawRef] {
+				bad = append(bad, where+": raw capture "+short(f.RawRef)+" not in the pack")
+			}
+		}
+		for _, s := range f.Requests {
+			links++
+			row, ok := rows[s]
+			switch {
+			case !ok:
+				bad = append(bad, fmt.Sprintf("%s: request %d is not a row of %s", where, s, file))
+			case row.CaptureRef != "" && !have[row.CaptureRef]:
+				bad = append(bad, fmt.Sprintf("%s: capture of request %d not in the pack", where, s))
+			}
+		}
+	}
+	detail := fmt.Sprintf("%d findings, %d request and capture links resolved", len(findings), links)
+	if len(bad) > 0 {
+		const maxShown = 5
+		shown := bad
+		if len(shown) > maxShown {
+			shown = shown[:maxShown]
+		}
+		detail = fmt.Sprintf("%d of %d links or categories do not resolve: %s", len(bad), links, strings.Join(shown, "; "))
+	}
+	return len(bad) == 0, detail
+}
+
+// signedCore is what verifySignedCore establishes: the verified plan and manifest payloads (nil
+// when their signature check failed) and their envelopes.
+type signedCore struct {
+	planPayload, manPayload []byte
+	planEnv, manEnv         *Envelope
+}
+
+// verifySignedCore runs the checks on the plan and manifest signatures and time-stamps that a run
+// pack and an item proof share: V01 (publisher key), V02/V03 (signatures, canonical payloads), V04
+// (TSA trust), V05/V06 (time-stamps), V07 (order) and V17 (key history). fsys holds the files
+// under their pack names; read reports V00 for a file that cannot be read.
+func verifySignedCore(fsys fs.FS, opts VerifyOptions, rep *Report, read func(string) []byte) signedCore {
 	// 1. Keys.
 	trusted := map[string]ed25519.PublicKey{}
 	for _, k := range opts.TrustedKeys {
@@ -97,7 +493,7 @@ func Verify(dir string, opts VerifyOptions) *Report {
 	// Shipped keys are always checked for consistency (file name = key ID), even when not trusted.
 	shipped := map[string]ed25519.PublicKey{}
 	badKeys := []string{}
-	entries, _ := os.ReadDir(filepath.Join(dir, DirKeys))
+	entries, _ := fs.ReadDir(fsys, DirKeys)
 	for _, e := range entries {
 		if DirKeys+"/"+e.Name() == FileKeyHistory {
 			continue
@@ -125,7 +521,7 @@ func Verify(dir string, opts VerifyOptions) *Report {
 	if len(opts.TrustedKeys) == 0 {
 		anchors = nil // shipped trust: the history's root is accepted as is (V01 already warns)
 	}
-	hist, histSrc, histErr := resolveKeyHistory(dir, opts, anchors, earlyRoots(dir, opts))
+	hist, histSrc, histErr := resolveKeyHistory(fsys, opts, anchors, earlyRoots(fsys, opts))
 	if hist != nil {
 		merged := map[string]ed25519.PublicKey{}
 		for id, k := range trusted {
@@ -138,28 +534,12 @@ func Verify(dir string, opts VerifyOptions) *Report {
 	}
 
 	// 2. Plan and manifest signatures + canonical payloads.
-	planPayload, planEnv := verifyEnvelopeFile(rep, "V02", "Plan signature", read(FilePlanEnvelope), PayloadTypePlan, trusted, DirResolver(dir))
-	manPayload, manEnv := verifyEnvelopeFile(rep, "V03", "Manifest signature", read(FileManifestEnvelope), PayloadTypeManifest, trusted, DirResolver(dir))
-	var plan Plan
-	var man Manifest
-	if planPayload != nil {
-		_ = json.Unmarshal(planPayload, &plan)
-	}
-	if manPayload != nil {
-		if err := json.Unmarshal(manPayload, &man); err == nil {
-			rep.Manifest = &man
-		}
-	}
-
-	// Plain copies (plan.json, manifest.json) are for human convenience; they must be byte-identical
-	// to the signed payloads so nobody reading them is misled.
-	copiesOK := planPayload != nil && manPayload != nil &&
-		bytes.Equal(read(FilePlan), planPayload) && bytes.Equal(read(FileManifest), manPayload)
-	rep.add("V15", "Readable copies match signed payloads", copiesOK, FilePlan+", "+FileManifest)
+	planPayload, planEnv := verifyEnvelopeFile(rep, "V02", "Plan signature", read(FilePlanEnvelope), PayloadTypePlan, trusted, FSResolver(fsys))
+	manPayload, manEnv := verifyEnvelopeFile(rep, "V03", "Manifest signature", read(FileManifestEnvelope), PayloadTypeManifest, trusted, FSResolver(fsys))
 
 	// 3. Timestamps.
 	roots := opts.TSARoots
-	shippedRoot, rootErr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(FileTSARoot)))
+	shippedRoot, rootErr := fs.ReadFile(fsys, FileTSARoot)
 	var shippedPool *x509.CertPool
 	if rootErr == nil {
 		var err error
@@ -185,109 +565,15 @@ func Verify(dir string, opts VerifyOptions) *Report {
 			fmt.Sprintf("plan %s, manifest %s", rep.PlanTime.UTC().Format(time.RFC3339), rep.ManifestTime.UTC().Format(time.RFC3339)))
 	}
 	checkSignerValidity(rep, hist, histSrc, histErr, planEnv, manEnv)
-	if planPayload == nil || manPayload == nil {
-		rep.finish()
-		return rep
-	}
-
-	// 4. Plan ↔ manifest consistency.
-	rep.add("V08", "Manifest references this plan", sha256Hex(planPayload) == man.PlanPayloadSHA256, "planPayloadSha256")
-	// The ground-truth file hash (not only the items root) is pinned by the plan: it also covers the
-	// catalogue (comparison modes, what the provider is declared to expose) and the seed log.
-	same := plan.Fixture == man.Fixture && plan.GroundTruthRoot == man.GroundTruthRoot &&
-		plan.GroundTruthSHA256 == man.GroundTruthSHA256 &&
-		reflect.DeepEqual(plan.Recipe, man.Recipe) && plan.RuleSet == man.Versions.RuleSet
-	rep.add("V09", "Method unchanged since plan", same,
-		"fixture, ground truth (items root and full file hash incl. catalogue and seed log), recipe and rule set match the pre-registered plan")
-	if rch, err := RuleCatalogueHash(); err == nil {
-		rep.add("V10", "Rule catalogue matches this verifier", rch == plan.RuleCatalogueHash && plan.RuleSet == reconcile.RuleSetVersion,
-			fmt.Sprintf("plan %s (%s), verifier %s (%s)", short(plan.RuleCatalogueHash), plan.RuleSet, short(rch), reconcile.RuleSetVersion))
-	}
-
-	if fp, err := ComputeFingerprint(&man); err == nil {
-		rep.add("V16", "Configuration fingerprint", reflect.DeepEqual(fp, man.Fingerprint),
-			fmt.Sprintf("recomputed %s, recorded %s", short(fp.SHA256), short(man.Fingerprint.SHA256)))
-	}
-
-	// 5. Ground truth and collection files.
-	var gt provider.GroundTruth
-	var col provider.Collection
-	gtBytes := read(FileGroundTruth)
-	colBytes := read(FileCollection)
-	if gtBytes != nil && json.Unmarshal(gtBytes, &gt) != nil {
-		rep.add("V11", "Ground truth integrity", false, "ground-truth.json is not valid JSON")
-	} else if gtBytes != nil {
-		root, _ := ItemsRoot(gt.Items)
-		rep.add("V11", "Ground truth integrity", sha256Hex(gtBytes) == man.GroundTruthSHA256 && root == man.GroundTruthRoot && isCanonical(gtBytes),
-			fmt.Sprintf("sha256 %s, merkle root %s, %d items", short(sha256Hex(gtBytes)), short(root), len(gt.Items)))
-	}
-	if colBytes != nil && json.Unmarshal(colBytes, &col) != nil {
-		rep.add("V12", "Collection integrity", false, "collection.json is not valid JSON")
-	} else if colBytes != nil {
-		root, _ := ItemsRoot(col.Items)
-		rep.add("V12", "Collection integrity", sha256Hex(colBytes) == man.Evidence.CollectionSHA256 && root == man.Evidence.CollectionRoot && isCanonical(colBytes),
-			fmt.Sprintf("sha256 %s, merkle root %s, %d items", short(sha256Hex(colBytes)), short(root), len(col.Items)))
-	}
-
-	// 6. Captures: every file hashes to its name; set root matches; every reference resolves.
-	store := capture.Dir{Root: filepath.Join(dir, DirCaptures)}
-	digests, _ := store.List()
-	bad := 0
-	for _, d := range digests {
-		if _, err := store.Get(d); err != nil {
-			bad++
-		}
-	}
-	capRoot, _ := CapturesRoot(digests)
-	refs := referencedCaptures(&gt, &col)
-	missing := 0
-	have := map[string]bool{}
-	for _, d := range digests {
-		have[d] = true
-	}
-	for _, d := range refs {
-		if !have[d] {
-			missing++
-		}
-	}
-	unexpected := unexpectedFiles(dir)
-	rep.add("V13", "Raw captures integrity", bad == 0 && missing == 0 && len(unexpected) == 0 &&
-		capRoot == man.Evidence.CapturesRoot && len(digests) == man.Evidence.CaptureCount,
-		fmt.Sprintf("%d files, %d corrupt, %d referenced but missing, %d unexpected files %v, root %s",
-			len(digests), bad, missing, len(unexpected), unexpected, short(capRoot)))
-
-	// 7. Independent recomputation of results from ground truth + collection.
-	opt := reconcile.Options{Limitations: plan.Limitations}
-	if len(plan.BaselineSchema) > 0 {
-		cur, err := reconcile.Fingerprint(&col, store)
-		if err != nil {
-			rep.add("V14", "Results recomputed independently", false, "schema fingerprint: "+err.Error())
-			rep.finish()
-			return rep
-		}
-		opt.BaselineSchema, opt.CurrentSchema = plan.BaselineSchema, cur
-	}
-	res := reconcile.Reconcile(&gt, &col, opt)
-	rep.Recomputed = res
-	rh, _ := ResultHash(res)
-	// The results shown in the manifest must be the ones the result hash commits to; otherwise a
-	// re-signed manifest could display a different verdict than the one recomputed.
-	shown, _ := ResultHash(&man.Results)
-	rep.add("V14", "Results recomputed independently", rh == man.ResultHash && shown == man.ResultHash && res.Verdict == man.Results.Verdict,
-		fmt.Sprintf("recomputed verdict %s with %d findings; manifest shows %s; hashes recomputed %s, shown %s, recorded %s",
-			res.Verdict, len(res.Findings), man.Results.Verdict, short(rh), short(shown), short(man.ResultHash)))
-	rep.finish()
-	return rep
+	return signedCore{planPayload: planPayload, manPayload: manPayload, planEnv: planEnv, manEnv: manEnv}
 }
 
-// unexpectedFiles lists files that are not part of the documented pack layout. A pack must contain
-// nothing a reader could mistake for evidence that the manifest does not commit to.
-func unexpectedFiles(dir string) []string {
-	known := map[string]bool{FilePlan: true, FilePlanEnvelope: true, FilePlanTimestamp: true, FileManifest: true,
-		FileManifestEnvelope: true, FileManifestTS: true, FileGroundTruth: true, FileCollection: true,
-		FileTSARoot: true, FileVerifyGuide: true}
+// unexpectedFiles lists files that are not part of the documented pack layout (PackPathAllowed).
+// A pack must contain nothing a reader could mistake for evidence that the manifest does not
+// commit to.
+func unexpectedFiles(fsys fs.FS) []string {
 	var out []string
-	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			out = append(out, "unreadable:"+p)
 			return nil //nolint:nilerr // reported as unexpected; keep walking to list everything
@@ -295,20 +581,28 @@ func unexpectedFiles(dir string) []string {
 		if d.IsDir() {
 			return nil
 		}
-		rel, _ := filepath.Rel(dir, p)
-		rel = filepath.ToSlash(rel)
-		parts := strings.Split(rel, "/")
-		switch {
-		case known[rel]:
-		case len(parts) == 2 && parts[0] == DirKeys && strings.HasSuffix(parts[1], ".pub.pem"):
-		case rel == FileKeyHistory:
-		case len(parts) == 3 && parts[0] == DirCaptures && isLowerHex64(parts[2]) && parts[1] == parts[2][:2]:
-		default:
-			out = append(out, rel)
+		if !PackPathAllowed(p) {
+			out = append(out, p)
 		}
 		return nil
 	})
 	return out
+}
+
+// subFS returns the subtree dir of fsys. fs.Sub fails only for an invalid dir, which the
+// constant callers never pass; an empty filesystem is returned then, so every read fails visibly.
+func subFS(fsys fs.FS, dir string) fs.FS {
+	sub, err := fs.Sub(fsys, dir)
+	if err != nil {
+		return emptyFS{}
+	}
+	return sub
+}
+
+type emptyFS struct{}
+
+func (emptyFS) Open(name string) (fs.File, error) {
+	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 }
 
 func isLowerHex64(s string) bool {
@@ -413,8 +707,49 @@ func (r *Report) Text() string {
 		fmt.Fprintf(&b, "Recorded test verdict: %s (%d findings) for %s/%s fixture %s@%s.\n",
 			r.Manifest.Results.Verdict, len(r.Manifest.Results.Findings), r.Manifest.Provider, r.Manifest.EvidenceType,
 			r.Manifest.Fixture.Name, r.Manifest.Fixture.Version)
+		if line := reconcile.PathsSummary(&r.Manifest.Results); line != "" {
+			// Dual-path run (ADR-0017): each path's verdict and the comparison (PRD FR-REC-05).
+			fmt.Fprintf(&b, "Dual-path run: %s.\n", line)
+		}
+		if a := r.Manifest.CriteriaAssessment; a != nil {
+			fmt.Fprintf(&b, "Acceptance criteria (%s): %s\n", a.Version, a.Summary())
+		}
+		if sc := r.Manifest.Results.SeedCheck; sc != nil && !sc.Complete() {
+			fmt.Fprintf(&b, "Seed verification: %d of %d seeded items not proven present as planted (%s); "+
+				"the ground truth is not proven intact, so the run gives no PASS or FAIL.\n",
+				sc.Items-sc.Verified, sc.Items, strings.Join(sc.IncompleteKeys(), ", "))
+		}
+		if st := r.Manifest.Results.StabilityCheck; st != nil {
+			if st.Complete() {
+				fmt.Fprintf(&b, "Stability re-read: all %d item(s) the collection missed still read back by their recorded provider ID after collection, so the tenant still held them.\n", st.Items)
+			} else {
+				fmt.Fprintf(&b, "Stability re-read: %d of %d item(s) the collection missed were also absent or changed on a direct read after collection (%s): %s, not provider drift.\n",
+					st.Items-st.Verified, st.Items, strings.Join(st.IncompleteKeys(), ", "), reconcile.TenantInstabilitySuspected)
+			}
+		}
+		if sc := r.Manifest.Configuration.Scopes; sc != nil && len(sc.Warnings) > 0 {
+			fmt.Fprintf(&b, "Scope check: %s. The identities held more than the declared least-privilege scopes; "+
+				"this is a configuration warning, the findings and the verdict do not depend on it.\n", warningsText(sc.Warnings))
+		}
+		if bd := r.Manifest.Configuration.Build; bd != nil {
+			deps := make([]string, len(bd.Dependencies))
+			for i, d := range bd.Dependencies {
+				deps[i] = d.String()
+			}
+			fmt.Fprintf(&b, "Sealed by build: %s. Dependency modules: %s.\n", bd.Summary(), orNone(strings.Join(deps, ", ")))
+		}
+		if t := r.Manifest.Configuration.TSAIdentity; t != nil {
+			fmt.Fprintf(&b, "Time-stamp authority (as in plan.tsr): %s.\n", t.Summary())
+		}
 	} else {
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
 }

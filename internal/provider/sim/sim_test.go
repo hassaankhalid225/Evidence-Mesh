@@ -12,10 +12,12 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/capture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/model"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 )
 
@@ -272,7 +274,7 @@ func TestProfileKnobs(t *testing.T) {
 			p := DefaultProfile()
 			tc.mutate(&p)
 			tn.srv.SetProfile(p) // the provider "ships a change" after seeding
-			if tn.srv.Profile() != p {
+			if !reflect.DeepEqual(tn.srv.Profile(), p) {
 				t.Fatal("profile not applied")
 			}
 			tc.check(t, tn, mail, chat)
@@ -412,5 +414,327 @@ func TestCollectorStopsOnRepeatedCursor(t *testing.T) {
 	_, err := p.Collect(ctx, gt, provider.Recipe{PageSize: 10}, capture.NewMemory())
 	if err == nil || !strings.Contains(err.Error(), "repeated cursor") {
 		t.Fatalf("err = %v, want repeated-cursor error", err)
+	}
+}
+
+func TestReadBackByID(t *testing.T) {
+	tn := newTenant(t, DefaultProfile())
+	cid, all := tn.mailbox(3)
+	tn.ok(http.MethodDelete, "/api/items/"+all[2], nil, nil)
+
+	var rb readBack
+	tn.ok(http.MethodGet, "/api/items/"+all[0], nil, &rb)
+	if rb.ID != all[0] || rb.Kind != "mail.message" || rb.ContainerID != cid || rb.IsDeleted || rb.Fields["subject"] != "s0" {
+		t.Errorf("read back %+v", rb)
+	}
+	// A read by ID returns a deleted item (flagged) even when listings hide deleted items.
+	p := DefaultProfile()
+	p.DeletedVisible = false
+	tn.srv.SetProfile(p)
+	tn.ok(http.MethodGet, "/api/items/"+all[2], nil, &rb)
+	if !rb.IsDeleted || rb.DeletedAt == "" {
+		t.Errorf("deleted item read back as %+v", rb)
+	}
+	if status, _, _ := tn.do(http.MethodGet, "/api/items/i_nope", nil); status != http.StatusNotFound {
+		t.Errorf("unknown item: HTTP %d, want 404", status)
+	}
+}
+
+func TestLostItemKnobs(t *testing.T) {
+	tn := newTenant(t, DefaultProfile())
+	cid, all := tn.mailbox(3)
+	cid2, other := tn.mailbox(2)
+
+	p := DefaultProfile()
+	p.LostItemID = all[1]
+	tn.srv.SetProfile(p)
+	if status, _, _ := tn.do(http.MethodGet, "/api/items/"+all[1], nil); status != http.StatusNotFound {
+		t.Errorf("lost item read back: HTTP %d, want 404", status)
+	}
+	if status, _, _ := tn.do(http.MethodPatch, "/api/items/"+all[1], map[string]any{"fields": map[string]string{"subject": "x"}}); status != http.StatusNotFound {
+		t.Errorf("lost item edited: HTTP %d, want 404", status)
+	}
+	if lr := tn.list(cid, ""); lr.Total != 2 || strings.Contains(strings.Join(ids(lr.Items), ","), all[1]) {
+		t.Errorf("lost item still listed: %v", ids(lr.Items))
+	}
+
+	p = DefaultProfile()
+	p.LostItemsPerContainer = 1
+	tn.srv.SetProfile(p)
+	for _, id := range []string{all[0], other[0]} {
+		if status, _, _ := tn.do(http.MethodGet, "/api/items/"+id, nil); status != http.StatusNotFound {
+			t.Errorf("first item of a container read back: HTTP %d, want 404", status)
+		}
+	}
+	if got := ids(tn.list(cid, "").Items); strings.Join(got, ",") != all[1]+","+all[2] {
+		t.Errorf("listing %v", got)
+	}
+	if got := ids(tn.list(cid2, "").Items); strings.Join(got, ",") != other[1] {
+		t.Errorf("listing %v", got)
+	}
+	if _, ok := NamedProfiles()["seed-item-lost"]; !ok {
+		t.Error("no seed-item-lost profile")
+	}
+}
+
+func TestVerifySeedReadsEveryItemBack(t *testing.T) {
+	tn := newTenant(t, DefaultProfile())
+	cid, all := tn.mailbox(2)
+	prov := &Provider{BaseURL: tn.hs.URL, Client: tn.hs.Client(), Tenant: "tenant-unit"}
+	gt := &provider.GroundTruth{ContainerIDs: map[string]string{"box": cid}, Items: []model.Item{
+		{Key: "b", Kind: "mail.message", Container: "box", ProviderID: all[1]},
+		{Key: "a", Kind: "mail.message", Container: "box", ProviderID: all[0]},
+		{Key: "z", Kind: "mail.message", Container: "box"}, // no provider ID recorded
+	}}
+	store := capture.NewMemory()
+	rb, err := prov.VerifySeed(context.Background(), gt, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rb.Method != SeedReadMethod || len(rb.Items) != 3 || rb.Items[0].Key != "a" || rb.Items[1].Key != "b" || rb.Items[2].Key != "z" {
+		t.Fatalf("read-back %+v", rb)
+	}
+	a := rb.Items[0]
+	if !a.Found || a.Status != 200 || a.Kind != "mail.message" || a.ContainerID != cid || a.CaptureRef == "" {
+		t.Errorf("read of a: %+v", a)
+	}
+	if _, err := store.Get(a.CaptureRef); err != nil {
+		t.Errorf("raw read-back not captured: %v", err)
+	}
+	if z := rb.Items[2]; z.Found || z.Status != 0 {
+		t.Errorf("item without provider ID: %+v", z)
+	}
+
+	p := DefaultProfile()
+	p.LostItemID = all[1]
+	tn.srv.SetProfile(p)
+	rb, err = prov.VerifySeed(context.Background(), gt, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := rb.Items[1]; b.Found || b.Status != http.StatusNotFound || b.CaptureRef == "" {
+		t.Errorf("lost item read back as %+v", b)
+	}
+}
+
+// A 5xx on a read-back is retried like a collection request; once retries are used up the item
+// counts as not found (unproven), never as present.
+func TestVerifySeedRetriesServerErrors(t *testing.T) {
+	srv := NewServer("tenant-unit", DefaultProfile(), t0)
+	fail := 0
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/items/") && fail > 0 {
+			fail--
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		srv.ServeHTTP(w, r)
+	}))
+	t.Cleanup(hs.Close)
+	tn := &tenant{t: t, srv: srv, hs: hs}
+	cid, all := tn.mailbox(1)
+	gt := &provider.GroundTruth{ContainerIDs: map[string]string{"box": cid},
+		Items: []model.Item{{Key: "a", Kind: "mail.message", Container: "box", ProviderID: all[0]}}}
+	for _, tc := range []struct {
+		fails, retries int
+		found          bool
+		status         int
+	}{{1, 1, true, 200}, {2, 1, false, 503}, {1, 0, false, 503}} {
+		fail = tc.fails
+		prov := &Provider{BaseURL: hs.URL, Client: hs.Client(), MaxRetries: tc.retries}
+		rb, err := prov.VerifySeed(context.Background(), gt, capture.NewMemory())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := rb.Items[0]; r.Found != tc.found || r.Status != tc.status {
+			t.Errorf("%d failure(s), %d retries: found %v status %d", tc.fails, tc.retries, r.Found, r.Status)
+		}
+	}
+}
+
+// VisibilityDelay hides a new item from reads by ID and listings until the delay has passed on
+// the visibility clock; writes to it work at once. It applies after a profile switch too.
+func TestVisibilityDelay(t *testing.T) {
+	var offset atomic.Int64 // nanoseconds after t0; read by the server's goroutine
+	tn := newTenant(t, DefaultProfile())
+	tn.srv.SetVisibilityClock(func() time.Time { return t0.Add(time.Duration(offset.Load())) })
+	cid := tn.container("mail.folder")
+	it := tn.create(cid, "mail.message", map[string]string{"subject": "lag"})
+	p := DefaultProfile()
+	p.VisibilityDelay = time.Second
+	tn.srv.SetProfile(p)
+	read := func() int { s, _, _ := tn.do(http.MethodGet, "/api/items/"+it.ID, nil); return s }
+	if s := read(); s != http.StatusNotFound || len(tn.list(cid, "").Items) != 0 {
+		t.Fatalf("settling item visible: HTTP %d", s)
+	}
+	if s, _, _ := tn.do(http.MethodPatch, "/api/items/"+it.ID, map[string]any{"fields": map[string]string{"subject": "x"}}); s != http.StatusOK {
+		t.Errorf("write to a settling item: HTTP %d", s)
+	}
+	offset.Store(int64(999 * time.Millisecond))
+	if read() != http.StatusNotFound {
+		t.Error("visible before the delay")
+	}
+	offset.Store(int64(time.Second))
+	if s := read(); s != http.StatusOK || len(tn.list(cid, "").Items) != 1 {
+		t.Errorf("not visible at the delay: HTTP %d", s)
+	}
+}
+
+// LostAtFirstListing: the first item of a container reads back until that container is listed,
+// and is gone from then on; other containers are unaffected until they are listed.
+func TestLostAtFirstListing(t *testing.T) {
+	p := DefaultProfile()
+	p.LostAtFirstListing = 1
+	tn := newTenant(t, p)
+	c1, c2 := tn.container("mail.folder"), tn.container("mail.folder")
+	a := tn.create(c1, "mail.message", map[string]string{"subject": "a"})
+	tn.create(c1, "mail.message", map[string]string{"subject": "b"})
+	c := tn.create(c2, "mail.message", map[string]string{"subject": "c"})
+	read := func(id string) int { s, _, _ := tn.do(http.MethodGet, "/api/items/"+id, nil); return s }
+	if read(a.ID) != http.StatusOK || read(c.ID) != http.StatusOK {
+		t.Fatal("items lost before any listing")
+	}
+	if n := len(tn.list(c1, "").Items); n != 1 {
+		t.Errorf("first listing returned %d items, want 1", n)
+	}
+	if read(a.ID) != http.StatusNotFound || read(c.ID) != http.StatusOK {
+		t.Errorf("after listing c1: a HTTP %d (want 404), c HTTP %d (want 200)", read(a.ID), read(c.ID))
+	}
+}
+
+// The simulator declares its settle window, and it is valid.
+func TestSeedSettleWindow(t *testing.T) {
+	w := (&Provider{}).SeedSettleWindow()
+	if w == nil || *w != SeedSettle || w.Validate() != nil {
+		t.Fatalf("settle window %+v", w)
+	}
+	w.WindowMillis = 1 // a copy: the declared value cannot be changed through it
+	if SeedSettle.WindowMillis != 2000 {
+		t.Error("declared window changed through the returned copy")
+	}
+}
+
+// SilentListingCap: one listing returns at most N items across all its pages, oldest first, with
+// no next cursor and a total that agrees; reads by ID still work. Off (0), the same container
+// pages to the end.
+func TestSilentListingCap(t *testing.T) {
+	listAll := func(tn *tenant, cid string, limit int) (got []string, totals []int, pages int) {
+		cursor := ""
+		for {
+			q := "limit=" + strconv.Itoa(limit)
+			if cursor != "" {
+				q += "&cursor=" + cursor
+			}
+			lr := tn.list(cid, q)
+			got, totals, pages = append(got, ids(lr.Items)...), append(totals, lr.Total), pages+1
+			if lr.NextCursor == "" {
+				return got, totals, pages
+			}
+			cursor = lr.NextCursor
+		}
+	}
+	for _, tc := range []struct {
+		name       string
+		cap, items int
+		wantItems  int
+	}{
+		{"off", 0, 6, 6},
+		{"below cap", 5, 4, 4},
+		{"at cap", 5, 5, 5},
+		{"above cap", 5, 6, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := DefaultProfile()
+			p.SilentListingCap = tc.cap
+			tn := newTenant(t, p)
+			cid := tn.container("chat.channel")
+			var created []string
+			for i := 0; i < tc.items; i++ {
+				created = append(created, tn.create(cid, "chat.message", map[string]string{"text": "m" + strconv.Itoa(i)}).ID)
+			}
+			got, totals, _ := listAll(tn, cid, 2)
+			if strings.Join(got, ",") != strings.Join(created[:tc.wantItems], ",") {
+				t.Errorf("listed %v, want the oldest %d of %v", got, tc.wantItems, created)
+			}
+			for _, tot := range totals {
+				if tot != tc.wantItems {
+					t.Errorf("reported total %d, want %d (a silent cap reports what it returns)", tot, tc.wantItems)
+				}
+			}
+			for _, id := range created {
+				if s, _, _ := tn.do(http.MethodGet, "/api/items/"+id, nil); s != http.StatusOK {
+					t.Errorf("read by ID of %s: HTTP %d", id, s)
+				}
+			}
+		})
+	}
+}
+
+// The named profile and the registry entry agree on the simulator's silent cap.
+func TestSilentCapProfileMatchesRegistryEntry(t *testing.T) {
+	p, ok := NamedProfiles()[SilentCapProfile]
+	if !ok || p.SilentListingCap != SilentCapItems || p.Name != SilentCapProfile {
+		t.Fatalf("profile %+v", p)
+	}
+	if DefaultProfile().SilentListingCap != 0 {
+		t.Fatal("the baseline must not cap listings")
+	}
+	caps := Caps()
+	if len(caps) != 1 || caps[0].ID != SilentCapID || caps[0].Items != SilentCapItems || caps[0].ExpectedCount(SilentCapItems+1) != SilentCapItems {
+		t.Fatalf("caps %+v", caps)
+	}
+	if _, ok := Catalogue()[caps[0].Kind]; !ok {
+		t.Fatalf("cap kind %q not in the catalogue", caps[0].Kind)
+	}
+}
+
+// The export path (the simulator's second official path, ADR-0017) returns every item of a
+// container in one response, oldest first, with a total that agrees with what it returns.
+// Under ExportDropsNewest it silently leaves the newest item out; the listing still returns it.
+func TestExportPath(t *testing.T) {
+	tn := newTenant(t, DefaultProfile())
+	cid, want := tn.mailbox(4)
+	var er exportResp
+	tn.ok(http.MethodGet, "/api/containers/"+cid+"/export", nil, &er)
+	if got := ids(er.Items); !reflect.DeepEqual(got, want) || er.Total != len(want) {
+		t.Fatalf("export items %v total %d, want %v", got, er.Total, want)
+	}
+
+	tn.srv.SetProfile(NamedProfiles()[ExportDropsProfile])
+	er = exportResp{}
+	tn.ok(http.MethodGet, "/api/containers/"+cid+"/export", nil, &er)
+	if got := ids(er.Items); !reflect.DeepEqual(got, want[:3]) || er.Total != 3 {
+		t.Fatalf("export-drops-item: items %v total %d, want %v and a total that hides the loss", got, er.Total, want[:3])
+	}
+	if got := ids(tn.list(cid, "").Items); !reflect.DeepEqual(got, want) {
+		t.Fatalf("export-drops-item changed the listing: %v", got)
+	}
+	if status, _, _ := tn.do(http.MethodGet, "/api/containers/nope/export", nil); status != http.StatusNotFound {
+		t.Errorf("unknown container: HTTP %d", status)
+	}
+}
+
+// Collect with MethodExport issues one export request per container (no paging) and records the
+// reported totals; an unknown method is refused.
+func TestCollectExport(t *testing.T) {
+	tn := newTenant(t, DefaultProfile())
+	cid, want := tn.mailbox(3)
+	p := &Provider{BaseURL: tn.hs.URL, Client: tn.hs.Client(), Tenant: "tenant-unit", MaxRetries: 1}
+	gt := &provider.GroundTruth{ContainerIDs: map[string]string{"inbox": cid}}
+	col, err := p.Collect(context.Background(), gt, provider.Recipe{Name: "sim-export-all", Method: MethodExport}, capture.NewMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range col.Items {
+		got = append(got, it.ProviderID)
+	}
+	if !reflect.DeepEqual(got, want) || len(col.Telemetry.Requests) != 1 || col.Telemetry.ReportedTotals["inbox"] != 3 ||
+		!strings.Contains(col.Telemetry.Requests[0].Endpoint, "/api/containers/"+cid+"/export?") {
+		t.Fatalf("items %v, requests %+v, totals %v", got, col.Telemetry.Requests, col.Telemetry.ReportedTotals)
+	}
+	if _, err := p.Collect(context.Background(), gt, provider.Recipe{Method: "delta", PageSize: 10}, capture.NewMemory()); err == nil ||
+		!strings.Contains(err.Error(), "delta") {
+		t.Errorf("unknown method: %v", err)
 	}
 }

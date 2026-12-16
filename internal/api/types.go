@@ -29,6 +29,34 @@ type MeResponse struct {
 	// Permissions are what the caller may do, in canonical order; empty means nothing but /me.
 	// With no authentication configured, ["read"].
 	Permissions []string `json:"permissions"`
+	// GrantName is the name of the External Auditor grant whose token the caller presented
+	// (method "grant").
+	GrantName string `json:"grantName,omitempty"`
+	// Grants are the caller's active External Auditor grants (ADR-0013 §4): for a grant token its
+	// grant; for a signed-in External Auditor every active grant naming them (possibly none).
+	// Absent for every other caller.
+	Grants *[]MeGrant `json:"grants,omitempty"`
+	// Organisation is the organisation the caller's credential belongs to, on a server with
+	// several organisations (ADR-0018). Absent on a single-store server.
+	Organisation *MeOrganisation `json:"organisation,omitempty"`
+	// Organisations are, for a signed-in person on a server with several organisations, the
+	// organisations whose roles files name them (configuration order, the current one included):
+	// the ones they may switch to by signing in with /auth/login?org=<id>. Absent otherwise.
+	Organisations *[]MeOrganisation `json:"organisations,omitempty"`
+}
+
+// MeOrganisation is one organisation: its ID (used in /auth/login?org=) and display name.
+type MeOrganisation struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// MeGrant is one active External Auditor grant of the caller: the runs it may read (detail,
+// report, PDF and evidence pack) and when the grant expires.
+type MeGrant struct {
+	Name      string   `json:"name"`
+	Runs      []string `json:"runs"`
+	ExpiresAt string   `json:"expiresAt"`
 }
 
 // LedgerPolicy is the drift policy recorded in the ledger.
@@ -134,10 +162,125 @@ type ManifestSummary struct {
 	Verdict           string         `json:"verdict"`
 	Findings          int            `json:"findings"`
 	FindingsByRule    []RuleCount    `json:"findingsByRule"`
-	ResultHash        string         `json:"resultHash"`
-	FingerprintSHA256 string         `json:"configurationFingerprint"`
-	TSA               string         `json:"tsa"`
-	Wording           string         `json:"wording"`
+	SeedCheck         *SeedSummary   `json:"seedCheck"`
+	// CriteriaAssessment is the manifest's assessment of compliance with the plan's
+	// per-assertion acceptance criteria (PRD FR-EVD-03, check V20); nil when none were
+	// pre-registered.
+	CriteriaAssessment *CriteriaSummary `json:"criteriaAssessment"`
+	// DualPath is the per-path and cross-path outcome of a dual-path run (ADR-0017, rule sets
+	// from rs-1.5.0; PRD FR-REC-05); nil for a single-path run.
+	DualPath          *DualPathSummary `json:"dualPath"`
+	ResultHash        string           `json:"resultHash"`
+	FingerprintSHA256 string           `json:"configurationFingerprint"`
+	// FingerprintComponents are the fingerprint's components with their hashes and, where this
+	// server can show it, the value each one hashes (see FingerprintComponent).
+	FingerprintComponents []FingerprintComponent `json:"configurationComponents"`
+	// Build is the sealing program's build (configuration.build, PRD FR-EVD-04); nil when the
+	// pack records none.
+	Build *BuildSummary `json:"build"`
+	TSA   string        `json:"tsa"`
+	// TSAIdentity is the TSA as observed in plan.tsr (configuration.tsaIdentity, PRD
+	// FR-EVD-04); nil when the pack records none.
+	TSAIdentity *TSAIdentity `json:"tsaIdentity"`
+	Wording     string       `json:"wording"`
+}
+
+// DualPathSummary is the outcome of a dual-path run (reconcile.Result.Paths and CrossPath): each
+// path reconciled against the same ground truth, and the two paths compared with each other.
+type DualPathSummary struct {
+	Paths     []PathSummary    `json:"paths"`
+	CrossPath CrossPathSummary `json:"crossPath"`
+}
+
+// PathSummary is one path's reconciliation against the ground truth (reconcile.PathResult).
+type PathSummary struct {
+	Path           string      `json:"path"`
+	Recipe         string      `json:"recipe"`
+	Method         string      `json:"method"`
+	Verdict        string      `json:"verdict"`
+	ExpectedItems  int         `json:"expectedItems"`
+	CollectedItems int         `json:"collectedItems"`
+	MatchedItems   int         `json:"matchedItems"`
+	Findings       int         `json:"findings"`
+	FindingsByRule []RuleCount `json:"findingsByRule"`
+	// Signatures are the drift signatures of the path's findings outside documented known
+	// limitations, sorted and unique.
+	Signatures []string `json:"signatures"`
+}
+
+// CrossPathSummary is the comparison of the two paths with each other (reconcile.CrossPathSummary).
+type CrossPathSummary struct {
+	ItemsCompared    int    `json:"itemsCompared"`
+	InBoth           int    `json:"inBoth"`
+	OnlyA            int    `json:"onlyA"`
+	OnlyB            int    `json:"onlyB"`
+	ChildrenCompared int    `json:"childrenCompared"`
+	ValuesCompared   int    `json:"valuesCompared"`
+	Disagreements    int    `json:"disagreements"`
+	Verdict          string `json:"verdict"`
+	// Signatures are the drift signatures of the cross-path findings (XPATH-*) outside documented
+	// known limitations, sorted and unique.
+	Signatures []string `json:"signatures"`
+}
+
+// BuildSummary is a manifest's build record (evidence.BuildRecord).
+type BuildSummary struct {
+	Path             string            `json:"path"`
+	Module           string            `json:"module"`
+	Version          string            `json:"version"`
+	GoVersion        string            `json:"goVersion"`
+	Settings         []BuildSetting    `json:"settings"`
+	ExecutableSHA256 string            `json:"executableSha256"`
+	ExecutableNote   string            `json:"executableNote"`
+	Dependencies     []BuildDependency `json:"dependencies"`
+}
+
+// BuildSetting is one allow-listed Go build setting.
+type BuildSetting struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// BuildDependency is one module linked into the binary; Replace is path@version of its
+// replacement, nil when not replaced.
+type BuildDependency struct {
+	Path    string  `json:"path"`
+	Version string  `json:"version"`
+	Replace *string `json:"replace"`
+}
+
+// TSAIdentity is the time-stamp authority's signing certificate as observed in plan.tsr
+// (evidence.TSAIdentity).
+type TSAIdentity struct {
+	Name       string `json:"name"`
+	Subject    string `json:"subject"`
+	Issuer     string `json:"issuer"`
+	Serial     string `json:"serial"`
+	CertSHA256 string `json:"certSha256"`
+	Policy     string `json:"policy"`
+}
+
+// CriteriaSummary is a run's criteria assessment (evidence.CriteriaAssessment): the outcome,
+// the counts and the IDs of the criteria not met.
+type CriteriaSummary struct {
+	Version     string   `json:"version"`
+	Outcome     string   `json:"outcome"`
+	Criteria    int      `json:"criteria"`
+	Met         int      `json:"met"`
+	NotMet      int      `json:"notMet"`
+	NotAssessed int      `json:"notAssessed"`
+	NotMetIDs   []string `json:"notMetIds"`
+}
+
+// SeedSummary is the run's seed verification outcome (reconcile.SeedCheck): how many seeded
+// items were read back as planted and the keys of those that were not.
+type SeedSummary struct {
+	Method     string   `json:"method"`
+	Items      int      `json:"items"`
+	Verified   int      `json:"verified"`
+	Complete   bool     `json:"complete"`
+	Missing    []string `json:"missing"`
+	Mismatched []string `json:"mismatched"`
 }
 
 // Check is one verifier check (evidence.Check).
@@ -264,6 +407,7 @@ type IssueFinding struct {
 	Rule        string   `json:"rule"`
 	Class       string   `json:"class"`
 	Severity    string   `json:"severity"`
+	Category    string   `json:"category"`
 	Container   string   `json:"container"`
 	Key         string   `json:"key"`
 	ChildKey    string   `json:"childKey"`
@@ -272,6 +416,7 @@ type IssueFinding struct {
 	Expected    string   `json:"expected"`
 	Observed    string   `json:"observed"`
 	RawRef      string   `json:"rawRef"`
+	Requests    []int    `json:"requests"` // request rows of collection.json (seq), ascending
 	Explanation string   `json:"explanation"`
 	Annotations []string `json:"annotations"`
 	Limitation  string   `json:"limitation"`
@@ -346,7 +491,8 @@ type IssueConfiguration struct {
 	Baseline  *ConfigSide `json:"baseline"`
 	FirstSeen ConfigSide  `json:"firstSeen"`
 	// Compared is true when both sides have a recorded fingerprint; Changed is then the list of
-	// components that differ (empty: nothing on our side changed).
+	// components that differ (empty: nothing on our side changed), without the components that
+	// cannot change a result (evidence.NotAttributableComponents: the TSA identity).
 	Compared bool     `json:"compared"`
 	Changed  []string `json:"changed"`
 }

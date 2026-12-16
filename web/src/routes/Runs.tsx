@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 import type { RunList } from "../api/client";
 import { runsQuery } from "../api/queries";
 import { VerdictBadge } from "../components/Badge";
@@ -24,7 +25,18 @@ import { VERDICTS, type RunsSearch } from "../router";
 const route = getRouteApi("/runs");
 const PAGE_SIZE = 50;
 
-function RunsTable({ data }: { data: RunList }) {
+/** Runs ticked for comparison: run ID → ledger entry, kept while the filters or the page change. */
+type Selection = ReadonlyMap<string, number>;
+
+function RunsTable({
+  data,
+  selected,
+  onToggle,
+}: {
+  data: RunList;
+  selected: Selection;
+  onToggle: (runId: string, seq: number) => void;
+}) {
   if (data.runs.length === 0) return <Empty>No runs match these filters.</Empty>;
   return (
     <TableRegion label="Runs">
@@ -32,6 +44,9 @@ function RunsTable({ data }: { data: RunList }) {
         <caption className="sr-only">Runs recorded in the ledger, newest first</caption>
         <thead>
           <tr>
+            <th scope="col" className={th}>
+              Compare
+            </th>
             <th scope="col" className={th}>
               Run
             </th>
@@ -58,6 +73,16 @@ function RunsTable({ data }: { data: RunList }) {
         <tbody>
           {data.runs.map((r) => (
             <tr key={r.runId}>
+              <td className={td}>
+                {/* The row height spaces the 16 px checkboxes well over 24 px apart (WCAG 2.5.8). */}
+                <input
+                  type="checkbox"
+                  checked={selected.has(r.runId)}
+                  onChange={() => onToggle(r.runId, r.seq)}
+                  aria-label={`Compare ${r.runId}`}
+                  className="h-4 w-4 accent-accent"
+                />
+              </td>
               <th scope="row" className={`${td} text-left font-normal`}>
                 <Link to="/runs/$runId" params={{ runId: r.runId }} className="font-mono text-[0.8125rem]">
                   {r.runId}
@@ -83,6 +108,45 @@ function RunsTable({ data }: { data: RunList }) {
   );
 }
 
+/**
+ * The ticked runs in ledger order (the order they were recorded; manifest times can tie to the
+ * second): the earlier one is run A.
+ */
+function ordered(selected: Selection): string[] {
+  return [...selected.entries()].sort(([, sa], [, sb]) => sa - sb).map(([id]) => id);
+}
+
+function CompareBar({ selected, onClear }: { selected: Selection; onClear: () => void }) {
+  const n = selected.size;
+  const ids = ordered(selected);
+  let status: string;
+  if (n === 0) status = "Tick two runs to compare their configuration fingerprints.";
+  else if (n === 1) status = "1 run ticked: tick one more to compare.";
+  else if (n === 2) status = "2 runs ticked.";
+  else status = `${n} runs ticked: tick exactly two to compare.`;
+  return (
+    <div
+      role="group"
+      aria-label="Compare runs"
+      className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface p-3 text-sm"
+    >
+      <p aria-live="polite" className="min-w-0">
+        {status}
+      </p>
+      {n === 2 ? (
+        <Link to="/runs/compare" search={{ a: ids[0], b: ids[1] }} className={`${buttonClass} no-underline`}>
+          Compare selected runs
+        </Link>
+      ) : null}
+      {n > 0 ? (
+        <button type="button" onClick={onClear} className={secondaryButtonClass}>
+          Clear selection
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function RunsPage() {
   const search = route.useSearch();
   const navigate = useNavigate();
@@ -95,12 +159,20 @@ export function RunsPage() {
     }),
   );
   const filtered = Boolean(search.stream || search.verdict);
+  const [selected, setSelected] = useState<Selection>(new Map());
+  const toggle = (runId: string, seq: number) =>
+    setSelected((prev) => {
+      const next = new Map(prev);
+      if (next.has(runId)) next.delete(runId);
+      else next.set(runId, seq);
+      return next;
+    });
 
   return (
     <>
       <PageHeader title="Runs">
         Every run recorded in the verified drift ledger, newest first (by the manifest&apos;s RFC 3161 time, then run
-        ID). Gaps are not runs; see the Gaps page.
+        ID). Gaps are not runs; see the Gaps page. Tick two runs to compare their configuration fingerprints.
       </PageHeader>
       <form
         role="search"
@@ -145,7 +217,8 @@ export function RunsPage() {
         {(data) => (
           <div className="space-y-3">
             <LedgerPanel ledger={data.ledger} compact />
-            <RunsTable data={data} />
+            <CompareBar selected={selected} onClear={() => setSelected(new Map())} />
+            <RunsTable data={data} selected={selected} onToggle={toggle} />
             <nav aria-label="Pages of runs" className="flex flex-wrap items-center gap-3">
               {search.cursor ? (
                 <Link

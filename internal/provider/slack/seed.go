@@ -205,7 +205,7 @@ func (p *Provider) Seed(ctx context.Context, exp *fixture.Expanded, store captur
 // applied (a duplicate post would corrupt the ground truth). A response with ok=false is an error.
 func (s *seeder) call(ctx context.Context, st fixture.Step, action, key, httpMethod, method string, args url.Values) (*exchange, error) {
 	for attempt := 0; ; attempt++ {
-		ex, err := s.p.callAPI(ctx, s.p.SeedTokens, httpMethod, method, args)
+		ex, err := s.p.callAPI(ctx, provider.RoleSeed, s.p.SeedTokens, httpMethod, method, args)
 		if err != nil {
 			return nil, fmt.Errorf("slack seed: step %d %s %s: %w", st.Seq, action, key, err)
 		}

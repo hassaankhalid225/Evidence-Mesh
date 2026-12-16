@@ -10,10 +10,12 @@
 .quiet td{color:var(--muted);font-style:italic}
 .bar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--line);min-width:120px}
 .bar i{display:block} .b-pass{background:var(--pass)} .b-warn{background:var(--warn)} .b-fail{background:var(--fail)} .b-inc{background:var(--inc)}
+.pattern{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.12em}
 </style>
 </head>
 <body>
 <main>
+{{define "clauses"}}<div class="clauses"><b>Clause map</b>{{range $i, $c := .Clauses}}{{if $i}}<br>{{end}}{{$c}}{{end}}</div>{{end}}
 <h1>Period Validation Evidence Report</h1>
 <p class="sub">Repeated known-answer testing of cloud evidence collection · {{day .Index.PeriodFrom}} → {{day .Index.PeriodTo}} · Pack <code>{{.Index.BundleID}}</code></p>
 
@@ -32,32 +34,123 @@ Supply the publisher's root key, a trusted TSA root and the publisher's key hist
  <div class="stat"><b{{if .Totals.GapSlots}} class="bad"{{end}}>{{.Totals.GapSlots}}</b><span>scheduled slots without a run</span></div>
 </div>
 
-<h2>A. Completeness of this record</h2>
+{{with sec "scope"}}<h2>{{.Heading}}</h2>{{end}}
 <div class="sec"><div>
-<p>This pack contains <strong>every run</strong> recorded in the publisher's hash-chained drift ledger between {{day .Index.PeriodFrom}} and {{day .Index.PeriodTo}} for the streams below, whatever its result. The offline verifier recomputed the run list, the per-stream counts, the drift history and the open issues from the ledger itself (checks P05 and P06). A run cannot be left out of this pack without verification failing.</p>
+<table>
+<tr><th>Title</th><td>Period Validation Evidence Report: repeated known-answer testing of cloud evidence collection</td></tr>
+<tr><th>Unique identifier</th><td><code>{{.Index.BundleID}}</code></td></tr>
+<tr><th>Period</th><td>{{day .Index.PeriodFrom}} → {{day .Index.PeriodTo}}</td></tr>
+<tr><th>Pack sealed</th><td>{{day .BundleTime}} (RFC 3161 time-stamp of the signed index)</td></tr>
+<tr><th>Date of report</th><td>{{day .GeneratedAt}}</td></tr>
+<tr><th>Streams covered</th><td>{{len .Scopes}}</td></tr>
+</table>
+<h3>Streams in scope</h3>
+<p>A stream is one provider, evidence type, fixture set and collection recipe, tested repeatedly. Only the streams below are in scope.</p>
+<table><tr><th>Stream</th><th class="num">Runs in the period</th></tr>
+{{range .Scopes}}<tr{{if not .Runs}} class="quiet"{{end}}><td class="mono">{{.Stream}}</td><td class="num">{{if .Runs}}{{.Runs}}{{else}}0 (no run in this period){{end}}</td></tr>{{end}}
+</table>
+<h3>Completeness of this record</h3>
+<p>This pack contains <strong>every run</strong> recorded in the publisher's hash-chained drift ledger between {{day .Index.PeriodFrom}} and {{day .Index.PeriodTo}} for the streams above, whatever its result. The offline verifier recomputed the run list, the per-stream counts, the drift history and the open issues from the ledger itself (checks P05 and P06). A run cannot be left out of this pack without verification failing.</p>
 <p>Streams that did not run during the period are listed with zero runs, so a test that stopped is visible rather than missing.</p>
-<h3>Scheduled slots without a run</h3>
-<p>The scheduler records in the same ledger every scheduled slot that got no run: slots missed while the scheduler was not running, slots skipped because the previous run had not finished, and slots whose run failed for good. These records are included and recomputed like the runs (P05), so a missing day is shown, not hidden.</p>
-{{if .Gaps}}<table><tr><th>Stream</th><th>Slots</th><th class="num">Count</th><th>Reason</th><th>Detail</th><th>Recorded</th></tr>
-{{range .Gaps}}<tr><td class="mono">{{.Stream}}</td><td class="mono">{{day .From}}{{if ne .From .To}} → {{day .To}}{{end}}</td><td class="num">{{.Slots}}</td><td>{{gapReason .Reason}}</td><td>{{.Detail}}</td><td class="mono">{{day .RecordedAt}}</td></tr>{{end}}
-</table>{{else}}<p>None: no scheduled slot without a run was recorded in this period.</p>{{end}}
 {{if .Continuity}}<p><span class="ok">Continuity checked (P10):</span> {{.Continuity}}.</p>
 {{else}}<p class="todo">Continuity with an earlier period pack was not checked. Verify with <code>emverify --previous &lt;earlier pack&gt;</code> to show that no run recorded in an earlier pack has disappeared.</p>{{end}}
 {{if .Heads}}<p>{{if .HeadsWarning}}<span class="w">Published ledger heads (P11):</span>{{else}}<span class="ok">Published ledger heads checked (P11):</span>{{end}} {{.Heads}}.</p>
 {{else}}<p class="todo">Published ledger heads were not checked. Verify with <code>emverify --heads &lt;published heads file&gt;</code> to show that the ledger was not rebuilt after a head was published.</p>{{end}}
-</div><div class="clauses"><b>Clause map</b>SWGDE 18-Q-001 5.1.2.4<br>Per-run clause maps: see each run's report</div></div>
+</div>{{template "clauses" sec "scope"}}</div>
 
-<h2>B. Results by stream</h2>
+{{with sec "requirements"}}<h2>{{.Heading}}</h2>{{end}}
 <div class="sec"><div>
-<p>A stream is one provider, evidence type, fixture set and collection recipe, tested repeatedly.</p>
+<div class="todo"><strong>Supplied by the customer.</strong> The end-user requirements these test results are assessed against (single, testable statements, each marked essential or desirable). EvidenceMesh does not fill in this section. The pre-registered plans in this pack record no customer requirement profile.</div>
+</div>{{template "clauses" sec "requirements"}}</div>
+
+{{with sec "specification"}}<h2>{{.Heading}}</h2>{{end}}
+<div class="sec"><div>
+{{range .Scopes}}<h3 class="mono">{{.Stream}}</h3>
+{{if .ApplyTo}}<p>These results apply to:</p><ul>{{range .ApplyTo}}<li>{{.}}</li>{{end}}</ul>
+{{else}}<p>No run in this period: no result in this pack applies to this stream for the period.</p>{{end}}{{end}}
+<h3>These results do not cover</h3><ul>{{range .DoesNotCover}}<li>{{.}}</li>{{end}}</ul>
+</div>{{template "clauses" sec "specification"}}</div>
+
+{{with sec "plans"}}<h2>{{.Heading}}</h2>{{end}}
+<div class="sec"><div>
+<p>Each run has its own test plan, signed and time-stamped before collection (each run pack's checks V05 and V07). Runs whose plans have the same content apart from per-run identifiers and ground-truth hashes are grouped below.</p>
+{{if .Plans}}<table><tr><th>Stream</th><th>Fixture</th><th>Recipe</th><th>Rule set</th><th>Engine</th><th>Acceptance criteria</th><th>Known limitations declared</th><th class="num">Runs</th><th>Plan time-stamps</th></tr>
+{{range .Plans}}<tr><td class="mono">{{.Stream}}</td><td>{{.Fixture}}</td><td>{{.Recipe}}</td><td>{{.RuleSet}}<br><code>{{short .RuleCatalogueHash}}</code></td><td>{{.EngineVersion}}</td><td><ol>{{range .Acceptance}}<li>{{.}}</li>{{end}}</ol></td><td>{{if .Limitations}}{{join .Limitations ", "}}{{else}}none{{end}}</td><td class="num">{{.Runs}}</td><td class="mono">{{day .FirstPlan}}{{if ne .FirstPlan .LastPlan}}<br>{{day .LastPlan}}{{end}}</td></tr>{{end}}
+</table>{{else}}<p>None: no run, and therefore no pre-registered plan, in this period.</p>{{end}}
+<div class="todo"><strong>To be completed by the recipient:</strong> sign-off of the plan by a person independent of the development of the method. EvidenceMesh does not fill this in.</div>
+</div>{{template "clauses" sec "plans"}}</div>
+
+{{with sec "methodology"}}<h2>{{.Heading}}</h2>{{end}}
+<div class="sec"><div>
+<table>
+<tr><th>Methodology</th><td>EvidenceMesh test methodology {{methodology}} (<code>docs/methodology/METHODOLOGY.md</code>)</td></tr>
+<tr><th>Rule set(s) in the run manifests</th><td>{{if .RuleSets}}{{join .RuleSets ", "}} (<code>docs/architecture/RULES.md</code>){{else}}none: no run in this period{{end}}</td></tr>
+<tr><th>Drift rules</th><td>suspected, confirmed, resolved and flaky, as recorded with their thresholds in the ledger (<code>docs/architecture/RULES.md</code>, "Drift")</td></tr>
+<tr><th>Performance characteristics</th><td>formulas in <code>docs/methodology/METHODOLOGY.md</code> §8</td></tr>
+</table>
+</div>{{template "clauses" sec "methodology"}}</div>
+
+{{with sec "fixtures"}}<h2>{{.Heading}}</h2>{{end}}
+<div class="sec"><div>
+<p>Each fixture is a purpose-built known dataset. The counts below come from the expected results (ground truth) of the first run in the period that used the fixture; its hash is committed to by that run's signed manifest.</p>
+{{range .Fixtures}}<h3>{{.Name}}@{{.Version}}</h3>
+<table>
+<tr><th>Provider / evidence type</th><td>{{.Provider}} / {{.EvidenceType}}</td></tr>
+<tr><th>Used by</th><td class="mono">{{join .Streams ", "}}</td></tr>
+<tr><th>Fixture source hash</th><td><code>{{.SourceHash}}</code></td></tr>
+<tr><th>Expected-results hash</th><td><code>{{.ExpectedHash}}</code></td></tr>
+<tr><th>Expected items / child objects</th><td>{{.Items}} / {{.Children}}</td></tr>
+</table>
+<table><tr><th>Kind</th><th class="num">Expected objects</th></tr>{{range .Kinds}}<tr><td>{{.Kind}}</td><td class="num">{{.Count}}</td></tr>{{end}}</table>
+<table><tr><th>Stress data: expected objects …</th><th class="num">Count</th></tr>{{range .Stress}}<tr><td>{{.Label}}</td><td class="num">{{.Count}}</td></tr>{{end}}</table>
+{{else}}<p>None: no run, and therefore no fixture, in this period.</p>{{end}}
+</div>{{template "clauses" sec "fixtures"}}</div>
+
+{{with sec "configuration"}}<h2>{{.Heading}}</h2>{{end}}
+<div class="sec"><div>
+<p>The configuration fingerprint hashes each of our own components (engine, rule set, collector, normalisers, fixture, recipe, API metadata, tenant settings, environment). Each run pack's check V16 recomputed it. Each run report shows the full configuration.</p>
+{{if .Configs}}<table><tr><th>Stream</th><th>Fingerprint</th><th>Engine</th><th>Collector</th><th>Rule set</th><th>Normalisers</th><th class="num">Runs</th><th>First / last run</th><th>Changed since the row above</th></tr>
+{{range .Configs}}<tr><td class="mono">{{.Stream}}</td><td><code>{{short .SHA256}}</code></td><td>{{.Engine}}</td><td>{{.Collector}}</td><td>{{.RuleSet}}</td><td>{{.Normalizers}}</td><td class="num">{{.Runs}}</td><td class="mono">{{day .FirstRun}}<br>{{day .LastRun}}</td><td>{{if .Changed}}<span class="w">{{join .Changed ", "}}</span>{{else}}–{{end}}</td></tr>{{end}}
+</table>{{else}}<p>None: no run in this period.</p>{{end}}
+</div>{{template "clauses" sec "configuration"}}</div>
+
+{{with sec "runs"}}<h2>{{.Heading}}</h2>{{end}}
+<div class="sec"><div>
+<h3>Results by stream</h3>
 <table><tr><th>Stream</th><th class="num">Runs</th><th class="num">Pass</th><th class="num">Warn</th><th class="num">Fail</th><th class="num">Inconcl.</th><th>Distribution</th><th class="num">Open drift</th><th class="num">Slots without a run</th><th>First / last run</th></tr>
 {{range .Streams}}<tr{{if .Quiet}} class="quiet"{{end}}><td class="mono">{{.Stream}}</td><td class="num">{{.Runs}}</td><td class="num">{{.Pass}}</td><td class="num">{{.Warn}}</td><td class="num">{{.Fail}}</td><td class="num">{{.Inconclusive}}</td>
 <td>{{if .Quiet}}no run in this period{{else}}<div class="bar" title="{{pct .Pass .Runs}} pass"><i class="b-pass" style="width:{{pct .Pass .Runs}}"></i><i class="b-warn" style="width:{{pct .Warn .Runs}}"></i><i class="b-fail" style="width:{{pct .Fail .Runs}}"></i><i class="b-inc" style="width:{{pct .Inconclusive .Runs}}"></i></div>{{end}}</td>
 <td class="num">{{if .OpenIssues}}<span class="bad">{{.OpenIssues}}</span>{{else}}0{{end}}</td><td class="num">{{if .GapSlots}}<span class="bad">{{.GapSlots}}</span>{{else}}0{{end}}</td><td class="mono">{{if .Quiet}}–{{else}}{{day .FirstRun}}<br>{{day .LastRun}}{{end}}</td></tr>{{end}}
 </table>
-</div><div class="clauses"><b>Clause map</b>SWGDE 18-Q-001 5.1.2.4</div></div>
+<h3>Every run in the period</h3>
+{{if .Runs}}<table><tr><th>Time (RFC 3161)</th><th>Stream</th><th>Run</th><th>Result</th><th class="num">Findings</th><th>Rules</th><th>Acceptance criteria</th></tr>
+{{range .Runs}}<tr><td class="mono">{{day .At}}</td><td class="mono">{{.Stream}}</td><td class="mono">{{.RunID}}</td><td><span class="verdict v-{{.VerdictClass}}" style="font-size:12px;padding:2px 8px">{{.Verdict}}</span></td><td class="num">{{.Findings}}</td><td>{{.Rules}}</td><td>{{.CriteriaText}}</td></tr>{{end}}
+</table>
+<p><small>Each run's full results, raw provider responses and per-run report are in <code>runs/&lt;run&gt;/</code> of the period pack. Findings covered by documented provider limitations are not counted here; section L lists them.</small></p>
+{{else}}<p>None: no run was recorded in this period.</p>{{end}}
+<h3>Assessment of compliance with acceptance criteria</h3>
+<p>Each run's plan pre-registers one explicit acceptance criterion per assertion; its manifest records, criterion by criterion, whether it was met (recomputed offline by check V20). The counts below are runs of the period. A criterion is not assessed in a SEED_INCOMPLETE run. The full criteria and the findings behind each outcome are in each run's report.</p>
+{{range .Criteria}}{{if .Runs}}<p class="mono">{{.Stream}}</p>
+{{if .Rows}}<table><tr><th>ID</th><th>Criterion (as pre-registered)</th><th class="num">Runs</th><th class="num">Met</th><th class="num">Not met</th><th class="num">Not assessed</th></tr>
+{{range .Rows}}<tr><td class="mono">{{.ID}}</td><td>{{.Criterion}}{{if gt .Versions 1}} <small>({{.Versions}} versions of this criterion in the period; first shown)</small>{{end}}</td><td class="num">{{.Runs}}</td><td class="num">{{.Met}}</td><td class="num">{{if .NotMet}}<span class="bad">{{.NotMet}}</span>{{else}}0{{end}}</td><td class="num">{{.NotAssessed}}</td></tr>{{end}}
+</table>{{end}}
+{{if .WithoutCriteria}}<p>{{.WithoutCriteria}} of {{.Runs}} run(s) of this stream have no per-assertion criteria: their plans were sealed before criteria version {{criteriaVersion}}.</p>{{end}}
+{{end}}{{end}}
+{{if not .Runs}}<p>None: no run was recorded in this period.</p>{{end}}
+</div>{{template "clauses" sec "runs"}}</div>
 
-<h2>C. Drift: provider behaviour changes detected</h2>
+{{with sec "performance"}}<h2>{{.Heading}}</h2>{{end}}
+<div class="sec"><div>
+<p>Descriptive test statistics over the <em>N</em> conclusive runs of each stream between {{day .Index.PeriodFrom}} and {{day .Index.PeriodTo}} (INCONCLUSIVE and SEED_INCOMPLETE runs are left out). They describe what these tests observed. They are not a statement that any method is fit for a purpose. Formulas: <code>docs/methodology/METHODOLOGY.md</code> §8. Rates are truncated, never rounded up, to two decimals.</p>
+<table><tr><th>Stream</th><th class="num">N (of runs)</th><th>Item completeness</th><th>Child-object completeness</th><th>Repeatability</th><th class="num">Distinct finding sets</th><th>Reference finding set</th></tr>
+{{range .Performance}}<tr{{if not .N}} class="quiet"{{end}}><td class="mono">{{.Stream}}</td><td class="num">{{.N}} (of {{.Runs}})</td>
+{{if .N}}<td>{{.ItemRate}} ({{.MatchedItems}} / {{.ExpectedItems}})</td><td>{{.ChildRate}} ({{.MatchedChildren}} / {{.ExpectedChildren}})</td><td>{{.Repeatability}} ({{.SameSet}} / {{.N}})</td><td class="num">{{.DistinctSets}}</td><td class="mono">{{if .Reference}}{{join .Reference "; "}}{{else}}no findings{{end}}</td>
+{{else}}<td colspan="5">not computed: no conclusive run of this stream in the period</td>{{end}}</tr>{{end}}
+</table>
+<p><small>Completeness counts expected items that were returned and identified (by provider ID or marker); whether each item kept its meaning is measured by the findings. Child objects are counted for returned items only. Repeatability is the share of conclusive runs whose set of finding signatures equals the most common set (a tie goes to the set seen first).</small></p>
+</div>{{template "clauses" sec "performance"}}</div>
+
+{{with sec "drift"}}<h2>{{.Heading}}</h2>{{end}}
 <div class="sec"><div>
 <p>A difference that appears in one run is <em>suspected</em>; when it persists in consecutive runs it is <em>confirmed</em>; when it disappears it is <em>resolved</em>; a difference that keeps coming and going is <em>flaky</em>. Inconclusive runs are not counted. The state machine and its thresholds are recorded in the ledger.</p>
 {{if .Events}}<table class="timeline"><tr><th>Time</th><th>Stream</th><th>Rule</th><th>Subject</th><th>Change</th><th>Our configuration</th></tr>
@@ -65,19 +158,69 @@ Supply the publisher's root key, a trusted TSA root and the publisher's key hist
 </table>
 <p><small>"Our configuration: unchanged" means none of EvidenceMesh's own components (engine, rules, collector, fixture, recipe, environment) changed between the runs, so the change came from the provider side.</small></p>
 {{else}}<p>No drift state changes in this period.</p>{{end}}
+<p><small>Provider change notices from the change watcher are not part of period pack format version 1, so no provider change entry is linked here.</small></p>
 <h3>Open at the end of the period</h3>
 {{if .Open}}<table><tr><th>Stream</th><th>Rule</th><th>Subject</th><th>Status</th><th>First seen in run</th><th>Consecutive runs</th></tr>
 {{range .Open}}<tr><td class="mono">{{.Stream}}</td><td>{{.Rule}}</td><td class="mono">{{.Signature}}</td><td class="t-{{.Status}}">{{label .Status}}</td><td class="mono">{{.FirstSeen}}</td><td class="num">{{.Consecutive}}</td></tr>{{end}}
 </table>{{else}}<p>None: no drift issue was open at {{day .Index.PeriodTo}}.</p>{{end}}
-</div><div class="clauses"><b>Clause map</b>SWGDE 18-Q-001 5.1.2.4</div></div>
+</div>{{template "clauses" sec "drift"}}</div>
 
-<h2>D. Every run in the period</h2>
-<table><tr><th>Time (RFC 3161)</th><th>Stream</th><th>Run</th><th>Result</th><th class="num">Findings</th><th>Rules</th></tr>
-{{range .Runs}}<tr><td class="mono">{{day .At}}</td><td class="mono">{{.Stream}}</td><td class="mono">{{.RunID}}</td><td><span class="verdict v-{{.VerdictClass}}" style="font-size:12px;padding:2px 8px">{{.Verdict}}</span></td><td class="num">{{.Findings}}</td><td>{{.Rules}}</td></tr>{{end}}
+{{with sec "anomalies"}}<h2>{{.Heading}}</h2>{{end}}
+<div class="sec"><div>
+<h3>Flaky signatures</h3>
+{{if .Flaky}}<table><tr><th>Stream</th><th>Rule</th><th>Subject</th><th>Presence in the period's conclusive runs</th><th class="num">Flips</th><th>Flagged flaky</th><th>Ledger window at period end</th></tr>
+{{range .Flaky}}<tr><td class="mono">{{.Stream}}</td><td>{{.Rule}}</td><td class="mono">{{.Signature}}</td><td class="pattern">{{.Pattern}}</td><td class="num">{{.Flips}}</td><td class="mono">{{range $i, $t := .FlaggedAt}}{{if $i}}<br>{{end}}{{day $t}}{{else}}before the period{{end}}</td><td class="pattern">{{if .Window}}{{.Window}}{{else}}–{{end}}</td></tr>{{end}}
 </table>
-<p><small>Each run's full results, raw provider responses and per-run report are in <code>runs/&lt;run&gt;/</code> of the period pack. Findings covered by documented provider limitations are not counted here.</small></p>
+<p><small>Presence, oldest run first: X = the finding was present, - = absent. A flaky signature is tracked, never dropped; its significance is for the recipient to assess.</small></p>
+{{else}}<p>None: no finding signature was flaky in this period.</p>{{end}}
+<h3>INCONCLUSIVE and SEED_INCOMPLETE runs</h3>
+<p>A run is INCONCLUSIVE when failure conditions coincided with degraded transport (throttling or server errors). It neither confirms nor resolves drift and is left out of the performance characteristics.</p>
+{{if .Inconclusive}}<table><tr><th>Time (RFC 3161)</th><th>Stream</th><th>Run</th><th class="num">Findings</th><th>Rules</th></tr>
+{{range .Inconclusive}}<tr><td class="mono">{{day .At}}</td><td class="mono">{{.Stream}}</td><td class="mono">{{.RunID}}</td><td class="num">{{.Findings}}</td><td>{{.Rules}}</td></tr>{{end}}
+</table>{{else}}<p>None: no INCONCLUSIVE run in this period.</p>{{end}}
+<h3>Scheduled slots without a run</h3>
+<p>The scheduler records in the same ledger every scheduled slot that got no run: slots missed while the scheduler was not running, slots skipped because the previous run had not finished, and slots whose run failed for good. These records are included and recomputed like the runs (P05), so a missing day is shown, not hidden.</p>
+{{if .Gaps}}<table><tr><th>Stream</th><th>Slots</th><th class="num">Count</th><th>Reason</th><th>Detail</th><th>Recorded</th></tr>
+{{range .Gaps}}<tr><td class="mono">{{.Stream}}</td><td class="mono">{{day .From}}{{if ne .From .To}} → {{day .To}}{{end}}</td><td class="num">{{.Slots}}</td><td>{{gapReason .Reason}}</td><td>{{.Detail}}</td><td class="mono">{{day .RecordedAt}}</td></tr>{{end}}
+</table>{{else}}<p>None: no scheduled slot without a run was recorded in this period.</p>{{end}}
+</div>{{template "clauses" sec "anomalies"}}</div>
 
-<h2>E. Integrity of this period pack</h2>
+{{with sec "limitations"}}<h2>{{.Heading}}</h2>{{end}}
+<div class="sec"><div>
+<h3>Known-limitation entries declared in the plans</h3>
+<p>Documented provider behaviours that make a rule fire although collection behaves as documented. A matching finding is classed <em>expected</em>: it does not fail the run and it is listed below, never dropped.</p>
+{{if .Applied}}<table><tr><th>ID</th><th>Provider</th><th>Rule</th><th>Scope</th><th>Reason</th><th>Source</th><th class="num">Runs</th></tr>
+{{range .Applied}}<tr><td class="mono">{{.ID}}</td><td>{{.Provider}}</td><td>{{.Rule}}</td><td>{{.Scope}}</td><td>{{.Reason}}</td><td class="mono">{{.Cite}}</td><td class="num">{{.Runs}}</td></tr>{{end}}
+</table>{{else}}<p>None: no plan in this period declared a known limitation.</p>{{end}}
+<h3>Findings observed under a documented limitation</h3>
+{{if .Observed}}<table><tr><th>Stream</th><th>Limitation</th><th>Rule</th><th>Subject</th><th class="num">Runs</th></tr>
+{{range .Observed}}<tr><td class="mono">{{.Stream}}</td><td class="mono">{{.Limitation}}</td><td>{{.Rule}}</td><td class="mono">{{.Signature}}</td><td class="num">{{.Runs}} of {{.StreamRuns}}</td></tr>{{end}}
+</table>{{else}}<p>None: no finding was classed expected in this period.</p>{{end}}
+<h3>Limitations of the method of testing</h3>
+<p>Section C lists what these results do not cover. <code>docs/methodology/METHODOLOGY.md</code> §5 explains what a PASS does not show.</p>
+</div>{{template "clauses" sec "limitations"}}</div>
+
+{{with sec "references"}}<h2>{{.Heading}}</h2>{{end}}
+<div class="sec"><div>
+<table><tr><th>Reference</th><th>Location</th><th>Relevance</th></tr>
+{{range .References}}<tr><td>{{.Title}}</td><td class="mono">{{.Location}}</td><td>{{.Note}}</td></tr>{{end}}
+</table>
+<p><small>The provider documentation cited by each known limitation is in section L.</small></p>
+</div>{{template "clauses" sec "references"}}</div>
+
+{{with sec "personnel"}}<h2>{{.Heading}}</h2>{{end}}
+<div class="sec"><div>
+<table>
+<tr><th>Test design</th><td>EvidenceMesh: fixtures, rules and acceptance criteria (methodology {{methodology}})</td></tr>
+<tr><th>Plan registration, seeding, collection and reconciliation</th><td>EvidenceMesh software, automated (scheduler or command line); no person decides a result</td></tr>
+<tr><th>Signing</th><td>The publisher's signing key, as checked by each run pack (V02, V03) and by the period index (P02)</td></tr>
+</table>
+<p>Signed packs of format version 1 record no named personnel.</p>
+<div class="todo"><strong>To be completed by the recipient:</strong> the person(s) reviewing these results, independent evaluation, and plan sign-off. EvidenceMesh does not fill these in.</div>
+</div>{{template "clauses" sec "personnel"}}</div>
+
+{{with sec "integrity"}}<h2>{{.Heading}}</h2>{{end}}
+<div class="sec"><div>
 <p>The checks below were run offline when this report was generated. Anyone can repeat them with <code>emverify</code> or by following <code>docs/methodology/VERIFYING_EVIDENCE.md</code> (section "Period Validation Evidence Packs").</p>
 <table><tr><th>Check</th><th>Outcome</th><th>Detail</th></tr>
 {{range .Verify.Checks}}<tr><td>{{.ID}} {{.Title}}</td><td>{{if not .OK}}<span class="bad">FAIL</span>{{else if .Warning}}<span class="w">PASS with warning</span>{{else}}<span class="ok">PASS</span>{{end}}</td><td class="mono">{{.Detail}}</td></tr>{{end}}
@@ -87,6 +230,18 @@ Supply the publisher's root key, a trusted TSA root and the publisher's key hist
 <tr><th>Ledger head</th><td><code>{{.Index.Ledger.HeadHash}}</code> ({{.Index.Ledger.Entries}} entries)</td></tr>
 <tr><th>Ledger SHA-256</th><td><code>{{.Index.Ledger.SHA256}}</code></td></tr>
 </table>
+<h3>Raw-data access</h3>
+<p>The period pack is available for inspection. It holds, for each of its {{len .Runs}} run(s), the signed plan and manifest with their RFC 3161 tokens (<code>runs/&lt;run&gt;/plan.dsse.json</code>, <code>plan.tsr</code>, <code>manifest.dsse.json</code>, <code>manifest.tsr</code>), the expected results (<code>ground-truth.json</code>), every collected record (<code>collection.json</code>) and every raw provider response ({{.Captures}} file(s) in all, under <code>captures/</code>, each named by its SHA-256). It also holds the complete drift ledger (<code>ledger.jsonl</code>), the signed index (<code>bundle.json</code>, <code>bundle.dsse.json</code>, <code>bundle.tsr</code>), the publisher key(s) and key history (<code>keys/</code>) and <code>VERIFY.md</code>, a short guide to verifying the pack.</p>
+</div>{{template "clauses" sec "integrity"}}</div>
+
+{{with sec "clausemap"}}<h2>{{.Heading}}</h2>{{end}}
+<div class="sec"><div>
+<p>Each section of this report carries the clauses it supports in its margin. Each run report has its own clause map.</p>
+<table><tr><th>Section</th><th>Clauses</th><th>Supplied by</th></tr>
+{{range sections}}<tr><td>{{.Heading}}</td><td>{{join .Clauses "; "}}</td><td>{{.SuppliedBy}}</td></tr>{{end}}
+{{range customerRecords}}<tr><td>{{.Title}} (not in this report)</td><td>{{join .Clauses "; "}}</td><td>{{.SuppliedBy}}</td></tr>{{end}}
+</table>
+</div>{{template "clauses" sec "clausemap"}}</div>
 
 <footer>Generated {{day .GeneratedAt}} by EvidenceMesh from a period pack that passed offline verification. This report is a readable view of the signed pack. Where they differ, the signed pack is authoritative.</footer>
 </main>

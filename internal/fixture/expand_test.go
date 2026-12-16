@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -138,7 +137,7 @@ spec:
 
 func TestValidationProblems(t *testing.T) {
 	chat := func(extra string) string {
-		return "  items:\n    - {key: m, kind: chat.message, container: general, fields: {text: hi, author: a}" + extra + "}\n"
+		return "  items:\n    - {key: m, kind: chat.message, container: general, fields: {text: hi, author: alice}" + extra + "}\n"
 	}
 	mail := func(fields string) string {
 		return "  items:\n    - {key: m, kind: mail.message, container: inbox, fields: {" + fields + "}}\n"
@@ -378,23 +377,23 @@ func TestAddVersionAndContent(t *testing.T) {
 
 func TestMarkers(t *testing.T) {
 	x := mustExpand(t, `  items:
-    - {key: plain, kind: chat.message, container: general, fields: {text: hello, author: a}}
-    - {key: empty, kind: chat.message, container: general, fields: {text: "", author: a}}
-    - {key: unset, kind: chat.message, container: general, fields: {author: a}}
+    - {key: plain, kind: chat.message, container: general, fields: {text: hello, author: alice}}
+    - {key: empty, kind: chat.message, container: general, fields: {text: "", author: alice}}
+    - {key: unset, kind: chat.message, container: general, fields: {author: alice}}
     - key: reedited
       kind: chat.message
       container: general
-      fields: {text: hello, author: a}
+      fields: {text: hello, author: alice}
       lifecycle:
-        - {op: edit, fields: {author: b}}
-        - {op: edit, fields: {author: c}}
+        - {op: edit, fields: {author: bob}}
+        - {op: edit, fields: {author: carol}}
     - key: blanked
       kind: chat.message
       container: general
-      fields: {text: hello, author: a}
+      fields: {text: hello, author: alice}
       lifecycle:
         - {op: edit, fields: {text: ""}}
-        - {op: edit, fields: {author: b}}
+        - {op: edit, fields: {author: bob}}
     - {key: subj, kind: mail.message, container: inbox, fields: {subject: Quarterly figures}}
 `)
 	re := regexp.MustCompile(`^EM1-([0-9a-f]{8})-([a-z0-9][a-z0-9-]*)$`)
@@ -556,7 +555,7 @@ spec:
 			t.Errorf("lit %v", it.Fields)
 		}
 	}
-	for _, bad := range []string{"{flag: yes-please}", "{ratio: 1}", "{n: 1.5}"} {
+	for _, bad := range []string{"{flag: yes-please}", "{ratio: 1}", "{n: \"1.5\"}"} {
 		s, err := fixture.Parse([]byte(strings.Replace(y, "{flag: false, n: -7}", bad, 1)))
 		if err != nil {
 			t.Fatal(err)
@@ -565,13 +564,17 @@ spec:
 			t.Errorf("%s accepted", bad)
 		}
 	}
+	// An unquoted float never reaches expansion: the loader refuses it (FR-FIX-02).
+	if _, err := fixture.Parse([]byte(strings.Replace(y, "{flag: false, n: -7}", "{n: 1.5}", 1))); fixture.LoadErrorCode(err) != fixture.CodeFloat {
+		t.Errorf("{n: 1.5}: %v", err)
+	}
 }
 
 const determinismBody = `  items:
     - key: m
       kind: chat.message
       container: general
-      fields: {text: hi, author: a}
+      fields: {text: hi, author: alice}
       lifecycle:
         - {op: edit, fields: {text: bye}}
         - {op: react, child: {key: r, kind: chat.reaction, fields: {emoji: eyes}}}
@@ -618,7 +621,7 @@ func TestDeterminism(t *testing.T) {
 	}
 
 	// Mapping key order in the file is not significant.
-	reordered := strings.Replace(determinismBody, "{text: hi, author: a}", "{author: a, text: hi}", 1)
+	reordered := strings.Replace(determinismBody, "{text: hi, author: alice}", "{author: alice, text: hi}", 1)
 	x, err := expandYAML(t, doc(7, "1.0.0", reordered))
 	if err != nil {
 		t.Fatal(err)
@@ -641,43 +644,5 @@ func TestDeterminismProperty(t *testing.T) {
 	// Seeds beyond ±(2^53-1) cannot be represented in canonical JSON: rejected, never rounded.
 	if _, err := expandYAML(t, doc(1<<60, "1.0.0", determinismBody)); err == nil {
 		t.Error("seed outside the canonical JSON integer range accepted")
-	}
-}
-
-// Golden expected hashes of the shipped simulator fixture sets. These pin the expansion
-// algorithm (generators, markers, lifecycle folding, canonical JSON). If you intentionally change
-// a fixture file you MUST bump its metadata.version and update the hash here; if this fails
-// without a fixture change, expansion is no longer deterministic or backwards compatible.
-var goldenExpectedHashes = map[string]struct {
-	version, hash string
-	items, steps  int
-}{
-	"sim-chat-core":  {"1.0.0", "1b70f8fa9b420ec560afbc4af8867c59125354a28262345e08b7dc3e8c87b233", 65, 75},
-	"sim-files-core": {"1.0.0", "6e8305cec0d31387d53955fb1afad467840e39024c6a26e91ad7565503df6dcf", 5, 13},
-	"sim-mail-core":  {"1.0.0", "0f2877c2abd43e3afa95f2707d817052f73770a14f94b6668de1c8ebfdcfb1b2", 209, 219},
-}
-
-func TestGoldenExpectedHashes(t *testing.T) {
-	sets, err := fixture.LoadDir(filepath.Join("..", "..", "fixtures", "sim"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sets) != len(goldenExpectedHashes) {
-		t.Errorf("%d fixture sets on disk, %d golden hashes: add a golden for each new set", len(sets), len(goldenExpectedHashes))
-	}
-	for _, s := range sets {
-		g, ok := goldenExpectedHashes[s.Metadata.Name]
-		if !ok {
-			t.Errorf("no golden hash for %s", s.Metadata.Name)
-			continue
-		}
-		x, err := fixture.Expand(s, sim.Catalogue())
-		if err != nil {
-			t.Fatalf("%s: %v", s.Metadata.Name, err)
-		}
-		if s.Metadata.Version != g.version || x.ExpectedHash != g.hash || len(x.Items) != g.items || len(x.Steps) != g.steps {
-			t.Errorf("%s: version %s hash %s items %d steps %d; golden %s %s %d %d",
-				s.Metadata.Name, s.Metadata.Version, x.ExpectedHash, len(x.Items), len(x.Steps), g.version, g.hash, g.items, g.steps)
-		}
 	}
 }

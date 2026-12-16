@@ -140,7 +140,7 @@ func (c *collector) get(ctx context.Context, fetch func() (*exchange, error), ck
 // api performs a Web API GET and requires HTTP 200 with ok=true.
 func (c *collector) api(ctx context.Context, method string, args url.Values, ck string, page int) (*exchange, int, error) {
 	ex, err := c.get(ctx, func() (*exchange, error) {
-		return c.p.callAPI(ctx, c.p.CollectTokens, http.MethodGet, method, args)
+		return c.p.callAPI(ctx, provider.RoleCollect, c.p.CollectTokens, http.MethodGet, method, args)
 	}, ck, page)
 	if err != nil {
 		return nil, 0, err

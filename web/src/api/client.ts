@@ -34,12 +34,19 @@ export type PublishedHead = Schemas["PublishedHead"];
 export type Health = Schemas["Health"];
 /** GET /api/v1/me: a signed-in person, an API token, or {method: "none"} (no authentication). */
 export type Me = Schemas["Me"];
+/** One active External Auditor grant of the caller (ADR-0013 §4). */
+export type MeGrant = Schemas["MeGrant"];
+/** An organisation of a server with several organisations (ADR-0018). */
+export type MeOrganisation = Schemas["MeOrganisation"];
 export type WeeklyReport = Schemas["WeeklyReport"];
 export type WeeklyStream = Schemas["WeeklyStream"];
 export type WeeklyStatus = Schemas["WeeklyStatus"];
 export type PackPreview = Schemas["PackPreview"];
 export type PackRun = Schemas["PackRun"];
 export type PackStreamSummary = Schemas["PackStreamSummary"];
+export type AlertDeliveryList = Schemas["AlertDeliveryList"];
+export type AlertDelivery = Schemas["AlertDelivery"];
+export type AlertDeliveryAttempt = Schemas["AlertDeliveryAttempt"];
 
 type QueryOf<Op extends keyof operations> = operations[Op] extends { parameters: { query?: infer Q } }
   ? NonNullable<Q>
@@ -49,11 +56,13 @@ export type DriftIssuesQuery = QueryOf<"listDriftIssues">;
 export type DriftEventsQuery = QueryOf<"listDriftEvents">;
 export type GapsQuery = QueryOf<"listGaps">;
 export type DriftIssueQuery = QueryOf<"getDriftIssue">;
+export type ChangeEventQuery = QueryOf<"getChangeEvent">;
 /** The filters of a paginated list: its query without the page parameters (limit and cursor). */
 export type PageFilters<Q> = Omit<Q, "limit" | "cursor">;
 export type ChangesQuery = QueryOf<"listChanges">;
 export type WeeklyQuery = QueryOf<"getWeeklyReport">;
 export type PackPreviewQuery = QueryOf<"previewPeriodPack">;
+export type AlertDeliveriesQuery = QueryOf<"listAlertDeliveries">;
 
 export const API_BASE = "/api/v1";
 
@@ -180,6 +189,8 @@ export const api = {
   changes: (q: ChangesQuery, signal?: AbortSignal) => getJSON<ChangeList>(apiUrl("/changes", q), signal),
   weekly: (q: WeeklyQuery, signal?: AbortSignal) => getJSON<WeeklyReport>(apiUrl("/weekly", q), signal),
   packPreview: (q: PackPreviewQuery, signal?: AbortSignal) => getJSON<PackPreview>(apiUrl("/packs/preview", q), signal),
+  alertDeliveries: (q: AlertDeliveriesQuery, signal?: AbortSignal) =>
+    getJSON<AlertDeliveryList>(apiUrl("/alerts/deliveries", q), signal),
 };
 
 /** Links the app opens in a new tab or offers for subscription (never fetched by the app). */
@@ -189,6 +200,8 @@ export const weeklyReportUrl = (week: string) => apiUrl("/weekly/report", { week
 export const packUrl = (runId: string) => `${API_BASE}/runs/${encodeURIComponent(runId)}/pack`;
 export const reportPdfUrl = (runId: string) => `${API_BASE}/runs/${encodeURIComponent(runId)}/report.pdf`;
 export const weeklyPdfUrl = (week: string) => apiUrl("/weekly/report.pdf", { week });
+/** The Change Event of one drift issue: change-event/v1 JSON, or the same data as an HTML page. */
+export const changeEventUrl = (q: ChangeEventQuery) => apiUrl("/drift/issues/change-event", q);
 export const FEED_URL = `${API_BASE}/feed.atom`;
 /** The same drift feed items as JSON Feed 1.1 (application/feed+json). */
 export const JSON_FEED_URL = `${API_BASE}/feed.json`;

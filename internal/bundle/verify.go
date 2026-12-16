@@ -6,8 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -45,10 +45,14 @@ func (r *Report) warn(id, title, detail string) {
 
 // Verify checks a bundle completely and offline. Checks P01–P09 cover the bundle; each run pack
 // is verified with evidence.Verify (V01–V16) using the same trust options.
-func Verify(dir string, opts evidence.VerifyOptions) *Report {
+func Verify(dir string, opts evidence.VerifyOptions) *Report { return VerifyFS(os.DirFS(dir), opts) }
+
+// VerifyFS is Verify for a period pack held by fsys: a directory (os.DirFS), or the in-memory copy
+// of a ZIP archive (internal/packzip), so that the bytes verified are exactly the archive's bytes.
+func VerifyFS(fsys fs.FS, opts evidence.VerifyOptions) *Report {
 	rep := &Report{}
 	defer rep.finish()
-	trust := evidence.ResolveTrust(dir, opts)
+	trust := evidence.ResolveTrustFS(fsys, opts)
 	switch {
 	case len(trust.ShippedKeyErr) > 0:
 		rep.add("P01", "Publisher key", false, fmt.Sprintf("shipped key file(s) corrupt or misnamed: %v", trust.ShippedKeyErr))
@@ -63,7 +67,7 @@ func Verify(dir string, opts evidence.VerifyOptions) *Report {
 		rep.warn("P01b", "TSA trust", "Using the development TSA root shipped in the bundle. Times are internally consistent but do not prove time to a third party.")
 	}
 	read := func(name string) []byte {
-		b, err := os.ReadFile(filepath.Join(dir, name))
+		b, err := fs.ReadFile(fsys, name)
 		if err != nil {
 			rep.add("P00", "read "+name, false, err.Error())
 			return nil
@@ -74,7 +78,7 @@ func Verify(dir string, opts evidence.VerifyOptions) *Report {
 	if envJSON == nil || tok == nil {
 		return rep
 	}
-	payload, stamp, err := evidence.VerifySigned(envJSON, tok, PayloadType, trust.Keys, trust.Roots, evidence.DirResolver(dir))
+	payload, stamp, err := evidence.VerifySigned(envJSON, tok, PayloadType, trust.Keys, trust.Roots, evidence.FSResolver(fsys))
 	if err != nil {
 		rep.add("P02", "Bundle index signature and time-stamp", false, err.Error())
 		return rep
@@ -152,14 +156,18 @@ func Verify(dir string, opts evidence.VerifyOptions) *Report {
 	// P08 every run pack verifies and matches its ledger entry.
 	bad := []string{}
 	for _, r := range idx.Runs {
-		rd := filepath.Join(dir, DirRuns, r.RunID)
 		if !runIDRE.MatchString(r.RunID) {
 			bad = append(bad, r.RunID+": bad id")
 			continue
 		}
-		vr := evidence.Verify(rd, opts)
+		rd, err := fs.Sub(fsys, DirRuns+"/"+r.RunID)
+		if err != nil {
+			bad = append(bad, r.RunID+": bad id")
+			continue
+		}
+		vr := evidence.VerifyFS(rd, opts)
 		ok := vr.OK
-		mb, err := os.ReadFile(filepath.Join(rd, evidence.FileManifest))
+		mb, err := fs.ReadFile(rd, evidence.FileManifest)
 		ms := sha256.Sum256(mb)
 		at, perr := time.Parse(time.RFC3339Nano, r.At)
 		if err != nil || hex.EncodeToString(ms[:]) != r.ManifestSHA256 || perr != nil || !at.Equal(vr.ManifestTime) ||
@@ -174,7 +182,7 @@ func Verify(dir string, opts evidence.VerifyOptions) *Report {
 	rep.add("P08", "Every run pack verifies and matches the ledger", len(bad) == 0,
 		fmt.Sprintf("%d run packs, %d failed%s", len(idx.Runs), len(bad), listOrNone(bad)))
 
-	unexpected := unexpectedTop(dir, idx)
+	unexpected := unexpectedTop(fsys, idx)
 	rep.add("P09", "No unlisted files or runs", len(unexpected) == 0, "unexpected:"+orNone(unexpected))
 	return rep
 }
@@ -187,8 +195,14 @@ func Verify(dir string, opts evidence.VerifyOptions) *Report {
 // packs: a key holder who rebuilt the ledger without an awkward run, after the earlier pack was
 // handed over, cannot produce a later pack that passes P10 against the earlier one.
 func VerifyAfter(dir, previous string, opts evidence.VerifyOptions) *Report {
-	rep := Verify(dir, opts)
-	ok, detail := continuity(Verify(previous, opts), rep)
+	return VerifyAfterFS(os.DirFS(dir), os.DirFS(previous), opts)
+}
+
+// VerifyAfterFS is VerifyAfter for period packs held by file systems (directories or the
+// in-memory copies of ZIP archives).
+func VerifyAfterFS(fsys, previous fs.FS, opts evidence.VerifyOptions) *Report {
+	rep := VerifyFS(fsys, opts)
+	ok, detail := continuity(VerifyFS(previous, opts), rep)
 	rep.add("P10", "Ledger continues the earlier period pack's ledger", ok, detail)
 	rep.finish()
 	return rep
@@ -223,18 +237,18 @@ func firstFailure(r *Report) string {
 	return "no checks ran"
 }
 
-func unexpectedTop(dir string, idx Index) []string {
+func unexpectedTop(fsys fs.FS, idx Index) []string {
 	listed := map[string]bool{}
 	for _, r := range idx.Runs {
 		listed[r.RunID] = true
 	}
 	var out []string
-	entries, _ := os.ReadDir(dir)
+	entries, _ := fs.ReadDir(fsys, ".")
 	for _, e := range entries {
 		switch n := e.Name(); {
 		case !e.IsDir() && (n == FileIndex || n == FileIndexEnvelope || n == FileIndexTS || n == FileLedger || n == FileGuide):
 		case e.IsDir() && (n == evidence.DirKeys || n == "tsa"):
-			sub, _ := os.ReadDir(filepath.Join(dir, n))
+			sub, _ := fs.ReadDir(fsys, n)
 			for _, s := range sub {
 				ok := (n == evidence.DirKeys && (strings.HasSuffix(s.Name(), ".pub.pem") || n+"/"+s.Name() == evidence.FileKeyHistory)) ||
 					(n == "tsa" && s.Name() == "tsa-root.pem")
@@ -243,7 +257,7 @@ func unexpectedTop(dir string, idx Index) []string {
 				}
 			}
 		case e.IsDir() && n == DirRuns:
-			sub, _ := os.ReadDir(filepath.Join(dir, n))
+			sub, _ := fs.ReadDir(fsys, n)
 			for _, s := range sub {
 				if !s.IsDir() || !listed[s.Name()] {
 					out = append(out, n+"/"+s.Name())

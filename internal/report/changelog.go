@@ -14,6 +14,7 @@ import (
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
+	"github.com/hassaankhalid225/evidence-mesh/internal/wording"
 )
 
 // Public provider changelog (PRD F-FEED-01, FR-FEED-01): the drift that our known-answer tests
@@ -178,7 +179,7 @@ func buildMatrix(l *drift.Ledger, cutoff time.Time, entries []ChangelogEntry) ([
 		}
 		if cutoff.Sub(at) <= MatrixFreshness {
 			c.fresh++
-			if o.Verdict != reconcile.Inconclusive {
+			if o.Verdict.Conclusive() {
 				c.freshConclusive++
 			}
 		}
@@ -416,10 +417,15 @@ func BuildChangelog(l *drift.Ledger, changes []WeeklyChangeInput, links []Change
 	return c, held, nil
 }
 
-// ChangelogJSON is the canonical JSON of the changelog (indented, trailing newline).
+// ChangelogJSON is the canonical JSON of the changelog (indented, trailing newline). Like the
+// HTML, it refuses output that breaks the wording rules (FR-EVD-12): every string value is linted
+// except bare URLs.
 func ChangelogJSON(c *Changelog) ([]byte, error) {
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
+		return nil, err
+	}
+	if err := wording.Check("report: changelog JSON", wording.LintJSON(b)); err != nil {
 		return nil, err
 	}
 	return append(b, '\n'), nil

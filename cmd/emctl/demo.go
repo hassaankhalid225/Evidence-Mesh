@@ -24,8 +24,10 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/limits"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
 
 // simEnv is a simulated tenant served on a loopback port for the lifetime of a command.
@@ -56,6 +58,20 @@ func startSim(tenant string, p sim.Profile) (*simEnv, error) {
 func simRecipe(s *fixture.Set) provider.Recipe {
 	return provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: s.Metadata.EvidenceType, Method: "list",
 		PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true}
+}
+
+// simPathB returns the recipe of a second official path to the same containers as simRecipe
+// (dual-path runs, ADR-0017): the simulator's export path. Only "export" is a second path.
+func simPathB(s *fixture.Set, method string) (*provider.Recipe, error) {
+	if method != sim.MethodExport {
+		return nil, fmt.Errorf("unknown --path-b %q: the simulator's second official path is %q", method, sim.MethodExport)
+	}
+	if s == nil {
+		return nil, nil // method check only
+	}
+	r := simRecipe(s)
+	r.Name, r.Method, r.PageSize = "sim-export-all", sim.MethodExport, 0
+	return &r, nil
 }
 
 func loadSets(dir string) ([]*fixture.Set, error) {
@@ -99,8 +115,27 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	tsaURL := fs.String("tsa-url", "", "RFC 3161 TSA URL. Default: a development TSA kept in the key directory (not trusted by third parties)")
 	ledgerPath := fs.String("ledger", "", "append each run to this drift ledger (JSONL, hash-chained) and print drift transitions")
 	storeDir := fs.String("store", "", "run store: keep every run's pack in <store>/runs/<runId> and the ledger in <store>/ledger.jsonl (for `emctl bundle`)")
+	pathB := fs.String("path-b", "", "also collect every fixture set through this second official path and reconcile both paths "+
+		"against the ground truth and against each other (dual-path run, rule set rs-1.5.0, ADR-0017); the simulator's is \""+sim.MethodExport+"\"")
+	profilePath := fs.String("requirement-profile", "", "customer requirement profile (JSON, requirement-profile/v1) applied to every plan's acceptance criteria; "+
+		"every criterion it names must exist in each fixture set's plan")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *pathB != "" {
+		if _, err := simPathB(nil, *pathB); err != nil {
+			return err
+		}
+	}
+	var reqProfile *evidence.RequirementProfile
+	if *profilePath != "" {
+		b, err := os.ReadFile(*profilePath)
+		if err != nil {
+			return err
+		}
+		if reqProfile, err = evidence.ParseRequirementProfile(b); err != nil {
+			return err
+		}
 	}
 	profile, ok := sim.NamedProfiles()[*driftName]
 	if !ok {
@@ -109,6 +144,16 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	sets, err := loadSets(*fixtures)
 	if err != nil {
 		return err
+	}
+	if *storeDir != "" {
+		if *ledgerPath != "" {
+			return errors.New("use either --store or --ledger, not both")
+		}
+		// A set used in a signed run is immutable (PRD FR-FIX-04): register every set before
+		// anything is seeded or signed, and stop if one changed under a registered version.
+		if err := registerInStore(ctx, *storeDir, sets, stdout); err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(*out, 0o750); err != nil {
 		return err
@@ -166,11 +211,12 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		ledger = lf
 	}
 	sum := demoSummary{Drift: *driftName, KeyID: pub.Signer.KeyID(), TSA: pub.TSA.Name(), Verdict: "PASS"}
-	rank := map[string]int{"PASS": 0, "WARN": 1, "INCONCLUSIVE": 2, "FAIL": 3}
+	rank := map[string]int{"PASS": 0, "WARN": 1, "INCONCLUSIVE": 2, "SEED_INCOMPLETE": 3, "FAIL": 4}
 	for _, s := range sets {
 		name := s.Metadata.Name
 		res, err := runSet(ctx, setRun{Prov: env.prov, Set: s, GroundTruth: gts[name], Captures: store,
-			Pub: pub, PackDir: filepath.Join(*out, name), Store: *storeDir, Ledger: ledger}, stdout)
+			Pub: pub, PackDir: filepath.Join(*out, name), Store: *storeDir, Ledger: ledger, Profile: reqProfile, SimProfile: profile.Name,
+			PathB: *pathB}, stdout)
 		if err != nil {
 			return err
 		}
@@ -236,6 +282,15 @@ type setRun struct {
 	Store string
 	// Ledger, when set, receives the run.
 	Ledger ledgerAppender
+	// Profile is the customer requirement profile applied to the plan's acceptance criteria
+	// (optional, PRD FR-EVD-03).
+	Profile *evidence.RequirementProfile
+	// SimProfile names the simulated behaviour the tenant runs under. The plan registers the
+	// listing caps documented for it (limits.CapLimitations; PRD FR-ENG-04).
+	SimProfile string
+	// PathB, when set, is the method of a second official path (simPathB; dual-path run,
+	// ADR-0017).
+	PathB string
 }
 
 // ledgerAppender records a run in a drift ledger: a *drift.LedgerFile (appended and saved under
@@ -272,10 +327,24 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 	} else if err := os.RemoveAll(dir); err != nil {
 		return nil, err
 	}
+	recipe := simRecipe(r.Set)
+	lims := limits.CapLimitations(r.GroundTruth, recipe.Method, r.SimProfile)
+	for _, l := range lims {
+		fmt.Fprintf(stdout, "limits   %-18s plan registers the documented listing cap %s (%s)\n", name, l.ID, l.Scope())
+	}
+	var pathB *provider.Recipe
+	if r.PathB != "" {
+		var err error
+		if pathB, err = simPathB(r.Set, r.PathB); err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(stdout, "paths    %-18s path A %s (%s), path B %s (%s)\n", name, recipe.Name, recipe.Method, pathB.Name, pathB.Method)
+	}
 	o, err := campaign.Run(ctx, campaign.Config{
-		Provider: r.Prov, GroundTruth: r.GroundTruth, Recipe: simRecipe(r.Set), Store: r.Captures,
+		Provider: r.Prov, GroundTruth: r.GroundTruth, Recipe: recipe, PathB: pathB, Store: r.Captures, Limitations: lims,
 		Signer: r.Pub.Signer, TSA: r.Pub.TSA, TSARootPEM: r.Pub.TSARoot, KeyHistory: r.Pub.History, PackDir: dir,
-		TenantSettings: map[string]string{"retention": "none (simulated tenant)", "holds": "none"},
+		TenantSettings:     map[string]string{"retention": "none (simulated tenant)", "holds": "none"},
+		RequirementProfile: r.Profile,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("run %s: %w", name, err)
@@ -293,6 +362,14 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 	if !rep.OK {
 		return nil, errors.New("freshly written pack failed verification:\n" + rep.Text())
 	}
+	printSeedChecks(stdout, name, o)
+	if line := reconcile.PathsSummary(o.Result); line != "" {
+		fmt.Fprintf(stdout, "paths    %-18s %s\n", name, line)
+	}
+	if sc := o.Manifest.Configuration.Scopes; sc != nil && len(sc.Warnings) > 0 {
+		fmt.Fprintf(stdout, "scopes   %-18s %s (configuration warning; the verdict does not depend on it)\n",
+			name, evidence.ScopeWarningsText(sc.Warnings))
+	}
 	res := &setResult{Outcome: o, Dir: dir, Report: rep}
 	if r.Ledger != nil {
 		if res.Events, err = recordRun(r.Ledger, dir, o, rep, stdout); err != nil {
@@ -300,6 +377,25 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 		}
 	}
 	return res, nil
+}
+
+// printSeedChecks prints, when they did anything, the settle rounds of the seed read-back (PRD
+// FR-SEED-02) and the stability re-read of the items the collection missed (FR-SEED-05).
+func printSeedChecks(stdout io.Writer, name string, o *campaign.Outcome) {
+	if o.Collection != nil && o.Collection.SeedReadBack != nil {
+		if st := o.Collection.SeedReadBack.Settle; st != nil && st.Rounds > 1 {
+			fmt.Fprintf(stdout, "settle   %-18s seed read-back took %d rounds within the %d ms settle window (until %s)\n",
+				name, st.Rounds, st.Window.WindowMillis, st.Deadline)
+		}
+	}
+	if sc := o.Result.StabilityCheck; sc != nil {
+		line := fmt.Sprintf("stability %-17s %d item(s) the collection missed re-read by ID after collection: %d still present",
+			name, sc.Items, sc.Verified)
+		if bad := sc.IncompleteKeys(); len(bad) > 0 {
+			line += fmt.Sprintf(", %d absent or changed (%s: %s)", len(bad), reconcile.TenantInstabilitySuspected, strings.Join(bad, ", "))
+		}
+		fmt.Fprintln(stdout, line)
+	}
 }
 
 // mkdirUnique creates a new directory parent/prefix<random hex> (mode 0750, like run

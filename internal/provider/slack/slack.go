@@ -100,6 +100,10 @@ type Provider struct {
 	// shared file when files.completeUploadExternal did not return it (UNVERIFIED whether the
 	// share is synchronous). 0 means no lookup: the seed fails.
 	ShareLookups int
+
+	// scopes records the x-oauth-scopes header per role (GrantedScopes, PRD FR-SEED-04).
+	// It is a pointer, created on first use, so a Provider value can still be copied.
+	scopes *scopeObservations
 }
 
 var _ provider.Provider = (*Provider)(nil)
@@ -213,9 +217,14 @@ var maxResponseBytes int64 = 64 << 20 // a variable only so tests can lower it
 // callAPI performs one Web API call. GET arguments go in the query string and never in a body
 // ("Send GET arguments in the query string", DocGetBody); POST arguments are form-encoded
 // (every method used lists application/x-www-form-urlencoded).
-func (p *Provider) callAPI(ctx context.Context, tokens TokenSource, httpMethod, method string, args url.Values) (*exchange, error) {
+// The call is refused before anything is sent unless it is on the allow-list for role (FR-REC-02).
+func (p *Provider) callAPI(ctx context.Context, role provider.Role, tokens TokenSource, httpMethod, method string, args url.Values) (*exchange, error) {
 	u, err := p.apiURL(method)
 	if err != nil {
+		return nil, err
+	}
+	base, _ := url.Parse(p.BaseURL) // parsed by apiURL
+	if err := Endpoints().CheckURL(role, provider.OriginAPI, httpMethod, u.String(), base.EscapedPath()); err != nil {
 		return nil, err
 	}
 	var body []byte
@@ -230,6 +239,7 @@ func (p *Provider) callAPI(ctx context.Context, tokens TokenSource, httpMethod, 
 	if err != nil {
 		return nil, err
 	}
+	p.scopeObs().observe(role, ex.header)
 	_ = json.Unmarshal(ex.body, &ex.env) // a non-JSON body leaves ok=false and is reported below
 	return ex, nil
 }
@@ -240,6 +250,9 @@ func (p *Provider) download(ctx context.Context, raw string) (*exchange, error) 
 	if err != nil {
 		return nil, err
 	}
+	if err := Endpoints().Check(provider.RoleCollect, provider.OriginFiles, http.MethodGet, u.EscapedPath()); err != nil {
+		return nil, err
+	}
 	return p.do(ctx, p.CollectTokens, http.MethodGet, u, nil, "")
 }
 
@@ -248,6 +261,9 @@ func (p *Provider) download(ctx context.Context, raw string) (*exchange, error) 
 func (p *Provider) upload(ctx context.Context, raw string, data []byte) (*exchange, error) {
 	u, err := p.allowedFileURL(raw)
 	if err != nil {
+		return nil, err
+	}
+	if err := Endpoints().Check(provider.RoleSeed, provider.OriginFiles, http.MethodPost, u.EscapedPath()); err != nil {
 		return nil, err
 	}
 	return p.do(ctx, nil, http.MethodPost, u, data, "application/octet-stream")

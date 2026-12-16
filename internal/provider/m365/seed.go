@@ -19,7 +19,7 @@ import (
 // MaxAttachmentBytes is the largest attachment the seeder adds with a single POST: the add
 // attachment operation "limits the size of the attachment you can add to under 3 MB"
 // (DocAddAttachment). Larger files need an upload session, which this provider does not implement.
-const MaxAttachmentBytes = 3*1024*1024 - 1
+const MaxAttachmentBytes = SingleRequestUploadBytes - 1
 
 // editableFields are the message fields an edit step may change. All three are "Updatable only if
 // isDraft = true" (DocUpdateMessage); seeded messages are drafts.
@@ -169,7 +169,7 @@ func (s *seeder) call(ctx context.Context, st fixture.Step, action, key, method,
 		payload = b
 	}
 	for attempt := 0; ; attempt++ {
-		ex, err := s.p.send(ctx, method, rawURL, payload, preferTextBody)
+		ex, err := s.p.send(ctx, provider.RoleSeed, method, rawURL, payload, preferTextBody)
 		if err != nil {
 			return nil, fmt.Errorf("m365 seed: step %d %s %s: %w", st.Seq, action, key, err)
 		}

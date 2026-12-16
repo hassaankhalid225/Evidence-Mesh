@@ -49,7 +49,7 @@ the report names the ledger head it was computed from, so this is visible.
 | `not-tested` | no run in the week (gaps, if any, are listed) |
 | `drift-detected` | an issue was confirmed or flaky at the end of the week, or became confirmed or flaky during it |
 | `under-confirmation` | an issue was suspected at the end of the week (seen once, waiting for a confirmation run) |
-| `inconclusive` | every run in the week was inconclusive |
+| `inconclusive` | every run in the week was inconclusive (INCONCLUSIVE or SEED_INCOMPLETE) |
 | `pass` | otherwise: runs completed and no drift issue was open at the end of the week |
 
    The rules are printed in every report (`statusRules` in the JSON). They use only the ledger
@@ -70,7 +70,9 @@ anyone holding that ledger can recompute it with `emctl weekly`.
 that order after all three are rendered. The HTML is self-contained (inline CSS, no scripts, no
 external resources). The PDF (A4, ADR-0011) has the same content, a running header, "Page N of M"
 and the scope note in the footer of every page. Both pass the same wording lint as the other
-reports.
+reports. The JSON is linted too (every string value except bare URLs), and so are the email's
+subject and text (§6): any of them that breaks the wording rules is refused, nothing is written
+or sent (PRD FR-EVD-12).
 
 The PDF is deterministic: it is rendered from the report data alone (no clock; the weekly report
 has no generation date, so the PDF has no `/CreationDate`; the file identifier is a hash of the

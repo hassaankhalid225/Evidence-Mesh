@@ -12,8 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -403,14 +403,14 @@ func (h *KeyHistory) SortedKeyIDs() []string {
 
 func rfc(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
-// resolveKeyHistory loads the key history to use for a pack or bundle directory: the
-// independently supplied one (opts.KeyHistory) if any, else the shipped keys/history.jsonl, else
-// none. source says which ("supplied", "shipped" or "").
-func resolveKeyHistory(dir string, opts VerifyOptions, anchors map[string]ed25519.PublicKey, roots *x509.CertPool) (*KeyHistory, string, error) {
+// resolveKeyHistory loads the key history to use for a pack or bundle: the independently
+// supplied one (opts.KeyHistory) if any, else the shipped keys/history.jsonl, else none. source
+// says which ("supplied", "shipped" or "").
+func resolveKeyHistory(fsys fs.FS, opts VerifyOptions, anchors map[string]ed25519.PublicKey, roots *x509.CertPool) (*KeyHistory, string, error) {
 	data, source := opts.KeyHistory, "supplied"
 	if data == nil {
-		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(FileKeyHistory))) // #nosec G304 -- pack under verification
-		if errors.Is(err, os.ErrNotExist) {
+		b, err := fs.ReadFile(fsys, FileKeyHistory)
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil, "", nil
 		}
 		if err != nil {
@@ -424,11 +424,11 @@ func resolveKeyHistory(dir string, opts VerifyOptions, anchors map[string]ed2551
 
 // earlyRoots returns the TSA roots the verifier will use (as V04 decides), for checks that must
 // run before V04 is reported. A corrupt shipped root yields nil; V04 reports it.
-func earlyRoots(dir string, opts VerifyOptions) *x509.CertPool {
+func earlyRoots(fsys fs.FS, opts VerifyOptions) *x509.CertPool {
 	if opts.TSARoots != nil {
 		return opts.TSARoots
 	}
-	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(FileTSARoot))) // #nosec G304 -- pack under verification
+	b, err := fs.ReadFile(fsys, FileTSARoot)
 	if err != nil {
 		return nil
 	}

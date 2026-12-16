@@ -468,20 +468,20 @@ func TestOtherOriginAndPlainHTTPRefused(t *testing.T) {
 	calls := 0
 	tokens := TokenFunc(func(context.Context) (string, error) { calls++; return testToken, nil })
 	p := New(DefaultBaseURL, testMailbox, tokens)
-	if _, err := p.send(context.Background(), http.MethodGet, "https://attacker.example/gmail/v1/users/x/messages", nil, ""); err == nil || !strings.Contains(err.Error(), "refusing") {
+	if _, err := p.send(context.Background(), provider.RoleCollect, http.MethodGet, "https://attacker.example/gmail/v1/users/x/messages", nil, ""); err == nil || !strings.Contains(err.Error(), "refusing") {
 		t.Fatalf("err = %v", err)
 	}
 	p = New("http://gmail.example", testMailbox, tokens)
-	if _, err := p.send(context.Background(), http.MethodGet, "http://gmail.example/gmail/v1/users/x/messages", nil, ""); err == nil || !strings.Contains(err.Error(), "https required") {
+	if _, err := p.send(context.Background(), provider.RoleCollect, http.MethodGet, "http://gmail.example/gmail/v1/users/x/messages", nil, ""); err == nil || !strings.Contains(err.Error(), "https required") {
 		t.Fatalf("err = %v", err)
 	}
 	if calls != 0 {
 		t.Fatal("token requested for a refused request")
 	}
-	if _, err := New("::bad", testMailbox, tokens).send(context.Background(), http.MethodGet, "https://x", nil, ""); err == nil {
+	if _, err := New("::bad", testMailbox, tokens).send(context.Background(), provider.RoleCollect, http.MethodGet, "https://x", nil, ""); err == nil {
 		t.Fatal("bad BaseURL accepted")
 	}
-	if _, err := New(DefaultBaseURL, testMailbox, nil).send(context.Background(), http.MethodGet, DefaultBaseURL, nil, ""); err == nil {
+	if _, err := New(DefaultBaseURL, testMailbox, nil).send(context.Background(), provider.RoleCollect, http.MethodGet, DefaultBaseURL, nil, ""); err == nil {
 		t.Fatal("missing token source accepted")
 	}
 	for _, h := range []string{"localhost", "127.0.0.1", "::1"} {
@@ -821,7 +821,7 @@ func TestOversizeResponseIsAnError(t *testing.T) {
 	p := standalone(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(bytes.Repeat([]byte("x"), 2048))
 	})
-	_, err := p.send(context.Background(), http.MethodGet, p.BaseURL+"/gmail/v1/users/x/messages", nil, "")
+	_, err := p.send(context.Background(), provider.RoleCollect, http.MethodGet, p.BaseURL+"/gmail/v1/users/x/messages", nil, "")
 	if err == nil || !strings.Contains(err.Error(), "truncated") {
 		t.Fatalf("err = %v, want refusal to record a truncated body", err)
 	}
@@ -967,7 +967,7 @@ func TestRedirectNotFollowed(t *testing.T) {
 	}))
 	defer origin.Close()
 	p := New(origin.URL, testMailbox, TokenFunc(func(context.Context) (string, error) { return testToken, nil }))
-	ex, err := p.send(context.Background(), http.MethodGet, origin.URL+"/gmail/v1/users/x/messages", nil, "")
+	ex, err := p.send(context.Background(), provider.RoleCollect, http.MethodGet, origin.URL+"/gmail/v1/users/x/messages", nil, "")
 	if err == nil && ex.status != http.StatusFound {
 		t.Fatalf("redirect followed: status %d", ex.status)
 	}

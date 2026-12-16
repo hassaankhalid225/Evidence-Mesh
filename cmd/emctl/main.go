@@ -3,23 +3,31 @@
 //	emctl version
 //	emctl keygen   --out DIR [--tsa-url URL]
 //	emctl keys     show|init|rotate|revoke --dir DIR [...]
-//	emctl fixtures validate PATH...
+//	emctl fixtures validate [--tenant-domain D] [--allow-number N] PATH... | schema
+//	emctl fixtures register (--store DIR | --registry-dsn-env NAME) PATH... | list (--store DIR | --registry-dsn-env NAME) [--json]
 //	emctl demo     [--fixtures DIR] [--out DIR] [--drift PROFILE] [--key FILE] [--tsa-url URL] [--ledger FILE | --store DIR]
 //	emctl defects  [--fixtures DIR] [--out DIR] [--trials N] [--min-rate 0.95]
 //	emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339]
 //	emctl bundle   --store DIR --out DIR [--from T] [--to T] [--streams a,b]
 //	emctl heads    [--store DIR] [--out FILE] [--key FILE] [--tsa-url URL]
-//	emctl alerts   [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--email-to ADDRS] [--min-severity low]
+//	emctl alerts   [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--email-to ADDRS] [--min-severity low] [--retries 3]
+//	emctl alerts   history [--store DIR] [--state delivered|pending|failed] [--attempts] | redeliver --delivery ID [...]
 //	emctl watch    poll|list|suggest|link|feed [...]
 //	emctl weekly   [--store DIR | --ledger FILE] [--week YYYY-Www] [--watch-dir DIR] [--out DIR]
 //	emctl tokens   new --name NAME --file FILE | list --file FILE | revoke --name NAME --file FILE
+//	emctl grants   new --name NAME --file FILE --run ID... (--subject S | --email E | --token) [--expires 30d] [--store DIR] | list --file FILE | revoke --name NAME --file FILE
+//	emctl orgs     check --config FILE
 //	emctl drift    [--ledger FILE]
 //	emctl profiles
-//	emctl report   --pack DIR | --period DIR [--previous DIR] [--heads FILE] [--out FILE] [--pdf] [--key PUB.pem] [--tsa-root ROOT.pem] [--key-history FILE]
+//	emctl report   --pack DIR | --period DIR [--previous DIR] [--heads FILE] [--format html|json] [--out FILE] [--pdf] [--key PUB.pem] [--tsa-root ROOT.pem] [--key-history FILE] [--as-of RFC3339]
+//	emctl proof    --pack DIR|ZIP (--item KEY | --provider-id ID | --index N)... [--tree collection|ground-truth] [--out FILE] [--key PUB.pem] [--tsa-root ROOT.pem] [--key-history FILE]
 //	emctl rules    [--write docs/architecture/RULES.md]
 //	emctl limitations [--json | --write docs/methodology/LIMITATIONS.md]
-//	emctl changelog [--store DIR | --ledger FILE] [--watch-dir DIR] [--out DIR] [--delay 168h] [--as-of RFC3339]
+//	emctl probe    caps [--coverage] [--provider sim] [--drift PROFILE] [--root DIR] [--json]
+//	emctl changelog [--store DIR | --ledger FILE] [--watch-dir DIR] [--out DIR] [--delay 168h] [--as-of RFC3339] [--site-url URL]
+//	emctl public   [--docs DIR] [--out DIR]
 //	emctl templates --out DIR [--pack DIR]... [--period DIR] [--stream S --signature SIG [--store DIR | --ledger FILE]] [--watch-dir DIR [--change-id ID]...]
+//	emctl changeevent (--store DIR | --ledger FILE) --stream S --signature SIG [--watch-dir DIR] [--out DIR]
 //
 // Everything here runs offline against the built-in simulated provider unless --tsa-url is given.
 // Real provider connectors (Microsoft 365 first) plug into the same campaign pipeline.
@@ -45,23 +53,29 @@ func commands() []command {
 		{"version", "print version", cmdVersion},
 		{"keygen", "create an Ed25519 publisher key directory with a signed key history (refuses to overwrite)", cmdKeygen},
 		{"keys", "show, start, rotate or revoke keys in a key directory's signed history", cmdKeys},
-		{"fixtures", "validate fixture files: emctl fixtures validate PATH...", cmdFixtures},
+		{"fixtures", "validate, register or list fixture sets: emctl fixtures validate|register|list|schema", cmdFixtures},
 		{"profiles", "list simulated provider behaviour profiles (for demo --drift)", cmdProfiles},
 		{"demo", "offline end-to-end run: seed -> plan -> collect -> reconcile -> signed pack", cmdDemo},
 		{"defects", "run the seeded defect suite and report detection metrics", cmdDefects},
 		{"schedule", "run test streams on a cadence into a run store, with confirmation re-collection", cmdSchedule},
 		{"bundle", "build a signed period Validation Evidence Pack from a run store (every run in the period)", cmdBundle},
 		{"heads", "sign and append the run store's current ledger head to its heads file (publish it daily)", cmdHeads},
-		{"alerts", "send alerts for drift transitions and gaps recorded since the last delivery (text, signed webhook, Slack, Teams, email)", cmdAlerts},
+		{"alerts", "send alerts for drift transitions and gaps recorded since the last delivery (text, signed webhook, Slack, Teams, email), with retries; history, redeliver", cmdAlerts},
 		{"watch", "change watcher: poll provider changelogs and API descriptions, suggest and record links to drift, write the drift feed", cmdWatch},
 		{"weekly", "write the Weekly Drift Report (HTML, JSON and PDF) for an ISO week from a verified ledger and change log", cmdWeekly},
 		{"tokens", "create, list or revoke API tokens for emserver --api-tokens (the file holds hashes; a token is shown once)", cmdTokens},
+		{"grants", "create, list or revoke External Auditor grants for emserver --auditor-grants: named runs, read-only, until an expiry", cmdGrants},
+		{"orgs", "check an organisations file for emserver --orgs: separate stores and credential files, no token in two organisations", cmdOrgs},
 		{"drift", "verify a drift ledger and list open drift issues (--ledger FILE)", cmdDrift},
-		{"report", "render an HTML validation report from a verified run pack (--pack) or period pack (--period); --pdf also writes it as PDF", cmdReport},
+		{"report", "render an HTML validation report from a verified run pack (--pack) or period pack (--period); --pdf also writes it as PDF; --format json writes a period report as JSON", cmdReport},
+		{"proof", "export the inclusion proof of one item of a verified run pack, for `emverify --proof` (the other items are not disclosed)", cmdProof},
 		{"rules", "print the reconciliation rule catalogue (--write FILE updates RULES.md)", cmdRules},
 		{"limitations", "print the known-limitations registry (--json, or --write FILE updates LIMITATIONS.md)", cmdLimitations},
-		{"changelog", "write the public provider changelog (HTML and JSON): confirmed, person-attributed drift after a publication delay", cmdChangelog},
+		{"probe", "silent-cap probes: run the simulator's (probe caps), or check that every registry cap has a probe (probe caps --coverage)", cmdProbe},
+		{"changelog", "write the public provider changelog (HTML, JSON and its JSON Feed / RSS feeds): confirmed, person-attributed drift after a publication delay", cmdChangelog},
+		{"public", "write the public methodology and known-limitations pages (static HTML, F-WEB-08); publishing them is the founder's decision", cmdPublic},
 		{"templates", "write the customer templates (DOCX + Markdown), pre-filled with facts from verified packs, to be completed and signed by the customer", cmdTemplates},
+		{"changeevent", "write the Change Event of one drift issue (JSON + HTML) from a verified ledger and run packs, for the customer's impact assessment", cmdChangeEvent},
 	}
 }
 

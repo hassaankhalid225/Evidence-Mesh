@@ -73,7 +73,10 @@ func sendWeekly(ctx context.Context, em *alert.Email, base string, now time.Time
 		{Name: name + ".pdf", ContentType: "application/pdf", Data: p},
 		{Name: name + ".json", ContentType: "application/json", Data: j},
 	}
-	subject, text := report.WeeklyMailText(&w)
+	subject, text, err := report.WeeklyMailText(&w)
+	if err != nil {
+		return "", err
+	}
 	text += "\nAttached (SHA-256):\n"
 	rec := weeklySent{Schema: weeklySentSchema, Week: w.Week, SentAt: now.UTC().Format(time.RFC3339), Recipients: em.Recipients()}
 	for _, f := range files {

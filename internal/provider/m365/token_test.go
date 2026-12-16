@@ -19,6 +19,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 )
 
 var (
@@ -296,7 +298,7 @@ func TestProviderUsesClientCredentials(t *testing.T) {
 	now := time.Now()
 	cc := newTestCC(t, login, &now)
 	p := New(graph.URL+"/v1.0", "mailbox@contoso.example", cc)
-	if _, err := p.send(context.Background(), http.MethodGet, p.userPath("mailFolders"), nil); err != nil {
+	if _, err := p.send(context.Background(), provider.RoleCollect, http.MethodGet, p.userPath("mailFolders", "f"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := seen.Load().(string); got != "Bearer graph-token" {

@@ -1,25 +1,21 @@
 package api
 
 import (
-	"archive/zip"
-	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"io"
 	"io/fs"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
-	"strings"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/packzip"
 	"github.com/hassaankhalid225/evidence-mesh/internal/report"
 )
 
@@ -38,14 +34,6 @@ const (
 	DefaultMaxPackBytes = maxPackFileBytes
 	// maxPackEntries keeps the archive within the classic ZIP format (no ZIP64 records).
 	maxPackEntries = 65535
-
-	// zipDOSDate is 1980-01-01 in MS-DOS date format ((year-1980)<<9 | month<<5 | day), the
-	// earliest date a ZIP entry can carry; the time of day is 00:00:00 (0). This is the same fixed
-	// time as internal/templates/docx.go, but written into the MS-DOS fields directly: setting
-	// FileHeader.Modified would add an "extended timestamp" extra field to every entry.
-	zipDOSDate = 0<<9 | 1<<5 | 1
-	// zipVersion20 is "version 2.0" (deflate/store, no ZIP64) with host system MS-DOS (0).
-	zipVersion20 = 20
 )
 
 // writeDownload writes a binary body as an attachment with a strong ETag (the SHA-256 of the
@@ -79,37 +67,6 @@ type packFile struct {
 
 // errPackTooLarge: the pack is over the download limit.
 var errPackTooLarge = errors.New("pack is larger than the download limit")
-
-// packPathAllowed reports whether rel is a file name of the evidence pack layout
-// (EVIDENCE_PACK_SPEC.md §2, the same rules as the verifier's check V13).
-func packPathAllowed(rel string) bool {
-	switch rel {
-	case evidence.FilePlan, evidence.FilePlanEnvelope, evidence.FilePlanTimestamp, evidence.FileManifest,
-		evidence.FileManifestEnvelope, evidence.FileManifestTS, evidence.FileGroundTruth, evidence.FileCollection,
-		evidence.FileTSARoot, evidence.FileVerifyGuide, evidence.FileKeyHistory:
-		return true
-	}
-	parts := strings.Split(rel, "/")
-	switch {
-	case len(parts) == 2 && parts[0] == evidence.DirKeys:
-		return strings.HasSuffix(parts[1], ".pub.pem")
-	case len(parts) == 3 && parts[0] == evidence.DirCaptures:
-		return isLowerHex64(parts[2]) && parts[1] == parts[2][:2]
-	}
-	return false
-}
-
-func isLowerHex64(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
-	for _, c := range s {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
-}
 
 // packRefusal is a reason the pack is not served; the detail is safe to send to the client.
 type packRefusal struct{ detail string }
@@ -150,7 +107,7 @@ func readPack(dir string, maxBytes int64) ([]packFile, error) {
 		if !d.Type().IsRegular() {
 			return &packRefusal{fmt.Sprintf("the pack holds %s, which is not a regular file; it is not served", rel)}
 		}
-		if !packPathAllowed(rel) {
+		if !evidence.PackPathAllowed(rel) {
 			return &packRefusal{fmt.Sprintf("the pack holds %s, which is not part of the evidence pack layout; it is not served", rel)}
 		}
 		if len(files) == maxPackEntries {
@@ -204,41 +161,22 @@ func verifySnapshot(files []packFile, opts evidence.VerifyOptions) (*evidence.Re
 	return evidence.Verify(tmp, opts), nil
 }
 
-// packZip writes the files into a deterministic ZIP: entries in path order under the directory
-// prefix/, stored without compression (no dependence on a compressor's output across Go
-// versions), the fixed time 1980-01-01 00:00:00, no extra fields, no directory entries, no
-// comment, and sizes and CRC-32 in the local headers (no data descriptors). The same files give
-// the same bytes.
+// packZip writes the files into the deterministic ZIP of packzip.Write (entries sorted under
+// prefix/, stored, fixed time, no extra fields), the format emverify reads back with the same
+// layout rules.
 func packZip(prefix string, files []packFile) ([]byte, error) {
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, f := range files {
-		n := uint64(len(f.data))
-		fh := &zip.FileHeader{
-			Name: path.Join(prefix, f.name), Method: zip.Store,
-			CreatorVersion: zipVersion20, ReaderVersion: zipVersion20,
-			CRC32: crc32.ChecksumIEEE(f.data), CompressedSize64: n, UncompressedSize64: n,
-		}
-		fh.ModifiedDate, fh.ModifiedTime = zipDOSDate, 0 //nolint:staticcheck // the MS-DOS fields avoid the extra field Modified adds
-		w, err := zw.CreateRaw(fh)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := w.Write(f.data); err != nil {
-			return nil, err
-		}
+	in := make([]packzip.File, len(files))
+	for i, f := range files {
+		in[i] = packzip.File{Name: f.name, Data: f.data}
 	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return packzip.Write(prefix, in)
 }
 
 // handlePack serves GET /api/v1/runs/{runId}/pack: the run's sealed evidence pack as a ZIP. The
 // gate is the run detail's: the pack must be present, its manifest.json must hash to the value the
 // ledger recorded, and the offline verifier must pass with the same trust inputs. A pack that
 // fails any of these is answered with 409 pack-not-verified and no bytes.
-func (s *Server) handlePack(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handlePack(w http.ResponseWriter, r *http.Request) *Problem {
 	if _, p := query(r); p != nil {
 		return p
 	}
@@ -301,7 +239,7 @@ func (s *Server) handlePack(w http.ResponseWriter, r *http.Request) *Problem {
 
 // runReport builds the run report data behind GET /api/v1/runs/{runId}/report and its PDF: only
 // for a pack that is present, matches the ledger's manifest hash and verifies.
-func (s *Server) runReport(r *http.Request) (*report.Data, string, *Problem) {
+func (s *orgServer) runReport(r *http.Request) (*report.Data, string, *Problem) {
 	if _, p := query(r); p != nil {
 		return nil, "", p
 	}
@@ -338,7 +276,7 @@ func (s *Server) runReport(r *http.Request) (*report.Data, string, *Problem) {
 	return d, run.RunID, nil
 }
 
-func (s *Server) handleReportPDF(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleReportPDF(w http.ResponseWriter, r *http.Request) *Problem {
 	d, runID, p := s.runReport(r)
 	if p != nil {
 		return p
@@ -351,7 +289,7 @@ func (s *Server) handleReportPDF(w http.ResponseWriter, r *http.Request) *Proble
 	return writeDownload(w, r, mediaPDF, runID+"-report.pdf", b)
 }
 
-func (s *Server) handleWeeklyReportPDF(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleWeeklyReportPDF(w http.ResponseWriter, r *http.Request) *Problem {
 	wk, p := s.weekly(r)
 	if p != nil {
 		return p

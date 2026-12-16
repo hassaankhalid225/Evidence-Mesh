@@ -51,12 +51,22 @@ export interface paths {
          * @description The authenticated caller: a signed-in person (`method: session`, with the session's
          *     expiry, which moves forward with each request up to the absolute limit, and the role from
          *     the roles file when there is one) or an API token (`method: token`, with the token's name
-         *     and scopes; `subject` is `token:<name>`). `method: none` means the server has no
-         *     authentication configured. `permissions` lists what the caller may do (ADR-0013); it may
-         *     be empty (a person with no role, an External Auditor). This operation needs no
+         *     and scopes; `subject` is `token:<name>`), or an External Auditor grant token
+         *     (`method: grant`, with the grant's name, expiry and runs; `subject` is `grant:<name>`).
+         *     `method: none` means the server has no authentication configured. `permissions` lists
+         *     what the caller may do (ADR-0013); it may be empty (a person with no role, an External
+         *     Auditor, a grant token). `grants` lists the caller's active External Auditor grants: the
+         *     runs it may read and until when (present for a grant token, and for a signed-in External
+         *     Auditor when the server has a grants file, possibly empty). This operation needs no
          *     permission, so a caller who gets `403` elsewhere can still see who the server thinks it
          *     is. A web client can call this first and, on `401`, send the browser to
          *     `/auth/login?next=<current path>`.
+         *
+         *     On a server with several organisations (`emserver --orgs`, ADR-0018) every caller also
+         *     gets `organisation`: the one its credential belongs to, which is the only organisation
+         *     whose data it can read. A signed-in person also gets `organisations`: every organisation
+         *     whose roles file names them, the current one included; signing in again with
+         *     `/auth/login?org=<id>` switches to another. A single-store server omits both.
          */
         get: operations["getMe"];
         put?: never;
@@ -121,7 +131,9 @@ export interface paths {
         };
         /**
          * One run, with the offline verifier's checks
-         * @description The ledger's record of the run, a summary of its signed manifest, and the result of
+         * @description An External Auditor grant that names this run also opens this operation (ADR-0013 §4);
+         *     a grant opens no other run.
+         *     The ledger's record of the run, a summary of its signed manifest, and the result of
          *     verifying its pack now (the same checks as `emverify`). The verifier's trust inputs come
          *     from the operator (flags given to `emserver`), else the store's `keys/` directory, else
          *     the copies shipped in the pack; `trust` says which. A pack that does not verify gives
@@ -145,7 +157,9 @@ export interface paths {
         };
         /**
          * HTML Validation Evidence Report of one run
-         * @description The same report as `emctl report --pack`. It is produced only for a pack that verifies
+         * @description An External Auditor grant that names this run also opens this operation (ADR-0013 §4);
+         *     a grant opens no other run.
+         *     The same report as `emctl report --pack`. It is produced only for a pack that verifies
          *     and whose `manifest.json` matches the hash recorded in the ledger; otherwise `409`. The
          *     page has no scripts: `Content-Security-Policy` allows inline styles only and sandboxes
          *     the document.
@@ -168,7 +182,9 @@ export interface paths {
         };
         /**
          * Validation Evidence Report of one run as PDF
-         * @description The same report as `GET /api/v1/runs/{runId}/report`, from the same data and behind the
+         * @description An External Auditor grant that names this run also opens this operation (ADR-0013 §4);
+         *     a grant opens no other run.
+         *     The same report as `GET /api/v1/runs/{runId}/report`, from the same data and behind the
          *     same gate (the pack is present, its `manifest.json` matches the ledger and it verifies on
          *     this request; otherwise `409`), rendered as PDF by the deterministic writer of ADR-0011
          *     (`emctl report --pack --pdf`). The PDF carries the report's generation time ("Date of
@@ -193,7 +209,9 @@ export interface paths {
         };
         /**
          * The run's sealed evidence pack as a ZIP
-         * @description The files of the run's evidence pack (docs/architecture/EVIDENCE_PACK_SPEC.md §2) in one
+         * @description An External Auditor grant that names this run also opens this operation (ADR-0013 §4);
+         *     a grant opens no other run.
+         *     The files of the run's evidence pack (docs/architecture/EVIDENCE_PACK_SPEC.md §2) in one
          *     ZIP archive, under the directory `<runId>/`. Served only when the pack is present, its
          *     `manifest.json` matches the hash the ledger recorded, and the offline verifier passes on
          *     this request with the same trust inputs as `GET /api/v1/runs/{runId}`; otherwise `409`
@@ -276,10 +294,50 @@ export interface paths {
          *     The issue, events and fingerprints come from the verified ledger. Findings and records
          *     come from the run packs, each verified on this request (the same checks as
          *     `GET /api/v1/runs/{runId}`); a pack that is missing, does not match the ledger or does
-         *     not verify contributes nothing, and its `pack.state` says why. Nothing is inferred: no
-         *     recommended action, no provider change links and no raw response bodies.
+         *     not verify contributes nothing, and its `pack.state` says why. Nothing is inferred and
+         *     there are no raw response bodies. The recommended action is in the Change Event
+         *     (`GET /api/v1/drift/issues/change-event`).
          */
         get: operations["getDriftIssue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/drift/issues/change-event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Change Event of one drift issue (JSON or HTML download)
+         * @description The Change Event of one tracked issue (PRD FR-DRF-08), for the customer's own change impact
+         *     assessment: what changed (rule ID, name and "fires when" text), the affected stream,
+         *     evidence type, recipe and assertion, severity, class and error category, the status, open
+         *     since and age (measured against the newest run time-stamp in the ledger, never a server
+         *     clock), the full state history with ledger entry numbers and run IDs, whether our
+         *     configuration fingerprint changed, the verified run packs, the provider change entries a
+         *     person linked to the issue (linker and rationale verbatim), one fixed non-prescriptive
+         *     recommended action per rule, and the customer-decision fields, which are always `null`.
+         *     Format `change-event/v1`; the JSON Schema is `internal/changeevent/change-event-v1.schema.json`
+         *     (the same as `components/schemas/ChangeEvent` here).
+         *
+         *     Built only from verified input: the ledger (as every ledger route), the run pack of every
+         *     run that recorded a transition of the issue (verified on this request and matched to the
+         *     ledger; otherwise `409 pack-not-verified`, and no Change Event) and, when the server has a
+         *     watch directory, the change watcher's change log and link log (otherwise
+         *     `503 watch-log-unverified`). The response is the same bytes `emctl changeevent --store`
+         *     writes for the same inputs and trust material, and carries a strong `ETag` (SHA-256 of the
+         *     body). Sent as an attachment. `format=html` is the same data as a print-ready page with no
+         *     scripts (inline styles only). Needs `read`: the export renders data a reader can already
+         *     see and signs, stores and records nothing (ADR-0013 §7).
+         */
+        get: operations["getChangeEvent"];
         put?: never;
         post?: never;
         delete?: never;
@@ -365,6 +423,36 @@ export interface paths {
          *     `consistent: false`; that is what published heads exist to reveal.
          */
         get: operations["listPublishedHeads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fixtures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The store's fixture registry, each set version with its canonical hashes
+         * @description Lists `<store>/fixtures.jsonl` (PRD FR-FIX-04): one entry per registered fixture set
+         *     version, with the SHA-256 of the set's canonical content (`sourceHash`) and of its
+         *     expanded expected state (`expectedHash`), sorted by name and then numeric version.
+         *     `emctl demo --store` and `emctl schedule` register their fixture sets before the first
+         *     run (and `emctl fixtures register` by hand), and a registered version is immutable: the same
+         *     name and version with other content is refused, so a changed set needs a new
+         *     `metadata.version`. This operation only reads; there is no registration endpoint yet.
+         *     A registry file that does not read as valid entries with unique (name, version) gives 503
+         *     `fixture-registry-unverified`, and nothing of it is served. The registry guards against
+         *     reusing a version; the evidence is each signed run manifest, which commits to the
+         *     fixture's name, version and both hashes.
+         */
+        get: operations["listFixtures"];
         put?: never;
         post?: never;
         delete?: never;
@@ -541,6 +629,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/alerts/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Alert delivery history (deliveries and their attempts)
+         * @description The delivery history written by `emctl alerts` and `emctl schedule`
+         *     (`<store>/alerts.deliveries.jsonl`, PRD FR-ALR-03). A delivery is one alert to one
+         *     destination; its `deliveryId` is stable across retries and is the signed webhook's
+         *     `Idempotency-Key`. Deliveries are listed newest last attempt first. `state` is that of the
+         *     last attempt: `delivered`, `pending` (will be retried by a later dispatch) or `failed`
+         *     (terminal: refused with a status that retrying cannot fix, or still failing 24 hours after
+         *     the first attempt; `emctl alerts redeliver` sends it again). Destinations are named by
+         *     host only and error texts are redacted: no URL path or query, secret, signature or payload
+         *     is ever recorded. Needs `alerts:admin` (ADR-0013 "Manage subscriptions"): the history
+         *     names the configured destinations. Read only; nothing is sent from the API.
+         */
+        get: operations["listAlertDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -551,7 +668,7 @@ export interface components {
              * Format: uri
              * @enum {string}
              */
-            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/forbidden" | "https://evidencemesh.io/problems/ledger-changed" | "https://evidencemesh.io/problems/pack-too-large";
+            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/forbidden" | "https://evidencemesh.io/problems/ledger-changed" | "https://evidencemesh.io/problems/pack-too-large" | "https://evidencemesh.io/problems/fixture-registry-unverified";
             title: string;
             status: number;
             detail: string;
@@ -647,6 +764,11 @@ export interface components {
              */
             role?: "Owner" | "Admin" | "Quality Reviewer" | "Analyst" | "Viewer" | "External Auditor";
             permissions: components["schemas"]["Permissions"];
+            /** @description Only for an External Auditor on a server with a grants file. The person's active grants; empty when none is active. */
+            grants?: components["schemas"]["MeGrant"][];
+            organisation?: components["schemas"]["MeOrganisation"];
+            /** @description Only on a server with several organisations (ADR-0018). The organisations whose roles files name the person, in the server's configuration order, the current one included. */
+            organisations?: components["schemas"]["MeOrganisation"][];
         } | {
             /** @enum {string} */
             method: "token";
@@ -656,13 +778,57 @@ export interface components {
             /** @description The token's scopes. A token created before scopes existed has `read`. */
             scopes: ("read" | "pack:generate" | "alerts:admin")[];
             permissions: components["schemas"]["Permissions"];
+            organisation?: components["schemas"]["MeOrganisation"];
+        } | {
+            /** @enum {string} */
+            method: "grant";
+            /** @description grant:<grantName> */
+            subject: string;
+            grantName: string;
+            /**
+             * Format: date-time
+             * @description When the grant expires.
+             */
+            expiresAt: string;
+            /** @description Exactly the token's own grant. */
+            grants: components["schemas"]["MeGrant"][];
+            /** @description Always empty. */
+            permissions: string[];
+            organisation?: components["schemas"]["MeOrganisation"];
         } | {
             /** @enum {string} */
             method: "none";
             permissions: components["schemas"]["Permissions"];
         };
-        /** @enum {string} */
-        Verdict: "PASS" | "WARN" | "FAIL" | "INCONCLUSIVE";
+        /**
+         * @description An organisation of a server with several organisations (ADR-0018). Present in `Me` only
+         *     there. For `organisation`, the one the caller's credential belongs to: an API token or
+         *     grant token belongs to the organisation whose file holds it, a session to the one it was
+         *     signed in to.
+         */
+        MeOrganisation: {
+            /** @description The organisation's ID, as used in `/auth/login?org=<id>`. */
+            id: string;
+            /** @description Display name: 1-100 characters. */
+            name: string;
+        };
+        /** @description One active External Auditor grant of the caller (ADR-0013 §4). */
+        MeGrant: {
+            name: string;
+            /** @description The runs the grant opens (detail, report, PDF and pack), sorted. */
+            runs: components["schemas"]["RunId"][];
+            /**
+             * Format: date-time
+             * @description From this time the grant is refused.
+             */
+            expiresAt: string;
+        };
+        /**
+         * @description Run verdict (docs/architecture/RULES.md). SEED_INCOMPLETE: seed verification could not prove
+         *     every seeded item present as planted, so no PASS/FAIL was given; summaries count it as inconclusive.
+         * @enum {string}
+         */
+        Verdict: "PASS" | "WARN" | "FAIL" | "INCONCLUSIVE" | "SEED_INCOMPLETE";
         RunId: string;
         Sha256: string;
         /** @description Identifies the verified ledger the response was computed from. */
@@ -772,7 +938,7 @@ export interface components {
             /** @description Null on the last page. */
             nextCursor: string | null;
         };
-        /** @description One check of the offline verifier (V01-V17, see docs/methodology/VERIFYING_EVIDENCE.md). */
+        /** @description One check of the offline verifier (V01-V20, see docs/methodology/VERIFYING_EVIDENCE.md). */
         Check: {
             id: string;
             title: string;
@@ -837,11 +1003,149 @@ export interface components {
                 rule: string;
                 count: number;
             }[];
+            /** @description Seed verification (PRD FR-SEED-02) before collection; null when none was performed. */
+            seedCheck: components["schemas"]["SeedCheck"] | null;
+            /** @description Assessment of compliance with the per-assertion acceptance criteria pre-registered in the plan (PRD FR-EVD-03), recomputed offline by check V20; null when the plan pre-registers none (packs sealed before criteria version ac-1.0.0). */
+            criteriaAssessment: components["schemas"]["CriteriaAssessment"] | null;
+            /** @description Per-path and cross-path outcome of a dual official-path run (ADR-0017, rule sets from rs-1.5.0; PRD FR-REC-05), recomputed offline by check V14; null for a single-path run. The run's verdict is the worst of the two path verdicts and the cross-path verdict. */
+            dualPath: components["schemas"]["DualPath"] | null;
             resultHash: string;
             /** @description SHA-256 of the configuration fingerprint components. */
             configurationFingerprint: string;
+            /** @description Every component of the configuration fingerprint (PRD FR-EVD-04) as the signed manifest records it: first in the engine's canonical order, then any other recorded component by name, so a component added later is listed too. Two runs are compared component by component from these (the web app's run comparison). */
+            configurationComponents: components["schemas"]["FingerprintComponent"][];
+            /** @description Build of the program that sealed the run (configuration.build; PRD FR-EVD-04 build digest and dependency versions), fingerprint components build and dependencies, checked by V16; null when the pack records none (sealed before build recording). */
+            build: components["schemas"]["BuildSummary"] | null;
+            /** @description How the run named its time-stamp authority (its URL, or local-development-tsa). */
             tsa: string;
+            /** @description Time-stamp authority as observed in the plan's RFC 3161 token (configuration.tsaIdentity; PRD FR-EVD-04), fingerprint component tsa, derived again from plan.tsr by V16; null when the pack records none. */
+            tsaIdentity: components["schemas"]["TSAIdentity"] | null;
             wording: string;
+        };
+        /** @description Two official paths of one run, each reconciled against the same ground truth, and compared with each other. Top-level counts of the manifest are path A's; its findings and findingsByRule cover both paths and the cross-path findings. */
+        DualPath: {
+            /** @description Path A (the plan's recipe), then path B (plan.pathB). */
+            paths: components["schemas"]["PathResult"][];
+            crossPath: components["schemas"]["CrossPath"];
+        };
+        /** @description One path reconciled against the ground truth by the run's rule set. */
+        PathResult: {
+            /** @enum {string} */
+            path: "A" | "B";
+            recipe: string;
+            /** @description Collection method of the path's recipe, e.g. list or list-raw. */
+            method: string;
+            verdict: components["schemas"]["Verdict"];
+            expectedItems: number;
+            collectedItems: number;
+            matchedItems: number;
+            findings: number;
+            findingsByRule: {
+                rule: string;
+                count: number;
+            }[];
+            /** @description Drift signatures of the path's findings outside documented known limitations (ending in |A or |B), sorted. */
+            signatures: string[];
+        };
+        /** @description The two paths compared with each other (rules XPATH-001 and XPATH-002). */
+        CrossPath: {
+            /** @description Ground-truth items in scope. */
+            itemsCompared: number;
+            inBoth: number;
+            onlyA: number;
+            onlyB: number;
+            childrenCompared: number;
+            valuesCompared: number;
+            /** @description Cross-path findings outside documented known limitations. */
+            disagreements: number;
+            verdict: components["schemas"]["Verdict"];
+            /** @description Drift signatures of the cross-path findings outside documented known limitations, sorted. */
+            signatures: string[];
+        };
+        /** @description Go build information of the sealing binary (runtime/debug.BuildInfo) and the SHA-256 of its executable. */
+        BuildSummary: {
+            /** @description Package path of the main package. */
+            path: string;
+            /** @description Main module path. */
+            module: string;
+            /** @description Main module version; (devel) for a local build. */
+            version: string;
+            goVersion: string;
+            /** @description Allow-listed build settings, sorted by key. */
+            settings: {
+                key: string;
+                value: string;
+            }[];
+            /** @description SHA-256 of the running executable; empty when it could not be read. */
+            executableSha256: string;
+            /** @description Why the executable digest is missing; empty when it is recorded. */
+            executableNote: string;
+            /** @description Modules linked into the binary, sorted by path. */
+            dependencies: {
+                path: string;
+                version: string;
+                /** @description Replacement module as path@version; null when not replaced. */
+                replace: string | null;
+            }[];
+        };
+        /** @description The certificate that signed the plan's RFC 3161 time-stamp token, and the token's TSA policy. */
+        TSAIdentity: {
+            name: string;
+            subject: string;
+            issuer: string;
+            /** @description Certificate serial number, lowercase hex. */
+            serial: string;
+            /** @description SHA-256 of the certificate's DER encoding. */
+            certSha256: string;
+            /** @description TSA policy OID from TSTInfo. */
+            policy: string;
+        };
+        /**
+         * @description One component of a run's configuration fingerprint.
+         * @example {
+         *       "name": "ruleSet",
+         *       "sha256": "eccd543c046d1ce52e4fcd6a06e1fc2fb21920509058a4e829b95587f5f7c766",
+         *       "described": true,
+         *       "detail": "rs-1.4.0"
+         *     }
+         */
+        FingerprintComponent: {
+            /** @description Component name, e.g. engine, ruleSet, recipe, api, scopes. */
+            name: string;
+            /** @description SHA-256 of the component's canonical JSON, as recorded. */
+            sha256: string;
+            /** @description True when detail is the value the component hashes, from the same signed manifest: only when its canonical JSON hashes to sha256 exactly. False for a component this server does not know how to describe: only the hash is shown. */
+            described: boolean;
+            /** @description The value the component hashes (any JSON value) when described; null otherwise. */
+            detail: unknown;
+        };
+        /** @description Criterion-by-criterion outcome from the signed manifest. A criterion is met when its findings outside documented known limitations do not exceed its pre-registered threshold; none is assessed in a SEED_INCOMPLETE run. The verdict is never changed by it. */
+        CriteriaAssessment: {
+            /** @description Criteria version, e.g. ac-1.0.0. */
+            version: string;
+            /** @enum {string} */
+            outcome: "all-met" | "not-all-met" | "not-assessed";
+            /** @description Criteria pre-registered in the plan. */
+            criteria: number;
+            met: number;
+            notMet: number;
+            notAssessed: number;
+            /** @description IDs of the criteria not met, in plan order. */
+            notMetIds: string[];
+        };
+        /** @description Every seeded item read back by the provider ID recorded at seed time. When not complete, the verdict is SEED_INCOMPLETE. */
+        SeedCheck: {
+            /** @description Read path used, e.g. GET /api/items/{id}; empty when pre-registered but not recorded. */
+            method: string;
+            /** @description Seeded items to read back. */
+            items: number;
+            /** @description Items read back with the identity the ground truth records. */
+            verified: number;
+            complete: boolean;
+            /** @description Keys of items that could not be read back, sorted. */
+            missing: string[];
+            /** @description Keys of items read back with a different kind, container, parent or deletion state, sorted. */
+            mismatched: string[];
         };
         RunDetail: {
             ledger: components["schemas"]["LedgerState"];
@@ -873,7 +1177,7 @@ export interface components {
             runId: components["schemas"]["RunId"];
             /** Format: date-time */
             at: string;
-            /** @description Our own configuration components that changed since the stream's previous conclusive run; empty = only the provider side can explain the transition. */
+            /** @description Our own configuration components that changed since the stream's previous conclusive run (a changed build digest or dependency list counts; the TSA identity does not, as it cannot change what a run collects); empty = only the provider side can explain the transition. */
             configChanged: string[];
         };
         DriftEventList: {
@@ -920,9 +1224,12 @@ export interface components {
         };
         /** @description A finding with the issue's signature, as recorded in a verified pack (empty strings for fields the finding does not set). */
         IssueFinding: {
+            /** @description Rule ID (docs/architecture/RULES.md). */
             rule: string;
             class: string;
             severity: string;
+            /** @description Error-taxonomy category of the finding (SWGDE 12-Q-001 / FSR-G-218), as recorded in the pack; for a pack recorded before findings carried it, the rule's category. */
+            category: string;
             container: string;
             /** @description Fixture item key. */
             key: string;
@@ -933,6 +1240,13 @@ export interface components {
             observed: string;
             /** @description SHA-256 of the raw capture the item came from. */
             rawRef: string;
+            /**
+             * @description Sequence numbers of the request rows of the pack's collection.json (telemetry.requests[].seq)
+             *     whose responses are the evidence for the finding, ascending (PRD FR-ENG-06). Empty when no
+             *     request row applies: a schema path absent from every response, or a container no request
+             *     was made for (EVIDENCE_PACK_SPEC.md §6.1).
+             */
+            requests: number[];
             explanation: string;
             annotations: string[];
             /** @description Known-limitation ID when the finding is expected. */
@@ -1059,7 +1373,7 @@ export interface components {
                 firstSeen: components["schemas"]["ConfigSide"];
                 /** @description Both sides have a recorded fingerprint. */
                 compared: boolean;
-                /** @description Components that differ between the baseline and the first run that saw the issue; empty = nothing on our side changed (or not compared). */
+                /** @description Components that differ between the baseline and the first run that saw the issue, without the TSA identity (component tsa, which cannot change what a run collects); empty = nothing on our side changed (or not compared). */
                 changed: string[];
             };
             /** @description Provider change entries a person linked to this issue (emctl watch link). Links are statements by the named person; they decide nothing. */
@@ -1084,6 +1398,97 @@ export interface components {
                     change: components["schemas"]["Change"] | null;
                 }[];
             };
+        };
+        AlertDeliveryAttempt: {
+            /** Format: date-time */
+            at: string;
+            /** @description 1-based, counted across dispatches. */
+            attempt: number;
+            /**
+             * @description retrying: retried in the same dispatch after retryInMs; deferred: retried by a later dispatch (not before notBefore when set); failed: terminal.
+             * @enum {string}
+             */
+            outcome: "delivered" | "retrying" | "deferred" | "failed";
+            /** @description The receiver's HTTP status, when it answered. */
+            httpStatus?: number;
+            /** @enum {string} */
+            errorClass?: "network" | "timeout" | "http-408" | "rate-limited" | "http-5xx" | "http-4xx" | "http-other" | "smtp-transient" | "smtp-permanent" | "rejected" | "other";
+            /** @description Redacted error text. */
+            error?: string;
+            retryInMs?: number;
+            /**
+             * Format: date-time
+             * @description From the receiver's Retry-After.
+             */
+            notBefore?: string;
+        };
+        AlertDelivery: {
+            deliveryId: string;
+            alertId: string;
+            /** @enum {string} */
+            kind: "drift" | "gap" | "seed-incomplete" | "test";
+            /** @description -1 for a delivery test. */
+            ledgerSeq: number;
+            /** @description Destination name: kind and host (and route name), never a URL. */
+            destination: string;
+            /** @enum {string} */
+            state: "delivered" | "pending" | "failed";
+            attempts: number;
+            /** Format: date-time */
+            firstAt: string;
+            /** Format: date-time */
+            lastAt: string;
+            lastAttempt: components["schemas"]["AlertDeliveryAttempt"];
+        };
+        /**
+         * @example {
+         *       "recorded": true,
+         *       "totals": {
+         *         "delivered": 1,
+         *         "pending": 0,
+         *         "failed": 1
+         *       },
+         *       "deliveries": [
+         *         {
+         *           "deliveryId": "5146c448dcaa85096b075e855d10dfb6",
+         *           "alertId": "612d2e5a89328bb6354d50098b7e3e6e",
+         *           "kind": "drift",
+         *           "ledgerSeq": 1,
+         *           "destination": "webhook siem.lab.example",
+         *           "state": "failed",
+         *           "attempts": 1,
+         *           "firstAt": "2026-12-16T09:00:00.000Z",
+         *           "lastAt": "2026-12-16T09:00:00.000Z",
+         *           "lastAttempt": {
+         *             "at": "2026-12-16T09:00:00.000Z",
+         *             "attempt": 1,
+         *             "outcome": "failed",
+         *             "httpStatus": 404,
+         *             "errorClass": "http-4xx",
+         *             "error": "receiver answered 404 unknown hook [redacted]"
+         *           }
+         *         }
+         *       ],
+         *       "truncated": false,
+         *       "unreadableLines": 0
+         *     }
+         */
+        AlertDeliveryList: {
+            /** @description false: the store has no delivery history. */
+            recorded: boolean;
+            /** @description Deliveries by state over the whole history, whatever the filters. */
+            totals: {
+                delivered: number;
+                pending: number;
+                failed: number;
+            };
+            deliveries: components["schemas"]["AlertDelivery"][];
+            /** @description More deliveries match than limit. */
+            truncated: boolean;
+            /** @description History lines that could not be read (a write cut short by a crash). */
+            unreadableLines: number;
+            /** @description With deliveryId only, every attempt of that delivery, oldest first. */
+            attempts?: components["schemas"]["AlertDeliveryAttempt"][];
         };
         /**
          * @example {
@@ -1155,6 +1560,21 @@ export interface components {
                 tsaRoot: components["schemas"]["TrustSource"];
                 keyHistory: components["schemas"]["TrustSource"];
             };
+        };
+        FixtureEntry: {
+            /** @description metadata.name of the fixture set. */
+            name: string;
+            /** @description metadata.version (MAJOR.MINOR.PATCH). */
+            version: string;
+            provider: string;
+            evidenceType: string;
+            /** @description SHA-256 of the canonical JSON of the parsed set; comments and formatting do not change it. */
+            sourceHash: string;
+            /** @description SHA-256 of the expanded expected state. */
+            expectedHash: string;
+        };
+        FixtureList: {
+            fixtures: components["schemas"]["FixtureEntry"][];
         };
         ChangeDiff: {
             /** @description Flattened leaf path, e.g. Schema[microsoft.graph].EntityType[message].Property[subject].@Type */
@@ -1263,7 +1683,7 @@ export interface components {
          *           "version": "1.0.0"
          *         },
          *         "recipe": "sim-list-all",
-         *         "ruleSet": "rs-1.0.0",
+         *         "ruleSet": "rs-1.1.0",
          *         "engineVersion": "0.1.0",
          *         "collectorVersion": "sim-0.1.0"
          *       }
@@ -1496,6 +1916,222 @@ export interface components {
             /** @description Whether a change log was read. */
             changeWatcher: boolean;
         };
+        /** @description change-event/v1: one drift issue exported for the customer's own change impact assessment (PRD FR-DRF-08). Test results, not a statement that any method is fit for purpose. Built only from a verified drift ledger (and, from a run store, verified run packs and verified change watcher logs); deterministic: the same inputs give the same bytes. */
+        ChangeEvent: {
+            /** @enum {string} */
+            schema: "https://evidencemesh.io/schemas/change-event/v1";
+            /** @description Identifies the drift issue (stream and signature): the same for every export of it. source.ledger identifies the state exported. */
+            id: string;
+            notice: string;
+            source: components["schemas"]["ChangeEventSource"];
+            /** @description What changed: the rule that fired and the signature. */
+            whatChanged: {
+                signature: string;
+                rule: components["schemas"]["ChangeEventRule"];
+            };
+            /** @description What the issue concerns. Provider, evidence type, fixture and recipe are the parts of the stream ID (empty when it is not in that form). */
+            affected: {
+                stream: string;
+                provider: string;
+                evidenceType: string;
+                fixture: string;
+                recipe: string;
+                assertions: components["schemas"]["ChangeEventAssertion"][];
+            };
+            /** @description From the rule catalogue; empty when the rule is not in it. */
+            classification: {
+                /** @enum {string} */
+                severity: "" | "critical" | "major" | "minor" | "info";
+                class: string;
+                errorCategory: string;
+            };
+            /** @description The issue's state at the end of the ledger and how long it has been open. */
+            status: {
+                current: components["schemas"]["ChangeEventStatusName"];
+                meaning: string;
+                firstSeenRun: string;
+                lastSeenRun: string;
+                /** @description Empty when never confirmed. */
+                confirmedInRun: string;
+                /**
+                 * Format: date-time
+                 * @description Time of the transition that opened the current (or, when resolved, the last) episode.
+                 */
+                openSince: string;
+                /**
+                 * Format: date-time
+                 * @description null unless the issue is resolved.
+                 */
+                resolvedAt: string | null;
+                /** @description From openSince to resolvedAt when resolved, otherwise to source.ledger.time. */
+                ageSeconds: number;
+                /** @description ageSeconds in words, to the minute. */
+                age: string;
+                /** @enum {string} */
+                ageTo: "ledger-time" | "resolved-at";
+            };
+            /** @description Every recorded transition of the issue, in ledger order. */
+            history: components["schemas"]["ChangeEventTransition"][];
+            /** @description Did our configuration change? The fingerprint of the stream's last PASS run before the issue first appeared (baseline) against the run that first saw it. */
+            configuration: {
+                question: string;
+                /** @enum {string} */
+                answer: "no" | "yes" | "not-compared";
+                detail: string;
+                baseline: components["schemas"]["ChangeEventConfigSide"] | null;
+                firstSeen: components["schemas"]["ChangeEventConfigSide"];
+                changed: string[];
+            };
+            /** @description The run pack of every run that recorded a transition, in ledger order; empty when source.runPacks.verified is false. */
+            runs: components["schemas"]["ChangeEventRun"][];
+            /** @description Change entries linked to the issue in the change watcher's verified link log. */
+            providerChanges: {
+                /** @enum {string} */
+                state: "verified" | "not-supplied";
+                detail: string;
+                links: components["schemas"]["ChangeEventLink"][];
+            };
+            /** @description A fixed, non-prescriptive suggestion per rule ID. */
+            recommendedAction: {
+                rule: string;
+                text: string;
+                note: string;
+            };
+            /** @description Supplied by the customer (FSR Code of Practice v2, 24.9.18-24.9.19): always present, always null here. */
+            customerDecisions: {
+                note: string;
+                potentialToInfluenceResults: components["schemas"]["ChangeEventCustomerField"];
+                impactDecision: components["schemas"]["ChangeEventCustomerField"];
+                riskAssessment: components["schemas"]["ChangeEventCustomerField"];
+                verificationAgainstOriginalValidation: components["schemas"]["ChangeEventCustomerField"];
+                revalidationOrReverification: components["schemas"]["ChangeEventCustomerField"];
+                actions: components["schemas"]["ChangeEventCustomerField"];
+                assessedBy: components["schemas"]["ChangeEventCustomerField"];
+                authorisedBy: components["schemas"]["ChangeEventCustomerField"];
+            };
+        };
+        /** @description The verified records the event was built from. */
+        ChangeEventSource: {
+            ledger: components["schemas"]["ChangeEventLedger"];
+            /** @description Whether the run pack of every run that recorded a transition was verified. */
+            runPacks: {
+                /** @description true when built from a run store: every such pack verified and matches its ledger entry. false when built from a ledger file alone; runs is then empty. */
+                verified: boolean;
+                detail: string;
+            };
+            /** @description Rule catalogue version of the build that produced the event (whatChanged.rule comes from it). */
+            ruleSet: string;
+        };
+        /** @description The drift ledger state the event was computed from (verified: hash chain, sequence, policy and replay). */
+        ChangeEventLedger: {
+            entries: number;
+            /** @description Hash of the last ledger entry. */
+            headHash: string;
+            /** @description SHA-256 of the ledger file bytes that verified. */
+            sha256: string;
+            /** @description The drift policy recorded in the ledger. */
+            policy: {
+                confirmations: number;
+                flakyWindow: number;
+                flakyFlips: number;
+            };
+            /**
+             * Format: date-time
+             * @description The newest run time-stamp (RFC 3161, from the run's manifest) in the ledger: the 'now' of the export. No other clock is used.
+             */
+            time: string;
+            verification: string;
+        };
+        /** @description The rule that fired, from the rule catalogue. When inCatalogue is false the ledger names a rule ID this build does not know, and name and firesWhen are empty. */
+        ChangeEventRule: {
+            id: string;
+            name: string;
+            /** @description The rule's "fires when" text, verbatim from the catalogue. */
+            firesWhen: string;
+            inCatalogue: boolean;
+        };
+        /** @description A rule applied to one scope of the fixture: the drift signature split into its parts. */
+        ChangeEventAssertion: {
+            /** @description The drift signature, rule|container|key|childKey|field. */
+            id: string;
+            rule: string;
+            container: string;
+            itemKey: string;
+            childKey: string;
+            field: string;
+        };
+        /** @enum {string} */
+        ChangeEventStatusName: "suspected" | "confirmed" | "resolved" | "flaky";
+        /** @description One recorded status transition, in ledger order. */
+        ChangeEventTransition: {
+            /** @description The ledger entry (seq) that recorded the transition. */
+            ledgerEntry: number;
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            from: "none" | "suspected" | "confirmed" | "resolved" | "flaky";
+            to: components["schemas"]["ChangeEventStatusName"];
+            runId: string;
+            /** @description Manifest hash recorded in the ledger entry; empty when the entry records another run. */
+            manifestSha256: string;
+            /** @description Components of our configuration fingerprint that differ from the stream's previous conclusive run. */
+            configChanged: string[];
+        };
+        /** @description One run's configuration fingerprint, as the ledger records it. */
+        ChangeEventConfigSide: {
+            runId: string;
+            recorded: boolean;
+            sha256: string;
+            components: {
+                [key: string]: string;
+            };
+        };
+        /** @description The verified run pack of a run that recorded a transition of the issue. */
+        ChangeEventRun: {
+            runId: string;
+            ledgerEntry: number;
+            /** @enum {string} */
+            verdict: "PASS" | "WARN" | "FAIL" | "INCONCLUSIVE";
+            /** Format: date-time */
+            manifestTime: string;
+            manifestSha256: string;
+            fingerprintSha256: string;
+            /** @description Verifier checks that passed with a caveat, quoted verbatim. */
+            trustWarnings: string[];
+        };
+        /** @description A change watcher entry. title is verbatim from the provider's changelog or API description. */
+        ChangeEventChange: {
+            id: string;
+            source: string;
+            providers: string[];
+            kind: string;
+            title: string;
+            link: string;
+            published: string;
+            observedAt: string;
+        };
+        /** @description A link a person recorded between a change entry and the issue. linker and rationale are verbatim; a link decides nothing. */
+        ChangeEventLink: {
+            changeId: string;
+            /** @enum {string} */
+            type: "documented" | "undocumented" | "candidate";
+            linker: string;
+            rationale: string;
+            /** Format: date-time */
+            at: string;
+            fromSuggestion: boolean;
+            change: components["schemas"]["ChangeEventChange"];
+        };
+        /** @description A field only the customer fills in. In a Change Event its value is always null. */
+        ChangeEventCustomerField: {
+            label: string;
+            /** @description The clause the field relates to, or empty. */
+            reference: string;
+            /** @enum {string} */
+            suppliedBy: "customer";
+            /** @description Always null: supplied by the customer, never by EvidenceMesh. */
+            value: null;
+        };
     };
     responses: {
         /**
@@ -1524,11 +2160,13 @@ export interface components {
          * @description The caller is authenticated but does not have the permission the operation needs
          *     (ADR-0013): an API token without the scope, a signed-in person whose role does not grant
          *     it, a person the roles file does not name, or any person while the roles file cannot be
-         *     read. Problem type `forbidden`. The detail names the missing permission.
+         *     read; or an External Auditor whose active grants do not name this run, or who calls an
+         *     operation no grant opens. Problem type `forbidden`. The detail names the missing
+         *     permission, or says that the auditor grant does not cover the request.
          */
         Forbidden: {
             headers: {
-                /** @description Sent only when the caller is an API token (RFC 6750 §3.1). */
+                /** @description Sent only when the caller is an API token (with the missing scope) or an auditor grant token (RFC 6750 §3.1). */
                 "WWW-Authenticate"?: string;
                 [name: string]: unknown;
             };
@@ -1660,7 +2298,7 @@ export interface components {
          *     (`sha-256=:<base64>:`). The same digest as the `ETag`, in another encoding.
          */
         ReprDigest: string;
-        /** @description `attachment; filename="<name>"` with an ASCII file name: `<runId>.zip`, `<runId>-report.pdf` or `weekly-<week>.pdf`. */
+        /** @description `attachment; filename="<name>"` with an ASCII file name: `<runId>.zip`, `<runId>-report.pdf`, `weekly-<week>.pdf` or `change-event-<id>.json` / `.html`. */
         ContentDisposition: string;
         /** @description Set on every response. JSON responses allow nothing; the report allows inline styles only. */
         ContentSecurityPolicy: string;
@@ -2130,6 +2768,75 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getChangeEvent: {
+        parameters: {
+            query: {
+                /** @description The issue's stream (exact match). */
+                stream: string;
+                /** @description The issue's signature, `rule|container|key|childKey|field` (exact match). */
+                signature: string;
+                /** @description `json` (default): the canonical change-event/v1 JSON. `html`: the same data as a page. */
+                format?: "json" | "html";
+            };
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Change Event, as an attachment named `change-event-<id>.json` or `.html`. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Content-Disposition": components["headers"]["ContentDisposition"];
+                    "Content-Security-Policy": components["headers"]["ContentSecurityPolicy"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeEvent"];
+                    "text/html": string;
+                };
+            };
+            304: components["responses"]["NotModified"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description The ledger has no such stream, or tracks no issue with this signature in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description The pack of a run that recorded a transition of the issue is missing, does not match the
+             *     ledger or does not verify (problem type `pack-not-verified`). No Change Event is produced.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The ledger or the change watcher's logs do not verify, the store's trust files are unreadable, or no verification slot was free. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listGaps: {
         parameters: {
             query?: {
@@ -2268,6 +2975,58 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             /** @description The ledger or the heads file does not verify, or no independent trust is available. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listFixtures: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The registered fixture set versions (empty when none is registered). */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "fixtures": [
+                     *         {
+                     *           "name": "sim-chat-core",
+                     *           "version": "1.0.0",
+                     *           "provider": "sim",
+                     *           "evidenceType": "chat",
+                     *           "sourceHash": "ae843708e55c82a12ab6a19b797172c381fe6ccbeab5e913df6c9e6eb0bb9258",
+                     *           "expectedHash": "1b70f8fa9b420ec560afbc4af8867c59125354a28262345e08b7dc3e8c87b233"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["FixtureList"];
+                };
+            };
+            304: components["responses"]["NotModified"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description The fixture registry file does not verify. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -2538,6 +3297,45 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             /** @description The ledger or the change watcher's change log does not verify. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAlertDeliveries: {
+        parameters: {
+            query?: {
+                /** @description Only deliveries in this state. */
+                state?: "delivered" | "pending" | "failed";
+                /** @description Only this delivery, with every attempt in `attempts`. */
+                deliveryId?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The delivery history (empty, with `recorded` false, when nothing was ever delivered). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertDeliveryList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description No delivery with this deliveryId (and state, when given) in the history. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

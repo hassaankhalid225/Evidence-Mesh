@@ -30,7 +30,7 @@ type Match struct {
 	EvidenceTypes []string `yaml:"evidenceTypes" json:"evidenceTypes,omitempty"`
 	// Streams are path.Match patterns over the whole stream ID; "*" does not cross a "/".
 	Streams []string `yaml:"streams" json:"streams,omitempty"`
-	// Kinds: drift, gap.
+	// Kinds: drift, gap, seed-incomplete.
 	Kinds []string `yaml:"kinds" json:"kinds,omitempty"`
 	// States restricts drift alerts to transitions into these states (suspected, confirmed,
 	// flaky, resolved). Gap alerts have no state and are not affected.
@@ -182,8 +182,8 @@ func (m Match) compile() (matcher, error) {
 		c.min = s
 	}
 	for _, k := range m.Kinds {
-		if k != KindDrift && k != KindGap {
-			return c, fmt.Errorf("kind %q (use %s or %s)", k, KindDrift, KindGap)
+		if k != KindDrift && k != KindGap && k != KindSeed {
+			return c, fmt.Errorf("kind %q (use %s, %s or %s)", k, KindDrift, KindGap, KindSeed)
 		}
 	}
 	for _, s := range m.States {

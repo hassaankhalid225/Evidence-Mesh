@@ -83,6 +83,97 @@ export const runs: S["RunList"] = {
   nextCursor: "MjAyNi0xMi0xNVQyMjo1MTo1OVp8cnVu",
 };
 
+// Configuration fingerprint components of RUN_FAIL (A) and of RUN_PASS (B, see runDetailPass). The
+// hashes are the SHA-256 of each detail's canonical JSON; buildDigest stands for a component this
+// app does not know (only its hash is recorded).
+const recipe = (pageSize: number) => ({
+  name: "sim-list-all",
+  provider: "sim",
+  evidenceType: "chat",
+  method: "list",
+  pageSize,
+  includeDeleted: true,
+  includeHistory: true,
+  downloadContent: true,
+});
+const engine = { engine: "dev", go: "go1.24.4" };
+const environment = { arch: "amd64", os: "linux" };
+const componentsA: S["FingerprintComponent"][] = [
+  {
+    name: "engine",
+    sha256: "7949fcf82f39ad87e1717c4cf89b822c99a2f0dc2a6e37810e6731b4d64154e9",
+    described: true,
+    detail: engine,
+  },
+  {
+    name: "ruleSet",
+    sha256: "a7d5a523f2588d926361239427776501072d929731f7ac24d5f5a8b688c84747",
+    described: true,
+    detail: "rs-1.1.0",
+  },
+  {
+    name: "recipe",
+    sha256: "cb81d610dbaba20561e82b319d10730d1d2adb3279f5653766e55c5f3b04f078",
+    described: true,
+    detail: recipe(25),
+  },
+  {
+    name: "environment",
+    sha256: "6638d5dc6086bddd2e34c060303179776b28f08e5af57433e2660f24c747e04d",
+    described: true,
+    detail: environment,
+  },
+  {
+    name: "buildDigest",
+    sha256: "5e616f6135eb478ecd04b3d3df35b56e37d91c0b49cd0d12da304aaa36fc3ca3",
+    described: false,
+    detail: null,
+  },
+];
+const componentsB: S["FingerprintComponent"][] = [
+  {
+    name: "engine",
+    sha256: "7949fcf82f39ad87e1717c4cf89b822c99a2f0dc2a6e37810e6731b4d64154e9",
+    described: true,
+    detail: engine,
+  },
+  {
+    name: "ruleSet",
+    sha256: "61e96f2e08540a45a84c89e6f6415fa0c88684ae295dcba67589ea81c4ebe6e1",
+    described: true,
+    detail: "rs-1.2.0",
+  },
+  {
+    name: "recipe",
+    sha256: "c70c9c1a2786234121401e8eea503e489dc6032259e5b9319ff3e0906216636c",
+    described: true,
+    detail: recipe(50),
+  },
+  {
+    name: "environment",
+    sha256: "6638d5dc6086bddd2e34c060303179776b28f08e5af57433e2660f24c747e04d",
+    described: true,
+    detail: environment,
+  },
+  {
+    name: "scopes",
+    sha256: "279068b37230d0f79494f90c34289cfd8500ff4524dfc7d0d5f2388f247b8879",
+    described: true,
+    detail: {
+      provider: "sim",
+      manifest: "1",
+      declared: { collect: ["sim.items.read"] },
+      granted: { collect: ["sim.items.read"] },
+    },
+  },
+  {
+    name: "buildDigest",
+    sha256: "7f8f5ab45be2cd8509fbf26e4da1aee509b1d85f8b0c2f3b968df749f5ce13d2",
+    described: false,
+    detail: null,
+  },
+];
+
 export function runDetail(ok = true): S["RunDetail"] {
   return {
     ledger,
@@ -100,7 +191,7 @@ export function runDetail(ok = true): S["RunDetail"] {
       tenant: "demo-tenant",
       fixture: { name: "sim-chat-core", version: "1.0.0" },
       recipe: "sim-list-all",
-      ruleSet: "rs-1.0.0",
+      ruleSet: "rs-1.1.0",
       engineVersion: "dev",
       collectorVersion: "sim/dev",
       collectionStarted: "2026-12-15T22:51:59.253233714Z",
@@ -109,8 +200,29 @@ export function runDetail(ok = true): S["RunDetail"] {
       verdict: "FAIL",
       findings: 1,
       findingsByRule: [{ rule: "COMP-004", count: 1 }],
+      seedCheck: {
+        method: "GET /api/items/{id}",
+        items: 65,
+        verified: 65,
+        complete: true,
+        missing: [],
+        mismatched: [],
+      },
+      criteriaAssessment: {
+        version: "ac-1.0.0",
+        outcome: "not-all-met",
+        criteria: 17,
+        met: 16,
+        notMet: 1,
+        notAssessed: 0,
+        notMetIds: ["AC-COMP-004"],
+      },
+      dualPath: null,
       resultHash: "3c2b50bef75c482c96f0881e1c591613c4f6698af79d13e63d51dd176cbc4380",
-      configurationFingerprint: "c51a210befb1172ff1978d69b58ec4130eb9c0fae0a81fa7ecc622a202462f43",
+      configurationFingerprint: "75be91cecad12ae3de930f91c1135a2525cd76f433d6f3bae1c69674808500e3",
+      configurationComponents: componentsA,
+      build: null, // a pack sealed before build recording (PRD FR-EVD-04)
+      tsaIdentity: null,
       tsa: "local-development-tsa",
       wording: "Objective test results for use in the recipient's own method validation or verification.",
     },
@@ -132,6 +244,35 @@ export function runDetail(ok = true): S["RunDetail"] {
       ],
     },
     trust: { publisherKey: "store", tsaRoot: "store", keyHistory: "pack" },
+  };
+}
+
+/** RUN_PASS: a later PASS run of the same stream with a different rule set, recipe and build. */
+export function runDetailPass(): S["RunDetail"] {
+  const d = runDetail(true);
+  if (!d.manifest) throw new Error("fixture has no manifest");
+  return {
+    ...d,
+    run: {
+      ...d.run,
+      runId: RUN_PASS,
+      seq: 14,
+      at: "2026-12-16T09:20:00Z",
+      verdict: "PASS",
+      driftSignatures: 0,
+      driftEvents: 1,
+    },
+    manifest: {
+      ...d.manifest,
+      runId: RUN_PASS,
+      ruleSet: "rs-1.2.0",
+      verdict: "PASS",
+      findings: 0,
+      findingsByRule: [],
+      configurationFingerprint: "18182edf75f907161eaed32682605da5e0fb9e7ef7156db5b6187754fb5897e3",
+      configurationComponents: componentsB,
+    },
+    verification: { ...d.verification, recomputedVerdict: "PASS" },
   };
 }
 
@@ -284,6 +425,7 @@ const finding: S["IssueFinding"] = {
   rule: "MEAN-002",
   class: "meaning",
   severity: "critical",
+  category: "misinterpretation",
   container: "general",
   key: "m-edited",
   childKey: "",
@@ -292,6 +434,7 @@ const finding: S["IssueFinding"] = {
   expected: "true",
   observed: "false",
   rawRef: "93".repeat(32),
+  requests: [3],
   explanation: "Item was edited after creation, but the collection does not show it as edited.",
   annotations: [],
   limitation: "",
@@ -531,3 +674,104 @@ export function packPreview(): S["PackPreview"] {
     wording: "Objective test results for the listed test streams and period.",
   };
 }
+
+// Alert delivery history (GET /api/v1/alerts/deliveries), shaped like emserver output.
+export const DELIVERY_FAILED = "5146c448dcaa85096b075e855d10dfb6";
+export const DELIVERY_PENDING = "8e0b1c2d3e4f5061728394a5b6c7d8e9";
+export const DELIVERY_OK = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+
+const failedDelivery: S["AlertDelivery"] = {
+  deliveryId: DELIVERY_FAILED,
+  alertId: "612d2e5a89328bb6354d50098b7e3e6e",
+  kind: "drift",
+  ledgerSeq: 12,
+  destination: "webhook siem.lab.example",
+  state: "failed",
+  attempts: 3,
+  firstAt: "2026-12-16T09:00:00.000Z",
+  lastAt: "2026-12-16T09:00:03.500Z",
+  lastAttempt: {
+    at: "2026-12-16T09:00:03.500Z",
+    attempt: 3,
+    outcome: "failed",
+    httpStatus: 404,
+    errorClass: "http-4xx",
+    error: "receiver answered 404 unknown hook [redacted]",
+  },
+};
+
+const pendingDelivery: S["AlertDelivery"] = {
+  deliveryId: DELIVERY_PENDING,
+  alertId: "612d2e5a89328bb6354d50098b7e3e6e",
+  kind: "drift",
+  ledgerSeq: 12,
+  destination: "slack hooks.slack.com",
+  state: "pending",
+  attempts: 1,
+  firstAt: "2026-12-16T08:59:00.000Z",
+  lastAt: "2026-12-16T08:59:00.000Z",
+  lastAttempt: {
+    at: "2026-12-16T08:59:00.000Z",
+    attempt: 1,
+    outcome: "deferred",
+    httpStatus: 429,
+    errorClass: "rate-limited",
+    error: "receiver answered 429",
+    notBefore: "2026-12-16T09:10:00Z",
+  },
+};
+
+const okDelivery: S["AlertDelivery"] = {
+  deliveryId: DELIVERY_OK,
+  alertId: "77aa00bb11cc22dd33ee44ff55667788",
+  kind: "test",
+  ledgerSeq: -1,
+  destination: "email smtp.lab.example:587",
+  state: "delivered",
+  attempts: 1,
+  firstAt: "2026-12-16T08:00:00.000Z",
+  lastAt: "2026-12-16T08:00:00.000Z",
+  lastAttempt: { at: "2026-12-16T08:00:00.000Z", attempt: 1, outcome: "delivered" },
+};
+
+export const alertDeliveries: S["AlertDeliveryList"] = {
+  recorded: true,
+  totals: { delivered: 1, pending: 1, failed: 1 },
+  deliveries: [failedDelivery, pendingDelivery, okDelivery],
+  truncated: false,
+  unreadableLines: 0,
+};
+
+export const alertDeliveriesNone: S["AlertDeliveryList"] = {
+  recorded: false,
+  totals: { delivered: 0, pending: 0, failed: 0 },
+  deliveries: [],
+  truncated: false,
+  unreadableLines: 0,
+};
+
+/** One delivery (deliveryId given) with every attempt, oldest first. */
+export const alertDeliveryFailed: S["AlertDeliveryList"] = {
+  ...alertDeliveries,
+  deliveries: [failedDelivery],
+  attempts: [
+    {
+      at: "2026-12-16T09:00:00.000Z",
+      attempt: 1,
+      outcome: "retrying",
+      httpStatus: 503,
+      errorClass: "http-5xx",
+      error: "receiver answered 503",
+      retryInMs: 750,
+    },
+    {
+      at: "2026-12-16T09:00:01.250Z",
+      attempt: 2,
+      outcome: "retrying",
+      errorClass: "timeout",
+      error: "no answer within 10s",
+      retryInMs: 1500,
+    },
+    failedDelivery.lastAttempt,
+  ],
+};

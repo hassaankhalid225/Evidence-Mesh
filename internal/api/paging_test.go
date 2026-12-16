@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -14,7 +15,11 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
+	"github.com/hassaankhalid225/evidence-mesh/internal/bundle/bundletest"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
+	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/fixture/registry"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 	"github.com/hassaankhalid225/evidence-mesh/internal/watch"
 )
@@ -165,7 +170,7 @@ func expected[T any](t *testing.T, list []T, keep func(T) bool) []string {
 func TestPaginationWalksEveryItemInOrder(t *testing.T) {
 	root := synthStore(t, synthLedger(t, 90, "a"))
 	s := newServer(t, root, Options{})
-	snap, p := s.loadSnapshot()
+	snap, p := s.orgs[0].loadSnapshot()
 	if p != nil {
 		t.Fatal(p)
 	}
@@ -278,7 +283,7 @@ func TestPaginationBadCursors(t *testing.T) {
 		f[i] = v
 		return enc(strings.Join(f, "|"))
 	}
-	snap, _ := s.loadSnapshot()
+	snap, _ := s.orgs[0].loadSnapshot()
 	seq, _ := strconv.Atoi(fields[3])
 	for name, c := range map[string]struct {
 		target string
@@ -380,7 +385,7 @@ func TestETag(t *testing.T) {
 	s := newServer(t, root, Options{WatchDir: wd})
 	targets := []string{"/api/v1/streams", "/api/v1/runs", "/api/v1/runs?limit=2", "/api/v1/drift/events",
 		"/api/v1/drift/events?limit=1", "/api/v1/drift/issues?status=all", "/api/v1/gaps", "/api/v1/heads",
-		"/api/v1/changes", "/api/v1/weekly?week=2026-W49", "/api/v1/weekly"}
+		"/api/v1/fixtures", "/api/v1/changes", "/api/v1/weekly?week=2026-W49", "/api/v1/weekly"}
 	tags := map[string]string{}
 	for _, target := range targets {
 		rec := get(t, s, target)
@@ -427,16 +432,29 @@ func TestETag(t *testing.T) {
 	env.Store.Root = root
 	env.Gap(t, ts.env.Clock.T.Add(time.Hour), drift.Gap{From: "2026-12-01T20:00:00Z", To: "2026-12-01T20:00:00Z", Slots: 1, Reason: drift.GapSkipped})
 	for _, target := range targets {
-		if target == "/api/v1/changes" {
-			continue // the change log did not change
+		if target == "/api/v1/changes" || target == "/api/v1/fixtures" {
+			continue // the change log and the fixture registry did not change
 		}
 		rec := do(t, s, http.MethodGet, target, "If-None-Match", tags[target])
 		if rec.Code != http.StatusOK || rec.Header().Get("ETag") == tags[target] {
 			t.Fatalf("%s: %d, ETag unchanged after a new ledger entry", target, rec.Code)
 		}
 	}
-	if rec := do(t, s, http.MethodGet, "/api/v1/changes", "If-None-Match", tags["/api/v1/changes"]); rec.Code != http.StatusNotModified {
-		t.Fatalf("changes: %d after an unrelated ledger change", rec.Code)
+	for _, target := range []string{"/api/v1/changes", "/api/v1/fixtures"} {
+		if rec := do(t, s, http.MethodGet, target, "If-None-Match", tags[target]); rec.Code != http.StatusNotModified {
+			t.Fatalf("%s: %d after an unrelated ledger change", target, rec.Code)
+		}
+	}
+	// A registered fixture set changes the registry's tag.
+	x, err := fixture.Expand(bundletest.LoadSet(t, "sim-chat-core"), sim.Catalogue())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := registry.InStore(root).Register(context.Background(), registry.For(x)); err != nil {
+		t.Fatal(err)
+	}
+	if rec := do(t, s, http.MethodGet, "/api/v1/fixtures", "If-None-Match", tags["/api/v1/fixtures"]); rec.Code != http.StatusOK {
+		t.Fatalf("fixtures: %d after a registration", rec.Code)
 	}
 	// A new change log entry (a drift candidate in week 49) changes the tags of the change list and
 	// of that week's report.

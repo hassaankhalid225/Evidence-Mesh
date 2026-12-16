@@ -25,6 +25,8 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/grant"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
 )
 
 // The contract test treats internal/api/openapi.yaml as the source of truth:
@@ -116,7 +118,7 @@ func (s *spec) resolve(t *testing.T, v map[string]any) map[string]any {
 var schemaKeywords = map[string]bool{
 	"$ref": true, "type": true, "enum": true, "required": true, "properties": true, "additionalProperties": true,
 	"items": true, "oneOf": true, "pattern": true, "minimum": true, "maximum": true, "maxLength": true,
-	"format": true, "description": true, "example": true, "default": true,
+	"format": true, "description": true, "example": true, "default": true, "minItems": true, "maxItems": true,
 }
 
 // validate checks v against schema and returns every violation.
@@ -198,6 +200,16 @@ func (s *spec) validate(t *testing.T, schema map[string]any, v any, at string) [
 			}
 		}
 	case []any:
+		if n, ok := schema["minItems"].(json.Number); ok {
+			if m, _ := n.Int64(); int64(len(x)) < m {
+				fail("fewer than %d items", m)
+			}
+		}
+		if n, ok := schema["maxItems"].(json.Number); ok {
+			if m, _ := n.Int64(); int64(len(x)) > m {
+				fail("more than %d items", m)
+			}
+		}
 		if items, ok := schema["items"].(map[string]any); ok {
 			for i, e := range x {
 				errs = append(errs, s.validate(t, items, e, fmt.Sprintf("%s[%d]", at, i))...)
@@ -315,7 +327,11 @@ func TestContractRoutesMatchSpec(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, pattern := s.mux.Handler(req); pattern != k {
+		mux := s.orgs[0].mux
+		if isPublic(p) {
+			mux = s.public
+		}
+		if _, pattern := mux.Handler(req); pattern != k {
 			t.Errorf("%s dispatches to %q", k, pattern)
 		}
 	}
@@ -422,6 +438,25 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	gapEnv.Gap(t, ts.env.Clock.T.Add(2*time.Hour), drift.Gap{From: "2026-12-01T21:00:00Z", To: "2026-12-01T22:00:00Z", Slots: 2, Reason: drift.GapMissed})
 	gapped := newServer(t, gappedRoot, Options{})
 
+	// A store whose last run is SEED_INCOMPLETE (a seeded item lost from the tenant).
+	seededRoot := copyStore(t, ts.root)
+	seedEnv := *ts.env
+	seedEnv.Store.Root = seededRoot
+	seedEnv.Runs = append([]string(nil), ts.env.Runs...)
+	seedEnv.Run(t, ts.env.Clock.T.Add(time.Hour), sim.NamedProfiles()["seed-item-lost"])
+	seedRun := "/api/v1/runs/" + seedEnv.Runs[len(seedEnv.Runs)-1]
+	seeded := newServer(t, seededRoot, Options{})
+
+	// A store whose last run is a dual-path run (ADR-0017) in which path B drops an item.
+	dualRoot := copyStore(t, ts.root)
+	dualEnv := *ts.env
+	dualEnv.Store.Root = dualRoot
+	dualEnv.Runs = append([]string(nil), ts.env.Runs...)
+	dualEnv.PathB = simExportRecipe(dualEnv.Set.Metadata.EvidenceType)
+	dualEnv.Run(t, ts.env.Clock.T.Add(time.Hour), sim.NamedProfiles()[sim.ExportDropsProfile])
+	dualRun := "/api/v1/runs/" + dualEnv.Runs[len(dualEnv.Runs)-1]
+	dual := newServer(t, dualRoot, Options{})
+
 	wd := newWatchDir(t)
 	watched := newServer(t, ts.root, Options{WatchDir: wd})
 	brokenWD := newWatchDir(t)
@@ -431,6 +466,8 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	publicBad := newServer(t, badLedger, Options{PublicURL: "https://em.example.test"})
 
 	headsGood, headsRolledBack, headsTampered := headStores(t, ts)
+	fixturesRoot, fixturesCorrupt := fixtureStores(t, ts)
+	withFixtures, badFixtures := newServer(t, fixturesRoot, Options{}), newServer(t, fixturesCorrupt, Options{})
 	withHeads, rolledBack, badHeads := newServer(t, headsGood, Options{}), newServer(t, headsRolledBack, Options{}), newServer(t, headsTampered, Options{})
 
 	authed, token := tokenServer(t, ts.root)
@@ -438,8 +475,8 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	cookie := addSession(t, withOIDC, "user-1", "alice@example.com", "Alice")
 	bearer := []string{"Authorization", "Bearer " + token}
 	// Authorisation (ADR-0013): a token without the read scope, and a server with a roles file
-	// with a Quality Reviewer and an External Auditor (no permission until pack-scoped grants).
-	genOnly, err := apitoken.AddScoped(authed.auth.tokens.Path(), "gen-only", fixedNow, time.Time{}, []string{"pack:generate"})
+	// with a Quality Reviewer and an External Auditor with no grants file (no permission).
+	genOnly, err := apitoken.AddScoped(authed.orgs[0].creds.tokens.Path(), "gen-only", fixedNow, time.Time{}, []string{"pack:generate"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,10 +488,30 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	auditor := []string{"Cookie", SessionCookie + "=" + addSession(t, withRoles, "auditor", "", "")}
 	unlisted := []string{"Cookie", SessionCookie + "=" + addSession(t, withRoles, "nobody", "", "")}
 
+	// The alert delivery history (alerts:admin): a Quality Reviewer on a store that has one, a
+	// token with the scope on a store that has none.
+	histRoot := withDeliveryHistory(t, ts.root)
+	withHistory, _, _ := oidcServer(t, histRoot, func(o *Options) {
+		o.RolesFile = writeRoles(t, `{"version":1,"people":[{"subject":"qr","role":"Quality Reviewer"}]}`)
+	})
+	histReviewer := []string{"Cookie", SessionCookie + "=" + addSession(t, withHistory, "qr", "", "")}
+	alertsTok, err := apitoken.AddScoped(authed.orgs[0].creds.tokens.Path(), "alerts", fixedNow, time.Time{}, []string{"alerts:admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alertsBearer := []string{"Authorization", "Bearer " + alertsTok}
+	deliveries := "/api/v1/alerts/deliveries"
+
 	run, report := "/api/v1/runs/"+ts.chat[1], "/api/v1/runs/"+ts.chat[1]+"/report"
 	reportPDF, pack := report+".pdf", run+"/pack"
 	firstIssue := decode[DriftIssuesResponse](t, get(t, good, "/api/v1/drift/issues?status=all")).Issues[0]
 	issueDetail := detailURL(firstIssue.Stream, firstIssue.Signature)
+	changeEvent := changeEventURL(firstIssue.Stream, firstIssue.Signature)
+	changeEventHTML := changeEvent + "&format=html"
+	// A pack of a run that recorded a transition of the issue (chat run 1: suspected) tampered.
+	badIssuePack := copyStore(t, ts.root)
+	flipByte(t, filepath.Join(badIssuePack, "runs", ts.chat[1], evidence.FileCollection), `"items":[{`)
+	tamperedIssue := newServer(t, badIssuePack, Options{})
 	// Page cursors issued by the server, and cursors that name ledger entries the served ledger
 	// does not hold (as from a replaced ledger).
 	nextOf := func(srv *Server, target string) string {
@@ -498,6 +555,13 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		"GET /api/v1/runs/{runId}": {{sample{withOIDC, run, 200}, []string{"Cookie", SessionCookie + "=" + cookie}},
 			{sample{withRoles, run, 200}, reviewer}},
 		"GET /api/v1/streams": {{sample{good, "/api/v1/streams", 304}, etagOfGet(good, "/api/v1/streams")}},
+		"GET /api/v1/alerts/deliveries": {{sample{withHistory, deliveries, 200}, histReviewer},
+			{sample{withHistory, deliveries + "?state=failed&limit=1", 200}, histReviewer},
+			{sample{withHistory, deliveries + "?deliveryId=" + histDeliveredID, 200}, histReviewer},
+			{sample{withHistory, deliveries + "?deliveryId=" + strings.Repeat("0", 32), 404}, histReviewer},
+			{sample{withHistory, deliveries + "?state=lost", 400}, histReviewer},
+			{sample{authed, deliveries, 200}, alertsBearer}, {sample{withRoles, deliveries, 200}, reviewer},
+			{sample{authed, deliveries, 403}, bearer}},
 		// An ETag never turns an error into 304: the ledger is verified first.
 		"GET /api/v1/drift/events": {{sample{good, "/api/v1/drift/events", 304}, etagOfGet(good, "/api/v1/drift/events")},
 			{sample{good, "/api/v1/drift/events", 304}, []string{"If-None-Match", "*"}},
@@ -506,8 +570,18 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			etagOfGet(good, "/api/v1/drift/issues?status=all&cursor="+issuesNext)}},
 		"GET /api/v1/drift/issues/detail": {{sample{good, issueDetail, 304}, etagOfGet(good, issueDetail)},
 			{sample{bad, issueDetail, 503}, []string{"If-None-Match", "*"}}},
-		"GET /api/v1/gaps":    {{sample{gapped, "/api/v1/gaps", 304}, etagOfGet(gapped, "/api/v1/gaps")}},
-		"GET /api/v1/heads":   {{sample{withHeads, "/api/v1/heads", 304}, etagOfGet(withHeads, "/api/v1/heads")}},
+		// The Change Event is computed (ledger and packs verified) before the tag is compared.
+		"GET /api/v1/drift/issues/change-event": {{sample{good, changeEvent, 304}, etagOfGet(good, changeEvent)},
+			{sample{good, changeEventHTML, 304}, etagOfGet(good, changeEventHTML)},
+			{sample{bad, changeEvent, 503}, []string{"If-None-Match", "*"}},
+			{sample{tamperedIssue, changeEvent, 409}, []string{"If-None-Match", "*"}},
+			{sample{withOIDC, changeEvent, 200}, []string{"Cookie", SessionCookie + "=" + cookie}},
+			{sample{withRoles, changeEvent, 200}, reviewer}, {sample{authed, changeEventHTML, 200}, bearer}},
+		"GET /api/v1/gaps":  {{sample{gapped, "/api/v1/gaps", 304}, etagOfGet(gapped, "/api/v1/gaps")}},
+		"GET /api/v1/heads": {{sample{withHeads, "/api/v1/heads", 304}, etagOfGet(withHeads, "/api/v1/heads")}},
+		"GET /api/v1/fixtures": {{sample{withFixtures, "/api/v1/fixtures", 304}, etagOfGet(withFixtures, "/api/v1/fixtures")},
+			{sample{badFixtures, "/api/v1/fixtures", 503}, []string{"If-None-Match", "*"}},
+			{sample{authed, "/api/v1/fixtures", 200}, bearer}, {sample{withRoles, "/api/v1/fixtures", 200}, reviewer}},
 		"GET /api/v1/changes": {{sample{watched, "/api/v1/changes", 304}, etagOfGet(watched, "/api/v1/changes")}},
 		"GET /api/v1/weekly":  {{sample{watched, "/api/v1/weekly?week=2026-W49", 304}, etagOfGet(watched, "/api/v1/weekly?week=2026-W49")}},
 		"GET /api/v1/weekly/report.pdf": {{sample{watched, "/api/v1/weekly/report.pdf?week=2026-W49", 304},
@@ -521,6 +595,49 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{sample{withOIDC, pack, 200}, []string{"Cookie", SessionCookie + "=" + cookie}},
 			{sample{authed, pack, 200}, bearer}},
 	}
+	// External Auditor grants (ADR-0013 §4): a grant token and a signed-in auditor, each with a
+	// grant for one run, and an auditor without a grant, on a server with grants and roles files.
+	grantsFile := filepath.Join(t.TempDir(), "grants.jsonl")
+	grantTok := addGrant(t, grantsFile, grant.Request{Name: "firm-x", Token: true, Runs: []string{ts.chat[1]}})
+	addGrant(t, grantsFile, grant.Request{Name: "aud", Subject: "auditor", Runs: []string{ts.chat[1]}})
+	withGrants, _, _ := oidcServer(t, ts.root, func(o *Options) {
+		o.RolesFile = writeRoles(t, `{"version":1,"people":[{"subject":"auditor","role":"External Auditor"},{"subject":"auditor2","role":"External Auditor"}]}`)
+		o.AuditorGrantsFile = grantsFile
+	})
+	grantBearer := []string{"Authorization", "Bearer " + grantTok}
+	grantAuditor := []string{"Cookie", SessionCookie + "=" + addSession(t, withGrants, "auditor", "", "")}
+	noGrantAuditor := []string{"Cookie", SessionCookie + "=" + addSession(t, withGrants, "auditor2", "", "")}
+	otherRun := "/api/v1/runs/" + ts.chat[0]
+	for op, list := range map[string][]hsample{
+		"GET /api/v1/me": {{sample{withGrants, "/api/v1/me", 200}, grantBearer}, {sample{withGrants, "/api/v1/me", 200}, grantAuditor},
+			{sample{withGrants, "/api/v1/me", 200}, noGrantAuditor}},
+		"GET /api/v1/runs/{runId}": {{sample{withGrants, run, 200}, grantBearer}, {sample{withGrants, run, 200}, grantAuditor},
+			{sample{withGrants, otherRun, 403}, grantBearer}, {sample{withGrants, otherRun, 403}, grantAuditor},
+			{sample{withGrants, run, 403}, noGrantAuditor}},
+		"GET /api/v1/runs/{runId}/report": {{sample{withGrants, report, 200}, grantBearer},
+			{sample{withGrants, otherRun + "/report", 403}, grantBearer}},
+		"GET /api/v1/runs/{runId}/report.pdf": {{sample{withGrants, reportPDF, 200}, grantAuditor},
+			{sample{withGrants, otherRun + "/report.pdf", 403}, grantAuditor}},
+		"GET /api/v1/runs/{runId}/pack": {{sample{withGrants, pack, 200}, grantBearer},
+			{sample{withGrants, otherRun + "/pack", 403}, grantBearer}},
+		"GET /api/v1/streams": {{sample{withGrants, "/api/v1/streams", 403}, grantBearer},
+			{sample{withGrants, "/api/v1/streams", 403}, grantAuditor}},
+	} {
+		withHeaders[op] = append(withHeaders[op], list...)
+	}
+	// Several organisations (ADR-0018): /me names the caller's organisation, and a person's.
+	multi, orgA, orgB := twoOrgs(t, nil)
+	for op, list := range map[string][]hsample{
+		"GET /api/v1/me": {{sample{multi, "/api/v1/me", 200}, []string{"Authorization", "Bearer " + orgA.token}},
+			{sample{multi, "/api/v1/me", 200}, []string{"Authorization", "Bearer " + orgB.grantTok}},
+			{sample{multi, "/api/v1/me", 200}, []string{"Cookie", SessionCookie + "=" + addOrgSession(t, multi, "b", "both")}},
+			{sample{multi, "/api/v1/me", 200}, []string{"Cookie", SessionCookie + "=" + addOrgSession(t, multi, "a", orgA.auditor)}},
+			{sample{multi, "/api/v1/me", 401}, nil}},
+		"GET /api/v1/streams": {{sample{multi, "/api/v1/streams", 200}, []string{"Authorization", "Bearer " + orgB.token}},
+			{sample{multi, "/api/v1/streams?org=a", 400}, []string{"Authorization", "Bearer " + orgB.token}}},
+	} {
+		withHeaders[op] = append(withHeaders[op], list...)
+	}
 	samples := map[string][]sample{
 		"GET /api/v1/packs/preview": {{good, preview, 200}, {gapped, preview, 200}, {tampered, preview, 200},
 			{good, preview + "&streams=" + chatStream, 200},
@@ -533,15 +650,19 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{good, "/api/v1/packs/preview?from=2026-12-02T00:00:00Z&to=2026-12-02T00:00:00Z", 400},
 			{good, preview + "&streams=nope", 400}, {good, preview + "&streams=" + chatStream + "," + chatStream, 400},
 			{good, preview + "&streams=", 400}, {bad, preview, 503}},
-		"GET /api/v1/me":           {{good, "/api/v1/me", 200}, {withOIDC, "/api/v1/me", 401}},
-		"GET /api/v1/health":       {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
-		"GET /api/v1/openapi.yaml": {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},
-		"GET /api/v1/streams":      {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}},
+		"GET /api/v1/me": {{good, "/api/v1/me", 200}, {withOIDC, "/api/v1/me", 401}},
+		// Without authentication a caller has read only, so the delivery history is refused.
+		"GET /api/v1/alerts/deliveries": {{good, deliveries, 403}},
+		"GET /api/v1/health":            {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
+		"GET /api/v1/openapi.yaml":      {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},
+		"GET /api/v1/streams":           {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}, {seeded, "/api/v1/streams", 200}},
 		"GET /api/v1/runs": {{good, "/api/v1/runs", 200}, {good, "/api/v1/runs?limit=2", 200}, {good, "/api/v1/runs?verdict=FAIL&limit=1", 200},
+			{seeded, "/api/v1/runs?verdict=SEED_INCOMPLETE", 200},
 			{good, "/api/v1/runs?limit=999", 400}, {bad, "/api/v1/runs", 503}},
 		"GET /api/v1/runs/{runId}": {{good, run, 200}, {tampered, "/api/v1/runs/" + ts.chat[0], 200}, {good, "/api/v1/runs/run_x", 400},
+			{seeded, seedRun, 200}, {dual, dualRun, 200},
 			{good, "/api/v1/runs/run_0123456789abcdef0123456789abcdef", 404}, {bad, run, 503}, {noTrust, run, 503}},
-		"GET /api/v1/runs/{runId}/report": {{good, report, 200}, {tampered, "/api/v1/runs/" + ts.chat[0] + "/report", 409},
+		"GET /api/v1/runs/{runId}/report": {{good, report, 200}, {dual, dualRun + "/report", 200}, {tampered, "/api/v1/runs/" + ts.chat[0] + "/report", 409},
 			{good, "/api/v1/runs/run_x/report", 400}, {good, "/api/v1/runs/run_0123456789abcdef0123456789abcdef/report", 404},
 			{bad, report, 503}, {noTrust, report, 503}},
 		"GET /api/v1/runs/{runId}/report.pdf": {{good, reportPDF, 200}, {tampered, "/api/v1/runs/" + ts.chat[0] + "/report.pdf", 409},
@@ -564,12 +685,22 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{good, "/api/v1/drift/issues/detail", 400}, {good, "/api/v1/drift/issues/detail?stream=x", 400},
 			{good, issueDetail + "&x=1", 400}, {good, detailURL(firstIssue.Stream, "MEAN-001|x|y||z"), 404},
 			{good, detailURL("x", firstIssue.Signature), 404}, {bad, issueDetail, 503}, {noTrust, issueDetail, 503}},
+		"GET /api/v1/drift/issues/change-event": {{good, changeEvent, 200}, {good, changeEventHTML, 200},
+			{good, changeEvent + "&format=json", 200}, {watched, changeEvent, 200}, {gapped, changeEvent, 200},
+			{tampered, changeEvent, 200}, // chat run 0 is the baseline, not a run that recorded a transition
+			{good, changeEvent + "&format=pdf", 400}, {good, "/api/v1/drift/issues/change-event", 400},
+			{good, "/api/v1/drift/issues/change-event?stream=x", 400}, {good, changeEvent + "&x=1", 400},
+			{good, changeEventURL(firstIssue.Stream, "MEAN-001|x|y||z"), 404}, {good, changeEventURL("x", firstIssue.Signature), 404},
+			{tamperedIssue, changeEvent, 409}, {tamperedIssue, changeEventHTML, 409},
+			{bad, changeEvent, 503}, {noTrust, changeEvent, 503}, {brokenWatch, changeEvent, 503}},
 		"GET /api/v1/gaps": {{gapped, "/api/v1/gaps", 200}, {good, "/api/v1/gaps", 200},
 			{gapped, "/api/v1/gaps?limit=1", 200}, {gapped, "/api/v1/gaps?limit=1&cursor=" + gapsNext, 200},
 			{good, "/api/v1/gaps?cursor=" + gapsNext, 409}, {gapped, "/api/v1/gaps?cursor=" + eventsNext, 400},
 			{good, "/api/v1/gaps?limit=0", 400}, {good, "/api/v1/gaps?x=1", 400}, {bad, "/api/v1/gaps", 503}},
 		"GET /api/v1/heads": {{good, "/api/v1/heads", 200}, {withHeads, "/api/v1/heads", 200}, {rolledBack, "/api/v1/heads", 200},
 			{badHeads, "/api/v1/heads", 503}, {bad, "/api/v1/heads", 503}, {good, "/api/v1/heads?x=1", 400}},
+		"GET /api/v1/fixtures": {{withFixtures, "/api/v1/fixtures", 200}, {good, "/api/v1/fixtures", 200},
+			{bad, "/api/v1/fixtures", 200}, {badFixtures, "/api/v1/fixtures", 503}, {good, "/api/v1/fixtures?x=1", 400}},
 		"GET /api/v1/changes": {{watched, "/api/v1/changes", 200}, {watched, "/api/v1/changes?limit=1", 200},
 			{watched, "/api/v1/changes?candidates=true&source=example-spec", 200}, {watched, "/api/v1/changes?before=1", 200},
 			{good, "/api/v1/changes", 404}, {watched, "/api/v1/changes?limit=0", 400}, {watched, "/api/v1/changes?candidates=yes", 400},
@@ -699,8 +830,11 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			if smp.status == http.StatusForbidden {
 				p := problem(t, rec, http.StatusForbidden, ProblemForbidden)
 				wantAuth := ""
-				if smp.server == authed {
-					wantAuth = `Bearer error="insufficient_scope", scope="read"`
+				switch {
+				case smp.server == authed:
+					wantAuth = fmt.Sprintf(`Bearer error="insufficient_scope", scope="%s"`, routePerm(good, op))
+				case smp.server == withGrants && len(smp.hdr) == 2 && smp.hdr[0] == "Authorization":
+					wantAuth = `Bearer error="insufficient_scope"` // a grant token: no scope opens the resource
 				}
 				if got := rec.Header().Get("WWW-Authenticate"); got != wantAuth {
 					t.Errorf("%s (%s): 403 WWW-Authenticate %q, want %q (%s)", op, smp.path, got, wantAuth, p.Detail)
@@ -757,4 +891,15 @@ func TestContractValidatorRejects(t *testing.T) {
 			t.Errorf("string accepted as %s", ty)
 		}
 	}
+}
+
+// routePerm is the permission of the operation "METHOD /path".
+func routePerm(s *Server, op string) string {
+	m, p, _ := strings.Cut(op, " ")
+	for _, r := range s.routes {
+		if strings.EqualFold(r.Method, m) && r.Pattern == p {
+			return string(r.Perm)
+		}
+	}
+	return ""
 }

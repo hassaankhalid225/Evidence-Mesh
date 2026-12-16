@@ -293,23 +293,6 @@ func TestPackDownloadRefused(t *testing.T) {
 	})
 }
 
-func TestPackPathAllowed(t *testing.T) {
-	hex64 := strings.Repeat("ab", 32)
-	for _, p := range []string{evidence.FilePlan, evidence.FileManifestTS, evidence.FileTSARoot, evidence.FileKeyHistory,
-		evidence.FileVerifyGuide, "keys/abc.pub.pem", "captures/ab/" + hex64} {
-		if !packPathAllowed(p) {
-			t.Errorf("%s refused", p)
-		}
-	}
-	for _, p := range []string{"", ".", "../plan.json", "plan.json/x", "notes.txt", "keys/abc.pem", "keys/x/abc.pub.pem",
-		"captures/" + hex64, "captures/cd/" + hex64, "captures/ab/" + strings.ToUpper(hex64), "captures/ab/" + hex64 + "/x",
-		"tsa/other.pem", "keys/../plan.json"} {
-		if packPathAllowed(p) {
-			t.Errorf("%s allowed", p)
-		}
-	}
-}
-
 func TestReportPDF(t *testing.T) {
 	ts := newTestStore(t)
 	s := newServer(t, ts.root, Options{})
@@ -317,7 +300,7 @@ func TestReportPDF(t *testing.T) {
 	target := "/api/v1/runs/" + run + "/report.pdf"
 	body := checkDownload(t, get(t, s, target), mediaPDF, run+"-report.pdf")
 	// The same data as the HTML report: report.Build with the server's trust inputs and clock.
-	opts, _, p := s.verifyOptions()
+	opts, _, p := s.orgs[0].verifyOptions()
 	if p != nil {
 		t.Fatal(p)
 	}

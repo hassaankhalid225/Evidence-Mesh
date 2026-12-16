@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 	"github.com/hassaankhalid225/evidence-mesh/internal/report/pdf"
 )
@@ -35,6 +36,11 @@ func RenderPDF(d *Data) ([]byte, error) {
 	warningsBox(doc, d.Warnings, "Supply the publisher's key and a trusted TSA root to ")
 	verdict := string(m.Results.Verdict)
 	doc.Badge(pdf.Plain("Recorded test result:"), verdict, verdictColor(d.VerdictClass))
+	crit := d.CriteriaSummary
+	if len(d.Criteria) > 0 {
+		crit += " Criterion by criterion in section E."
+	}
+	doc.Para(pdf.Line(pdf.B("Assessment of compliance with acceptance criteria: "), pdf.T(crit)))
 	st := m.Results.Stats
 	findings := strconv.Itoa(len(d.Findings))
 	label := "findings"
@@ -69,8 +75,11 @@ func RenderPDF(d *Data) ([]byte, error) {
 		{Key: "Collector", Value: pdf.Plain(m.Versions.Collector)},
 		{Key: "Rule set", Value: pdf.Line(pdf.T(m.Versions.RuleSet+" (catalogue "), pdf.M(shorten(d.Plan.RuleCatalogueHash, 16)), pdf.T(")"))},
 		{Key: "Normalisers", Value: pdf.Plain(strings.Join(m.Versions.Normalizers, ", "))},
-		{Key: "Recipe", Value: pdf.Plain(fmt.Sprintf("%s — method %s, page size %d, include deleted %t, include history %t, download content %t",
-			r.Name, r.Method, r.PageSize, r.IncludeDeleted, r.IncludeHistory, r.DownloadContent))},
+		{Key: "Recipe", Value: pdf.Plain(recipeLine(r))},
+	}
+	if b := m.PathB; b != nil {
+		cfg[len(cfg)-1].Key = "Recipe (path A)"
+		cfg = append(cfg, pdf.KV{Key: "Recipe (path B)", Value: pdf.Plain(recipeLine(b.Recipe))})
 	}
 	for _, k := range sortedKeys(m.Configuration.APIMeta) {
 		cfg = append(cfg, pdf.KV{Key: "API: " + k, Value: pdf.Line(pdf.M(m.Configuration.APIMeta[k]))})
@@ -81,7 +90,31 @@ func RenderPDF(d *Data) ([]byte, error) {
 	for _, k := range sortedKeys(m.Configuration.Environment) {
 		cfg = append(cfg, pdf.KV{Key: "Environment: " + k, Value: pdf.Plain(m.Configuration.Environment[k])})
 	}
+	for _, r := range append(append([]ConfigRow(nil), d.BuildRows...), d.TSARows...) {
+		v := pdf.Plain(r.Value)
+		if r.Mono {
+			v = pdf.Line(pdf.M(r.Value))
+		}
+		cfg = append(cfg, pdf.KV{Key: r.Key, Value: v})
+	}
 	doc.KeyValues(cfg)
+	if len(d.BuildRows)+len(d.TSARows) > 0 {
+		doc.Para(pdf.Plain("The build, its dependency modules and the time-stamp authority are configuration fingerprint components " +
+			"(build, dependencies, tsa), recomputed offline by check V16; the TSA identity is read again from the plan's time-stamp " +
+			"token. A changed build or dependency module is reported as our change in drift tracking; a changed TSA is not, as it " +
+			"cannot change what a run collects."))
+	}
+	if len(d.Scopes) > 0 {
+		doc.Heading(pdf.Plain("Provider identities and scopes (least privilege)"))
+		st := pdf.Table{Columns: []pdf.Column{{Header: "Role", Width: 0.7}, {Header: "Identity", Width: 1.6},
+			{Header: "Declared scopes", Width: 1.6}, {Header: "Granted scopes", Width: 1.6}, {Header: "Warning", Width: 1.3}}}
+		for _, r := range d.Scopes {
+			st.Rows = append(st.Rows, []pdf.Text{pdf.Plain(r.Role), pdf.Plain(r.Identity), pdf.Line(pdf.M(r.Declared)),
+				pdf.Line(pdf.M(r.Granted)), pdf.Plain(orText(r.Excess, "—"))})
+		}
+		doc.Table(st)
+		doc.Para(pdf.Plain(d.ScopeNote))
+	}
 
 	doc.Section("C. Acceptance criteria (pre-registered) and error categories",
 		[]string{"FSR Code 24.8.1–24.8.2", "FSR Code 24.12.2 f, i", "FSR-G-218 7.3.3", "FSR-G-218 5.1.3"})
@@ -89,6 +122,30 @@ func RenderPDF(d *Data) ([]byte, error) {
 		pdf.T(", before any result existed. Offline check V07 confirms the order.")))
 	doc.List(plainList(d.Plan.Acceptance), true)
 	doc.Para(pdf.Plain("A 100% criterion is used because the dataset is purpose-built with known ground truth."))
+	doc.Heading(pdf.Plain("Per-assertion acceptance criteria"))
+	if len(d.Criteria) > 0 {
+		doc.Para(pdf.Line(pdf.T("One explicit criterion per assertion, pre-registered in the signed plan (criteria version "),
+			pdf.M(d.Plan.AssertionCriteria.Version), pdf.T("), derived from the fixture, the recipe, the rule catalogue and the customer "+
+				"requirement profile below. A finding covered by a documented known limitation does not count against a criterion. "+
+				"The verdict above follows the verdict policy; the criteria never change it.")))
+		doc.Small(pdf.Plain(evidence.PurposeBuiltNote))
+		doc.Para(pdf.Plain("Customer requirement profile: " + d.CriteriaProfile))
+		ct := pdf.Table{Columns: []pdf.Column{{Header: "ID", Width: 1.5}, {Header: "Criterion", Width: 4}, {Header: "Applies to", Width: 1.2},
+			{Header: "Source", Width: 1.1}}}
+		for _, c := range d.Criteria {
+			text := pdf.Line(pdf.T(c.Text))
+			if c.PurposeBuilt {
+				text = append(text, pdf.T(" (100% criterion: purpose-built dataset)").In(pdf.Muted))
+			}
+			if c.Requirement != "" {
+				text = append(text, pdf.T("\nCustomer requirement: "+c.Requirement).In(pdf.Muted))
+			}
+			ct.Rows = append(ct.Rows, []pdf.Text{pdf.Line(pdf.M(c.ID)), text, pdf.Plain(c.Population), pdf.Plain(c.Source)})
+		}
+		doc.Table(ct)
+	} else {
+		doc.Para(pdf.Plain(d.CriteriaSummary))
+	}
 	doc.Heading(pdf.Plain("Error categories covered by the rules"))
 	cats := pdf.Table{Columns: []pdf.Column{{Header: "Category", Width: 1}, {Header: "Rules", Width: 2}}}
 	for _, c := range d.Categories {
@@ -100,8 +157,8 @@ func RenderPDF(d *Data) ([]byte, error) {
 		lt := pdf.Table{Columns: []pdf.Column{{Header: "ID", Width: 1}, {Header: "Rule", Width: 0.9}, {Header: "Scope", Width: 1.1},
 			{Header: "Reason", Width: 2.2}, {Header: "Source", Width: 1.8}}}
 		for _, l := range d.Plan.Limitations {
-			lt.Rows = append(lt.Rows, []pdf.Text{pdf.Plain(l.ID), pdf.Plain(l.Rule), pdf.Plain(strings.TrimSpace(l.Kind + " " + l.Field)),
-				pdf.Plain(l.Reason), pdf.Line(pdf.M(l.Source))})
+			lt.Rows = append(lt.Rows, []pdf.Text{pdf.Plain(l.ID), pdf.Plain(l.Rule), pdf.Plain(l.Scope()),
+				pdf.Plain(l.Reason), pdf.Line(pdf.M(l.Cite()))})
 		}
 		doc.Table(lt)
 	} else {
@@ -127,36 +184,85 @@ func RenderPDF(d *Data) ([]byte, error) {
 	doc.Box(pdf.ToDo, pdf.Line(pdf.B("To be completed by the recipient: "), pdf.T("end-user requirements this test is used against; "+
 		"person(s) reviewing these results; independent review and sign-off. EvidenceMesh does not fill these in.")))
 
-	doc.Section("E. Results", []string{"FSR Code 24.12.2 g, i, j", "ISO/IEC 17025 7.2.2.4 c", "SWGDE 18-Q-001 §6"})
+	doc.Section("E. Results", []string{"FSR Code 24.12.2 g, i, j", "FSR Code 24.3.8 h", "ISO/IEC 17025 7.2.2.4 c, d", "SWGDE 18-Q-001 §6"})
 	doc.KeyValues([]pdf.KV{
 		{Key: "Verdict", Value: pdf.Line(pdf.B(verdict).In(verdictColor(d.VerdictClass)))},
 		{Key: "Items expected / collected / matched", Value: pdf.Plain(fmt.Sprintf("%d / %d / %d", st.ExpectedItems, st.CollectedItems, st.MatchedItems))},
 		{Key: "Child objects expected / matched", Value: pdf.Plain(fmt.Sprintf("%d / %d", st.ExpectedChildren, st.MatchedChildren))},
 		{Key: "API requests", Value: pdf.Plain(strconv.Itoa(m.Counts.Requests))},
 	})
+	doc.Heading(pdf.Plain("Assessment of compliance with acceptance criteria"))
+	doc.Para(pdf.Plain(d.CriteriaSummary))
+	if len(d.Criteria) > 0 {
+		at := pdf.Table{Columns: []pdf.Column{{Header: "ID", Width: 1.5}, {Header: "Assertion", Width: 3.4}, {Header: "Threshold", Width: 0.9},
+			{Header: "Findings outside limitations", Width: 0.9, Align: pdf.Right}, {Header: "Covered by limitations", Width: 0.9, Align: pdf.Right},
+			{Header: "Outcome", Width: 1}}}
+		for _, c := range d.Criteria {
+			assertion := pdf.Line(pdf.T(c.Assertion))
+			if len(c.Subjects) > 0 {
+				assertion = append(assertion, pdf.T("\n"), pdf.M(strings.Join(c.Subjects, "; ")).In(pdf.Muted))
+			}
+			at.Rows = append(at.Rows, []pdf.Text{pdf.Line(pdf.M(c.ID)), assertion, pdf.Plain(c.Threshold), pdf.Plain(strconv.Itoa(c.Findings)),
+				pdf.Plain(strconv.Itoa(c.Covered)), pdf.Line(criterionSpan(c.Status))})
+		}
+		doc.Table(at)
+		doc.Small(pdf.Plain("Computed from the results by the explicit rules of criteria version " + d.Plan.AssertionCriteria.Version +
+			" and recomputed offline by check V20. A criterion is met when its findings outside documented known limitations do not exceed " +
+			"its threshold; when the seeded ground truth is not proven intact (SEED_INCOMPLETE), no criterion is assessed."))
+	}
+	if len(d.Paths) > 0 {
+		doc.Heading(pdf.Plain("Dual official-path results"))
+		doc.Para(pdf.Plain("Both paths were collected in this run and reconciled against the same ground truth by the same rules; the two " +
+			"paths were then compared with each other. The verdict above is the worst of the two path verdicts and the cross-path verdict."))
+		pt := pdf.Table{Columns: []pdf.Column{{Header: "Path", Width: 0.6}, {Header: "Recipe (method)", Width: 2.2}, {Header: "Verdict", Width: 1.2},
+			{Header: "Items expected / collected / matched", Width: 1.6, Align: pdf.Right}, {Header: "Fields compared", Width: 1, Align: pdf.Right},
+			{Header: "Findings outside limitations", Width: 1.1, Align: pdf.Right}}}
+		for _, p := range d.Paths {
+			pt.Rows = append(pt.Rows, []pdf.Text{pdf.Plain(p.Path), pdf.Line(pdf.M(p.Recipe + " (" + p.Method + ")")),
+				pdf.Line(pdf.B(p.Verdict).In(verdictColor(p.VerdictClass))),
+				pdf.Plain(fmt.Sprintf("%d / %d / %d", p.Expected, p.Collected, p.Matched)), pdf.Plain(strconv.Itoa(p.Fields)),
+				pdf.Plain(strconv.Itoa(p.Findings))})
+		}
+		doc.Table(pt)
+		doc.Para(pdf.Plain(d.CrossPath))
+		doc.Small(pdf.Plain("Each finding below names its path. A path-B finding links the request rows of path B's collection " +
+			"(collection.json, field pathB); a cross-path finding cites the capture of the observation it compares."))
+	}
+	if d.Seed != "" {
+		doc.Heading(pdf.Plain("Seed verification"))
+		doc.Para(pdf.Plain(d.Seed))
+		if len(d.SeedIssues) > 0 {
+			doc.List(plainList(d.SeedIssues), false)
+		}
+	}
 	doc.Heading(pdf.Plain("Findings"))
 	if len(d.Findings) > 0 {
 		ft := pdf.Table{Columns: []pdf.Column{{Header: "Rule", Width: 1.25}, {Header: "Severity", Width: 0.9}, {Header: "Category", Width: 1.1},
-			{Header: "Subject", Width: 1.5}, {Header: "Expected", Width: 1.2}, {Header: "Observed", Width: 1.2}, {Header: "Explanation", Width: 2}}}
+			{Header: "Subject", Width: 1.5}, {Header: "Expected", Width: 1.2}, {Header: "Observed", Width: 1.2}, {Header: "Explanation", Width: 2},
+			{Header: "Evidence", Width: 1.3}}}
 		for _, f := range d.Findings {
 			rule := d.Rules[f.Rule]
 			ft.Rows = append(ft.Rows, []pdf.Text{
-				pdf.Line(pdf.T(f.Rule+"\n"), pdf.T(rule.Name).In(pdf.Muted)),
+				ruleCell(f, rule),
 				pdf.Line(severitySpan(f.Severity)),
-				pdf.Plain(string(rule.Category)),
+				pdf.Plain(category(f)),
 				pdf.Line(pdf.M(subject(f))), pdf.Line(pdf.M(f.Expected)), pdf.Line(pdf.M(f.Observed)),
 				pdf.Plain(f.Explanation),
+				pdf.Line(pdf.M(evidenceLinks(f))),
 			})
 		}
 		doc.Table(ft)
+		doc.Para(pdf.Plain("Evidence: the request rows of collection.json (by sequence number) and the raw provider response (captures/, by SHA-256) behind each finding. A missing item links every request made for its container."))
 	} else {
 		doc.Para(pdf.Plain("No findings: every expected item and child object was returned and matched under the declared comparison modes."))
 	}
 	doc.Heading(pdf.Plain("Findings covered by documented limitations"))
 	if len(d.Limited) > 0 {
-		lt := pdf.Table{Columns: []pdf.Column{{Header: "Rule", Width: 1}, {Header: "Limitation", Width: 1.2}, {Header: "Subject", Width: 1.8}, {Header: "Explanation", Width: 2.5}}}
+		lt := pdf.Table{Columns: []pdf.Column{{Header: "Rule", Width: 1}, {Header: "Limitation", Width: 1.2}, {Header: "Subject", Width: 1.8}, {Header: "Explanation", Width: 2.5},
+			{Header: "Evidence", Width: 1.3}}}
 		for _, f := range d.Limited {
-			lt.Rows = append(lt.Rows, []pdf.Text{pdf.Plain(f.Rule), pdf.Plain(f.Limitation), pdf.Line(pdf.M(subject(f))), pdf.Plain(f.Explanation)})
+			lt.Rows = append(lt.Rows, []pdf.Text{pdf.Plain(strings.TrimSpace(f.Rule + "\n" + pathTag(f))), pdf.Plain(f.Limitation), pdf.Line(pdf.M(subject(f))), pdf.Plain(f.Explanation),
+				pdf.Line(pdf.M(evidenceLinks(f)))})
 		}
 		doc.Table(lt)
 	} else {
@@ -179,166 +285,6 @@ func RenderPDF(d *Data) ([]byte, error) {
 		"Where they differ, the signed pack is authoritative. " + m.Verification))
 	renderingNote(doc)
 	return finishPDF(doc, "run report")
-}
-
-// RenderPeriodPDF renders the period report as PDF.
-func RenderPeriodPDF(d *PeriodData) ([]byte, error) {
-	idx := d.Index
-	doc := pdf.New(pdf.Meta{
-		Title:   "Period Validation Evidence Report — " + idx.PeriodFrom + " to " + idx.PeriodTo,
-		Subject: "Repeated known-answer testing of cloud evidence collection",
-		Header:  "EvidenceMesh · Period Validation Evidence Report · pack " + idx.BundleID,
-		Footer: "Test results for the recipient's own method validation or verification. This report is a readable view " +
-			"of the signed period pack; where they differ, the signed pack is authoritative.",
-		Created: parseTime(d.GeneratedAt),
-	})
-	doc.Title("Period Validation Evidence Report")
-	doc.Subtitle(pdf.Line(pdf.T("Repeated known-answer testing of cloud evidence collection · "+utcDay(idx.PeriodFrom)+" → "+utcDay(idx.PeriodTo)+" · Pack "),
-		pdf.M(idx.BundleID)))
-	doc.Box(pdf.Notice, pdf.Line(pdf.B("What this report is. "), pdf.T(idx.Wording+
-		" Each run is a known-answer test with its own signed pack and its own report; this report summarises every run of the period."+
-		" Any conclusion about fitness for purpose belongs to the recipient's own validation or verification process.")))
-	warningsBox(doc, d.Warnings, "Supply the publisher's root key, a trusted TSA root and the publisher's key history to ")
-	gapColor := pdf.Color{}
-	if d.Totals.GapSlots > 0 {
-		gapColor = pdf.Fail
-	}
-	doc.Stats([]pdf.Stat{
-		{Value: strconv.Itoa(d.Totals.Runs), Label: "runs in the period"},
-		{Value: fmt.Sprintf("%d / %d / %d / %d", d.Totals.Pass, d.Totals.Warn, d.Totals.Fail, d.Totals.Inconclusive), Label: "pass / warn / fail / inconclusive"},
-		{Value: strconv.Itoa(len(d.Events)), Label: "drift state changes"},
-		{Value: strconv.Itoa(len(d.Open)), Label: "drift issues open at period end"},
-		{Value: strconv.Itoa(d.Totals.GapSlots), Label: "scheduled slots without a run", Color: gapColor},
-	})
-
-	doc.Section("A. Completeness of this record", []string{"SWGDE 18-Q-001 5.1.2.4", "Per-run clause maps: see each run's report"})
-	doc.Para(pdf.Line(pdf.T("This pack contains "), pdf.B("every run"), pdf.T(" recorded in the publisher's hash-chained drift ledger between "+
-		utcDay(idx.PeriodFrom)+" and "+utcDay(idx.PeriodTo)+" for the streams below, whatever its result. The offline verifier recomputed the run list, "+
-		"the per-stream counts, the drift history and the open issues from the ledger itself (checks P05 and P06). A run cannot be left out of this "+
-		"pack without verification failing.")))
-	doc.Para(pdf.Plain("Streams that did not run during the period are listed with zero runs, so a test that stopped is visible rather than missing."))
-	doc.Heading(pdf.Plain("Scheduled slots without a run"))
-	doc.Para(pdf.Plain("The scheduler records in the same ledger every scheduled slot that got no run: slots missed while the scheduler was not running, " +
-		"slots skipped because the previous run had not finished, and slots whose run failed for good. These records are included and recomputed " +
-		"like the runs (P05), so a missing day is shown, not hidden."))
-	if len(d.Gaps) > 0 {
-		gt := pdf.Table{Columns: []pdf.Column{{Header: "Stream", Width: 1.6}, {Header: "Slots", Width: 1.6}, {Header: "Count", Width: 0.6, Align: pdf.Right},
-			{Header: "Reason", Width: 1.4}, {Header: "Detail", Width: 1.3}, {Header: "Recorded", Width: 1.2}}}
-		for _, g := range d.Gaps {
-			slots := utcDay(g.From)
-			if g.From != g.To {
-				slots += " → " + utcDay(g.To)
-			}
-			gt.Rows = append(gt.Rows, []pdf.Text{pdf.Line(pdf.M(g.Stream)), pdf.Line(pdf.M(slots)), pdf.Plain(strconv.Itoa(g.Slots)),
-				pdf.Plain(gapReason(g.Reason)), pdf.Plain(g.Detail), pdf.Line(pdf.M(utcDay(g.RecordedAt)))})
-		}
-		doc.Table(gt)
-	} else {
-		doc.Para(pdf.Plain("None: no scheduled slot without a run was recorded in this period."))
-	}
-	if d.Continuity != "" {
-		doc.Para(pdf.Line(pdf.B("Continuity checked (P10):").In(pdf.Pass), pdf.T(" "+d.Continuity+".")))
-	} else {
-		doc.Box(pdf.ToDo, pdf.Line(pdf.T("Continuity with an earlier period pack was not checked. Verify with "), pdf.M("emverify --previous <earlier pack>"),
-			pdf.T(" to show that no run recorded in an earlier pack has disappeared.")))
-	}
-	switch {
-	case d.Heads != "" && d.HeadsWarning:
-		doc.Para(pdf.Line(pdf.B("Published ledger heads (P11):").In(pdf.Warn), pdf.T(" "+d.Heads+".")))
-	case d.Heads != "":
-		doc.Para(pdf.Line(pdf.B("Published ledger heads checked (P11):").In(pdf.Pass), pdf.T(" "+d.Heads+".")))
-	default:
-		doc.Box(pdf.ToDo, pdf.Line(pdf.T("Published ledger heads were not checked. Verify with "), pdf.M("emverify --heads <published heads file>"),
-			pdf.T(" to show that the ledger was not rebuilt after a head was published.")))
-	}
-
-	doc.Section("B. Results by stream", []string{"SWGDE 18-Q-001 5.1.2.4"})
-	doc.Para(pdf.Plain("A stream is one provider, evidence type, fixture set and collection recipe, tested repeatedly."))
-	stt := pdf.Table{Columns: []pdf.Column{{Header: "Stream", Width: 2.3}, {Header: "Runs", Width: 0.75, Align: pdf.Right},
-		{Header: "Pass", Width: 0.75, Align: pdf.Right}, {Header: "Warn", Width: 0.75, Align: pdf.Right}, {Header: "Fail", Width: 0.75, Align: pdf.Right},
-		{Header: "Inconcl.", Width: 0.95, Align: pdf.Right}, {Header: "Distribution", Width: 1.5}, {Header: "Open drift", Width: 0.85, Align: pdf.Right},
-		{Header: "Slots without a run", Width: 0.95, Align: pdf.Right}, {Header: "First / last run", Width: 1.9}}}
-	for _, s := range d.Streams {
-		mute := func(t string) pdf.Span {
-			if s.Quiet {
-				return pdf.T(t).In(pdf.Muted)
-			}
-			return pdf.T(t)
-		}
-		dist, firstLast := "no run in this period", "–"
-		if !s.Quiet {
-			dist = distribution(s.Pass, s.Warn, s.Fail, s.Inconclusive, s.Runs)
-			firstLast = utcDay(s.FirstRun) + "\n" + utcDay(s.LastRun)
-		}
-		stt.Rows = append(stt.Rows, []pdf.Text{pdf.Line(pdf.M(s.Stream)), pdf.Line(mute(strconv.Itoa(s.Runs))), pdf.Line(mute(strconv.Itoa(s.Pass))),
-			pdf.Line(mute(strconv.Itoa(s.Warn))), pdf.Line(mute(strconv.Itoa(s.Fail))), pdf.Line(mute(strconv.Itoa(s.Inconclusive))), pdf.Line(mute(dist)),
-			pdf.Line(badCount(s.OpenIssues)), pdf.Line(badCount(s.GapSlots)), pdf.Line(pdf.M(firstLast))})
-	}
-	doc.Table(stt)
-
-	doc.Section("C. Drift: provider behaviour changes detected", []string{"SWGDE 18-Q-001 5.1.2.4"})
-	doc.Para(pdf.Plain("A difference that appears in one run is suspected; when it persists in consecutive runs it is confirmed; when it disappears it is " +
-		"resolved; a difference that keeps coming and going is flaky. Inconclusive runs are not counted. The state machine and its thresholds are " +
-		"recorded in the ledger."))
-	if len(d.Events) > 0 {
-		et := pdf.Table{Columns: []pdf.Column{{Header: "Time", Width: 1.3}, {Header: "Stream", Width: 1.6}, {Header: "Rule", Width: 0.9},
-			{Header: "Subject", Width: 1.6}, {Header: "Change", Width: 1.5}, {Header: "Our configuration", Width: 1.3}}}
-		for _, e := range d.Events {
-			change := pdf.Text{}
-			if e.From != "" {
-				change = append(change, statusSpan(string(e.From)), pdf.T(" → "))
-			}
-			change = append(change, statusSpan(string(e.To)))
-			cfg := pdf.Line(pdf.T("unchanged"))
-			if len(e.ConfigChanged) > 0 {
-				cfg = pdf.Line(pdf.B("changed: " + strings.Join(e.ConfigChanged, ", ")).In(pdf.Warn))
-			}
-			et.Rows = append(et.Rows, []pdf.Text{pdf.Line(pdf.M(utcDay(e.At))), pdf.Line(pdf.M(e.Stream)), pdf.Plain(e.Rule), pdf.Line(pdf.M(e.Signature)), change, cfg})
-		}
-		doc.Table(et)
-		doc.Small(pdf.Plain(`"Our configuration: unchanged" means none of EvidenceMesh's own components (engine, rules, collector, fixture, recipe, ` +
-			"environment) changed between the runs, so the change came from the provider side."))
-	} else {
-		doc.Para(pdf.Plain("No drift state changes in this period."))
-	}
-	doc.Heading(pdf.Plain("Open at the end of the period"))
-	if len(d.Open) > 0 {
-		ot := pdf.Table{Columns: []pdf.Column{{Header: "Stream", Width: 1.6}, {Header: "Rule", Width: 0.9}, {Header: "Subject", Width: 1.6},
-			{Header: "Status", Width: 1}, {Header: "First seen in run", Width: 1.6}, {Header: "Consecutive runs", Width: 0.9, Align: pdf.Right}}}
-		for _, i := range d.Open {
-			ot.Rows = append(ot.Rows, []pdf.Text{pdf.Line(pdf.M(i.Stream)), pdf.Plain(i.Rule), pdf.Line(pdf.M(i.Signature)), pdf.Line(statusSpan(string(i.Status))),
-				pdf.Line(pdf.M(i.FirstSeen)), pdf.Plain(strconv.Itoa(i.Consecutive))})
-		}
-		doc.Table(ot)
-	} else {
-		doc.Para(pdf.Plain("None: no drift issue was open at " + utcDay(idx.PeriodTo) + "."))
-	}
-
-	doc.Section("D. Every run in the period", nil)
-	rt := pdf.Table{Columns: []pdf.Column{{Header: "Time (RFC 3161)", Width: 1.25}, {Header: "Stream", Width: 1.9}, {Header: "Run", Width: 1.6},
-		{Header: "Result", Width: 0.9}, {Header: "Findings", Width: 0.65, Align: pdf.Right}, {Header: "Rules", Width: 1.3}}}
-	for _, r := range d.Runs {
-		rt.Rows = append(rt.Rows, []pdf.Text{pdf.Line(pdf.M(utcDay(r.At))), pdf.Line(pdf.M(r.Stream)), pdf.Line(pdf.M(r.RunID)),
-			pdf.Line(pdf.B(string(r.Verdict)).In(verdictColor(r.VerdictClass))), pdf.Plain(strconv.Itoa(r.Findings)), pdf.Plain(r.Rules)})
-	}
-	doc.Table(rt)
-	doc.Small(pdf.Line(pdf.T("Each run's full results, raw provider responses and per-run report are in "), pdf.M("runs/<run>/"),
-		pdf.T(" of the period pack. Findings covered by documented provider limitations are not counted here.")))
-
-	doc.Section("E. Integrity of this period pack", nil)
-	doc.Para(pdf.Line(pdf.T("The checks below were run offline when this report was generated. Anyone can repeat them with "), pdf.M("emverify"),
-		pdf.T(" or by following "), pdf.M("docs/methodology/VERIFYING_EVIDENCE.md"), pdf.T(` (section "Period Validation Evidence Packs").`)))
-	doc.Table(checksTable(d.Verify.Checks))
-	doc.KeyValues([]pdf.KV{
-		{Key: "Index signed and time-stamped", Value: pdf.Line(pdf.M(utcDay(d.BundleTime)))},
-		{Key: "Ledger head", Value: pdf.Line(pdf.M(idx.Ledger.HeadHash), pdf.T(fmt.Sprintf(" (%d entries)", idx.Ledger.Entries)))},
-		{Key: "Ledger SHA-256", Value: pdf.Line(pdf.M(idx.Ledger.SHA256))},
-	})
-	doc.EndSection()
-	doc.Small(pdf.Plain("Generated " + utcDay(d.GeneratedAt) + " by EvidenceMesh from a period pack that passed offline verification. " +
-		"This report is a readable view of the signed pack. Where they differ, the signed pack is authoritative."))
-	renderingNote(doc)
-	return finishPDF(doc, "period report")
 }
 
 // RenderWeeklyPDF renders the Weekly Drift Report as PDF.
@@ -504,6 +450,21 @@ func checksTable(checks []evidence.Check) pdf.Table {
 	return t
 }
 
+// recipeLine describes a recipe on one line (configuration section).
+func recipeLine(r provider.Recipe) string {
+	return fmt.Sprintf("%s — method %s, page size %d, include deleted %t, include history %t, download content %t",
+		r.Name, r.Method, r.PageSize, r.IncludeDeleted, r.IncludeHistory, r.DownloadContent)
+}
+
+// ruleCell is a finding's rule with its name and, in a dual-path run, its path.
+func ruleCell(f reconcile.Finding, rule reconcile.Rule) pdf.Text {
+	t := pdf.Line(pdf.T(f.Rule+"\n"), pdf.T(rule.Name).In(pdf.Muted))
+	if p := pathTag(f); p != "" {
+		t = append(t, pdf.T("\n"+p).In(pdf.Muted))
+	}
+	return t
+}
+
 func plainList(items []string) []pdf.Text {
 	out := make([]pdf.Text, len(items))
 	for i, s := range items {
@@ -539,6 +500,17 @@ func verdictColor(class string) pdf.Color {
 		return pdf.Fail
 	}
 	return pdf.Inc
+}
+
+// criterionSpan shows a criterion status as the HTML does (coloured).
+func criterionSpan(s string) pdf.Span {
+	switch s {
+	case evidence.CriterionMet:
+		return pdf.B(StatusLabel(s)).In(pdf.Pass)
+	case evidence.CriterionNotMet:
+		return pdf.B(StatusLabel(s)).In(pdf.Fail)
+	}
+	return pdf.B(StatusLabel(s)).In(pdf.Warn)
 }
 
 func severitySpan(s reconcile.Severity) pdf.Span {

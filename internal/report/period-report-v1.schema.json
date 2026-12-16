@@ -1,0 +1,2623 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://evidencemesh.io/schemas/period-report/v1",
+  "title": "EvidenceMesh Period Validation Evidence Report",
+  "description": "period-report/v1: the machine-readable form of the period Validation Evidence Report (PRD FR-EVD-05, FR-EVD-06). The same model as the HTML and PDF, built only from a period pack that verified; not part of the signed pack, which is authoritative where they differ. Test results, not a statement that any method is fit for purpose. Deterministic: the same pack, trust inputs and report time give the same bytes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "title",
+    "notice",
+    "wording",
+    "pack",
+    "scope",
+    "generator",
+    "methodology",
+    "ruleSets",
+    "generatedAt",
+    "totals",
+    "trustWarnings",
+    "sections"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "https://evidencemesh.io/schemas/period-report/v1"
+      ]
+    },
+    "title": {
+      "type": "string",
+      "enum": [
+        "Period Validation Evidence Report"
+      ]
+    },
+    "notice": {
+      "type": "string"
+    },
+    "wording": {
+      "description": "What a period pack is and is not (the signed index's wording).",
+      "type": "string"
+    },
+    "pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundleId",
+        "indexSchema",
+        "periodFrom",
+        "periodTo",
+        "sealedAt"
+      ],
+      "properties": {
+        "bundleId": {
+          "type": "string",
+          "pattern": "^bundle_[0-9a-f]{32}$"
+        },
+        "indexSchema": {
+          "type": "string"
+        },
+        "periodFrom": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "periodTo": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "sealedAt": {
+          "description": "RFC 3161 time of the signed index.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "streams"
+      ],
+      "properties": {
+        "streams": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "generator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "enum": [
+            "EvidenceMesh"
+          ]
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "methodology": {
+      "$ref": "#/$defs/Methodology"
+    },
+    "ruleSets": {
+      "description": "Rule sets named in the period's run manifests, sorted.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "generatedAt": {
+      "description": "When the report was generated (the report date of section A).",
+      "type": "string",
+      "format": "date-time"
+    },
+    "totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runs",
+        "pass",
+        "warn",
+        "fail",
+        "inconclusive",
+        "driftEvents",
+        "openIssuesAtPeriodEnd",
+        "slotsWithoutARun",
+        "capturesInRunPacks",
+        "trustWarnings"
+      ],
+      "properties": {
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pass": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fail": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inconclusive": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "driftEvents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "openIssuesAtPeriodEnd": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slotsWithoutARun": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "capturesInRunPacks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "trustWarnings": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "trustWarnings": {
+      "description": "Checks that passed with a warning in offline verification (for example a key or TSA root not supplied independently).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "sections": {
+      "description": "Every section of PRD FR-EVD-05, always present, in this order (A–P).",
+      "type": "array",
+      "minItems": 16,
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/SectionScope"
+        },
+        {
+          "$ref": "#/$defs/SectionRequirements"
+        },
+        {
+          "$ref": "#/$defs/SectionSpecification"
+        },
+        {
+          "$ref": "#/$defs/SectionPlans"
+        },
+        {
+          "$ref": "#/$defs/SectionMethodology"
+        },
+        {
+          "$ref": "#/$defs/SectionFixtures"
+        },
+        {
+          "$ref": "#/$defs/SectionConfiguration"
+        },
+        {
+          "$ref": "#/$defs/SectionRuns"
+        },
+        {
+          "$ref": "#/$defs/SectionPerformance"
+        },
+        {
+          "$ref": "#/$defs/SectionDrift"
+        },
+        {
+          "$ref": "#/$defs/SectionAnomalies"
+        },
+        {
+          "$ref": "#/$defs/SectionLimitations"
+        },
+        {
+          "$ref": "#/$defs/SectionReferences"
+        },
+        {
+          "$ref": "#/$defs/SectionPersonnel"
+        },
+        {
+          "$ref": "#/$defs/SectionIntegrity"
+        },
+        {
+          "$ref": "#/$defs/SectionClausemap"
+        }
+      ],
+      "items": false
+    }
+  },
+  "$defs": {
+    "AnomaliesData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "flaky",
+        "inconclusive",
+        "slotsWithoutARun"
+      ],
+      "properties": {
+        "flaky": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "stream",
+              "rule",
+              "signature",
+              "pattern",
+              "flips",
+              "flaggedFlakyAt",
+              "ledgerWindowAtPeriodEnd"
+            ],
+            "properties": {
+              "stream": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "signature": {
+                "type": "string"
+              },
+              "pattern": {
+                "description": "Presence in the stream's conclusive runs in the period, oldest first.",
+                "type": "string",
+                "pattern": "^[X-]*$"
+              },
+              "flips": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "flaggedFlakyAt": {
+                "description": "When the signature became flaky in the period; empty when it became flaky before the period.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "ledgerWindowAtPeriodEnd": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[X-]+$"
+              }
+            }
+          }
+        },
+        "inconclusive": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Run"
+          }
+        },
+        "slotsWithoutARun": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "stream",
+              "from",
+              "to",
+              "slots",
+              "reason",
+              "explanation",
+              "detail",
+              "recordedAt"
+            ],
+            "properties": {
+              "stream": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "to": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "slots": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "missed",
+                  "skipped",
+                  "failed"
+                ]
+              },
+              "explanation": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "recordedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        }
+      }
+    },
+    "ClauseMapRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "inThisReport"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "letter": {
+          "description": "Empty for records that are not sections of this report.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "clauseRefs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "inThisReport": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ClauseNone": {
+      "description": "An explicit \"no clause applies\" with its reason (FR-EVD-06). Present only when clauseRefs is empty.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      }
+    },
+    "ClausemapData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sections",
+        "customerRecords"
+      ],
+      "properties": {
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ClauseMapRow"
+          }
+        },
+        "customerRecords": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ClauseMapRow"
+          }
+        }
+      }
+    },
+    "ConfigurationData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "configurations"
+      ],
+      "properties": {
+        "configurations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "stream",
+              "fingerprintSha256",
+              "engine",
+              "collector",
+              "ruleSet",
+              "normalizers",
+              "runs",
+              "firstRunAt",
+              "lastRunAt",
+              "changedSincePrevious"
+            ],
+            "properties": {
+              "stream": {
+                "type": "string"
+              },
+              "fingerprintSha256": {
+                "type": "string"
+              },
+              "engine": {
+                "type": "string"
+              },
+              "collector": {
+                "type": "string"
+              },
+              "ruleSet": {
+                "type": "string"
+              },
+              "normalizers": {
+                "type": "string"
+              },
+              "runs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "firstRunAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "lastRunAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "changedSincePrevious": {
+                "description": "Components that differ from the stream's previous fingerprint; empty for its first.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "CriteriaStream": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stream",
+        "runs",
+        "runsWithoutCriteria",
+        "criteria"
+      ],
+      "properties": {
+        "stream": {
+          "type": "string"
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runsWithoutCriteria": {
+          "description": "Runs whose plan pre-registers no per-assertion criteria (sealed before criteria existed).",
+          "type": "integer",
+          "minimum": 0
+        },
+        "criteria": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "criterion",
+              "criterionVersions",
+              "runs",
+              "met",
+              "notMet",
+              "notAssessed"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "criterion": {
+                "description": "The criterion as pre-registered by the first run of the period that has it.",
+                "type": "string"
+              },
+              "criterionVersions": {
+                "description": "Distinct texts of this criterion among the stream's runs.",
+                "type": "integer",
+                "minimum": 1
+              },
+              "runs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "met": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "notMet": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "notAssessed": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "DriftData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "events",
+        "openAtPeriodEnd"
+      ],
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "at",
+              "stream",
+              "rule",
+              "signature",
+              "from",
+              "to",
+              "runId",
+              "configurationChanged"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "stream": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "signature": {
+                "type": "string"
+              },
+              "from": {
+                "description": "Null for the first transition of a signature.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "suspected",
+                  "confirmed",
+                  "resolved",
+                  "flaky",
+                  null
+                ]
+              },
+              "to": {
+                "type": "string",
+                "enum": [
+                  "suspected",
+                  "confirmed",
+                  "resolved",
+                  "flaky"
+                ]
+              },
+              "runId": {
+                "type": "string",
+                "pattern": "^run_[0-9a-f]{32}$"
+              },
+              "configurationChanged": {
+                "description": "Our own configuration components that changed; empty = only the provider side can explain the transition.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "openAtPeriodEnd": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "stream",
+              "rule",
+              "signature",
+              "status",
+              "firstSeenRunId",
+              "lastSeenRunId",
+              "confirmedInRunId",
+              "consecutive",
+              "window"
+            ],
+            "properties": {
+              "stream": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "signature": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "suspected",
+                  "confirmed",
+                  "resolved",
+                  "flaky"
+                ]
+              },
+              "firstSeenRunId": {
+                "type": "string",
+                "pattern": "^run_[0-9a-f]{32}$"
+              },
+              "lastSeenRunId": {
+                "type": "string",
+                "pattern": "^run_[0-9a-f]{32}$"
+              },
+              "confirmedInRunId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^run_[0-9a-f]{32}$"
+              },
+              "consecutive": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "window": {
+                "description": "Presence in the ledger's flaky window, oldest first: X present, - absent.",
+                "type": "string",
+                "pattern": "^[X-]*$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "FixturesData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fixtures"
+      ],
+      "properties": {
+        "fixtures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "version",
+              "provider",
+              "evidenceType",
+              "usedBy",
+              "sourceHash",
+              "expectedHash",
+              "expectedItems",
+              "expectedChildObjects",
+              "kinds",
+              "stress",
+              "countedFrom"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "evidenceType": {
+                "type": "string"
+              },
+              "usedBy": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "sourceHash": {
+                "type": "string"
+              },
+              "expectedHash": {
+                "type": "string"
+              },
+              "expectedItems": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "expectedChildObjects": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "kinds": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/LabelCount"
+                }
+              },
+              "stress": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/LabelCount"
+                }
+              },
+              "countedFrom": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "IntegrityData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checks",
+        "indexSignedAt",
+        "ledger",
+        "runs",
+        "captures",
+        "rawDataAccess"
+      ],
+      "properties": {
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "ok",
+              "warning",
+              "detail"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "warning": {
+                "type": "boolean"
+              },
+              "detail": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "indexSignedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ledger": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "headHash",
+            "entries",
+            "sha256"
+          ],
+          "properties": {
+            "headHash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "entries": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "captures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rawDataAccess": {
+          "type": "string"
+        }
+      }
+    },
+    "LabelCount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "count"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "LimitationsData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "declared",
+        "observed",
+        "methodLimitations"
+      ],
+      "properties": {
+        "declared": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "provider",
+              "rule",
+              "kind",
+              "field",
+              "reason",
+              "source",
+              "streams",
+              "runs"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "kind": {
+                "description": "Empty = any kind.",
+                "type": "string"
+              },
+              "field": {
+                "description": "Empty = any field.",
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "accessDate": {
+                "description": "When the source was read (YYYY-MM-DD). Absent when not recorded.",
+                "type": "string"
+              },
+              "beyondListingPosition": {
+                "description": "A documented listing cap (rule set rs-1.4.0 and later): only items beyond this many in one container listing are covered. Absent for other limitations.",
+                "type": "integer",
+                "minimum": 1
+              },
+              "streams": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "runs": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "observed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "stream",
+              "limitation",
+              "rule",
+              "signature",
+              "runs",
+              "streamRuns"
+            ],
+            "properties": {
+              "stream": {
+                "type": "string"
+              },
+              "limitation": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "signature": {
+                "type": "string"
+              },
+              "runs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "streamRuns": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "methodLimitations": {
+          "type": "string"
+        }
+      }
+    },
+    "Methodology": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "document"
+      ],
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "document": {
+          "type": "string"
+        }
+      }
+    },
+    "MethodologyData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "methodology",
+        "ruleSets",
+        "ruleCatalogue",
+        "driftRules",
+        "performanceFormulas"
+      ],
+      "properties": {
+        "methodology": {
+          "$ref": "#/$defs/Methodology"
+        },
+        "ruleSets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ruleCatalogue": {
+          "type": "string"
+        },
+        "driftRules": {
+          "type": "string"
+        },
+        "performanceFormulas": {
+          "type": "string"
+        }
+      }
+    },
+    "PerformanceData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "streams",
+        "formulas",
+        "rates"
+      ],
+      "properties": {
+        "streams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "stream",
+              "runs",
+              "conclusiveRuns",
+              "itemCompleteness",
+              "childObjectCompleteness",
+              "repeatability",
+              "distinctFindingSets",
+              "referenceFindingSet"
+            ],
+            "properties": {
+              "stream": {
+                "type": "string"
+              },
+              "runs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "conclusiveRuns": {
+                "description": "N: runs other than INCONCLUSIVE and SEED_INCOMPLETE.",
+                "type": "integer",
+                "minimum": 0
+              },
+              "itemCompleteness": {
+                "$ref": "#/$defs/Ratio"
+              },
+              "childObjectCompleteness": {
+                "$ref": "#/$defs/Ratio"
+              },
+              "repeatability": {
+                "$ref": "#/$defs/Ratio"
+              },
+              "distinctFindingSets": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "referenceFindingSet": {
+                "description": "The most common finding-signature set (a tie goes to the set seen first); empty = no findings.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "formulas": {
+          "type": "string"
+        },
+        "rates": {
+          "type": "string"
+        }
+      }
+    },
+    "PersonnelData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "roles",
+        "namedPersonnel",
+        "note",
+        "recipientToComplete"
+      ],
+      "properties": {
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "role",
+              "performedBy"
+            ],
+            "properties": {
+              "role": {
+                "type": "string"
+              },
+              "performedBy": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "namedPersonnel": {
+          "description": "Always empty: signed packs of format version 1 record no named personnel.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "note": {
+          "type": "string"
+        },
+        "recipientToComplete": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "PlansData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plans",
+        "recipientToComplete"
+      ],
+      "properties": {
+        "plans": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "stream",
+              "fixture",
+              "recipe",
+              "ruleSet",
+              "ruleCatalogueSha256",
+              "engineVersion",
+              "acceptanceCriteria",
+              "knownLimitationsDeclared",
+              "runs",
+              "firstPlanAt",
+              "lastPlanAt"
+            ],
+            "properties": {
+              "stream": {
+                "type": "string"
+              },
+              "fixture": {
+                "type": "string"
+              },
+              "recipe": {
+                "type": "string"
+              },
+              "ruleSet": {
+                "type": "string"
+              },
+              "ruleCatalogueSha256": {
+                "type": "string"
+              },
+              "engineVersion": {
+                "type": "string"
+              },
+              "acceptanceCriteria": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "knownLimitationsDeclared": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "runs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "firstPlanAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "lastPlanAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "recipientToComplete": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "Ratio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "whole",
+        "rate"
+      ],
+      "properties": {
+        "part": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "whole": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rate": {
+          "description": "part / whole as a percentage truncated to two decimals; null when whole is 0 (undefined).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]+\\.[0-9]{2}%$"
+        }
+      }
+    },
+    "ReferencesData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "references"
+      ],
+      "properties": {
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "title",
+              "location",
+              "note"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "location": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "RequirementsData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "customerRequirements"
+      ],
+      "properties": {
+        "customerRequirements": {
+          "description": "Always empty: supplied by the customer, never by EvidenceMesh.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "Run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runId",
+        "stream",
+        "at",
+        "verdict",
+        "manifestSha256",
+        "findings",
+        "rules",
+        "criteria"
+      ],
+      "properties": {
+        "runId": {
+          "type": "string",
+          "pattern": "^run_[0-9a-f]{32}$"
+        },
+        "stream": {
+          "type": "string"
+        },
+        "at": {
+          "description": "RFC 3161 time of the run's manifest (index runs[].at).",
+          "type": "string",
+          "format": "date-time"
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "PASS",
+            "WARN",
+            "FAIL",
+            "INCONCLUSIVE",
+            "SEED_INCOMPLETE"
+          ]
+        },
+        "manifestSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "findings": {
+          "description": "Findings that are not documented limitations.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "rules": {
+          "description": "Rule IDs among those findings, e.g. \"COMP-001 ×2, MEAN-002\"; empty when none.",
+          "type": "string"
+        },
+        "criteria": {
+          "description": "The run's assessment of compliance with its pre-registered per-assertion acceptance criteria (manifest criteriaAssessment, check V20); null when its plan pre-registers none.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/RunCriteria"
+            }
+          ]
+        }
+      }
+    },
+    "RunCriteria": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "criteria",
+        "met",
+        "notMet",
+        "notAssessed",
+        "notMetIds"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "all-met",
+            "not-all-met",
+            "not-assessed"
+          ]
+        },
+        "criteria": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "met": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "notMet": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "notAssessed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "notMetIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "RunsData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "streams",
+        "runs",
+        "acceptanceCriteria"
+      ],
+      "properties": {
+        "streams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "stream",
+              "runs",
+              "pass",
+              "warn",
+              "fail",
+              "inconclusive",
+              "openIssuesAtPeriodEnd",
+              "slotsWithoutARun",
+              "firstRunAt",
+              "lastRunAt"
+            ],
+            "properties": {
+              "stream": {
+                "type": "string"
+              },
+              "runs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pass": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "warn": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "fail": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "inconclusive": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "openIssuesAtPeriodEnd": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "slotsWithoutARun": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "firstRunAt": {
+                "description": "Null when the stream has no run in the period.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "lastRunAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "runs": {
+          "description": "Every run of the period, in ledger order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Run"
+          }
+        },
+        "acceptanceCriteria": {
+          "description": "Per stream with runs in the period: each pre-registered acceptance criterion and the number of runs in which it was met, not met or not assessed (not assessed: SEED_INCOMPLETE).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CriteriaStream"
+          }
+        }
+      }
+    },
+    "ScopeData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "uniqueIdentifier",
+        "periodFrom",
+        "periodTo",
+        "sealedAt",
+        "reportDate",
+        "streams",
+        "completeness",
+        "continuity",
+        "publishedHeads"
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "uniqueIdentifier": {
+          "type": "string"
+        },
+        "periodFrom": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "periodTo": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "sealedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "reportDate": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "streams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "stream",
+              "runs"
+            ],
+            "properties": {
+              "stream": {
+                "type": "string"
+              },
+              "runs": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "completeness": {
+          "type": "string"
+        },
+        "continuity": {
+          "description": "P10: continuity with an earlier period pack, when it was checked.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "checked",
+            "detail"
+          ],
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "detail": {
+              "type": "string"
+            }
+          }
+        },
+        "publishedHeads": {
+          "description": "P11: the publisher's published ledger heads, when they were checked.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "checked",
+            "warning",
+            "detail"
+          ],
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "warning": {
+              "type": "boolean"
+            },
+            "detail": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "SectionAnomalies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "anomalies"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "K"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Anomalies: flaky signatures, INCONCLUSIVE runs and gaps"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean"
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/AnomaliesData"
+        }
+      }
+    },
+    "SectionClausemap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "clausemap"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "P"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Clause map"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean",
+          "enum": [
+            false
+          ]
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/ClausemapData"
+        }
+      }
+    },
+    "SectionConfiguration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "configuration"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "G"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Configuration fingerprints"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean"
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/ConfigurationData"
+        }
+      }
+    },
+    "SectionDrift": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "drift"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "J"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Drift: provider behaviour changes detected"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean"
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/DriftData"
+        }
+      }
+    },
+    "SectionFixtures": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "fixtures"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "F"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Fixture summary: test data and expected results"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean"
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/FixturesData"
+        }
+      }
+    },
+    "SectionIntegrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "integrity"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "O"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Signed manifests, time-stamps and raw-data access"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean",
+          "enum": [
+            false
+          ]
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/IntegrityData"
+        }
+      }
+    },
+    "SectionLimitations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "limitations"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "L"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Limitations"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean"
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/LimitationsData"
+        }
+      }
+    },
+    "SectionMethodology": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "methodology"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "E"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Methodology reference and version"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean",
+          "enum": [
+            false
+          ]
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/MethodologyData"
+        }
+      }
+    },
+    "SectionPerformance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "performance"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "I"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Performance characteristics"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean"
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/PerformanceData"
+        }
+      }
+    },
+    "SectionPersonnel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "personnel"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "N"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Personnel and roles"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean",
+          "enum": [
+            false
+          ]
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/PersonnelData"
+        }
+      }
+    },
+    "SectionPlans": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "plans"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "D"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Pre-registered test plans"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean"
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/PlansData"
+        }
+      }
+    },
+    "SectionReferences": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "references"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "M"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "References"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean",
+          "enum": [
+            false
+          ]
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/ReferencesData"
+        }
+      }
+    },
+    "SectionRequirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "requirements"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "B"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Customer requirement profile"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/RequirementsData"
+        }
+      }
+    },
+    "SectionRuns": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "runs"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "H"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Results: every run and its verdict"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean"
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/RunsData"
+        }
+      }
+    },
+    "SectionScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "scope"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "A"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Scope and applicability"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean",
+          "enum": [
+            false
+          ]
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/ScopeData"
+        }
+      }
+    },
+    "SectionSpecification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "letter",
+        "title",
+        "clauseRefs",
+        "suppliedBy",
+        "empty",
+        "emptyStatement",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "specification"
+          ]
+        },
+        "letter": {
+          "type": "string",
+          "enum": [
+            "C"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "enum": [
+            "Test specification: what these results can and cannot be used for"
+          ]
+        },
+        "clauseRefs": {
+          "description": "The section's clause tags (FR-EVD-06). Empty only when clauseNone gives the reason.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clauseNone": {
+          "$ref": "#/$defs/ClauseNone"
+        },
+        "suppliedBy": {
+          "type": "string"
+        },
+        "empty": {
+          "description": "True when the section has no period-specific entries; the section and its data are still present.",
+          "type": "boolean",
+          "enum": [
+            false
+          ]
+        },
+        "emptyStatement": {
+          "description": "What an empty section states; \"\" when empty is false.",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/SpecificationData"
+        }
+      }
+    },
+    "SpecificationData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "streams",
+        "doesNotCover"
+      ],
+      "properties": {
+        "streams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "stream",
+              "runs",
+              "appliesTo"
+            ],
+            "properties": {
+              "stream": {
+                "type": "string"
+              },
+              "runs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "appliesTo": {
+                "description": "Empty when the stream has no run in the period.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "doesNotCover": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

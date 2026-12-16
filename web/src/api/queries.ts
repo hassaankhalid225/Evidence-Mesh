@@ -5,6 +5,7 @@ import { redirectToLogin } from "../lib/auth";
 import {
   ApiError,
   api,
+  type AlertDeliveriesQuery,
   type ChangesQuery,
   type DriftEventsQuery,
   type DriftIssueQuery,
@@ -30,6 +31,8 @@ export const keys = {
   changes: (q: ChangesQuery) => ["changes", q] as const,
   weekly: (q: WeeklyQuery) => ["ledger", "weekly", q] as const,
   packPreview: (q: PackPreviewQuery) => ["ledger", "packs", "preview", q] as const,
+  // Not computed from the drift ledger: the alert delivery history is operational data.
+  alertDeliveries: (q: AlertDeliveriesQuery) => ["alerts", "deliveries", q] as const,
 };
 
 export const healthQuery = () => queryOptions({ queryKey: keys.health, queryFn: ({ signal }) => api.health(signal) });
@@ -81,6 +84,10 @@ export const weeklyQuery = (q: WeeklyQuery) =>
 /** The period pack preview (read-only; the server builds and signs nothing). */
 export const packPreviewQuery = (q: PackPreviewQuery) =>
   queryOptions({ queryKey: keys.packPreview(q), queryFn: ({ signal }) => api.packPreview(q, signal) });
+
+/** The alert delivery history (read only; needs alerts:admin, so 403 is an expected answer). */
+export const alertDeliveriesQuery = (q: AlertDeliveriesQuery) =>
+  queryOptions({ queryKey: keys.alertDeliveries(q), queryFn: ({ signal }) => api.alertDeliveries(q, signal) });
 
 /** Problems after which no response computed from the drift ledger may be shown any more. */
 const LEDGER_FATAL = new Set(["ledger-unverified"]);

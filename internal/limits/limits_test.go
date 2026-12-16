@@ -28,8 +28,8 @@ func TestVersionPinsContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "sha256:e7ec613a91fac28313b3b04c1f527ea1dd858b98a91a4156e40a7972ead14497"
-	if Version != "lr-1.0.0" || h != want {
+	const want = "sha256:5970bdfcaba2eeb417785051ab6201a0b2c0e56546178c8dedc56e93a6d67cc6"
+	if Version != "lr-1.1.0" || h != want {
 		t.Fatalf("registry %s has hash %s; if the entries changed on purpose, bump Version and update this pin", Version, h)
 	}
 }

@@ -141,3 +141,59 @@ func TestPeriodReportShowsPublishedHeads(t *testing.T) {
 		t.Errorf("P11 not shown: %q", d.Heads)
 	}
 }
+
+// Section H shows each run's assessment of compliance with its pre-registered acceptance criteria
+// and, per stream, how often each criterion was met, in HTML, PDF and JSON.
+func TestPeriodReportShowsCriteriaAssessment(t *testing.T) {
+	e := bundletest.Standard(t)
+	dir, _ := e.Build(t, bundletest.T0.Add(-time.Hour), bundletest.T0.Add(2*time.Hour+30*time.Minute))
+	d, err := report.BuildPeriod(dir, report.PeriodChecks{}, e.Strict(), bundletest.T0.Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := d.Runs[0].Criteria; c == nil || c.NotMet != 0 || c.Met != c.Criteria {
+		t.Fatalf("baseline run criteria %+v", c)
+	}
+	if c := d.Runs[1].Criteria; c == nil || c.NotMet != 1 || c.NotMetIDs[0] != "AC-MEAN-002" {
+		t.Fatalf("drift run criteria %+v", c)
+	}
+	var stream *report.CriteriaStream
+	for i := range d.Criteria {
+		if d.Criteria[i].Runs > 0 {
+			stream = &d.Criteria[i]
+		}
+	}
+	if stream == nil || stream.WithoutCriteria != 0 {
+		t.Fatalf("criteria streams %+v", d.Criteria)
+	}
+	for _, r := range stream.Rows {
+		want := report.CriteriaPeriodRow{ID: r.ID, Criterion: r.Criterion, Versions: 1, Runs: 3, Met: 3}
+		if r.ID == "AC-MEAN-002" {
+			want.Met, want.NotMet = 1, 2
+		}
+		if r != want {
+			t.Errorf("row %+v, want %+v", r, want)
+		}
+	}
+	html, err := report.RenderPeriodHTML(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Assessment of compliance with acceptance criteria", "AC-MEAN-002", "1 of ", "not met: AC-MEAN-002", "check V20"} {
+		if !strings.Contains(string(html), want) {
+			t.Errorf("HTML lacks %q", want)
+		}
+	}
+	if _, err := report.RenderPeriodPDF(d); err != nil {
+		t.Fatal(err)
+	}
+	js, err := report.RenderPeriodJSON(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"acceptanceCriteria": [`, `"notMetIds": [`, `"outcome": "not-all-met"`} {
+		if !strings.Contains(string(js), want) {
+			t.Errorf("JSON lacks %q", want)
+		}
+	}
+}

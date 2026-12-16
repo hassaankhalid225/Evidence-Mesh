@@ -3,26 +3,31 @@
 #   seed -> pre-registered signed plan -> collect -> reconcile -> signed, timestamped pack -> verify
 # then proves three things a reviewer cares about:
 #   1. a clean run PASSes and verifies with independently supplied trust,
-#   2. a single changed byte in a pack is detected,
+#   2. a single changed byte in a pack is detected, and one collected message is proven part of the
+#      sealed run by an item inclusion proof, without the rest of the pack,
 #   3. a provider behaviour change after seeding is detected (FAIL) and the FAIL pack verifies,
+#      while seeded data lost from the tenant is SEED_INCOMPLETE (seed verification), never FAIL,
+#      eventual consistency inside the settle window is waited out, and data lost during
+#      collection is tenant-instability-suspected (stability re-read),
 #   4. the scheduler re-tests a suspected drift soon after, instead of a whole interval later.
 # No network access and no credentials are needed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BIN=${BIN:-bin}
-if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  templates '; then
-  make build >/dev/null # missing, or built before the templates command existed
+if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  public '; then
+  make build >/dev/null # missing, or built before the public command existed
 fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 step() { printf '\n== %s\n' "$*"; }
 fail() { printf 'DEMO FAILED: %s\n' "$*" >&2; exit 1; }
-verdict_of() { grep -o '"overallVerdict": *"[A-Z]*"' "$1/summary.json" | grep -o '[A-Z]*"$' | tr -d '"'; }
+verdict_of() { grep -o '"overallVerdict": *"[A-Z_]*"' "$1/summary.json" | grep -o '[A-Z_]*"$' | tr -d '"'; }
 
 step "1. Validate fixtures"
-"$BIN/emctl" fixtures validate fixtures/sim fixtures/m365 fixtures/slack fixtures/gmail
+"$BIN/emctl" fixtures validate fixtures/sim fixtures/m365 fixtures/slack fixtures/gmail \
+  fixtures/probes/sim fixtures/probes/m365 fixtures/probes/slack fixtures/probes/gmail
 
 step "2. Clean run (provider behaves as at seeding time)"
 "$BIN/emctl" demo --out "$WORK/clean"
@@ -45,6 +50,24 @@ fi
 grep '^\[FAIL\]' "$WORK/tampered.txt" || true
 echo "tampering detected (exit status 1), as required"
 
+step "4b. Inclusion proof for one message: checked without the rest of the pack (FR-EVD-13)"
+MAILPACK="$WORK/clean/sim-mail-core"
+"$BIN/emctl" proof --pack "$MAILPACK" --index 3 --out "$WORK/item.proof.json" --key "$KEY" --tsa-root "$ROOT" | tee "$WORK/proof.out"
+ITEM=$(sed -n 's/.*(item "\([^"]*\)".*/\1/p' "$WORK/proof.out")
+[[ -n "$ITEM" ]] || fail "no item key in the proof export output"
+grep -q 'captures/' "$WORK/item.proof.json" && fail "the proof carries raw captures"
+"$BIN/emverify" --proof "$WORK/item.proof.json" --item "$ITEM" --key "$KEY" --tsa-root "$ROOT" | grep -E '^\[.*I1[12]|RESULT' \
+  || fail "item proof did not verify"
+sed '0,/"kind": "/s//"kind": "x/' "$WORK/item.proof.json" >"$WORK/item-tampered.proof.json"
+if "$BIN/emverify" --proof "$WORK/item-tampered.proof.json" --key "$KEY" --tsa-root "$ROOT" >/dev/null; then
+  fail "a proof with a changed item verified"
+fi
+OTHER_RUN=$(grep -o '"runId":"run_[0-9a-f]*"' "$WORK/clean/sim-chat-core/manifest.json" | cut -d'"' -f4)
+if "$BIN/emverify" --proof "$WORK/item.proof.json" --run "$OTHER_RUN" --key "$KEY" --tsa-root "$ROOT" >/dev/null; then
+  fail "a proof was accepted for another run"
+fi
+echo "changed item and wrong run rejected, as required"
+
 step "5. Provider drift after seeding: edit flag silently removed from the API"
 "$BIN/emctl" demo --out "$WORK/drift" --drift edit-flag-removed
 [[ "$(verdict_of "$WORK/drift")" == FAIL ]] || fail "drift was not detected"
@@ -57,6 +80,33 @@ if "$BIN/emctl" report --pack "$WORK/tampered" --out "$WORK/x.html" >/dev/null 2
 fi
 echo "report refused for the tampered pack, as required"
 if [[ -n "${DEMO_KEEP:-}" ]]; then cp "$WORK/drift-report.html" "$DEMO_KEEP"; fi
+
+step "5b. Seed verification: a seeded item lost from the tenant after seeding is SEED_INCOMPLETE, not FAIL"
+"$BIN/emctl" demo --out "$WORK/seedlost" --drift seed-item-lost | grep -E '^run'
+[[ "$(verdict_of "$WORK/seedlost")" == SEED_INCOMPLETE ]] || fail "lost seed data was not reported as SEED_INCOMPLETE"
+"$BIN/emverify" "$WORK/seedlost/sim-chat-core" | tail -2
+
+step "5c. Settle window and stability re-read (FR-SEED-02, FR-SEED-05)"
+# Items readable only 1 s after they were written: the read-back waits inside the simulator's
+# pre-registered 2 s settle window and the run is scored as usual.
+"$BIN/emctl" demo --out "$WORK/lag" --drift visibility-lag-within-settle | grep -E '^(run|settle)'
+[[ "$(verdict_of "$WORK/lag")" == PASS ]] || fail "eventual consistency inside the settle window was not scored normally"
+# Seeded items lost from the tenant during collection: the re-read after collection does not find
+# them either, so they are tenant-instability-suspected (SEED_INCOMPLETE), not provider drift.
+"$BIN/emctl" demo --out "$WORK/unstable" --drift seed-item-lost-during-collection | grep -E '^(run|stability)'
+[[ "$(verdict_of "$WORK/unstable")" == SEED_INCOMPLETE ]] || fail "tenant instability was not reported as SEED_INCOMPLETE"
+"$BIN/emverify" "$WORK/unstable/sim-chat-core" | grep -q 'tenant-instability-suspected' || fail "verifier does not show the stability re-read"
+
+echo "-- silent-cap probe (PRD FR-FIX-05): cap-1 and cap return everything; cap+1 loses one item silently,"
+echo "   which the documented cap classes expected (FR-ENG-04, rule set rs-1.4.0): listed, not a failure"
+"$BIN/emctl" probe caps --coverage | grep -c '^covered' | sed 's/^/caps with a probe crossing them: /'
+"$BIN/emctl" probe caps || fail "the simulator's silent cap did not behave as the registry documents"
+if "$BIN/emctl" probe caps --drift baseline >/dev/null 2>&1; then fail "a missing cap was not reported"; fi
+echo "with the cap absent the probe reports a difference, as required"
+"$BIN/emctl" demo --fixtures fixtures/probes/sim --out "$WORK/cap" --drift silent-listing-cap | grep -E '^(limits|run)'
+[[ "$(verdict_of "$WORK/cap")" == PASS ]] || fail "the item beyond the documented cap failed the run"
+grep -q '"COMP-001": 1' "$WORK/cap/summary.json" || fail "the item beyond the documented cap is not listed"
+"$BIN/emverify" "$WORK/cap/sim-chat-listing-cap" | grep -q 'pack verified' || fail "the listing-cap pack does not verify"
 
 step "6. Drift ledger: suspected -> confirmed -> resolved across runs (kept in a run store)"
 STORE="$WORK/store"
@@ -79,7 +129,7 @@ step "7. Period Validation Evidence Pack: every run in the period, the ledger, o
   | grep -E '^\[|RESULT' || fail "period pack did not verify"
 echo "-- hide a failing run from the period pack"
 cp -r "$WORK/period" "$WORK/period-hidden"
-FAILRUN=$(grep -l '"verdict": *"FAIL"' "$WORK"/period-hidden/runs/*/manifest.json | head -1 | xargs dirname)
+FAILRUN=$(grep -l '"verdict": *"FAIL"' "$WORK"/period-hidden/runs/*/manifest.json | sed -n 1p | xargs dirname)
 [[ -n "$FAILRUN" ]] || fail "no failing run found to hide"
 rm -rf "$FAILRUN"
 if "$BIN/emverify" --key "$STORE/keys/root-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" "$WORK/period-hidden" >/dev/null; then
@@ -87,7 +137,7 @@ if "$BIN/emverify" --key "$STORE/keys/root-key.pub.pem" --tsa-root "$STORE/keys/
 fi
 echo "period pack with a hidden failing run rejected, as required"
 echo "-- publish today's ledger head (signed, time-stamped; NFR-REL-01)"
-"$BIN/emctl" heads --store "$STORE" | head -1
+"$BIN/emctl" heads --store "$STORE" | sed -n 1p # sed reads all input: no SIGPIPE under pipefail
 echo "-- the publisher rebuilds its ledger without the latest entries and signs a new pack: P11 catches it"
 cp -r "$STORE" "$WORK/store-rebuilt"
 head -n "$(( $(wc -l < "$STORE/ledger.jsonl") - 2 ))" "$STORE/ledger.jsonl" > "$WORK/store-rebuilt/ledger.jsonl"
@@ -102,7 +152,7 @@ grep -E '^\[.*P11' <<<"$REBUILT" || fail "P11 not reported"
 echo "pack from a rebuilt ledger rejected against the published head, as required"
 echo "-- rotate the publisher key (signed key history); earlier packs stay verifiable"
 sleep 1 # time-stamps have one-second resolution: keep the earlier runs clearly before the rotation
-"$BIN/emctl" keys rotate --dir "$STORE/keys" --reason "demo rotation" | head -1
+"$BIN/emctl" keys rotate --dir "$STORE/keys" --reason "demo rotation" | sed -n 1p
 "$BIN/emctl" keys show --dir "$STORE/keys"
 echo "-- next period: one more run with the new key, a second pack, and continuity with the first (P10)"
 "$BIN/emctl" demo --out "$WORK/ledger-runs" --store "$STORE" --fixtures fixtures/sim >/dev/null
@@ -154,7 +204,7 @@ echo "-- the weekly PDF is deterministic: the same ledger gives a byte-identical
 cmp -s "$WORK/weekly/weekly-$WEEK.pdf" "$WORK/weekly-again/weekly-$WEEK.pdf" || fail "weekly PDF differs between two renders"
 
 step "9. Customer templates: separate, unsigned, to be completed and signed by the customer (FR-EVD-10)"
-EVENT=$(grep -o '"signature":"[^"]*","stream":"[^"]*","to":"confirmed"' "$L" | head -1) # canonical JSON: sorted keys
+EVENT=$(grep -o '"signature":"[^"]*","stream":"[^"]*","to":"confirmed"' "$L" | sed -n 1p) # canonical JSON: sorted keys
 SIG=$(cut -d'"' -f4 <<<"$EVENT")
 STREAM=$(cut -d'"' -f8 <<<"$EVENT")
 "$BIN/emctl" templates --out "$WORK/templates" --period "$WORK/period" --stream "$STREAM" --signature "$SIG" \
@@ -169,7 +219,34 @@ if "$BIN/emctl" templates --out "$WORK/templates-bad" --pack "$WORK/tampered" >/
 fi
 echo "templates refused for the tampered pack, as required"
 
+step "9b. Change Event of the confirmed drift (FR-DRF-08): JSON + HTML, customer fields empty"
+CE_TRUST=(--key "$STORE/keys/root-key.pub.pem" --tsa-root "$STORE/keys/dev-tsa-root.pem" --key-history "$STORE/keys/history.jsonl")
+"$BIN/emctl" changeevent --store "$STORE" --stream "$STREAM" --signature "$SIG" --out "$WORK/change-event" "${CE_TRUST[@]}"
+CE_JSON=$(ls "$WORK"/change-event/change-event-ce_*.json)
+grep -q '"schema": "https://evidencemesh.io/schemas/change-event/v1"' "$CE_JSON" || fail "change event JSON has no schema"
+[[ $(grep -c '"suppliedBy": "customer"' "$CE_JSON") -eq 8 && $(grep -c '"value": null' "$CE_JSON") -eq 8 ]] \
+  || fail "change event customer-decision fields are not all present and empty"
+[[ -s "${CE_JSON%.json}.html" ]] || fail "change event HTML not written"
+"$BIN/emctl" changeevent --store "$STORE" --stream "$STREAM" --signature "$SIG" --out "$WORK/change-event-again" "${CE_TRUST[@]}" >/dev/null
+cmp -s "$CE_JSON" "$WORK/change-event-again/$(basename "$CE_JSON")" || fail "change event JSON differs between two exports"
+cp -r "$STORE" "$WORK/store-tampered"
+sed -i '1s/"observation":{"at":"2/"observation":{"at":"1/' "$WORK/store-tampered/ledger.jsonl" # canonical JSON: sorted keys
+cmp -s "$L" "$WORK/store-tampered/ledger.jsonl" && fail "the ledger was not changed for the tamper test"
+if "$BIN/emctl" changeevent --store "$WORK/store-tampered" --stream "$STREAM" --signature "$SIG" --out "$WORK/ce-bad" "${CE_TRUST[@]}" >/dev/null 2>&1; then
+  fail "change event exported from a tampered ledger"
+fi
+echo "change event deterministic, and refused for a tampered ledger, as required"
+
+step "9c. Public methodology and known-limitations pages (F-WEB-08): generated, deterministic"
+"$BIN/emctl" public --out "$WORK/public" | sed -n 1,2p
+"$BIN/emctl" public --out "$WORK/public-again" >/dev/null
+for page in methodology.html limitations.html; do
+  cmp -s "$WORK/public/$page" "$WORK/public-again/$page" || fail "$page differs between two runs"
+done
+grep -q '(accessed 20[0-9][0-9]-[0-9][0-9]-[0-9][0-9])' "$WORK/public/limitations.html" || fail "the limitations page shows no access date"
+echo "public pages written twice with the same bytes (not published: that is the founder's decision)"
+
 step "10. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, drift detected (FAIL) and its pack verified, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), and customer templates written unsigned for the customer to complete.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, one message proven part of its sealed run by an item inclusion proof, drift detected (FAIL) and its pack verified, lost seed data reported as SEED_INCOMPLETE (not FAIL), eventual consistency waited out inside the pre-registered settle window, data lost during collection labelled tenant-instability-suspected by the stability re-read, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), customer templates written unsigned for the customer to complete, a deterministic Change Event exported with every customer-decision field empty, and the public methodology and limitations pages generated deterministically.\n'

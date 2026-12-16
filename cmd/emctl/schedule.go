@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -356,6 +357,16 @@ func newStoreRunner(ctx context.Context, spec *scheduler.Spec, store string, std
 	if err != nil {
 		return nil, err
 	}
+	// Every set the schedule runs is registered first: a set changed under a registered version
+	// stops the schedule at start-up (PRD FR-FIX-04).
+	ordered := make([]*fixture.Set, 0, len(sets))
+	for _, st := range spec.Streams {
+		ordered = append(ordered, sets[st.Name])
+	}
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Metadata.Name < ordered[j].Metadata.Name })
+	if err := registerInStore(ctx, store, ordered, stdout); err != nil {
+		return nil, err
+	}
 	pub, err := openSigningPublisher(ctx, "", filepath.Join(store, "keys"), "")
 	if err != nil {
 		return nil, err
@@ -408,7 +419,7 @@ func (r *storeRunner) run(ctx context.Context, st scheduler.StreamSpec) (schedul
 	}
 	switchBehaviour(env, profile, r.stdout)
 	res, err := runSet(ctx, setRun{Prov: env.prov, Set: set, GroundTruth: gt, Captures: captures,
-		Pub: r.pub, Store: r.store, Ledger: r.ledger}, r.stdout)
+		Pub: r.pub, Store: r.store, Ledger: r.ledger, SimProfile: profile.Name}, r.stdout)
 	if err != nil {
 		return scheduler.RunOutcome{}, err
 	}

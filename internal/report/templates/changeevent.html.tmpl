@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Change Event — {{.WhatChanged.Rule.ID}} — {{.Affected.Stream}}</title>
+<style>{{template "style"}}
+.s-confirmed,.s-flaky{color:var(--fail);font-weight:600} .s-suspected{color:var(--warn);font-weight:600} .s-resolved{color:var(--pass);font-weight:600}
+th.f{width:30%}
+td.entry{height:3.2em;background:#fbfbfc;border:1px dashed #9aa4af}
+</style>
+</head>
+<body>
+<main>
+<h1>Change Event</h1>
+<p class="sub">{{.WhatChanged.Rule.ID}}{{with .WhatChanged.Rule.Name}} {{.}}{{end}} · <code>{{.Affected.Stream}}</code> · <code>{{.ID}}</code></p>
+
+<div class="notice"><strong>What this is.</strong> {{.Notice}}</div>
+
+<div class="grid">
+ <div class="stat"><b class="s-{{.Status.Current}}">{{.Status.Current}}</b><span>status</span></div>
+ <div class="stat"><b class="sev-{{.Classification.Severity}}">{{if .Classification.Severity}}{{.Classification.Severity}}{{else}}—{{end}}</b><span>severity</span></div>
+ <div class="stat"><b>{{if .Classification.ErrorCategory}}{{.Classification.ErrorCategory}}{{else}}—{{end}}</b><span>error category</span></div>
+ <div class="stat"><b>{{.Status.Age}}</b><span>{{if eq .Status.AgeTo "resolved-at"}}open until resolved{{else}}open, to the ledger time{{end}}</span></div>
+</div>
+
+<h2>1. What changed</h2>
+<table>
+<tr><th class="f">Rule</th><td><code>{{.WhatChanged.Rule.ID}}</code>{{with .WhatChanged.Rule.Name}} {{.}}{{end}}</td></tr>
+<tr><th class="f">Fires when</th><td>{{if .WhatChanged.Rule.InCatalogue}}{{.WhatChanged.Rule.FiresWhen}}{{else}}This rule ID is not in the rule catalogue of rule set {{.Source.RuleSet}}.{{end}}</td></tr>
+<tr><th class="f">Rule set</th><td>{{.Source.RuleSet}}</td></tr>
+<tr><th class="f">Drift signature (rule | container | item | child | field)</th><td><code>{{.WhatChanged.Signature}}</code></td></tr>
+</table>
+
+<h2>2. Affected</h2>
+<table>
+<tr><th class="f">Test stream</th><td><code>{{.Affected.Stream}}</code></td></tr>
+<tr><th class="f">Provider</th><td>{{.Affected.Provider}}</td></tr>
+<tr><th class="f">Evidence type</th><td>{{.Affected.EvidenceType}}</td></tr>
+<tr><th class="f">Fixture</th><td>{{.Affected.Fixture}}</td></tr>
+<tr><th class="f">Recipe</th><td>{{.Affected.Recipe}}</td></tr>
+</table>
+<h3>Assertions</h3>
+<table>
+<thead><tr><th>Rule</th><th>Container</th><th>Item</th><th>Child</th><th>Field</th></tr></thead>
+<tbody>
+{{range .Affected.Assertions}}<tr><td><code>{{.Rule}}</code></td><td><code>{{.Container}}</code></td><td><code>{{.ItemKey}}</code></td><td><code>{{.ChildKey}}</code></td><td><code>{{.Field}}</code></td></tr>
+{{end}}</tbody>
+</table>
+
+<h2>3. Severity, class and status</h2>
+<table>
+<tr><th class="f">Severity, class and error category</th><td>{{.Classification.Severity}}, {{.Classification.Class}}, {{.Classification.ErrorCategory}}</td></tr>
+<tr><th class="f">Status</th><td><span class="s-{{.Status.Current}}">{{.Status.Current}}</span>. {{.Status.Meaning}}</td></tr>
+<tr><th class="f">Open since (UTC)</th><td>{{.Status.OpenSince}}</td></tr>
+<tr><th class="f">Resolved (UTC)</th><td>{{with .Status.ResolvedAt}}{{.}}{{else}}—{{end}}</td></tr>
+<tr><th class="f">Age</th><td>{{.Status.Age}} ({{.Status.AgeSeconds}} seconds), measured {{if eq .Status.AgeTo "resolved-at"}}to the time it was resolved{{else}}to the ledger time {{.Source.Ledger.Time}}, the newest run time-stamp in the ledger{{end}}</td></tr>
+<tr><th class="f">First seen in run</th><td><code>{{.Status.FirstSeenRun}}</code></td></tr>
+<tr><th class="f">Last seen in run</th><td><code>{{.Status.LastSeenRun}}</code></td></tr>
+<tr><th class="f">Confirmed in run</th><td>{{if .Status.ConfirmedInRun}}<code>{{.Status.ConfirmedInRun}}</code>{{else}}—{{end}}</td></tr>
+</table>
+
+<h2>4. State history</h2>
+<table>
+<thead><tr><th>Ledger entry</th><th>Time (UTC)</th><th>From</th><th>To</th><th>Run</th><th>Manifest SHA-256</th><th>Our configuration changed</th></tr></thead>
+<tbody>
+{{range .History}}<tr><td class="num">{{.LedgerEntry}}</td><td>{{.At}}</td><td>{{.From}}</td><td>{{.To}}</td><td><code>{{.RunID}}</code></td><td><code>{{if .ManifestSHA256}}{{short .ManifestSHA256}}{{else}}not recorded{{end}}</code></td><td>{{if .ConfigChanged}}{{join .ConfigChanged ", "}}{{else}}none{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+<p class="sub">The last column compares each run with the stream's previous conclusive run.</p>
+
+<h2>5. {{.Configuration.Question}}</h2>
+<p><strong>{{answerLabel .Configuration.Answer}}.</strong> {{.Configuration.Detail}}</p>
+<table>
+<thead><tr><th>Component</th><th>Baseline run{{with .Configuration.Baseline}} <code>{{.RunID}}</code>{{end}}</th><th>First seen in run <code>{{.Configuration.FirstSeen.RunID}}</code></th><th>Changed</th></tr></thead>
+<tbody>
+{{range configRows .Configuration}}<tr><td>{{.Component}}</td><td><code>{{if .Baseline}}{{short .Baseline}}{{else}}—{{end}}</code></td><td><code>{{if .FirstSeen}}{{short .FirstSeen}}{{else}}—{{end}}</code></td><td>{{if .Changed}}<span class="bad">changed</span>{{else}}same{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+
+<h2>6. Run packs</h2>
+<p>{{.Source.RunPacks.Detail}}.</p>
+{{if .Runs}}<table>
+<thead><tr><th>Run</th><th>Ledger entry</th><th>Verdict</th><th>Manifest time-stamp (UTC)</th><th>Manifest SHA-256</th><th>Configuration fingerprint</th><th>Verifier warnings</th></tr></thead>
+<tbody>
+{{range .Runs}}<tr><td><code>{{.RunID}}</code></td><td class="num">{{.LedgerEntry}}</td><td>{{.Verdict}}</td><td>{{.ManifestTime}}</td><td><code>{{short .ManifestSHA256}}</code></td><td><code>{{short .FingerprintSHA256}}</code></td><td>{{if .TrustWarnings}}{{join .TrustWarnings "; "}}{{else}}none{{end}}</td></tr>
+{{end}}</tbody>
+</table>{{end}}
+
+<h2>7. Linked provider changes</h2>
+<p>{{.ProviderChanges.Detail}}</p>
+{{if .ProviderChanges.Links}}<table>
+<thead><tr><th>Change entry</th><th>Link type</th><th>Linked by</th><th>Rationale</th><th>Linked at (UTC)</th></tr></thead>
+<tbody>
+{{range .ProviderChanges.Links}}<tr><td>“{{.Change.Title}}”{{with .Change.Link}} <a href="{{.}}">source</a>{{end}}<br><code>{{.ChangeID}}</code> · {{.Change.Source}}{{with .Change.Published}} · published {{.}}{{end}}</td><td>{{.Type}}{{if .FromSuggestion}} (confirms a suggestion){{end}}</td><td>“{{.Linker}}”</td><td>“{{.Rationale}}”</td><td>{{.At}}</td></tr>
+{{end}}</tbody>
+</table>{{else if eq .ProviderChanges.State "verified"}}<p>No change entry is linked to this issue in the link log.</p>{{end}}
+
+<h2>8. Recommended action</h2>
+<p>{{.RecommendedAction.Text}}</p>
+<p class="sub">{{.RecommendedAction.Note}}</p>
+
+<h2>9. Customer assessment and decision</h2>
+<div class="todo">{{.CustomerDecisions.Note}}</div>
+<table>
+<thead><tr><th>Field</th><th>Reference</th><th>Customer entry</th></tr></thead>
+<tbody>
+{{range customerFields .CustomerDecisions}}<tr><th class="f">{{.Label}}</th><td>{{.Reference}}</td><td class="entry"></td></tr>
+{{end}}</tbody>
+</table>
+
+<h2>10. Source</h2>
+<table>
+<tr><th class="f">Drift ledger</th><td>{{.Source.Ledger.Entries}} entries; {{.Source.Ledger.Verification}}</td></tr>
+<tr><th class="f">Ledger head hash</th><td><code>{{.Source.Ledger.HeadHash}}</code></td></tr>
+<tr><th class="f">Ledger file SHA-256</th><td><code>{{.Source.Ledger.SHA256}}</code></td></tr>
+<tr><th class="f">Ledger time</th><td>{{.Source.Ledger.Time}}</td></tr>
+<tr><th class="f">Drift policy</th><td>confirmations {{.Source.Ledger.Policy.Confirmations}}, flaky window {{.Source.Ledger.Policy.FlakyWindow}}, flaky flips {{.Source.Ledger.Policy.FlakyFlips}}</td></tr>
+</table>
+
+<footer>EvidenceMesh Change Event, format {{.Schema}}. The JSON export holds the same data. Unsigned: recompute it with <code>emctl changeevent</code> from the same verified ledger, run packs and change watcher logs.</footer>
+</main>
+</body>
+</html>

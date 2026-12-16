@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
 
 func TestExitCodes(t *testing.T) {
@@ -47,5 +49,26 @@ func TestBundleDetected(t *testing.T) {
 	out.Reset()
 	if code := run([]string{"--json", dir}, &out, &errb); code != 1 || !strings.Contains(out.String(), `"ok": false`) {
 		t.Errorf("forged bundle --json: code %d out %q", code, out.String())
+	}
+}
+
+// --rule-sets lists every released rule set; a pack sealed by an rs-1.0.0 build verifies (exit 0)
+// with this verifier, recomputed under rs-1.0.0 (PRD F-ENG-07).
+func TestRuleSetsAndOlderPack(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := run([]string{"--rule-sets"}, &out, &errb); code != 0 {
+		t.Fatalf("--rule-sets: exit %d: %s", code, errb.String())
+	}
+	for _, id := range reconcile.ReleasedRuleSetIDs() {
+		if !strings.Contains(out.String(), id+"  catalogue ") {
+			t.Errorf("--rule-sets does not list %s:\n%s", id, out.String())
+		}
+	}
+	dir := filepath.Join("..", "..", "internal", "evidence", "testdata", "rulesets", "rs-1.0.0")
+	out.Reset()
+	code := run([]string{"--key", filepath.Join(dir, "root-key.pub.pem"), "--tsa-root", filepath.Join(dir, "tsa-root.pem"),
+		filepath.Join(dir, "pack")}, &out, &errb)
+	if code != 0 || !strings.Contains(out.String(), "recomputed under rs-1.0.0") {
+		t.Errorf("rs-1.0.0 pack: exit %d\n%s%s", code, out.String(), errb.String())
 	}
 }

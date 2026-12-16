@@ -1,10 +1,11 @@
-// Command emserver serves the read-only EvidenceMesh HTTP API over one run store.
+// Command emserver serves the read-only EvidenceMesh HTTP API over one run store, or over several
+// organisations' run stores (--orgs, ADR-0018).
 //
-//	emserver --store DIR [--addr 127.0.0.1:8080] [--key root.pub.pem]... [--tsa-root root.pem]...
+//	emserver (--store DIR | --orgs FILE) [--addr 127.0.0.1:8080] [--key root.pub.pem]... [--tsa-root root.pem]...
 //	         [--key-history history.jsonl] [--allowed-host host:port]... [--watch-dir DIR] [--public-url URL]
 //	         [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL
 //	          [--oidc-client-secret-env NAME] (--oidc-allow-email E | --oidc-allow-domain D | --oidc-allow-subject S)...]
-//	         [--api-tokens FILE] [--roles FILE] [--no-auth-behind-proxy] [--no-web-app]
+//	         [--api-tokens FILE] [--roles FILE] [--auditor-grants FILE] [--no-auth-behind-proxy] [--no-web-app]
 //
 // Authentication (ADR-0010) is optional: OpenID Connect sign-in for people (server-side session,
 // opaque cookie) and API tokens for automation (`emctl tokens`). OIDC needs at least one allow
@@ -16,6 +17,14 @@
 // with them (`emctl tokens new --scope`); signed-in people have the role --roles gives them (a
 // strict JSON file, re-read when it changes; an invalid file stops the start). Without --roles,
 // every allowed person can read, as before.
+// External Auditor grants (ADR-0013 §4): --auditor-grants names the file `emctl grants` writes. A
+// grant lets one auditor (a signed-in External Auditor, or a grant token, Bearer ema_…) read only
+// the runs it names until it expires; it is re-read when it changes, and an invalid file stops the
+// start.
+// Organisations (ADR-0018): --orgs names a JSON file (internal/orgs) listing several
+// organisations, each with its own run store, trust material, watch directory, API token, roles
+// and grants files; it replaces --store and those per-store flags. A request's organisation is the
+// one its credential belongs to; no request parameter names it. Authentication is required.
 // When built with -tags webui (make build-full) it also serves the web app at /, unless --no-web-app.
 // The API contract is internal/api/openapi.yaml, also served at /api/v1/openapi.yaml.
 // SIGINT or SIGTERM shuts the server down gracefully.
@@ -38,6 +47,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/api"
+	"github.com/hassaankhalid225/evidence-mesh/internal/orgs"
 	"github.com/hassaankhalid225/evidence-mesh/internal/version"
 	"github.com/hassaankhalid225/evidence-mesh/internal/webui"
 )
@@ -88,13 +98,20 @@ func oidcOptions(fs *flag.FlagSet, issuer, clientID, redirectURL, secretEnv stri
 		AllowEmails: emails, AllowDomains: domains, AllowSubjects: subjects}, nil
 }
 
-func authMethodNames(o api.Options) string {
+func authMethodNames(o api.Options, list []orgs.Organisation) string {
 	var m []string
+	tokens, grants := o.APITokensFile != "", o.AuditorGrantsFile != ""
+	for _, org := range list {
+		tokens, grants = tokens || org.APITokens != "", grants || org.AuditorGrants != ""
+	}
 	if o.OIDC != nil {
 		m = append(m, "oidc")
 	}
-	if o.APITokensFile != "" {
+	if tokens {
 		m = append(m, "tokens")
+	}
+	if grants {
+		m = append(m, "auditor-grants")
 	}
 	if len(m) == 0 {
 		return "none"
@@ -112,6 +129,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	fs := flag.NewFlagSet("emserver", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	store := fs.String("store", "", "run store directory (<store>/ledger.jsonl, <store>/runs/, <store>/keys/)")
+	orgsFile := fs.String("orgs", "", "organisations file (JSON, ADR-0018): several organisations, each with its own store and credential files; replaces --store and the per-store flags")
 	addr := fs.String("addr", api.DefaultAddr, "listen address; keep it on loopback unless an authenticating proxy is in front")
 	var keys, roots, hosts multi
 	fs.Var(&keys, "key", "independently obtained publisher root public key (PEM); repeatable. Default: <store>/keys/root-key.pub.pem")
@@ -130,13 +148,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	fs.Var(&allowSubjects, "oidc-allow-subject", "allow this subject (the ID token's sub claim) to sign in; repeatable")
 	tokensFile := fs.String("api-tokens", "", "API token file (JSON Lines of SHA-256 hashes, written by emctl tokens); enables Bearer tokens")
 	rolesFile := fs.String("roles", "", "roles file (JSON: which signed-in person has which role, ADR-0013); needs --oidc-issuer. Without it every allowed person can read")
+	grantsFile := fs.String("auditor-grants", "", "External Auditor grants file (JSON Lines, written by emctl grants, ADR-0013 §4): named runs, read-only, until an expiry; enables Bearer ema_ grant tokens")
 	noWebApp := fs.Bool("no-web-app", false, "serve the API only, even when this binary embeds the web app")
 	behindProxy := fs.Bool("no-auth-behind-proxy", false, "allow a non-loopback --addr with no authentication, because an authenticating reverse proxy is in front")
 	showVersion := fs.Bool("version", false, "print version and exit")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: emserver --store DIR [--addr 127.0.0.1:8080] [--key PUB.pem]... [--tsa-root ROOT.pem]... [--key-history FILE] [--allowed-host HOST:PORT]... [--watch-dir DIR] [--public-url URL]")
+		fmt.Fprintln(stderr, "usage: emserver (--store DIR | --orgs FILE) [--addr 127.0.0.1:8080] [--key PUB.pem]... [--tsa-root ROOT.pem]... [--key-history FILE] [--allowed-host HOST:PORT]... [--watch-dir DIR] [--public-url URL]")
 		fmt.Fprintln(stderr, "                [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL [--oidc-client-secret-env NAME] --oidc-allow-email|--oidc-allow-domain|--oidc-allow-subject ...]")
-		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--roles FILE] [--no-auth-behind-proxy] [--no-web-app]")
+		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--roles FILE] [--auditor-grants FILE] [--no-auth-behind-proxy] [--no-web-app]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -146,12 +165,32 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		fmt.Fprintln(stdout, "emserver", version.Version)
 		return 0
 	}
-	if *store == "" || fs.NArg() != 0 {
+	if (*store == "") == (*orgsFile == "") || fs.NArg() != 0 {
 		fs.Usage()
 		return 2
 	}
+	var orgList []orgs.Organisation
+	if *orgsFile != "" {
+		var stray []string
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "key", "tsa-root", "key-history", "watch-dir", "api-tokens", "roles", "auditor-grants", "no-auth-behind-proxy":
+				stray = append(stray, "--"+f.Name)
+			}
+		})
+		if len(stray) > 0 {
+			fmt.Fprintf(stderr, "emserver: %s cannot be combined with --orgs: each organisation's files are in the organisations file (and --orgs needs authentication)\n", strings.Join(stray, ", "))
+			return 2
+		}
+		var err error
+		if orgList, err = orgs.Load(*orgsFile); err != nil {
+			fmt.Fprintln(stderr, "emserver:", err)
+			return 2
+		}
+	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
-	opts := api.Options{Logger: logger, AllowedHosts: hosts, WatchDir: *watchDir, APITokensFile: *tokensFile, RolesFile: *rolesFile, PublicURL: *publicURL}
+	opts := api.Options{Logger: logger, AllowedHosts: hosts, WatchDir: *watchDir, APITokensFile: *tokensFile, RolesFile: *rolesFile,
+		AuditorGrantsFile: *grantsFile, PublicURL: *publicURL}
 	if !*noWebApp {
 		opts.SPA = webui.FS // nil unless built with -tags webui (make build-full)
 	}
@@ -165,14 +204,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		fmt.Fprintln(stderr, "emserver: --roles needs --oidc-issuer (roles are for signed-in people; API tokens have scopes)")
 		return 2
 	}
-	authMethods := authMethodNames(opts)
+	authMethods := authMethodNames(opts, orgList)
+	if orgList != nil && authMethods == "none" {
+		fmt.Fprintln(stderr, "emserver: --orgs needs authentication (--oidc-issuer with roles files, or organisations with apiTokens or auditorGrants): the organisation is taken from the credential")
+		return 2
+	}
 	switch {
 	case *behindProxy && authMethods != "none":
-		fmt.Fprintln(stderr, "emserver: --no-auth-behind-proxy cannot be combined with --oidc-issuer or --api-tokens")
+		fmt.Fprintln(stderr, "emserver: --no-auth-behind-proxy cannot be combined with --oidc-issuer, --api-tokens or --auditor-grants")
 		return 2
 	case authMethods == "none" && api.LoopbackHosts(*addr) == nil && !*behindProxy:
 		fmt.Fprintf(stderr, "emserver: refusing to listen on non-loopback address %s with no authentication.\n"+
-			"Configure --oidc-issuer and/or --api-tokens, or, if an authenticating reverse proxy is in front, pass --no-auth-behind-proxy.\n", *addr)
+			"Configure --oidc-issuer and/or --api-tokens (or --auditor-grants), or, if an authenticating reverse proxy is in front, pass --no-auth-behind-proxy.\n", *addr)
 		return 2
 	}
 	readAll := func(paths []string) ([][]byte, error) {
@@ -213,7 +256,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 			logger.Warn("listening on a non-loopback address with no authentication (--no-auth-behind-proxy) and no --allowed-host; every request must pass through the authenticating proxy", "addr", bound)
 		}
 	}
-	srv, err := api.New(*store, opts)
+	var srv *api.Server
+	if orgList != nil {
+		srv, err = newMulti(orgList, opts, readAll)
+	} else {
+		srv, err = api.New(*store, opts)
+	}
 	if err != nil {
 		_ = ln.Close()
 		fmt.Fprintln(stderr, "emserver:", err)
@@ -235,7 +283,24 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	} else if opts.OIDC == nil {
 		roles = "n/a"
 	}
-	logger.Info("emserver listening (read-only)", "addr", "http://"+bound, "auth", authMethods, "roles", roles, "webApp", opts.SPA != nil, "store", *store, "version", version.Version)
+	grants := "none"
+	if opts.AuditorGrantsFile != "" {
+		grants = opts.AuditorGrantsFile
+		if opts.RolesFile == "" {
+			logger.Warn("--auditor-grants without --roles: grants held by people never apply (they need the role External Auditor); grant tokens work")
+		}
+	}
+	if orgList != nil {
+		ids := make([]string, len(orgList))
+		for i, o := range orgList {
+			ids[i] = o.ID
+		}
+		logger.Info("emserver listening (read-only)", "addr", "http://"+bound, "auth", authMethods, "orgs", strings.Join(ids, ","),
+			"orgsFile", *orgsFile, "webApp", opts.SPA != nil, "version", version.Version)
+	} else {
+		logger.Info("emserver listening (read-only)", "addr", "http://"+bound, "auth", authMethods, "roles", roles, "auditorGrants", grants,
+			"webApp", opts.SPA != nil, "store", *store, "version", version.Version)
+	}
 	if ready != nil {
 		ready <- bound
 	}
@@ -257,4 +322,27 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		return 1
 	}
 	return 0
+}
+
+// newMulti reads each organisation's trust material and builds the multi-organisation server.
+func newMulti(list []orgs.Organisation, opts api.Options, readAll func([]string) ([][]byte, error)) (*api.Server, error) {
+	out := make([]api.OrgOptions, 0, len(list))
+	for _, o := range list {
+		oo := api.OrgOptions{ID: o.ID, Name: o.Name, Store: o.Store, WatchDir: o.WatchDir, APITokensFile: o.APITokens,
+			RolesFile: o.Roles, AuditorGrantsFile: o.AuditorGrants}
+		var err error
+		if oo.TrustedKeysPEM, err = readAll(o.Keys); err != nil {
+			return nil, fmt.Errorf("organisation %q: %w", o.ID, err)
+		}
+		if oo.TSARootsPEM, err = readAll(o.TSARoots); err != nil {
+			return nil, fmt.Errorf("organisation %q: %w", o.ID, err)
+		}
+		if o.KeyHistory != "" {
+			if oo.KeyHistory, err = os.ReadFile(filepath.Clean(o.KeyHistory)); err != nil {
+				return nil, fmt.Errorf("organisation %q: %w", o.ID, err)
+			}
+		}
+		out = append(out, oo)
+	}
+	return api.NewMulti(out, opts)
 }

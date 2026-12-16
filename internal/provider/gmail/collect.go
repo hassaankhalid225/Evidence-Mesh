@@ -125,7 +125,7 @@ func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r prov
 // final record is returned unappended so the caller can add item counts.
 func (c *collector) get(ctx context.Context, rawURL, ck string, page int, okStatus ...int) (*exchange, provider.RequestRecord, error) {
 	for attempt := 0; ; attempt++ {
-		ex, err := c.p.send(ctx, http.MethodGet, rawURL, nil, "")
+		ex, err := c.p.send(ctx, provider.RoleCollect, http.MethodGet, rawURL, nil, "")
 		if err != nil {
 			return nil, provider.RequestRecord{}, fmt.Errorf("gmail collect: %w", err)
 		}

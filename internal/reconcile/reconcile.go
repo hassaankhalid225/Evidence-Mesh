@@ -13,27 +13,66 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 )
 
-// Finding is one rule firing on one subject.
+// Finding is one rule firing on one subject. It links to the evidence behind it (PRD FR-ENG-06,
+// NFR-AUD-01): the rule ID, the rule's error-taxonomy category, the fixture key (Key, ChildKey),
+// the request rows of the collection (Requests: collection.telemetry.requests[].seq) and the raw
+// capture (RawRef). Which rows a finding links is fixed per rule (linkRequests).
 type Finding struct {
-	Rule        string   `json:"rule"`
-	Class       Class    `json:"class"`
-	Severity    Severity `json:"severity"`
-	Container   string   `json:"container,omitempty"`
-	Key         string   `json:"key,omitempty"`      // fixture item key
-	ChildKey    string   `json:"childKey,omitempty"` // fixture child key
-	Field       string   `json:"field,omitempty"`
-	ProviderID  string   `json:"providerId,omitempty"`
-	Expected    string   `json:"expected,omitempty"`
-	Observed    string   `json:"observed,omitempty"`
-	RawRef      string   `json:"rawRef,omitempty"` // capture digest of the raw response
+	Rule     string   `json:"rule"`
+	Class    Class    `json:"class"`
+	Severity Severity `json:"severity"`
+	// Category is the error-taxonomy category of the rule (Rule.Category), stored with the
+	// finding so each finding carries its own tag (rule sets with FindingTrace; empty before).
+	Category   ErrorCategory `json:"category,omitempty"` // from rs-1.3.0
+	Container  string        `json:"container,omitempty"`
+	Key        string        `json:"key,omitempty"`      // fixture item key
+	ChildKey   string        `json:"childKey,omitempty"` // fixture child key
+	Field      string        `json:"field,omitempty"`
+	ProviderID string        `json:"providerId,omitempty"`
+	Expected   string        `json:"expected,omitempty"`
+	Observed   string        `json:"observed,omitempty"`
+	RawRef     string        `json:"rawRef,omitempty"` // capture digest of the raw response
+	// Requests are the sequence numbers of the request rows (provider.RequestRecord.Seq) whose
+	// responses are the evidence for the finding, ascending; omitted when no request row applies
+	// (linkRequests says when).
+	Requests    []int    `json:"requests,omitempty"`
 	Explanation string   `json:"explanation"`
 	Annotations []string `json:"annotations,omitempty"`
 	Limitation  string   `json:"limitation,omitempty"` // known-limitation ID when Class==Expected
+	// Path is the official path whose collection the finding is about in a dual-path run
+	// (PathA or PathB; rule sets with DualPath, from rs-1.5.0). Empty in single-path runs and for
+	// cross-path findings (XPATH-*), which compare both paths.
+	Path string `json:"path,omitempty"`
 }
 
-// Signature identifies "the same problem" across runs (used for drift tracking).
+// The two paths of a dual-path run (ADR-0017): A is the plan's recipe, B is plan.pathB.
+const (
+	PathA = "A"
+	PathB = "B"
+)
+
+// Signature identifies "the same problem" across runs (used for drift tracking):
+// rule|container|key|childKey|field, followed by |path for a finding of one path of a dual-path
+// run, so the same problem on the two paths is tracked separately.
 func (f Finding) Signature() string {
-	return strings.Join([]string{f.Rule, f.Container, f.Key, f.ChildKey, f.Field}, "|")
+	parts := []string{f.Rule, f.Container, f.Key, f.ChildKey, f.Field}
+	if f.Path != "" {
+		parts = append(parts, f.Path)
+	}
+	return strings.Join(parts, "|")
+}
+
+// SignatureParts splits a signature into rule, container, key, child key, field and path (empty
+// for a single-path or cross-path finding). ok is false when sig is not in that form.
+func SignatureParts(sig string) (rule, container, key, childKey, field, path string, ok bool) {
+	p := strings.Split(sig, "|")
+	switch {
+	case len(p) == 5:
+		return p[0], p[1], p[2], p[3], p[4], "", true
+	case len(p) == 6 && (p[5] == PathA || p[5] == PathB):
+		return p[0], p[1], p[2], p[3], p[4], p[5], true
+	}
+	return "", "", "", "", "", "", false
 }
 
 // Verdict of a run.
@@ -44,7 +83,21 @@ const (
 	Warn         Verdict = "WARN"
 	Fail         Verdict = "FAIL"
 	Inconclusive Verdict = "INCONCLUSIVE"
+	// SeedIncomplete: seed verification could not prove that every seeded item still exists as
+	// planted (PRD FR-SEED-02), so the ground truth is not proven intact and no PASS, WARN or FAIL
+	// is given. It takes precedence over every other verdict.
+	SeedIncomplete Verdict = "SEED_INCOMPLETE"
 )
+
+// Verdicts lists every verdict, in the order reports show them.
+var Verdicts = []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}
+
+// Conclusive reports whether the verdict is a test result about the collection (PASS, WARN or
+// FAIL). INCONCLUSIVE and SEED_INCOMPLETE runs are not: they neither advance nor reset drift
+// state (PRD FR-DRF-03) and are counted as inconclusive in summaries.
+func (v Verdict) Conclusive() bool {
+	return v == Pass || v == Warn || v == Fail
+}
 
 // Stats summarises a reconciliation.
 type Stats struct {
@@ -63,6 +116,53 @@ type Result struct {
 	Verdict  Verdict   `json:"verdict"`
 	Stats    Stats     `json:"stats"`
 	Findings []Finding `json:"findings"`
+	// SeedCheck is the seed verification outcome; absent when none was performed. When it is
+	// not complete the verdict is SEED_INCOMPLETE. Findings are still listed, never dropped.
+	SeedCheck *SeedCheck `json:"seedCheck,omitempty"`
+	// StabilityCheck is the stability re-read outcome (PRD FR-SEED-05): whether the items the
+	// collection missed (COMP-001) still read back as planted after collection. Absent when no
+	// re-read was pre-registered or recorded, or when it was pre-registered and the collection
+	// missed nothing. When it is not complete the verdict is SEED_INCOMPLETE and the items are
+	// labelled tenant-instability-suspected.
+	StabilityCheck *StabilityCheck `json:"stabilityCheck,omitempty"`
+	// Paths holds, in a dual-path run (rule sets with DualPath, from rs-1.5.0), each path's own
+	// result against the ground truth: path A (the plan's recipe), then path B (plan.pathB).
+	// Absent in single-path runs.
+	Paths []PathResult `json:"paths,omitempty"`
+	// CrossPath summarises the comparison of the two paths with each other (XPATH-001, XPATH-002)
+	// in a dual-path run. Absent in single-path runs.
+	CrossPath *CrossPathSummary `json:"crossPath,omitempty"`
+}
+
+// PathResult is one official path's result against the ground truth in a dual-path run: its
+// verdict under the rule set's verdict policy over the findings of that path only (Finding.Path),
+// and its own stats (findingsByRule counts that path's findings).
+type PathResult struct {
+	Path    string  `json:"path"`   // PathA or PathB
+	Recipe  string  `json:"recipe"` // recipe name
+	Method  string  `json:"method"` // collection method
+	Verdict Verdict `json:"verdict"`
+	Stats   Stats   `json:"stats"`
+}
+
+// CrossPathSummary counts the comparison of the two paths of a dual-path run with each other.
+type CrossPathSummary struct {
+	// ItemsCompared is the number of ground-truth items in scope (both paths have the same scope).
+	ItemsCompared int `json:"itemsCompared"`
+	// InBoth, OnlyA, OnlyB: items in scope returned by both paths, only by path A, only by path B.
+	InBoth int `json:"inBoth"`
+	OnlyA  int `json:"onlyA"`
+	OnlyB  int `json:"onlyB"`
+	// ChildrenCompared is the number of expected child objects of items returned by both paths.
+	ChildrenCompared int `json:"childrenCompared"`
+	// ValuesCompared is the number of field values compared between the two paths (a field set
+	// on at least one path, of an item or child returned by both).
+	ValuesCompared int `json:"valuesCompared"`
+	// Disagreements is the number of cross-path findings not covered by a documented limitation.
+	Disagreements int `json:"disagreements"`
+	// Verdict is the verdict policy applied to the cross-path findings alone (degraded transport
+	// on either path counts as degraded).
+	Verdict Verdict `json:"verdict"`
 }
 
 // Limitation is a documented provider behaviour that would otherwise fire a rule. Matching
@@ -75,6 +175,39 @@ type Limitation struct {
 	Field    string `json:"field,omitempty"` // empty = any field
 	Reason   string `json:"reason"`
 	Source   string `json:"source"` // URL of the provider documentation
+	// AccessDate is when Source was read (YYYY-MM-DD); empty when not recorded. From rs-1.4.0.
+	AccessDate string `json:"accessDate,omitempty"`
+	// BeyondListingPosition > 0 makes the limitation a documented listing cap (rule sets with
+	// ListingCaps, from rs-1.4.0; PRD FR-ENG-04): one listing of a container returns at most this
+	// many items. It covers a COMP-001 finding only for an item the cap documents as not returned
+	// (coveredByCap): one at 0-based position BeyondListingPosition or later in the kind's
+	// documented listing order of its container. An item missing before that position is never
+	// covered. Under an earlier rule set a listing-cap limitation covers nothing.
+	BeyondListingPosition int `json:"beyondListingPosition,omitempty"`
+}
+
+// ListingCap reports whether l is a listing-cap limitation (BeyondListingPosition set).
+func (l Limitation) ListingCap() bool { return l.BeyondListingPosition != 0 }
+
+// Scope describes what the limitation covers, for reports: the kind and field, and for a listing
+// cap the items beyond it.
+func (l Limitation) Scope() string {
+	s := strings.TrimSpace(l.Kind + " " + l.Field)
+	if s == "" {
+		s = "any kind"
+	}
+	if l.ListingCap() {
+		s += fmt.Sprintf(", items after the first %d of one container listing", l.BeyondListingPosition)
+	}
+	return s
+}
+
+// Cite is the source with its access date when recorded.
+func (l Limitation) Cite() string {
+	if l.AccessDate == "" {
+		return l.Source
+	}
+	return l.Source + " (accessed " + l.AccessDate + ")"
 }
 
 // Options tunes reconciliation.
@@ -84,9 +217,24 @@ type Options struct {
 	// set, differences produce STRUCT-001 findings.
 	BaselineSchema []string
 	CurrentSchema  []string
+	// CurrentSchemaSources maps each path of CurrentSchema to the sequence number of the first
+	// request whose response shows it (FingerprintSources). A STRUCT-001 finding for a new path
+	// links to that request and its capture. Optional: without it the finding links no request.
+	CurrentSchemaSources map[string]int
+	// SeedVerification is set when the plan pre-registered seed verification: a collection
+	// without a read-back then leaves every seeded item unproven (SEED_INCOMPLETE). A recorded
+	// read-back is checked whether or not this is set.
+	SeedVerification bool
+	// SeedSettle is the settle window the plan pre-registered for seed verification (nil: none).
+	SeedSettle *provider.SeedSettle
+	// StabilityReRead is set when the plan pre-registered the stability re-read: then every
+	// COMP-001 item must have been re-read after collection, or it counts as not proven. A
+	// recorded re-read is checked whether or not this is set.
+	StabilityReRead bool
 }
 
 type engine struct {
+	rs       RuleSet // the rule set whose catalogue and verdict semantics apply
 	gt       *provider.GroundTruth
 	col      *provider.Collection
 	opts     Options
@@ -95,20 +243,82 @@ type engine struct {
 	// creation order index per item key, from the seed log
 	createSeq map[string]int
 	keyByPID  map[string]string
+	// request rows by capture digest and by container key, and the degraded ones (429/5xx)
+	reqByCapture   map[string][]int
+	reqByContainer map[string][]int
+	reqDegraded    []int
+	captureBySeq   map[int]string
+	// missing lists, per container, the expected items the collection did not return (COMP-001)
+	missing map[string][]model.Item
+	// listing caches the expected listing order of each container (listingOrder)
+	listing map[string][]string
+	// matched maps each ground-truth item in scope that the collection returned to its first
+	// matching collected item, and matchedChild each compared child (item key → child key → the
+	// matching collected child). The cross-path comparison of a dual-path run reads them.
+	matched      map[string]model.Item
+	matchedChild map[string]map[string]model.Item
 }
 
 func (e *engine) add(f Finding) {
-	r, ok := RuleByID(f.Rule)
+	r, ok := e.rs.Rule(f.Rule)
 	if !ok {
+		if _, current := RuleByID(f.Rule); current {
+			return // a rule added after e.rs: it cannot fire under that rule set
+		}
 		panic("reconcile: unknown rule " + f.Rule)
 	}
 	f.Class, f.Severity = r.Class, r.Severity
+	if e.rs.FindingTrace {
+		f.Category = r.Category
+	} else {
+		// Before rs-1.3.0 findings carried no evidence links (EVIDENCE_PACK_SPEC.md §10).
+		f.Category, f.Requests = "", nil
+	}
 	e.findings = append(e.findings, f)
 }
 
-// Reconcile runs every rule. It is a pure function of its inputs.
+// Reconcile runs every rule of the current rule set (RuleSetVersion). It is a pure function of
+// its inputs.
 func Reconcile(gt *provider.GroundTruth, col *provider.Collection, opts Options) *Result {
-	e := &engine{gt: gt, col: col, opts: opts, createSeq: map[string]int{}, keyByPID: map[string]string{}}
+	return ReconcileUnder(CurrentRuleSet(), gt, col, opts)
+}
+
+// ReconcileUnder runs every rule of the released rule set rs with that rule set's verdict
+// semantics, as the engine that sealed a pack under rs did. The verifier uses it to recompute a
+// pack's results under the rule set the pack names. It is a pure function of its inputs.
+//
+// Under a rule set with DualPath (rs-1.5.0), a collection that carries a second path's collection
+// (col.PathB) is reconciled as a dual-path run (reconcileDual). Under an earlier rule set PathB is
+// ignored (and the verifier's V10 rejects a pack that carries one).
+func ReconcileUnder(rs RuleSet, gt *provider.GroundTruth, col *provider.Collection, opts Options) *Result {
+	if rs.DualPath && col != nil && col.PathB != nil {
+		return reconcileDual(rs, gt, col, opts)
+	}
+	e := newEngine(rs, gt, col, opts)
+	e.run()
+	return e.result()
+}
+
+// newEngine prepares an engine for one collection (col may be nil for cross-path findings).
+func newEngine(rs RuleSet, gt *provider.GroundTruth, col *provider.Collection, opts Options) *engine {
+	e := &engine{rs: rs, gt: gt, col: col, opts: opts, createSeq: map[string]int{}, keyByPID: map[string]string{},
+		reqByCapture: map[string][]int{}, reqByContainer: map[string][]int{}, captureBySeq: map[int]string{},
+		missing: map[string][]model.Item{}, listing: map[string][]string{},
+		matched: map[string]model.Item{}, matchedChild: map[string]map[string]model.Item{}}
+	if col != nil {
+		for _, r := range col.Telemetry.Requests {
+			if r.CaptureRef != "" {
+				e.reqByCapture[r.CaptureRef] = append(e.reqByCapture[r.CaptureRef], r.Seq)
+				e.captureBySeq[r.Seq] = r.CaptureRef
+			}
+			if r.Container != "" {
+				e.reqByContainer[r.Container] = append(e.reqByContainer[r.Container], r.Seq)
+			}
+			if r.Status == 429 || r.Status >= 500 {
+				e.reqDegraded = append(e.reqDegraded, r.Seq)
+			}
+		}
+	}
 	for _, l := range gt.Log {
 		if l.Action == "create" {
 			e.createSeq[l.Key] = l.Seq
@@ -119,8 +329,7 @@ func Reconcile(gt *provider.GroundTruth, col *provider.Collection, opts Options)
 			e.keyByPID[it.ProviderID] = it.Key
 		}
 	}
-	e.run()
-	return e.result()
+	return e
 }
 
 func (e *engine) inScope(container string) bool {
@@ -157,7 +366,7 @@ func (e *engine) run() {
 	}
 	e.stats.CollectedItems = len(e.col.Items)
 	used := make([]bool, len(e.col.Items))
-	missingByContainer := map[string][]model.Item{}
+	missingByContainer := e.missing
 
 	for _, exp := range e.gt.Items {
 		// An item is in scope if its final container is collected.
@@ -171,6 +380,9 @@ func (e *engine) run() {
 		}
 		for _, ci := range cands {
 			used[ci] = true
+		}
+		if len(cands) > 0 {
+			e.matched[exp.Key] = e.col.Items[cands[0]]
 		}
 		if present {
 			e.stats.ExpectedItems++
@@ -193,9 +405,17 @@ func (e *engine) run() {
 		}
 		e.stats.MatchedItems++
 		if len(cands) > 1 {
-			e.add(Finding{Rule: "COMP-003", Container: exp.Container, Key: exp.Key, ProviderID: exp.ProviderID,
+			f := Finding{Rule: "COMP-003", Container: exp.Container, Key: exp.Key, ProviderID: exp.ProviderID,
 				Observed:    strconv.Itoa(len(cands)),
-				Explanation: fmt.Sprintf("Item %q was returned %d times.", exp.Key, len(cands))})
+				Explanation: fmt.Sprintf("Item %q was returned %d times.", exp.Key, len(cands))}
+			if e.rs.FindingTrace { // every duplicate's response is evidence
+				refs := make([]string, 0, len(cands))
+				for _, ci := range cands {
+					refs = append(refs, e.col.Items[ci].RawRef)
+				}
+				f.RawRef, f.Requests = e.col.Items[cands[0]].RawRef, e.requestsOf(refs...)
+			}
+			e.add(f)
 		}
 		got := e.col.Items[cands[0]]
 		if got.ProviderID != exp.ProviderID {
@@ -462,6 +682,10 @@ func (e *engine) compareChildren(base Finding, exp, got model.Item) {
 			used[i] = true
 		}
 		e.stats.MatchedChildren++
+		if e.matchedChild[exp.Key] == nil {
+			e.matchedChild[exp.Key] = map[string]model.Item{}
+		}
+		e.matchedChild[exp.Key][wc.Key] = got.Children[cands[0]]
 		if len(cands) > 1 {
 			f := cb
 			f.Rule, f.Observed = "COMP-003", strconv.Itoa(len(cands))
@@ -510,6 +734,9 @@ func (e *engine) compareChildren(base Finding, exp, got model.Item) {
 // pageBoundaries detects the signature of pagination defects: missing items that all sit at
 // positions k·P−1 or k·P of the expected listing order (the kind's declared ListOrder), where P is
 // the page size used.
+//
+// Under a rule set with ListingCaps (rs-1.4.0), the items a documented listing cap of the plan
+// covers (coveredByCap) are left out: the cap, not the paging, explains their absence.
 func (e *engine) pageBoundaries(missing map[string][]model.Item) {
 	p := e.col.PageSize
 	if p <= 1 {
@@ -517,6 +744,9 @@ func (e *engine) pageBoundaries(missing map[string][]model.Item) {
 	}
 	for _, ck := range sortedKeys(missing) {
 		ms := missing[ck]
+		if e.rs.ListingCaps {
+			ms = e.notCoveredByCaps(ck, ms)
+		}
 		if len(ms) < 2 {
 			continue
 		}
@@ -545,8 +775,13 @@ func (e *engine) pageBoundaries(missing map[string][]model.Item) {
 		if !all {
 			continue
 		}
+		atBoundary := map[string]bool{}
+		for _, m := range ms {
+			atBoundary[m.Key] = true
+		}
 		for i := range e.findings {
-			if e.findings[i].Rule == "COMP-001" && e.findings[i].Container == ck {
+			// Every COMP-001 finding of ck is in missing[ck]; only those left in ms are annotated.
+			if f := e.findings[i]; f.Rule == "COMP-001" && f.Container == ck && atBoundary[f.Key] {
 				e.findings[i].Annotations = append(e.findings[i].Annotations, "page-boundary")
 			}
 		}
@@ -564,6 +799,11 @@ func (e *engine) listOrder(ms []model.Item) (model.ListOrder, bool) {
 			return "", false
 		}
 	}
+	return e.kindListOrder(kind)
+}
+
+// kindListOrder returns the declared listing order of a kind; an unknown value gives ok=false.
+func (e *engine) kindListOrder(kind string) (model.ListOrder, bool) {
 	switch lo := e.gt.Cat[kind].ListOrder; lo {
 	case "", model.ListOrderCreation:
 		return model.ListOrderCreation, true
@@ -613,8 +853,12 @@ func (e *engine) order() {
 		sort.SliceStable(items, func(i, j int) bool { return items[i].Position < items[j].Position })
 		for i := 1; i < len(items); i++ {
 			if e.createSeq[items[i].Key] < e.createSeq[items[i-1].Key] {
-				e.add(Finding{Rule: "ORDER-001", Container: ck, Key: items[i].Key,
-					Explanation: fmt.Sprintf("Item %q is returned before %q although it was created later.", items[i-1].Key, items[i].Key)})
+				f := Finding{Rule: "ORDER-001", Container: ck, Key: items[i].Key,
+					Explanation: fmt.Sprintf("Item %q is returned before %q although it was created later.", items[i-1].Key, items[i].Key)}
+				if e.rs.FindingTrace {
+					f.RawRef = items[i].RawRef // the later-created item returned too early
+				}
+				e.add(f)
 				break
 			}
 		}
@@ -642,7 +886,11 @@ func (e *engine) schema() {
 	}
 	for _, p := range e.opts.CurrentSchema {
 		if !base[p] {
-			e.add(Finding{Rule: "STRUCT-001", Field: p, Expected: "absent", Observed: "present", Explanation: "New raw response path/type: " + p})
+			f := Finding{Rule: "STRUCT-001", Field: p, Expected: "absent", Observed: "present", Explanation: "New raw response path/type: " + p}
+			if seq, ok := e.opts.CurrentSchemaSources[p]; ok && e.rs.FindingTrace {
+				f.Requests, f.RawRef = []int{seq}, e.captureBySeq[seq]
+			}
+			e.add(f)
 		}
 	}
 }
@@ -658,11 +906,116 @@ func (e *engine) applyLimitations() {
 			if l.Kind != "" && l.Kind != e.kindOf(f) {
 				continue
 			}
+			var capNote string
+			if l.ListingCap() {
+				// A listing cap covers only the items it documents as not returned, and only under
+				// a rule set that has listing caps; before rs-1.4.0 it covers nothing.
+				if !e.rs.ListingCaps || f.Rule != "COMP-001" {
+					continue
+				}
+				note, ok := e.coveredByCap(l, f.Container, f.Key)
+				if !ok {
+					continue
+				}
+				capNote = note
+			}
+			src := l.Source
+			if e.rs.ListingCaps {
+				src = l.Cite()
+			}
 			f.Class, f.Severity, f.Limitation = Expected, Info, l.ID
-			f.Annotations = append(f.Annotations, "known-limitation: "+l.Reason+" ("+l.Source+")")
+			f.Annotations = append(f.Annotations, "known-limitation: "+l.Reason+" ("+src+")")
+			if capNote != "" {
+				f.Annotations = append(f.Annotations, capNote)
+			}
 			break
 		}
 	}
+}
+
+// coveredByCap reports whether the listing-cap limitation l documents the expected item key of
+// container ck as not returned, with the annotation that says why (PRD FR-ENG-04). Let N be
+// l.BeyondListingPosition and n the number of items expected present in ck:
+//
+//   - the item's kind declares a listing order (creation, creation-desc): covered when its 0-based
+//     position in that order of ck's expected items is N or later, so an item missing before the
+//     cap is never covered, whatever else is missing;
+//   - the order is undocumented (unspecified): which N items one listing returns is not known, so
+//     the items not returned are covered only when the collection returned exactly N of the n
+//     items (n > N): every expected item of ck that was not returned is then covered, and when it
+//     returned fewer, none is.
+//
+// The key must be an expected item of ck that the collection did not return (a COMP-001 subject).
+func (e *engine) coveredByCap(l Limitation, ck, key string) (string, bool) {
+	n := l.BeyondListingPosition
+	var kind string
+	missing := false
+	for _, m := range e.missing[ck] {
+		if m.Key == key {
+			kind, missing = m.Kind, true
+			break
+		}
+	}
+	if n <= 0 || key == "" || !missing {
+		return "", false
+	}
+	lo, ok := e.kindListOrder(kind)
+	if !ok {
+		return "", false
+	}
+	order := e.listingOrder(ck, lo)
+	total := len(order)
+	if lo == model.ListOrderUnspecified {
+		if total <= n || total-len(e.missing[ck]) != n {
+			return "", false
+		}
+		return fmt.Sprintf("listing-cap: %d of %d expected items returned, exactly the documented cap of %d; "+
+			"the listing order is not documented, so every item not returned is beyond the cap", n, total, n), true
+	}
+	pos := slices.Index(order, key)
+	if pos < n {
+		return "", false
+	}
+	return fmt.Sprintf("listing-cap: item %d of %d in the documented listing order (%s) of the container; one listing returns the first %d",
+		pos+1, total, lo, n), true
+}
+
+// notCoveredByCaps returns the missing items of container ck that no listing-cap limitation of
+// the plan covers.
+func (e *engine) notCoveredByCaps(ck string, ms []model.Item) []model.Item {
+	var out []model.Item
+	for _, m := range ms {
+		covered := false
+		for _, l := range e.opts.Limitations {
+			if !l.ListingCap() || l.Rule != "COMP-001" || l.Provider != e.gt.Provider || (l.Kind != "" && l.Kind != m.Kind) || l.Field != "" {
+				continue
+			}
+			if _, ok := e.coveredByCap(l, ck, m.Key); ok {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// listingOrder returns the keys of the items expected present in container ck in the listing
+// order lo (creation order, reversed for creation-desc; creation order for unspecified, where
+// only the count is used).
+func (e *engine) listingOrder(ck string, lo model.ListOrder) []string {
+	cacheKey := ck + "\x00" + string(lo)
+	if o, ok := e.listing[cacheKey]; ok {
+		return o
+	}
+	o := e.expectedOrder(ck)
+	if lo == model.ListOrderCreationDesc {
+		slices.Reverse(o)
+	}
+	e.listing[cacheKey] = o
+	return o
 }
 
 // kindOf returns the kind of the finding's subject: the child's kind for child findings, the
@@ -689,28 +1042,161 @@ func (e *engine) kindOf(f *Finding) string {
 	return ""
 }
 
-func (e *engine) result() *Result {
+// requestsOf returns the request rows whose response is one of the given captures, ascending.
+func (e *engine) requestsOf(refs ...string) []int {
+	var out []int
+	for _, r := range refs {
+		out = append(out, e.reqByCapture[r]...)
+	}
+	return uniqueSorted(out)
+}
+
+// linkRequests links every finding that has no request rows yet to the rows that are its
+// evidence (PRD FR-ENG-06; rule sets with FindingTrace, from rs-1.3.0), by a fixed rule:
+//
+//   - XPORT-001: every throttled (429) or server-error (5xx) request;
+//   - a finding about a collected item (RawRef set): every request whose response is that
+//     capture;
+//   - a finding about something absent (COMP-001 missing item, COMP-005, COMP-006), with no
+//     collected item: every request made for its container, whose responses lack the item;
+//   - STRUCT-001 for a new path: the first request whose response shows it (set in schema).
+//
+// A finding keeps no request rows when none applies: STRUCT-001 for a path absent from every
+// response (the evidence is all fingerprinted responses), and an absence in a container for which
+// no request was made at all (the missing request row is itself the evidence).
+func (e *engine) linkRequests() {
+	for i := range e.findings {
+		f := &e.findings[i]
+		if f.Requests != nil {
+			continue
+		}
+		switch {
+		case f.Rule == "XPORT-001":
+			f.Requests = uniqueSorted(append([]int(nil), e.reqDegraded...))
+		case f.RawRef != "":
+			f.Requests = e.requestsOf(f.RawRef)
+		case f.Rule != "STRUCT-001" && f.Container != "":
+			f.Requests = uniqueSorted(append([]int(nil), e.reqByContainer[f.Container]...))
+		}
+		if len(f.Requests) == 0 {
+			f.Requests = nil
+		}
+	}
+}
+
+// finish links evidence, applies documented limitations, sorts the findings and counts them per
+// rule. It runs once, after run().
+func (e *engine) finish() {
+	if e.rs.FindingTrace {
+		e.linkRequests()
+	}
 	e.applyLimitations()
-	sort.SliceStable(e.findings, func(i, j int) bool {
-		a, b := e.findings[i], e.findings[j]
+	sortFindings(e.findings)
+	e.stats.FindingsByRule = countByRule(e.findings)
+	if e.findings == nil {
+		e.findings = []Finding{}
+	}
+}
+
+// sortFindings orders findings by severity rank (critical first), then by signature.
+func sortFindings(fs []Finding) {
+	sort.SliceStable(fs, func(i, j int) bool {
+		a, b := fs[i], fs[j]
 		if a.Severity.Rank() != b.Severity.Rank() {
 			return a.Severity.Rank() > b.Severity.Rank()
 		}
 		return a.Signature() < b.Signature()
 	})
-	e.stats.FindingsByRule = map[string]int{}
-	for _, f := range e.findings {
-		e.stats.FindingsByRule[f.Rule]++
-	}
-	if e.findings == nil {
-		e.findings = []Finding{}
-	}
-	return &Result{RuleSet: RuleSetVersion, Verdict: e.verdict(), Stats: e.stats, Findings: e.findings}
 }
 
-func (e *engine) verdict() Verdict {
-	failing, warning, degraded := false, false, false
-	for _, f := range e.findings {
+func countByRule(fs []Finding) map[string]int {
+	m := map[string]int{}
+	for _, f := range fs {
+		m[f.Rule]++
+	}
+	return m
+}
+
+func (e *engine) result() *Result {
+	e.finish()
+	res := &Result{RuleSet: e.rs.ID, Verdict: verdictOf(e.findings, false), Stats: e.stats, Findings: e.findings}
+	e.checkSeedAndStability(res)
+	return res
+}
+
+// checkSeedAndStability adds the seed check and the stability check to res (rule sets with
+// SeedCheck and StabilityReRead) from the read-backs of e's collection, the top-level one; the
+// stability keys come from res.Findings. Either check not complete makes the verdict
+// SEED_INCOMPLETE.
+func (e *engine) checkSeedAndStability(res *Result) {
+	var rb *provider.SeedReadBack
+	if e.col != nil {
+		rb = e.col.SeedReadBack
+	}
+	// Seed verification is part of the rule set since rs-1.1.0; under an earlier rule set a
+	// read-back is not part of the method, so it changes nothing. The settle window is part of it
+	// since rs-1.2.0; under rs-1.1.0 a read-back is checked without one, as that engine did.
+	if e.rs.SeedCheck && (e.opts.SeedVerification || rb != nil) {
+		settle := e.opts.SeedSettle
+		if !e.rs.SettleWindow {
+			settle, rb = nil, withoutSettle(rb)
+		}
+		res.SeedCheck = CheckSeed(e.gt, rb, settle)
+		if !res.SeedCheck.Complete() {
+			res.Verdict = SeedIncomplete
+		}
+	}
+	var srb *provider.SeedReadBack
+	if e.col != nil {
+		srb = e.col.StabilityReadBack
+	}
+	// The stability re-read is part of the rule set since rs-1.2.0.
+	if keys := StabilityKeys(res.Findings); e.rs.StabilityReRead && ((e.opts.StabilityReRead && len(keys) > 0) || srb != nil) {
+		res.StabilityCheck = CheckStability(e.gt, keys, srb)
+		if !res.StabilityCheck.Complete() {
+			res.Verdict = SeedIncomplete
+		}
+	}
+}
+
+// withoutSettle returns rb as an engine before rs-1.2.0 read it: without the settle record and the
+// per-read settle rounds, which did not exist then.
+func withoutSettle(rb *provider.SeedReadBack) *provider.SeedReadBack {
+	if rb == nil {
+		return nil
+	}
+	c := *rb
+	c.Settle = nil
+	c.Items = make([]provider.SeedRead, len(rb.Items))
+	for i, r := range rb.Items {
+		r.Round, r.ReadAt, r.EarlierCaptureRefs = 0, "", nil
+		c.Items[i] = r
+	}
+	return &c
+}
+
+// StabilityKeys returns the sorted, unique item keys of the COMP-001 findings that are not
+// documented limitations: the items the stability re-read (PRD FR-SEED-05) must read back.
+func StabilityKeys(findings []Finding) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, f := range findings {
+		if f.Rule == "COMP-001" && f.Class != Expected && f.Key != "" && !seen[f.Key] {
+			seen[f.Key] = true
+			out = append(out, f.Key)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// verdictOf applies the verdict policy to findings: FAIL for a completeness or meaning finding of
+// severity >= major, INCONCLUSIVE when that coincides with degraded transport (a transport finding,
+// or degraded set by the caller), WARN for any other structure, identity, completeness, meaning or
+// minor cosmetic finding, PASS otherwise. Findings classed expected never count.
+func verdictOf(findings []Finding, degraded bool) Verdict {
+	failing, warning := false, false
+	for _, f := range findings {
 		switch {
 		case f.Class == Transport:
 			degraded = true

@@ -9,14 +9,17 @@ the server did not serve on the current page visit. Stack decision: ADR-0005.
 
 | Route | API | What it shows |
 |---|---|---|
-| `/` | `GET /api/v1/streams`, `GET /api/v1/heads` | Totals, per-stream verdict counts, last run, open drift issues, gap slots; the verified ledger state; published ledger heads and whether the served ledger contains each (`consistent: false` is shown as an alert). |
-| `/runs?stream=&verdict=&cursor=` | `GET /api/v1/runs` | Runs newest first, filters, cursor paging ("Next page", "First page"). |
+| `/` | `GET /api/v1/streams`, `GET /api/v1/heads` | Totals; the provider × evidence-type matrix (FR-WEB-01, UJ-1; `src/lib/matrix.ts`): rows are providers, columns evidence types, grouped from the stream names `provider/evidenceType/fixture/recipe`; each cell shows the most severe latest verdict of its streams as text and icon, the last run and the last PASS (the oldest of the streams' latest PASS, so every stream passed at or after it) with links, open drift issues and gap slots with links to the filtered Drift and Gaps pages; a combination without a test stream, or with no run, says "not tested"; the status rules are printed under the table. Per-stream verdict counts, last run, open drift issues, gap slots; the verified ledger state; published ledger heads and whether the served ledger contains each (`consistent: false` is shown as an alert). |
+| `/runs?stream=&verdict=&cursor=` | `GET /api/v1/runs` | Runs newest first, filters, cursor paging ("Next page", "First page"). A "Compare" checkbox per run: with exactly two ticked (kept across pages and filters), "Compare selected runs" opens `/runs/compare` with the run recorded first in the ledger as run A. |
+| `/runs/compare?a=&b=` | `GET /api/v1/runs/{runId}` (twice) | Compares the configuration fingerprints of any two runs (PRD FR-EVD-04): both runs with their stream, time, ledger verdict, pack verification and fingerprint SHA-256; every component of either run with its hash on each side and its result (`same`, `changed`, `only in run A/B`, so a component one run lacks is shown, not dropped); for each differing component, its value in each run as a line diff of key-sorted JSON (the drift issue page's diff table, `src/components/LineDiff.tsx`). Values come from the API's `configurationComponents`, given only when the server checked they hash to the recorded component hash; a component the server cannot describe (for example one added to the engine later) is compared by name and hash only. The comparison is computed in the browser (`src/lib/fingerprint.ts`) and decides nothing: "Configuration changed" or "Same configuration", never a verdict. A form takes two run IDs (a malformed one is reported next to its field, nothing is fetched); "Swap A and B". Linked from each run page ("Compare with another run") and from a drift issue's "Our configuration" (its baseline and first-seen runs). |
 | `/runs/:runId` | `GET /api/v1/runs/{runId}` | Ledger verdict vs the verifier's recomputed verdict, all verifier checks, pack state, trust sources, signed manifest summary, link to the HTML report (`/api/v1/runs/{runId}/report`, new tab, never framed). When the pack verifies: "Download report (PDF)" (`/api/v1/runs/{runId}/report.pdf`) and "Download evidence pack (ZIP)" (`/api/v1/runs/{runId}/pack`), plain `<a href download>` links, and the `emverify` command for the unzipped pack. |
 | `/drift?status=&stream=` | `GET /api/v1/drift/issues`, `GET /api/v1/drift/events` | Issues (default `open`) and status transitions, each a cursor-paged list with "Load more" (`useInfiniteQuery`). |
 | `/drift/issue?stream=&signature=` | `GET /api/v1/drift/issues/detail` | One drift issue (UJ-2), linked from the Drift page's issues and events and the Weekly page's open issues. Header (status, rule, severity, class, error category, open since with its age at the time of the response, or resolved at; first/last seen; stream; signature). "What changed": the rule's catalogue text, the runs compared (baseline = last PASS before the issue first appeared, first and latest run that saw it) with each pack's state, the findings and the affected items. "Before / after": each item's canonical record side by side as a line diff of key-sorted JSON (`src/lib/diff.ts`, LCS, no dependency); changed lines carry `-`/`+` as text and "removed:"/"added:" for screen readers, never colour alone; the recorded request of each side. "Our configuration": says plainly whether any fingerprint component changed between baseline and first failing run, with the per-component hashes. "State history": the issue's transitions. Anything the server could not back (no baseline, a pack that does not verify, no item key) is stated, not filled in. |
 | `/gaps?stream=` | `GET /api/v1/gaps` | Scheduled slots with no run, with the reason in words; cursor-paged with "Load more". |
 | `/weekly?week=YYYY-Www` | `GET /api/v1/weekly` | Weekly Drift Report: week picker (previous / next started week / last complete week, the server's default), summary tiles, per-stream status (text + icon), provider changes flagged as drift candidates, the note and `statusRules` verbatim, link to `/api/v1/weekly/report?week=` (new tab), "Download PDF" (`/api/v1/weekly/report.pdf?week=`, `<a href download>`). |
 | `/packs?from=YYYY-MM-DD&to=YYYY-MM-DD&streams=` | `GET /api/v1/packs/preview`, `GET /api/v1/streams` | Period pack preview (UJ-4, F-WEB-04, ADR-0012 slice 1). Form: first and last day (UTC, both included) and stream checkboxes (none ticked = every stream; a text field when the stream list is unavailable). The days are sent as `from=<first>T00:00:00Z&to=<day after last>T00:00:00Z`, both inclusive as in `emctl bundle`, so consecutive periods leave no instant uncovered (`src/lib/period.ts`). Shows the statement that failing, INCONCLUSIVE and flaky runs cannot be excluded and that only the period and streams narrow the pack; totals; blockers (`role="alert"`); the `emctl bundle` and `emverify` commands with Copy buttons (the result, "Copied." or "Copy failed", is announced in a `role="status"`) and the variables they use; every run with a verdict badge, a flaky badge and "Included, cannot be excluded" (lock icon and text) for every run that did not pass or is flaky; no checkbox or button in the run list; per-stream counts (a stream with no run is listed), gaps, drift events, open issues at the period end, plan versions, configuration fingerprints, the limitations registry version and hash. |
+| `/alerts?state=` | `GET /api/v1/alerts/deliveries` | Alert delivery history (PRD FR-ALR-03, ALERTS.md §2), read only. Totals by state over the whole history (tiles); a state filter (delivered, pending, failed; "Apply filter"); a table of deliveries, newest last attempt first: state badge (text + icon), delivery ID linking to the detail page, destination kind and host, alert kind and ledger entry, attempts, first and last attempt (UTC), last outcome with HTTP status, error class and redacted error. Says when the store has no delivery history (`recorded: false`), when more deliveries match than the server's default limit of 100 (`truncated`), and how many history lines could not be read. A 403 (the route needs `alerts:admin`; a server without sign-in grants `read` only) is shown as "This page needs the alerts:admin permission", with the server's detail and `emctl alerts history` as the alternative; no redirect. |
+| `/alerts/:deliveryId` | `GET /api/v1/alerts/deliveries?deliveryId=` | One delivery: state, destination, alert, attempts, first and last attempt, and every attempt oldest first (time, destination kind and host, attempt number, outcome with its meaning, HTTP status, error class, redacted error, retry wait or `notBefore`), plus the `emctl alerts redeliver` command for it. 404 (unknown delivery) and 403 are shown as on the list page. |
 | `/changes?candidates=true&source=&before=` | `GET /api/v1/changes` | Provider change log, drift candidates, spec diffs, `nextBefore` paging. A 404 means "no change watcher configured". Links to `/api/v1/feed.atom`. |
 
 ## Honest-data rules (enforced in code and tests)
@@ -75,9 +78,10 @@ Landmarks (banner, main navigation, main, contentinfo), a skip link, focus moved
 after client-side navigation, visible 3 px focus outlines, keyboard-focusable scroll regions for wide
 tables, `th scope`, table captions, form labels, filter forms with an explicit "Apply" button (no
 change of context on input). Verdicts and statuses always carry text and an icon with a distinct
-shape; colour is never the only signal. Colour tokens (`src/index.css`) were checked with axe-core
-in Chromium in both themes (no contrast violations); unit tests run axe-core in jsdom (contrast
-disabled there because jsdom cannot compute colours).
+shape; colour is never the only signal. Colour tokens (`src/index.css`) are checked with axe-core
+in Chromium by the E2E tests on every page in the light theme and on the Overview in the dark
+theme (no serious or critical violation, contrast included);
+unit tests run axe-core in jsdom (contrast disabled there because jsdom cannot compute colours).
 
 ## Commands
 
@@ -92,6 +96,7 @@ npm test             # Vitest + Testing Library + axe-core (jsdom)
 npm run gen:api      # regenerate src/api/schema.d.ts from ../internal/api/openapi.yaml
 npm run check:api    # fails if src/api/schema.d.ts is stale (run in CI)
 npm run check        # all of the above
+../scripts/e2e.sh    # browser E2E tests against a real emserver (see "E2E tests"; = make e2e)
 ```
 
 Run against a real store: `emserver --store DIR [--watch-dir DIR]` (listens on 127.0.0.1:8080), then
@@ -100,6 +105,50 @@ Run against a real store: `emserver --store DIR [--watch-dir DIR]` (listens on 1
 `/` (`index.html` for the app's own routes, the CSP above; see `docs/architecture/API.md`, "Web
 app"). In dev, sign-out through the Vite proxy is refused by the server's Origin check (the
 browser's origin is :5173); test sign-out against the embedded build.
+
+## E2E tests (browser, real server)
+
+`make e2e` (repository root) or `scripts/e2e.sh [-- PLAYWRIGHT ARGS]` runs the Playwright tests in
+`e2e/` against the real `emserver` with this app embedded (`-tags webui`), in Chromium:
+
+1. builds the app and `emctl`, `emserver` and `emverify`;
+2. writes a simulated run store with fixed scheduler clocks (`emctl schedule --once --now`,
+   SIMULATED provider only, no network): daily runs of three streams (`sim/chat`, `sim/files`,
+   `sim/mail`) on 2026-12-09..16 with one missed day (a gap slot per stream on 2026-12-11), a chat
+   drift that is suspected, confirmed and resolved (three FAIL runs), and a mail drift that is still
+   open (FAIL, suspected); plus a change watcher directory polled from a local feed (two simulated
+   provider changes, one a drift candidate, linked to the chat drift issue); and the public
+   methodology and limitations pages (`emctl public`), which `public.spec.ts` opens from disk;
+3. starts `emserver` on a free loopback port with no authentication (read permission only), and a
+   second `emserver` over the same store with only an External Auditor grants file
+   (`--auditor-grants`; `emctl grants new --token` grants the ledger's first run), runs
+   `npx playwright test --trace off` and always stops both servers.
+
+Run timestamps come from the machine's clock (only the scheduler clock is fixed), so the tests read
+dates and run IDs from the API. No sleeps: every wait is on a locator or an event.
+`EM_E2E_KEEP=1` keeps the work directory (store, binaries, server log). The browser is Chromium
+for the pinned Playwright version: the pre-installed one where `PLAYWRIGHT_BROWSERS_PATH` holds it,
+else `npx playwright install chromium` once. `playwright.config.ts` refuses to run without the
+server address the script sets (`EM_E2E_BASE_URL`).
+
+| Spec | PRD | What it checks |
+|---|---|---|
+| `overview.spec.ts` | FR-WEB-01 | Matrix: one row per provider, a column per evidence type, every cell with status text and an `aria-hidden` icon, last run, last PASS, open drift issues and gap slots with working links; the seeded results (chat, files PASS; mail FAIL with 1 open issue); PASS and FAIL icons differ in shape and the words remain under forced colours; axe-core (WCAG 2.0–2.2 A/AA, contrast included): no serious or critical violation. |
+| `runs.spec.ts` | FR-WEB-03 | Run list and filters (verdict, stream, clear); run detail; **"Download evidence pack (ZIP)" → `emverify --key --tsa-root` on the downloaded file passes**, and a copy with one changed byte fails; report PDF download. |
+| `compare.spec.ts` | FR-EVD-04 | Tick a chat and a mail run on the Runs page, "Compare selected runs": focus on the heading, "Configuration changed", every component row with its result and both hashes as the API reports them, the fixture values side by side, axe in light and dark, "Swap A and B"; two runs of one stream entered from the keyboard: "Same configuration"; "Compare with another run" from a run page; a malformed run ID is reported next to its field. |
+| `drift.spec.ts` | FR-WEB-02 | From the Overview to a Change Event (JSON) download in 3 clicks; a confirmed and resolved issue: what changed, runs compared, affected items, before/after with "removed:"/"added:" text, recorded request, configuration fingerprint, the linked provider change, state history, Change Event (HTML) download. |
+| `packs.spec.ts` | FR-WEB-04 | Preview lists every run; every FAIL run is marked "Included, cannot be excluded"; no checkbox, switch or button in the run list; **an attempt to exclude a FAIL run is refused**: an `exclude` URL parameter is ignored by the app (the run stays) and the API answers 400 with "There is no parameter that excludes a run" (FR-EVD-07); narrowing by stream is stated. |
+| `pages.spec.ts` | | Gaps (3 missed slots, reason in words); Weekly Drift Report for the week of the runs (status text and icon per stream, rules, PDF download); provider changes (candidate flag, filter, external links in a new tab); alert deliveries answer 403 on a server without sign-in and the page explains `alerts:admin`. |
+| `public.spec.ts` | F-WEB-08 | The public methodology and known-limitations pages (static files from `emctl public`, ADR-0016, opened from disk): one h1, scope note, navigation between them, no console or CSP errors, the style applied under the page's own CSP, axe in light and dark, skip link and visible focus, the methodology contents list, and a source link with an access date for every limitation and provider cap. |
+| `auditor.spec.ts` | F-ADM-08, FR-ADM-05 (part) | A browser sending the grant token sees "Your auditor access" with the granted run and no main navigation (axe); the run page opens and the pack fetched with the token **verifies with `emverify`**; another run shows the 403 explanation; over the API the granted run's detail, report and pack answer 200, another run, the run list, the streams and the feed 403; without the token 401. The browser sends the token as a header (a real auditor browser uses a session cookie; OIDC is not exercised here). |
+| `a11y.spec.ts`, `keyboard.spec.ts` | FR-WEB-07 (part) | Dark theme chosen, kept across reload, axe in dark; system theme follows the browser; skip link; every main navigation link reached with Tab in order, visible focus outline, Enter opens it and focus moves to the page heading; keyboard-only journeys UJ-1→UJ-2 (to the Change Event download), UJ-3 (filter, open run, pack download), UJ-4 (type the period, preview). |
+
+Not covered by E2E, because the product does not have it yet: FR-WEB-02's "from an alert link"
+(alerts carry no link to the web app; the test starts from the Overview), FR-WEB-05 (alert
+subscriptions and test-send UI), FR-WEB-06 (admin UI and audit log), FR-ADM-01 (login E2E with a
+test IdP and MFA: emserver's OIDC is not exercised here), FR-WEB-07's virtualised tables and the
+UJ-5 keyboard journey. The 403 page is tested only for the no-sign-in server; a delivery list needs
+an `alerts:admin` caller (OIDC or API token), which these tests do not set up.
 
 ## Dependencies (exact versions, `package-lock.json` committed)
 
@@ -124,24 +173,30 @@ Development only:
 | jsdom | 31.3.0 | DOM for unit tests. |
 | @testing-library/react, @testing-library/dom | 16.3.3, 10.4.2 | Render and query components the way users do (roles, labels). `dom` is a required peer. |
 | @testing-library/jest-dom | 8.0.0 | Readable DOM assertions (`toBeInTheDocument`, `toHaveAttribute`). |
-| axe-core | 4.14.1 | Accessibility rules in unit tests (and in the Playwright screenshot check). |
+| axe-core | 4.14.1 | Accessibility rules in unit tests (and in the E2E tests, through @axe-core/playwright). |
+| @playwright/test, playwright-core | 1.63.0 | E2E test runner and browser automation (`e2e/`). `playwright-core` is listed so @axe-core/playwright's peer resolves to the same copy. Browsers are not downloaded by `npm ci`. |
+| @axe-core/playwright | 4.14.1 | Runs axe-core in the E2E tests' real browser, where colour contrast can be computed. |
 | eslint, @eslint/js, typescript-eslint, eslint-plugin-react-hooks | 10.17.0, 10.0.1, 8.76.0, 7.1.1 | Lint, including CSP rules (no inline styles, no eval) and hook correctness. |
 | @types/node, @types/react, @types/react-dom | 22.20.8, 19.3.4, 19.3.0 | Types (Node types only for config, scripts and tests). |
 
 Not used: Radix UI. This slice needs no dialogs, menus or popovers; native `select`, `details`,
 links and buttons cover every control accessibly. Add Radix primitives (copied shadcn-style) when a
-component needs one. Playwright is not a dependency yet: the screenshot/CSP/axe check used the
-machine's pre-installed Playwright; adding `@playwright/test` E2E is the next step (NFR-ACC-01).
+component needs one.
 
 ## Known API gaps (not worked around)
 
-- No provider x evidence-type matrix data beyond the stream string `provider/evidenceType/fixture/recipe`,
-  and no "completeness / meaning / structure" breakdown per stream (UJ-1 step 2).
+- The provider × evidence-type matrix is grouped from the stream string `provider/evidenceType/fixture/recipe`
+  on the client; the API has no "completeness / meaning / structure" breakdown per stream (UJ-1 step 2), no
+  per-cell drift state other than the count of open issues (the Drift page shows each issue's state), and no
+  filter on several streams, so a cell whose open issues or gaps span several streams links to the unfiltered
+  Drift or Gaps page. Rows list only providers the ledger records; the matrix has no list of expected
+  provider and evidence-type combinations. UJ-1 step 4 (filters, "affects my subscriptions only") is not
+  built.
 - The drift-issue detail shows canonical records, not raw provider JSON or page tokens (packs keep
   whole pages by hash; see `docs/architecture/API.md`, "Drift issue detail").
 - No period-pack generation or download (UJ-4 steps 4–7): the Packs page is a read-only preview, and
   the pack is built with the `emctl bundle` command it shows, on a machine that holds the signing
-  key (ADR-0012). Run packs download as ZIP; `emverify` takes the unzipped directory, not the ZIP.
+  key (ADR-0012). Run packs download as ZIP; `emverify` verifies the ZIP directly or the unzipped directory.
 - The pack preview does not show the clause map or the customer requirement profile (UJ-4 steps 2–3):
   the API has neither yet.
 - `Change.link` from external feeds is not validated server-side; the app only renders http(s) links.

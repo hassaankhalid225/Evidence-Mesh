@@ -44,6 +44,9 @@ const (
 	// ProblemPackTooLarge: the run's pack is larger than the server's download limit. It says
 	// nothing about whether the pack verifies.
 	ProblemPackTooLarge = problemBase + "pack-too-large"
+	// ProblemFixtureRegistryUnverified: the store's fixture registry (fixtures.jsonl) does not
+	// read as valid entries with unique (name, version). Nothing of it is served.
+	ProblemFixtureRegistryUnverified = problemBase + "fixture-registry-unverified"
 )
 
 func newProblem(status int, typ, detail string) *Problem {

@@ -14,9 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
 	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
+	"github.com/hassaankhalid225/evidence-mesh/internal/grant"
 	"github.com/hassaankhalid225/evidence-mesh/internal/oidc"
+	"github.com/hassaankhalid225/evidence-mesh/internal/orgs"
 )
 
 // Authentication (ADR-0010). Two optional methods: OIDC sign-in for people with a server-side
@@ -66,7 +67,10 @@ type OIDCOptions struct {
 
 // identity is the authenticated caller of one request.
 type identity struct {
-	method        string // "session" or "token"
+	// org is the ID of the organisation the credential belongs to (ADR-0018): the file that holds
+	// the token's hash, or the organisation the session was signed in to.
+	org           string
+	method        string // "session", "token" or "grant" (an External Auditor grant token)
 	subject       string
 	email         string
 	emailVerified bool
@@ -78,11 +82,20 @@ type identity struct {
 	role    authz.Role         // session: the role from the roles file ("" when none)
 	roleErr error              // session: the roles file cannot be used
 	perms   []authz.Permission // what the caller may do
+	// External Auditor grants (ADR-0013 §4): the active grants that let this caller read named
+	// runs only. A grant token carries exactly its own grant; an External Auditor session carries
+	// every active grant that names the person, looked up on each request.
+	grants   []grant.Grant
+	grantErr error // session: the grants file cannot be used
+	// memberOf: session on a multi-organisation server, the organisations whose roles files name
+	// the person (for /me and the web app's switcher).
+	memberOf []MeOrganisation
 }
 
 type identityKey struct{}
 
 type session struct {
+	org                  string // the organisation the session is bound to (ADR-0018 §3)
 	subject, email, name string
 	emailVerified        bool // for email entries of the roles file
 	created, lastSeen    time.Time
@@ -98,16 +111,18 @@ func (s *session) expiry() time.Time {
 
 type pendingLogin struct {
 	nonce, verifier, next string
+	org                   string   // the organisation asked for with ?org= ("" when none)
 	binding               [32]byte // SHA-256 of the login cookie value
 	created               time.Time
 }
 
+// authState is the sign-in state the organisations share: the OIDC client, the allow-list and
+// the sessions. Each organisation's own credential files (tokens, roles, grants) are in its
+// orgServer.
 type authState struct {
 	provider *oidc.Provider
 	allow    allowList
 	origins  map[string]bool // for POST /auth/logout
-	tokens   *apitoken.Set
-	roles    *authz.RoleSet // nil: no roles file; every allowed person has "read"
 
 	mu       sync.Mutex
 	sessions map[[32]byte]*session // keyed by SHA-256 of the session ID
@@ -194,29 +209,13 @@ func normOrigin(scheme, hostport string) string {
 	return scheme + "://" + net.JoinHostPort(asciiLower(strings.Trim(host, "[]")), port)
 }
 
-// newAuth builds the authentication state from opts; nil when no method is configured.
-func newAuth(opts *Options) (*authState, error) {
-	if opts.RolesFile != "" && opts.OIDC == nil {
-		return nil, errors.New("api: a roles file needs OIDC sign-in (roles are for people; API tokens have scopes)")
-	}
-	if opts.OIDC == nil && opts.APITokensFile == "" {
+// newAuth builds the shared authentication state; nil when no method is configured (enabled is
+// whether any organisation has a credential file or OIDC is configured).
+func newAuth(opts *Options, enabled bool) (*authState, error) {
+	if !enabled {
 		return nil, nil
 	}
 	a := &authState{sessions: map[[32]byte]*session{}, pending: map[string]*pendingLogin{}, origins: map[string]bool{}}
-	if opts.APITokensFile != "" {
-		set, err := apitoken.Open(opts.APITokensFile)
-		if err != nil {
-			return nil, fmt.Errorf("api: API tokens: %w", err)
-		}
-		a.tokens = set
-	}
-	if opts.RolesFile != "" {
-		roles, err := authz.OpenRoles(opts.RolesFile)
-		if err != nil {
-			return nil, fmt.Errorf("api: roles: %w", err)
-		}
-		a.roles = roles
-	}
 	if o := opts.OIDC; o != nil {
 		ru, err := oidc.CheckURL(o.RedirectURL)
 		if err != nil {
@@ -271,56 +270,74 @@ func unauthenticated(detail string) *Problem {
 	return newProblem(http.StatusUnauthorized, ProblemUnauthenticated, detail)
 }
 
-// authenticate returns the caller's identity, or a 401 problem. An Authorization header, when
-// present, is the only credential considered (a bad token is never rescued by a cookie).
-func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*identity, *Problem) {
+// authenticate returns the caller's organisation and identity, or a 401 problem. An
+// Authorization header, when present, is the only credential considered (a bad token is never
+// rescued by a cookie). The organisation is the one the credential belongs to (ADR-0018 §3);
+// nothing in the request names it.
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*orgServer, *identity, *Problem) {
 	a := s.auth
 	if hs := r.Header.Values("Authorization"); len(hs) > 0 {
-		if a.tokens == nil {
+		if scheme, tok, ok := strings.Cut(hs[0], " "); len(hs) == 1 && ok && strings.EqualFold(scheme, "Bearer") &&
+			strings.HasPrefix(strings.TrimSpace(tok), grant.TokenPrefix) {
+			return s.authenticateGrant(r, strings.TrimSpace(tok))
+		}
+		if !s.anyTokens() {
 			s.log.Warn("api token rejected", "reason", "API tokens are not enabled", "path", r.URL.Path)
-			return nil, unauthenticated("bearer tokens are not enabled on this server")
+			return nil, nil, unauthenticated("bearer tokens are not enabled on this server")
 		}
 		scheme, tok, ok := strings.Cut(hs[0], " ")
 		if len(hs) != 1 || !ok || !strings.EqualFold(scheme, "Bearer") {
 			s.log.Warn("api token rejected", "reason", "malformed Authorization header", "path", r.URL.Path)
-			return nil, unauthenticated("the Authorization header must be: Bearer emt_…")
+			return nil, nil, unauthenticated("the Authorization header must be: Bearer emt_…")
 		}
-		e, err := a.tokens.Lookup(strings.TrimSpace(tok))
-		if err != nil {
-			reason := "unknown token"
-			switch {
-			case errors.Is(err, apitoken.ErrMalformed):
-				reason = "malformed token"
-			case errors.Is(err, apitoken.ErrExpired):
-				reason = "expired token"
-			case !errors.Is(err, apitoken.ErrUnknown):
-				reason = "token file unavailable"
-				s.log.Error("API token file cannot be used; refusing every token", "file", a.tokens.Path(), "err", err)
-			}
+		o, e, reason := s.lookupToken(strings.TrimSpace(tok))
+		if o == nil {
 			s.log.Warn("api token rejected", "reason", reason, "path", r.URL.Path)
-			return nil, unauthenticated("the bearer token is not valid")
+			return nil, nil, unauthenticated("the bearer token is not valid")
 		}
-		s.log.Info("api token used", "token", e.Name, "method", r.Method, "path", r.URL.Path)
-		id := &identity{method: "token", subject: "token:" + e.Name, tokenName: e.Name, scopes: e.EffectiveScopes()}
-		s.resolvePermissions(id)
-		return id, nil
+		o.log.Info("api token used", "token", e.Name, "method", r.Method, "path", r.URL.Path)
+		id := &identity{org: o.id, method: "token", subject: "token:" + e.Name, tokenName: e.Name, scopes: e.EffectiveScopes()}
+		o.resolvePermissions(id)
+		return o, id, nil
 	}
 	if a.provider != nil {
 		if c, err := r.Cookie(SessionCookie); err == nil {
 			if id := s.lookupSession(c.Value); id != nil {
-				s.resolvePermissions(id)
-				return id, nil
+				if o := s.byID[id.org]; o != nil {
+					if s.multi {
+						id.memberOf = s.memberships(id.subject, id.email, id.emailVerified)
+					}
+					o.resolvePermissions(id)
+					return o, id, nil
+				}
 			}
 			clearCookie(w, SessionCookie)
-			return nil, unauthenticated("the session has expired or is not valid; sign in again at " + PathLogin)
+			return nil, nil, unauthenticated("the session has expired or is not valid; sign in again at " + PathLogin)
 		}
 	}
-	return nil, unauthenticated(s.authHint())
+	return nil, nil, unauthenticated(s.authHint())
+}
+
+// authenticateGrant checks an External Auditor grant token (Authorization: Bearer ema_…). The
+// token must name an unrevoked grant whose expiry is after the server's clock now, in exactly one
+// organisation's grants file; the grant's runs are all the caller may read (authorize). The token
+// itself is never logged.
+func (s *Server) authenticateGrant(r *http.Request, tok string) (*orgServer, *identity, *Problem) {
+	if !s.anyGrants() {
+		s.log.Warn("auditor grant token rejected", "reason", "auditor grants are not enabled", "path", r.URL.Path)
+		return nil, nil, unauthenticated("auditor grant tokens are not enabled on this server")
+	}
+	o, g, reason := s.lookupGrantToken(tok)
+	if o == nil {
+		s.log.Warn("auditor grant token rejected", "reason", reason, "path", r.URL.Path)
+		return nil, nil, unauthenticated("the bearer token is not valid")
+	}
+	return o, &identity{org: o.id, method: "grant", subject: "grant:" + g.Name, expiresAt: g.ExpiresAt(), grants: []grant.Grant{g}}, nil
 }
 
 func (s *Server) authHint() string {
 	switch {
-	case s.auth.provider != nil && s.auth.tokens != nil:
+	case s.auth.provider != nil && s.anyTokens():
 		return "sign in at " + PathLogin + " or send Authorization: Bearer <API token>"
 	case s.auth.provider != nil:
 		return "sign in at " + PathLogin
@@ -357,7 +374,7 @@ func (s *Server) lookupSession(cookieValue string) *identity {
 		return nil
 	}
 	ss.lastSeen = now
-	return &identity{method: "session", subject: ss.subject, email: ss.email, emailVerified: ss.emailVerified, name: ss.name, expiresAt: ss.expiry()}
+	return &identity{org: ss.org, method: "session", subject: ss.subject, email: ss.email, emailVerified: ss.emailVerified, name: ss.name, expiresAt: ss.expiry()}
 }
 
 func setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) {
@@ -396,11 +413,20 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) *Problem {
 		return badRequest("malformed query string")
 	}
 	for k, v := range q {
-		if k != "next" || len(v) != 1 {
+		switch {
+		case !s.multi && (k != "next" || len(v) != 1):
 			return badRequest("the only query parameter is next, given once")
+		case s.multi && ((k != "next" && k != "org") || len(v) != 1):
+			return badRequest("the query parameters are next and org, each given at most once")
 		}
 	}
 	next := safeNext(q.Get("next"))
+	// The organisation asked for (ADR-0018 §3). Whether it exists and names the person is decided
+	// at the callback, with the same answer for both, so organisations cannot be enumerated here.
+	org := q.Get("org")
+	if _, given := q["org"]; given && !orgs.IDRE.MatchString(org) {
+		return badRequest("org must be an organisation ID")
+	}
 	state, err1 := oidc.RandomString(32)
 	nonce, err2 := oidc.RandomString(32)
 	binding, err3 := oidc.RandomString(32)
@@ -430,7 +456,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) *Problem {
 		s.log.Warn("sign-in refused: too many sign-ins in progress", "limit", MaxPendingLogins)
 		return newProblem(http.StatusServiceUnavailable, ProblemBusy, "too many sign-ins in progress; try again in a few minutes")
 	}
-	a.pending[state] = &pendingLogin{nonce: nonce, verifier: verifier, next: next, binding: sha256.Sum256([]byte(binding)), created: now}
+	a.pending[state] = &pendingLogin{nonce: nonce, verifier: verifier, next: next, org: org, binding: sha256.Sum256([]byte(binding)), created: now}
 	a.mu.Unlock()
 	setCookie(w, loginCookie, binding, PendingLoginTTL)
 	w.Header().Set("Location", authURL)
@@ -521,6 +547,16 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 		writePage(w, http.StatusForbidden, "Not allowed", "This account is not allowed to use this EvidenceMesh server. Ask its operator for access.", false)
 		return nil
 	}
+	// The session is bound to one organisation (ADR-0018 §3): on a multi-organisation server, the
+	// one asked for, or the first, whose roles file names the person.
+	org := s.sessionOrg(claims.Subject, claims.Email, claims.EmailVerified, pending.org)
+	if org == "" {
+		s.log.Warn("sign-in refused", "reason", "no organisation's roles file names this person, or not the one asked for",
+			"subject", claims.Subject, "email", claims.Email, "requestedOrg", pending.org)
+		clearCookie(w, loginCookie)
+		writePage(w, http.StatusForbidden, "Not allowed", "This account is not allowed to use this EvidenceMesh server. Ask its operator for access.", false)
+		return nil
+	}
 	id, err := oidc.RandomString(32)
 	if err != nil {
 		s.log.Error("sign-in: random", "err", err)
@@ -547,9 +583,9 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 		s.log.Error("sign-in refused: session limit reached", "limit", MaxSessions)
 		return newProblem(http.StatusServiceUnavailable, ProblemBusy, "too many active sessions")
 	}
-	a.sessions[key] = &session{subject: claims.Subject, email: claims.Email, emailVerified: claims.EmailVerified, name: claims.Name, created: now, lastSeen: now}
+	a.sessions[key] = &session{org: org, subject: claims.Subject, email: claims.Email, emailVerified: claims.EmailVerified, name: claims.Name, created: now, lastSeen: now}
 	a.mu.Unlock()
-	s.log.Info("sign-in succeeded", "subject", claims.Subject, "email", claims.Email, "rule", rule)
+	s.log.Info("sign-in succeeded", "subject", claims.Subject, "email", claims.Email, "rule", rule, "org", org)
 	clearCookie(w, loginCookie)
 	setCookie(w, SessionCookie, id, SessionAbsoluteTimeout)
 	w.Header().Set("Location", pending.next)
@@ -583,7 +619,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) *Problem {
 	return nil
 }
 
-func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleMe(w http.ResponseWriter, r *http.Request) *Problem {
 	if _, p := query(r); p != nil {
 		return p
 	}
@@ -596,8 +632,28 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) *Problem {
 	if id.method == "token" {
 		out.Scopes = authz.Sorted(id.scopes)
 	}
+	if id.method == "grant" || (id.role == authz.ExternalAuditor && s.creds.grants != nil) {
+		// Only the caller's own active grants: what it may read, and until when.
+		gs := []MeGrant{}
+		for _, g := range id.grants {
+			gs = append(gs, MeGrant{Name: g.Name, Runs: append([]string{}, g.Runs...), ExpiresAt: g.Expires})
+		}
+		out.Grants = &gs
+		if id.method == "grant" {
+			out.GrantName = id.grants[0].Name
+		}
+	}
 	if !id.expiresAt.IsZero() {
 		out.ExpiresAt = id.expiresAt.UTC().Format(time.RFC3339)
+	}
+	if s.multi {
+		// The caller's own organisation, and for a person the organisations they may switch to
+		// (ADR-0018 §4). A single-store server answers as before organisations existed.
+		out.Organisation = &MeOrganisation{ID: s.id, Name: s.name}
+		if id.method == "session" {
+			ms := append([]MeOrganisation{}, id.memberOf...)
+			out.Organisations = &ms
+		}
 	}
 	return writeJSON(w, out)
 }

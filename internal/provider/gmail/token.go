@@ -53,6 +53,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 )
 
 // DefaultTokenURL is Google's OAuth 2.0 token endpoint; it is also the required "aud" claim.
@@ -116,6 +118,9 @@ type ServiceAccount struct {
 	mu      sync.Mutex
 	token   string
 	expires time.Time
+	// granted is the scope field of the last token response (grantedFromResponse: it was present).
+	granted             []string
+	grantedFromResponse bool
 }
 
 var _ TokenSource = (*ServiceAccount)(nil)
@@ -199,11 +204,15 @@ func (s *ServiceAccount) Token(ctx context.Context) (string, error) {
 	if s.token != "" && s.now().Add(gap).Before(s.expires) {
 		return s.token, nil
 	}
-	tok, exp, err := s.fetch(ctx)
+	tok, exp, scope, err := s.fetch(ctx)
 	if err != nil {
 		return "", err
 	}
 	s.token, s.expires = tok, exp
+	s.granted, s.grantedFromResponse = nil, scope != nil
+	if scope != nil {
+		s.granted = splitGranted(*scope)
+	}
 	return tok, nil
 }
 
@@ -214,57 +223,61 @@ func (s *ServiceAccount) Invalidate() {
 	s.mu.Unlock()
 }
 
-func (s *ServiceAccount) fetch(ctx context.Context) (string, time.Time, error) {
+func (s *ServiceAccount) fetch(ctx context.Context) (string, time.Time, *string, error) {
 	if err := s.validate(); err != nil {
-		return "", time.Time{}, err
+		return "", time.Time{}, nil, err
 	}
 	endpoint, _ := s.tokenURL()
+	if err := Endpoints().CheckURL(provider.RoleAuth, provider.OriginAuth, http.MethodPost, endpoint, ""); err != nil {
+		return "", time.Time{}, nil, err
+	}
 	issued := s.now()
 	assertion, err := s.assertion(issued)
 	if err != nil {
-		return "", time.Time{}, err
+		return "", time.Time{}, nil, err
 	}
 	form := url.Values{"grant_type": {jwtBearerGrant}, "assertion": {assertion}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("gmail auth: build token request: %w", err)
+		return "", time.Time{}, nil, fmt.Errorf("gmail auth: build token request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	resp, err := noRedirects(s.Client).Do(req)
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("gmail auth: token request: %w", redactURLError(err))
+		return "", time.Time{}, nil, fmt.Errorf("gmail auth: token request: %w", redactURLError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponse+1))
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("gmail auth: read token response: %w", err)
+		return "", time.Time{}, nil, fmt.Errorf("gmail auth: read token response: %w", err)
 	}
 	if len(body) > maxTokenResponse {
-		return "", time.Time{}, errors.New("gmail auth: token response too large")
+		return "", time.Time{}, nil, errors.New("gmail auth: token response too large")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", time.Time{}, tokenError(resp.StatusCode, body)
+		return "", time.Time{}, nil, tokenError(resp.StatusCode, body)
 	}
 	var ok struct {
 		AccessToken string          `json:"access_token"`
 		TokenType   string          `json:"token_type"`
 		ExpiresIn   json.RawMessage `json:"expires_in"`
+		Scope       *string         `json:"scope"`
 	}
 	if err := json.Unmarshal(body, &ok); err != nil {
-		return "", time.Time{}, errors.New("gmail auth: token response is not JSON")
+		return "", time.Time{}, nil, errors.New("gmail auth: token response is not JSON")
 	}
 	if !strings.EqualFold(ok.TokenType, "bearer") {
-		return "", time.Time{}, fmt.Errorf("gmail auth: unexpected token_type %q", clip(ok.TokenType, 20))
+		return "", time.Time{}, nil, fmt.Errorf("gmail auth: unexpected token_type %q", clip(ok.TokenType, 20))
 	}
 	if ok.AccessToken == "" {
-		return "", time.Time{}, errors.New("gmail auth: token response has no access_token")
+		return "", time.Time{}, nil, errors.New("gmail auth: token response has no access_token")
 	}
 	secs, err := parseExpiresIn(ok.ExpiresIn)
 	if err != nil {
-		return "", time.Time{}, err
+		return "", time.Time{}, nil, err
 	}
-	return ok.AccessToken, issued.Add(time.Duration(secs) * time.Second), nil
+	return ok.AccessToken, issued.Add(time.Duration(secs) * time.Second), ok.Scope, nil
 }
 
 // parseExpiresIn accepts a JSON number (as in the documented example) or a numeric string.

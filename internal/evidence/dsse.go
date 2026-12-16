@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strconv"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/canon"
@@ -59,12 +58,17 @@ type PayloadResolver func(file string) ([]byte, error)
 
 // DirResolver resolves digest-statement files inside the pack directory dir. Only clean relative
 // paths inside the pack are accepted (no "..", no absolute paths, no backslashes).
-func DirResolver(dir string) PayloadResolver {
+func DirResolver(dir string) PayloadResolver { return FSResolver(os.DirFS(dir)) }
+
+// FSResolver resolves digest-statement files inside the pack held by fsys (a directory, or the
+// in-memory copy of a ZIP archive). Only clean relative paths inside the pack are accepted (no
+// "..", no absolute paths, no backslashes).
+func FSResolver(fsys fs.FS) PayloadResolver {
 	return func(file string) ([]byte, error) {
 		if !fs.ValidPath(file) || file == "." || bytes.ContainsRune([]byte(file), '\\') {
 			return nil, fmt.Errorf("evidence: digest statement names an invalid file path %q", file)
 		}
-		return os.ReadFile(filepath.Join(dir, filepath.FromSlash(file))) // #nosec G304 -- validated relative path inside the pack
+		return fs.ReadFile(fsys, file)
 	}
 }
 

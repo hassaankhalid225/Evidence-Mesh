@@ -36,6 +36,7 @@ var runIDRE = regexp.MustCompile(`^run_[0-9a-f]{32}$`)
 
 var verdicts = map[string]bool{
 	string(reconcile.Pass): true, string(reconcile.Warn): true, string(reconcile.Fail): true, string(reconcile.Inconclusive): true,
+	string(reconcile.SeedIncomplete): true,
 }
 
 // query validates the query string: only the named parameters, each at most once.
@@ -88,7 +89,7 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) *Problem 
 	return nil
 }
 
-func (s *Server) handleStreams(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleStreams(w http.ResponseWriter, r *http.Request) *Problem {
 	if _, p := query(r); p != nil {
 		return p
 	}
@@ -139,14 +140,14 @@ func parseTime(q url.Values, name string) (time.Time, *Problem) {
 	return t, nil
 }
 
-func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleRuns(w http.ResponseWriter, r *http.Request) *Problem {
 	q, p := query(r, "stream", "verdict", "from", "to", "limit", "cursor")
 	if p != nil {
 		return p
 	}
 	verdict := q.Get("verdict")
 	if verdict != "" && !verdicts[verdict] {
-		return badRequest("verdict must be one of PASS, WARN, FAIL, INCONCLUSIVE")
+		return badRequest("verdict must be one of PASS, WARN, FAIL, INCONCLUSIVE, SEED_INCOMPLETE")
 	}
 	from, p := parseTime(q, "from")
 	if p != nil {
@@ -202,7 +203,7 @@ func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) *Problem {
 }
 
 // runFromPath validates the run ID path segment and finds the run in the verified ledger.
-func (s *Server) runFromPath(r *http.Request) (*snapshot, RunSummary, *Problem) {
+func (s *orgServer) runFromPath(r *http.Request) (*snapshot, RunSummary, *Problem) {
 	id := r.PathValue("runId")
 	if !runIDRE.MatchString(id) {
 		return nil, RunSummary{}, badRequest("run IDs have the form run_ followed by 32 lowercase hex digits")
@@ -220,7 +221,7 @@ func (s *Server) runFromPath(r *http.Request) (*snapshot, RunSummary, *Problem) 
 
 // verifyOptions resolves the verifier's trust inputs for this request (see TrustSources).
 // Store files are re-read every time so a key rotation recorded in the store's history is seen.
-func (s *Server) verifyOptions() (evidence.VerifyOptions, TrustSources, *Problem) {
+func (s *orgServer) verifyOptions() (evidence.VerifyOptions, TrustSources, *Problem) {
 	opts := evidence.VerifyOptions{}
 	src := TrustSources{PublisherKey: "pack", TSARoot: "pack", KeyHistory: "pack"}
 	keys := filepath.Join(s.store.Root, DirStoreKeys)
@@ -280,7 +281,7 @@ func (s *Server) verifyOptions() (evidence.VerifyOptions, TrustSources, *Problem
 }
 
 // packState hashes manifest.json on disk and compares it with the ledger.
-func (s *Server) packState(dir string, run RunSummary) PackState {
+func (s *orgServer) packState(dir string, run RunSummary) PackState {
 	st, err := os.Stat(dir)
 	if err != nil || !st.IsDir() {
 		return PackState{}
@@ -303,11 +304,11 @@ func timePtr(t time.Time) *string {
 }
 
 // redact removes the store's absolute location from verifier details (they can name files).
-func (s *Server) redact(detail string) string {
+func (s *orgServer) redact(detail string) string {
 	return strings.ReplaceAll(detail, s.store.Root+string(os.PathSeparator), "")
 }
 
-func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleRun(w http.ResponseWriter, r *http.Request) *Problem {
 	if _, p := query(r); p != nil {
 		return p
 	}
@@ -351,15 +352,98 @@ func manifestSummary(m *evidence.Manifest) *ManifestSummary {
 		Counts: CountsSummary{ExpectedItems: m.Counts.ExpectedItems, CollectedItems: m.Counts.CollectedItems,
 			MatchedItems: m.Counts.MatchedItems, Requests: m.Counts.Requests, Captures: m.Counts.Captures},
 		Verdict: string(m.Results.Verdict), Findings: len(m.Results.Findings), FindingsByRule: []RuleCount{},
-		ResultHash: m.ResultHash, FingerprintSHA256: m.Fingerprint.SHA256, TSA: m.TSA, Wording: m.Wording}
+		ResultHash: m.ResultHash, FingerprintSHA256: m.Fingerprint.SHA256, FingerprintComponents: fingerprintComponents(m), TSA: m.TSA, Wording: m.Wording}
 	for rule, n := range m.Results.Stats.FindingsByRule {
 		ms.FindingsByRule = append(ms.FindingsByRule, RuleCount{Rule: rule, Count: n})
 	}
 	sort.Slice(ms.FindingsByRule, func(i, j int) bool { return ms.FindingsByRule[i].Rule < ms.FindingsByRule[j].Rule })
+	if sc := m.Results.SeedCheck; sc != nil {
+		ms.SeedCheck = &SeedSummary{Method: sc.Method, Items: sc.Items, Verified: sc.Verified, Complete: sc.Complete(),
+			Missing: issueKeys(sc.Missing), Mismatched: issueKeys(sc.Mismatched)}
+	}
+	if b := m.Configuration.Build; b != nil {
+		bs := &BuildSummary{Path: b.Path, Module: b.Module.Path, Version: b.Module.Version, GoVersion: b.GoVersion,
+			Settings: []BuildSetting{}, ExecutableSHA256: b.ExecutableSHA256, ExecutableNote: b.ExecutableNote, Dependencies: []BuildDependency{}}
+		for _, x := range b.Settings {
+			bs.Settings = append(bs.Settings, BuildSetting{Key: x.Key, Value: x.Value})
+		}
+		for _, d := range b.Dependencies {
+			dep := BuildDependency{Path: d.Path, Version: d.Version}
+			if d.Replace != nil {
+				r := d.Replace.String()
+				dep.Replace = &r
+			}
+			bs.Dependencies = append(bs.Dependencies, dep)
+		}
+		ms.Build = bs
+	}
+	if t := m.Configuration.TSAIdentity; t != nil {
+		ms.TSAIdentity = &TSAIdentity{Name: t.Name, Subject: t.Subject, Issuer: t.Issuer, Serial: t.Serial, CertSHA256: t.CertSHA256, Policy: t.Policy}
+	}
+	if a := m.CriteriaAssessment; a != nil {
+		cs := &CriteriaSummary{Version: a.Version, Outcome: a.Outcome, Criteria: len(a.Criteria), Met: a.Met, NotMet: a.NotMet,
+			NotAssessed: a.NotAssessed, NotMetIDs: []string{}}
+		for _, c := range a.Criteria {
+			if c.Status == evidence.CriterionNotMet {
+				cs.NotMetIDs = append(cs.NotMetIDs, c.ID)
+			}
+		}
+		ms.CriteriaAssessment = cs
+	}
+	ms.DualPath = dualPathSummary(&m.Results)
 	return ms
 }
 
-func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) *Problem {
+// dualPathSummary returns the per-path and cross-path outcome of a dual-path run, or nil for a
+// single-path run. Findings are attributed by their path tag; cross-path findings have none.
+func dualPathSummary(r *reconcile.Result) *DualPathSummary {
+	if len(r.Paths) == 0 || r.CrossPath == nil {
+		return nil
+	}
+	sigs := func(path string) []string {
+		out := []string{}
+		seen := map[string]bool{}
+		for _, f := range r.Findings {
+			if f.Path != path || f.Class == reconcile.Expected || seen[f.Signature()] {
+				continue
+			}
+			seen[f.Signature()] = true
+			out = append(out, f.Signature())
+		}
+		sort.Strings(out)
+		return out
+	}
+	d := &DualPathSummary{Paths: []PathSummary{}}
+	for _, p := range r.Paths {
+		ps := PathSummary{Path: p.Path, Recipe: p.Recipe, Method: p.Method, Verdict: string(p.Verdict),
+			ExpectedItems: p.Stats.ExpectedItems, CollectedItems: p.Stats.CollectedItems, MatchedItems: p.Stats.MatchedItems,
+			FindingsByRule: []RuleCount{}, Signatures: sigs(p.Path)}
+		for rule, n := range p.Stats.FindingsByRule {
+			ps.FindingsByRule = append(ps.FindingsByRule, RuleCount{Rule: rule, Count: n})
+			ps.Findings += n
+		}
+		sort.Slice(ps.FindingsByRule, func(i, j int) bool { return ps.FindingsByRule[i].Rule < ps.FindingsByRule[j].Rule })
+		d.Paths = append(d.Paths, ps)
+	}
+	x := r.CrossPath
+	d.CrossPath = CrossPathSummary{ItemsCompared: x.ItemsCompared, InBoth: x.InBoth, OnlyA: x.OnlyA, OnlyB: x.OnlyB,
+		ChildrenCompared: x.ChildrenCompared, ValuesCompared: x.ValuesCompared, Disagreements: x.Disagreements,
+		Verdict: string(x.Verdict), Signatures: sigs("")}
+	return d
+}
+
+// issueKeys returns the sorted, unique item keys of seed issues.
+func issueKeys(xs []reconcile.SeedIssue) []string {
+	out := []string{}
+	for _, x := range xs {
+		if len(out) == 0 || out[len(out)-1] != x.Key {
+			out = append(out, x.Key)
+		}
+	}
+	return out
+}
+
+func (s *orgServer) handleReport(w http.ResponseWriter, r *http.Request) *Problem {
 	d, runID, p := s.runReport(r)
 	if p != nil {
 		return p
@@ -378,7 +462,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) *Problem {
 	return nil
 }
 
-func (s *Server) handleDriftEvents(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleDriftEvents(w http.ResponseWriter, r *http.Request) *Problem {
 	q, p := query(r, "stream", "limit", "cursor")
 	if p != nil {
 		return p
@@ -402,7 +486,7 @@ func (s *Server) handleDriftEvents(w http.ResponseWriter, r *http.Request) *Prob
 
 var issueStatuses = map[string]bool{"open": true, "all": true, "suspected": true, "confirmed": true, "flaky": true, "resolved": true}
 
-func (s *Server) handleDriftIssues(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleDriftIssues(w http.ResponseWriter, r *http.Request) *Problem {
 	q, p := query(r, "stream", "status", "limit", "cursor")
 	if p != nil {
 		return p
@@ -436,7 +520,7 @@ func (s *Server) handleDriftIssues(w http.ResponseWriter, r *http.Request) *Prob
 	return writeJSONTagged(w, r, resp)
 }
 
-func (s *Server) handleGaps(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleGaps(w http.ResponseWriter, r *http.Request) *Problem {
 	q, p := query(r, "stream", "limit", "cursor")
 	if p != nil {
 		return p

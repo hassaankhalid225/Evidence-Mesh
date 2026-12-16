@@ -64,3 +64,16 @@ export function formatAge(iso: string | null | undefined, nowMs: number): string
   const parts = counts.slice(first, first + 2).filter(([n]) => n > 0);
   return parts.map(([n, name]) => plural(n, name)).join(" ");
 }
+
+/** A wait in milliseconds as text: "750 ms", "1.5 s", "2 s". Deterministic, no locale. */
+export function formatWait(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  const s = Math.round(ms / 100) / 10;
+  return `${Number.isInteger(s) ? s.toFixed(0) : s.toFixed(1)} s`;
+}
+
+/** A run ID as the ledger records it: "run_" and 32 lowercase hexadecimal digits. */
+export function isRunId(s: string | undefined): s is string {
+  return s !== undefined && /^run_[0-9a-f]{32}$/.test(s);
+}

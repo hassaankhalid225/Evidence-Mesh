@@ -1,0 +1,3 @@
+# Negative fixture (PRD FR-FIX-02): the loader must refuse this file with code FDL-ALIAS.
+# A bare alias (here at the top of the document, so no anchor is seen first).
+*template

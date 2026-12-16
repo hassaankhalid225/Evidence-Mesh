@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/feedspec"
 )
 
 func TestWatchCommands(t *testing.T) {
@@ -84,6 +87,13 @@ func TestWatchCommands(t *testing.T) {
 		!strings.Contains(string(rb), `<atom:link href="https://em.example.test/feed.rss"`) {
 		t.Fatalf("rss feed: %d %q\n%s", code, out, rb)
 	}
+	// FR-FEED-02: the files emctl writes meet the JSON Feed 1.1 and RSS 2.0 rules.
+	if err := feedspec.CheckJSONFeed11(jb); err != nil {
+		t.Errorf("json feed: %v", err)
+	}
+	if err := feedspec.CheckRSS20(rb); err != nil {
+		t.Errorf("rss feed: %v", err)
+	}
 	if code, _, _ := runCLI("watch", "feed", "--dir", wdir, "--ledger", ledger, "--out", rssFeed, "--format", "rss", "--link", "ftp://x/"); code != 1 {
 		t.Errorf("rss with a non-web link: code %d, want 1", code)
 	}
@@ -104,6 +114,24 @@ func TestWatchCommands(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "1 entry") || !strings.Contains(string(cj), `"attribution": "documented"`) ||
 		!strings.Contains(string(ch), "Chat reactions endpoint deprecated") {
 		t.Fatalf("changelog with a documented link: %d %q %q\n%s", code, out, e, cj)
+	}
+	// The public feeds of the changelog (F-FEED-02): a JSON Feed always, RSS with --site-url; both
+	// meet their specifications and list the entry.
+	code, out, e = runCLI("changelog", "--ledger", ledger, "--watch-dir", wdir, "--out", clOut, "--as-of", "2027-01-01T00:00:00Z",
+		"--site-url", "https://changelog.example.test/")
+	cf, _ := os.ReadFile(filepath.Join(clOut, "changelog.feed.json")) // #nosec G304 -- test temp dir
+	cr, _ := os.ReadFile(filepath.Join(clOut, "changelog.rss"))       // #nosec G304 -- test temp dir
+	if code != 0 || !strings.Contains(out, "changelog.rss") || feedspec.CheckJSONFeed11(cf) != nil || feedspec.CheckRSS20(cr) != nil ||
+		!bytes.Contains(cf, []byte("urn:evidencemesh:changelog:")) || !bytes.Contains(cr, []byte("https://changelog.example.test/changelog.html#e-")) {
+		t.Fatalf("changelog feeds: %d %q %q\n%s\n%s", code, out, e, cf, cr)
+	}
+	// Without --site-url: no RSS, and the one written before is removed rather than left stale.
+	code, out, _ = runCLI("changelog", "--ledger", ledger, "--watch-dir", wdir, "--out", clOut, "--as-of", "2027-01-01T00:00:00Z")
+	if _, err := os.Stat(filepath.Join(clOut, "changelog.rss")); code != 0 || err == nil || !strings.Contains(out, "it needs --site-url") {
+		t.Errorf("changelog without --site-url: %d %q, rss stat %v", code, out, err)
+	}
+	if code, _, _ := runCLI("changelog", "--ledger", ledger, "--watch-dir", wdir, "--out", clOut, "--site-url", "https://x.example.test/no-slash"); code != 1 {
+		t.Errorf("changelog with a site URL that is not a directory: code %d, want 1", code)
 	}
 	// Within the default 7-day delay of the 2026-12-15 confirmation: withheld.
 	code, out, _ = runCLI("changelog", "--ledger", ledger, "--watch-dir", wdir, "--out", clOut, "--as-of", "2026-12-20T00:00:00Z")

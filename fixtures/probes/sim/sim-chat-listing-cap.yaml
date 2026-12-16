@@ -1,0 +1,21 @@
+# Silent-cap probe for the simulated provider (PRD F-FIX-04, FR-FIX-05). Crosses the registry cap
+# sim-chat-listing-cap (25 items per listing under the behaviour profile silent-listing-cap): one
+# channel each of 24, 25 and 26 messages. Expected: every message is returned from the 24- and
+# 25-message channels; under that profile the 26-message channel returns 25 and the newest
+# message is a COMP-001 finding (docs/methodology/LIMITATIONS.md, `emctl probe caps`).
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: sim-chat-listing-cap
+  version: 1.0.0
+  provider: sim
+  evidenceType: chat
+  description: Silent-cap probe, channels of cap-1, cap and cap+1 messages around the simulated 25-item listing cap.
+spec:
+  seed: 25
+  generators:
+    - key: cap
+      kind: chat.message
+      containerKind: chat.channel
+      caps: { cap: sim-chat-listing-cap, items: 25, offsets: [-1, 0, 1] }
+      template: { text: "Cap probe {{index}}: {{sentence}}", author: bulk }

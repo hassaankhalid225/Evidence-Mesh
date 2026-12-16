@@ -49,15 +49,48 @@ type Plan struct {
 	// BaselineSchema is the raw-response schema fingerprint from an earlier run, fixed before
 	// collection so STRUCT-001 compares against a pre-registered baseline. Empty = no check.
 	BaselineSchema []string `json:"baselineSchema,omitempty"`
+	// SeedVerification pre-registers the method used to prove, before collection, that every
+	// seeded item still exists as planted (PRD FR-SEED-02): provider.SeedVerificationReadBack when
+	// the provider supports it. A run whose plan sets it must record a read-back in the
+	// collection, or every seeded item counts as unproven (SEED_INCOMPLETE).
+	SeedVerification string `json:"seedVerification,omitempty"`
+	// SeedSettle pre-registers the provider's settle window for seed verification (PRD
+	// FR-SEED-02): items that cannot yet be read back are polled again, with backoff, until the
+	// window ends. The read-back must record following exactly this window, or no seeded item
+	// counts as proven. Absent when the provider documents no window.
+	SeedSettle *provider.SeedSettle `json:"seedSettle,omitempty"`
+	// StabilityReRead pre-registers the stability re-read (PRD FR-SEED-05):
+	// provider.StabilityReReadByID when the provider supports seed verification. Every item the
+	// collection missed (COMP-001) must then be re-read after collection; one that is absent, or
+	// has no recorded re-read, is tenant instability suspected and the verdict is SEED_INCOMPLETE.
+	StabilityReRead string `json:"stabilityReRead,omitempty"`
+	// AssertionCriteria pre-registers one explicit acceptance criterion per assertion (PRD
+	// FR-EVD-03), derived from the ground truth, recipe, rule catalogue and an optional customer
+	// requirement profile (criteria.go). The manifest records whether each is met
+	// (criteriaAssessment, check V20). Absent in plans built before CriteriaVersion.
+	AssertionCriteria *AssertionCriteria `json:"assertionCriteria,omitempty"`
+	// PathB pre-registers a second official path to the same evidence (PRD F-REC-04, FR-REC-05;
+	// ADR-0017; rule set rs-1.5.0): the run collects the recipe's containers through this recipe
+	// too, reconciles both paths against the ground truth and compares them with each other.
+	// Absent in single-path plans. Set it with SetPathB, before CommitPlan.
+	PathB *provider.Recipe `json:"pathB,omitempty"`
 }
 
 // DefaultAcceptance is the verdict policy recorded in every plan (docs/architecture/RULES.md).
 var DefaultAcceptance = []string{
+	"SEED_INCOMPLETE if seed verification was performed and any seeded item could not be read back by its recorded provider ID within the pre-registered settle window, or read back with a different identity (kind, container, parent or deletion state), or if an item the collection missed (COMP-001) could not be read back the same way after collection (tenant-instability-suspected); no PASS, WARN or FAIL is given because the ground truth is not proven intact.",
 	"FAIL if any completeness or meaning finding of severity >= major is not covered by a documented known limitation.",
 	"INCONCLUSIVE if FAIL conditions coincide with degraded transport (HTTP 429/5xx) during collection.",
 	"WARN if only structure/identity findings, minor completeness/meaning findings, or cosmetic findings of severity >= minor occur.",
 	"PASS otherwise. 100% agreement is required because the dataset is purpose-built with known ground truth.",
 }
+
+// DualPathAcceptance is added to the verdict policy of a plan that pre-registers a second path
+// (Plan.SetPathB; rule set rs-1.5.0, ADR-0017).
+const DualPathAcceptance = "Dual-path run: each path's verdict follows the rules above from its own findings, and the cross-path verdict " +
+	"from the findings that compare the paths (XPATH-001, XPATH-002), with degraded transport on either path counting as degraded; " +
+	"the run's verdict is the worst of the three in the order FAIL, INCONCLUSIVE, WARN, PASS, so FAIL if either path fails against " +
+	"the ground truth. SEED_INCOMPLETE applies to the run and to both paths."
 
 // Versions records software versions involved in a run.
 type Versions struct {
@@ -75,6 +108,18 @@ type Configuration struct {
 	ProviderMeta   map[string]string `json:"providerMeta"`
 	TenantSettings map[string]string `json:"tenantSettings"` // retention, holds, licence SKU…
 	Environment    map[string]string `json:"environment"`
+	// Scopes records the provider's declared least-privilege scopes, the scopes its identities
+	// were granted and any SCOPE_EXCESS warning (PRD FR-SEED-04). Absent when the provider
+	// declares no scope manifest, and in packs sealed before scope recording.
+	Scopes *ScopeRecord `json:"scopes,omitempty"`
+	// Build identifies the build of the program that sealed the run: main module, Go version,
+	// allow-listed build settings, the executable's SHA-256 and the dependency modules (PRD
+	// FR-EVD-04 build digest and SDK/client library versions). Absent in packs sealed before
+	// build recording, and when the binary carries no Go build information.
+	Build *BuildRecord `json:"build,omitempty"`
+	// TSAIdentity is the time-stamp authority as observed in the plan's RFC 3161 token (PRD
+	// FR-EVD-04 TSA identity). Absent in packs sealed before TSA identity recording.
+	TSAIdentity *TSAIdentity `json:"tsaIdentity,omitempty"`
 }
 
 // Counts summarises the run.
@@ -93,6 +138,16 @@ type EvidenceRoots struct {
 	CollectionSHA256 string `json:"collectionSha256"`
 	CapturesRoot     string `json:"capturesRoot"`
 	CaptureCount     int    `json:"captureCount"`
+}
+
+// PathBRecord commits the manifest to the second path of a dual-path run (ADR-0017): its recipe
+// (as recorded in collection.pathB, equal to plan.pathB) and the Merkle root and number of its
+// collected items (collection.pathB.items, RFC 6962 as collectionRoot).
+type PathBRecord struct {
+	Recipe          provider.Recipe `json:"recipe"`
+	CollectionRoot  string          `json:"collectionRoot"`
+	CollectionItems int             `json:"collectionItems"`
+	Requests        int             `json:"requests"`
 }
 
 // Manifest is the signed record of one run.
@@ -119,6 +174,14 @@ type Manifest struct {
 	TSA               string            `json:"tsa"`
 	Verification      string            `json:"verification"`
 	Wording           string            `json:"wording"`
+	// CriteriaAssessment is the criterion-by-criterion assessment of compliance with the plan's
+	// assertionCriteria (PRD FR-EVD-03; FSR Code 24.12.2 i), computed from the results by the
+	// explicit rules of AssessCriteria and recomputed by check V20. It is outside results, so it
+	// changes neither resultHash nor the verdict. Absent when the plan has no criteria.
+	CriteriaAssessment *CriteriaAssessment `json:"criteriaAssessment,omitempty"`
+	// PathB records the second path of a dual-path run (rule set rs-1.5.0; checked by V09 and
+	// V12, fingerprint component "pathB"). Absent in single-path runs.
+	PathB *PathBRecord `json:"pathB,omitempty"`
 }
 
 // VerificationText is embedded in every manifest.
@@ -163,14 +226,10 @@ func CapturesRoot(sortedDigests []string) (string, error) {
 	return hex.EncodeToString(r[:]), nil
 }
 
-// RuleCatalogueHash is SHA-256 of the canonical JSON of the rule catalogue.
-func RuleCatalogueHash() (string, error) {
-	b, err := canon.Marshal(reconcile.Rules())
-	if err != nil {
-		return "", err
-	}
-	return sha256Hex(b), nil
-}
+// RuleCatalogueHash is SHA-256 of the canonical JSON of the rule catalogue of the current rule
+// set (reconcile.RuleSetVersion), recorded in every new plan. The verifier compares a pack's hash
+// with the frozen hash of the rule set the pack names (reconcile.LookupRuleSet), not with this.
+func RuleCatalogueHash() (string, error) { return reconcile.CatalogueSHA256(reconcile.Rules()) }
 
 // ResultHash is SHA-256 of the canonical JSON of a reconciliation result.
 func ResultHash(r *reconcile.Result) (string, error) {

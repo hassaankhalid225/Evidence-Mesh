@@ -29,9 +29,43 @@ jobs:
         run: ./scripts/demo.sh
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+  fixture-golden:
+    # PRD FR-FIX-01: expanding a fixture set is a pure function of the file, so its expectedHash is
+    # byte-identical on every OS and architecture. The golden pins (internal/fixture/golden_test.go)
+    # and the determinism tests run on Linux amd64, Linux 386 (32-bit int), macOS arm64 and
+    # Windows amd64. The ubuntu job above runs them too, with -race.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+          - os: ubuntu-latest
+            goarch: "386"
+          - os: macos-latest
+          - os: windows-latest
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Check out the fixture files byte for byte (no CRLF conversion on Windows), so the test sees
+      # the same input everywhere.
+      - name: no line-ending conversion
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: golden fixture hashes and determinism
+        env:
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          go env GOOS GOARCH
+          go test -count=1 -run 'Golden|Determinism|Schema' -v ./internal/fixture/
   postgres:
-    # ADR-0002: the PostgreSQL job queue (internal/queue/pgqueue) runs the same conformance suite
-    # as the in-memory queue, plus the emctl schedule --queue-dsn-env test, against a real server.
+    # ADR-0002: the PostgreSQL job queue (internal/queue/pgqueue) and fixture registry
+    # (internal/fixture/registry/pgregistry) run the same conformance suites as their in-memory
+    # versions, plus the emctl Postgres tests, against a real server.
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -59,11 +93,11 @@ jobs:
           go-version-file: go.mod
       - name: wait for PostgreSQL
         run: timeout 60 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/5432) 2>/dev/null; do sleep 1; done'
-      - name: queue conformance and emctl schedule --queue-dsn-env against PostgreSQL 16
+      - name: queue and fixture registry conformance, emctl against PostgreSQL 16
         env:
           EVIDENCEMESH_TEST_POSTGRES_REQUIRED: "1" # fail instead of skipping without a database
         run: |
-          go test -race -count=1 ./internal/queue/...
+          go test -race -count=1 ./internal/queue/... ./internal/fixture/registry/...
           go test -race -count=1 -run Postgres ./cmd/emctl/
   reproducible:
     # FR-CLI-02: every release binary (6 platforms) is built twice, from copies of the commit at
@@ -103,6 +137,25 @@ jobs:
         run: go build -tags webui -o /tmp/emserver ./cmd/emserver && go vet -tags webui ./internal/webui
       - name: npm audit (runtime dependencies)
         run: npm audit --omit=dev --audit-level=high
+  e2e:
+    # Browser end-to-end tests (web/e2e, Playwright + Chromium) against emserver with the web app
+    # embedded, on a simulated store written by scripts/e2e.sh (PRD FR-WEB-01..04, FR-WEB-07 in part).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Chromium for the pinned Playwright version (web/package-lock.json)
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+      - name: E2E tests (build, simulated store, emserver, Playwright)
+        run: ./scripts/e2e.sh
   secrets:
     runs-on: ubuntu-latest
     permissions:

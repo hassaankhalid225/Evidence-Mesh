@@ -57,6 +57,17 @@ func buildPack(t *testing.T, p sim.Profile, baseline []string) built {
 // buildPackSigned is buildPack with a given signer (for example one with a message limit).
 func buildPackSigned(t *testing.T, p sim.Profile, baseline []string, signer evidence.Signer) built {
 	t.Helper()
+	return buildPackAfterSeed(t, p, nil, baseline, signer)
+}
+
+// buildPackAfterSeed is buildPackSigned with an optional profile switched to after seeding (a
+// change in the tenant or the provider after the ground truth was established).
+func buildPackAfterSeed(t *testing.T, p sim.Profile, after *sim.Profile, baseline []string, signer evidence.Signer, opts ...packOption) built {
+	t.Helper()
+	var setup packSetup
+	for _, o := range opts {
+		o(&setup)
+	}
 	_, file, _, _ := runtime.Caller(0)
 	set, err := fixture.LoadFile(filepath.Join(filepath.Dir(file), "..", "..", "fixtures", "sim", "sim-chat-core.yaml"))
 	if err != nil {
@@ -72,9 +83,14 @@ func buildPackSigned(t *testing.T, p sim.Profile, baseline []string, signer evid
 	if err != nil {
 		t.Fatal(err)
 	}
-	tsa, err := evidence.NewLocalTSA(now)
-	if err != nil {
-		t.Fatal(err)
+	if after != nil {
+		srv.SetProfile(*after)
+	}
+	tsa := setup.tsa
+	if tsa == nil {
+		if tsa, err = evidence.NewLocalTSA(now); err != nil {
+			t.Fatal(err)
+		}
 	}
 	b := built{dir: t.TempDir(), signer: signer, tsa: tsa}
 	// The publisher's key history: the root key added (and so valid) before the run.
@@ -88,7 +104,7 @@ func buildPackSigned(t *testing.T, p sim.Profile, baseline []string, signer evid
 	}
 	b.out, err = campaign.Run(context.Background(), campaign.Config{
 		Provider: prov, GroundTruth: gt, Store: store, Signer: b.signer, TSA: tsa, TSARootPEM: tsa.RootPEM, KeyHistory: history,
-		PackDir: b.dir, Now: now, BaselineSchema: baseline,
+		PackDir: b.dir, Now: now, BaselineSchema: baseline, Build: setup.build, PathB: setup.pathB,
 		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: "sim-chat-core", Method: "list",
 			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
 	})
@@ -97,6 +113,19 @@ func buildPackSigned(t *testing.T, p sim.Profile, baseline []string, signer evid
 	}
 	return b
 }
+
+// packSetup holds optional settings of buildPackAfterSeed.
+type packSetup struct {
+	tsa   *evidence.LocalTSA    // nil: a new development TSA
+	build *evidence.BuildRecord // nil: the test binary's own build (evidence.CurrentBuild)
+	pathB *provider.Recipe      // a second official path (dual-path run, ADR-0017); nil: none
+}
+
+type packOption func(*packSetup)
+
+func withTSA(tsa *evidence.LocalTSA) packOption    { return func(s *packSetup) { s.tsa = tsa } }
+func withBuild(b *evidence.BuildRecord) packOption { return func(s *packSetup) { s.build = b } }
+func withPathB(r provider.Recipe) packOption       { return func(s *packSetup) { s.pathB = &r } }
 
 func (b built) strict() evidence.VerifyOptions {
 	pool, err := evidence.PoolFromPEM(b.tsa.RootPEM)
@@ -131,7 +160,7 @@ func TestPackVerifiesStrictly(t *testing.T) {
 		}
 	}
 	want := map[string]bool{}
-	for i := 1; i <= 17; i++ {
+	for i := 1; i <= 18; i++ {
 		want[idOf(i)] = true
 	}
 	for _, c := range rep.Checks {
@@ -449,6 +478,96 @@ func TestBaselineSchemaIsRecomputed(t *testing.T) {
 	}
 }
 
+// A path missing from the baseline is new in this run: its STRUCT-001 finding links the first
+// request whose response shows it, and the independent recomputation reproduces that link (V14).
+func TestNewSchemaPathLinksItsFirstRequest(t *testing.T) {
+	first := buildPack(t, sim.DefaultProfile(), nil)
+	newPath := "$.items[].fields.text:string"
+	var base []string
+	for _, p := range first.out.Schema {
+		if p != newPath {
+			base = append(base, p)
+		}
+	}
+	if len(base) == len(first.out.Schema) {
+		t.Fatalf("%s not in the fingerprint %v", newPath, first.out.Schema)
+	}
+	b := buildPack(t, sim.DefaultProfile(), base)
+	var f *reconcile.Finding
+	for i := range b.out.Result.Findings {
+		if b.out.Result.Findings[i].Rule == "STRUCT-001" && b.out.Result.Findings[i].Field == newPath {
+			f = &b.out.Result.Findings[i]
+		}
+	}
+	if f == nil || len(f.Requests) != 1 || f.RawRef == "" {
+		t.Fatalf("STRUCT-001 for the new path: %+v", f)
+	}
+	rep := evidence.Verify(b.dir, b.strict())
+	if !rep.OK {
+		t.Fatalf("verify failed:\n%s", strings.Join(failed(rep), "\n"))
+	}
+	if c := checkOf(rep, "V18"); !c.OK {
+		t.Errorf("V18: %+v", c)
+	}
+}
+
+// Every finding of a drift run carries its category and links request rows and captures that are
+// in the pack (V18, PRD FR-ENG-06).
+func TestDriftRunFindingLinksResolve(t *testing.T) {
+	p := sim.DefaultProfile()
+	p.ExposeEditFlag = false
+	b := buildPack(t, p, nil)
+	if len(b.out.Result.Findings) == 0 {
+		t.Fatal("no findings")
+	}
+	for _, f := range b.out.Result.Findings {
+		if f.Category == "" || f.RawRef == "" || len(f.Requests) == 0 {
+			t.Errorf("finding %s lacks a link: category %q rawRef %q requests %v", f.Signature(), f.Category, f.RawRef, f.Requests)
+		}
+	}
+	rep := evidence.Verify(b.dir, b.strict())
+	c := checkOf(rep, "V18")
+	if !rep.OK || !c.OK || !strings.Contains(c.Detail, "links resolved") {
+		t.Fatalf("V18 %+v\n%s", c, strings.Join(failed(rep), "\n"))
+	}
+}
+
+// A re-signed manifest whose findings link a request row or capture that is not in the pack, or
+// carry the wrong category, fails V18 (and V14, since the results no longer match).
+func TestResignedBrokenFindingLinksFailV18(t *testing.T) {
+	p := sim.DefaultProfile()
+	p.ExposeEditFlag = false
+	b := buildPack(t, p, nil)
+	for name, mutate := range map[string]func(f *reconcile.Finding){
+		"unknown request row": func(f *reconcile.Finding) { f.Requests = append(f.Requests, 999999) },
+		"capture not shipped": func(f *reconcile.Finding) { f.RawRef = strings.Repeat("ab", 32) },
+		"wrong category":      func(f *reconcile.Finding) { f.Category = reconcile.NotAnError },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := copyDir(t, b.dir)
+			raw, err := os.ReadFile(filepath.Join(dir, evidence.FileManifest))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m evidence.Manifest
+			if err := json.Unmarshal(raw, &m); err != nil {
+				t.Fatal(err)
+			}
+			mutate(&m.Results.Findings[0])
+			m.ResultHash, _ = evidence.ResultHash(&m.Results)
+			resign(t, dir, b, &m)
+			rep := evidence.Verify(dir, b.strict())
+			ids := map[string]bool{}
+			for _, f := range failed(rep) {
+				ids[f[:3]] = true
+			}
+			if rep.OK || !ids["V18"] || !ids["V14"] {
+				t.Errorf("failed checks %v, want V14 and V18", failed(rep))
+			}
+		})
+	}
+}
+
 func TestDSSERejectsTypeConfusion(t *testing.T) {
 	s := fixedSigner(t)
 	env, err := evidence.SignEnvelope(evidence.PayloadTypePlan, []byte(`{"a":1}`), s)
@@ -543,7 +662,10 @@ func TestGroundTruthCatalogueChangedAfterPlanIsCaught(t *testing.T) {
 	var col provider.Collection
 	craw, _ := os.ReadFile(filepath.Join(dir, evidence.FileCollection))
 	_ = json.Unmarshal(craw, &col)
-	res := reconcile.Reconcile(&gt, &col, reconcile.Options{})
+	var plan evidence.Plan
+	praw, _ := os.ReadFile(filepath.Join(dir, evidence.FilePlan))
+	_ = json.Unmarshal(praw, &plan)
+	res := reconcile.Reconcile(&gt, &col, reconcile.Options{SeedSettle: plan.SeedSettle})
 	if res.Verdict != reconcile.Pass {
 		t.Fatalf("precondition: relaxed catalogue should PASS, got %s", res.Verdict)
 	}

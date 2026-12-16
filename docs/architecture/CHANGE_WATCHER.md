@@ -187,6 +187,12 @@ The feed is deterministic. The same inputs give the same bytes: items are sorted
 ID, and the feed's `updated` value is the newest item's time, not the clock. Every summary starts
 with the fixed note "Test results from EvidenceMesh known-answer testing of evidence collection."
 
+**Wording guard (PRD FR-EVD-12).** Each renderer lints the feed's own text before writing it: the
+feed title and description and every item's title and summary. A change entry's title and
+summary (the provider's words) and a link's rationale and linker (a named person's words) are
+published verbatim and set aside as quotation. A feed whose own wording uses a forbidden term is
+refused (`emctl watch feed` exits non-zero; the API answers with an error), in all three formats.
+
 **The two formats hold the same items.** One function builds the entries, and both renderers
 write them out, so an item has the same ID, title, time and text in either feed, in the same order.
 In the JSON feed (spec: https://www.jsonfeed.org/version/1.1/, accessed 2026-12-16):
@@ -221,9 +227,29 @@ In the RSS feed (spec: https://www.rssboard.org/rss-specification, version 2.0.1
 | item `link` | Change entries only, and only for an `http(s)` link from the change log |
 
 The RSS specification names no media type for feeds. The server uses `application/rss+xml`,
-the type in the profile's `atom:link` example. The feeds have not yet been run through an
-external feed validator (`UNVERIFIED` against FR-FEED-02's acceptance test). The tests check the
-spec's required elements and the date format.
+the type in the profile's `atom:link` example.
+
+**Checked against the specifications, offline** (FR-FEED-02). `internal/feedspec` checks every
+JSON Feed and RSS document the tests render (empty and full feeds, with and without the site URLs,
+and the files `emctl watch feed` writes) against the required elements of each specification,
+each rule quoted from the specification text in the package comment (both pages accessed
+2026-12-16): JSON Feed 1.1 `version`, `title`, `items`, item `id` (unique) and `content_html` or
+`content_text`, RFC 3339 dates, author objects with at least one member, attachment `url` and
+`mime_type`, hub `type` and `url`, member types and extension names (`_` and a letter); RSS 2.0
+`<rss version="2.0">` with a single `<channel>`, channel `title`, `link` and `description`, a
+`title` or `description` per item, RFC 822 dates (two- or four-digit year), `isPermaLink` and
+permalink `guid`s, `enclosure` and `source` attributes, and every element the specification does
+not list in a declared namespace. Each rule has a negative test. This is not a full validator: the
+feeds have still not been run through an external validator such as the W3C feed validator
+(`UNVERIFIED` against the letter of FR-FEED-02's acceptance test, "validate with standard
+validators"), which needs network access to a third-party service.
+
+**Public and authenticated feeds.** These drift feeds also carry drift that nobody attributed to
+a provider, including drift after a change of our own configuration, and need sign-in
+(permission `read`): they are the authenticated feeds. The
+public feeds are the provider changelog's (`emctl changelog`: `changelog.feed.json` and, with
+`--site-url`, `changelog.rss`; `docs/user-guide/PUBLIC_CHANGELOG.md`), which list only what the
+public changelog lists (FR-FEED-01) and are checked by the same package.
 
 
 ## 7. CLI

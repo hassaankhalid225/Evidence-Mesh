@@ -27,8 +27,8 @@ import (
 // fingerprints from the verified ledger; the findings and the canonical item records from the run
 // packs, each verified on this request exactly as GET /api/v1/runs/{runId} does. A pack that is
 // missing, does not match the ledger or does not verify contributes nothing, and the response says
-// why (IssuePack). Nothing is inferred: no recommended action, no provider change links (the API
-// does not expose links per issue), no raw response bodies.
+// why (IssuePack). Nothing is inferred and there are no raw response bodies. The recommended action
+// is in the Change Event (handleChangeEvent), not here.
 
 // Pack states of IssuePack.
 const (
@@ -56,7 +56,7 @@ type issuePack struct {
 
 func (p *issuePack) ok() bool { return p.state.State == packVerified }
 
-func (s *Server) handleDriftIssueDetail(w http.ResponseWriter, r *http.Request) *Problem {
+func (s *orgServer) handleDriftIssueDetail(w http.ResponseWriter, r *http.Request) *Problem {
 	q, p := query(r, "stream", "signature")
 	if p != nil {
 		return p
@@ -159,7 +159,7 @@ func (s *Server) handleDriftIssueDetail(w http.ResponseWriter, r *http.Request) 
 // issueChangeLinks reads the links recorded for one issue from the change watcher. Links are a
 // person's statements, shown with their name and rationale; they decide nothing. If either log
 // does not verify, no link is shown (the issue itself is still served).
-func (s *Server) issueChangeLinks(stream, sig string) IssueChangeLinks {
+func (s *orgServer) issueChangeLinks(stream, sig string) IssueChangeLinks {
 	out := IssueChangeLinks{State: ChangeLinksNotConfigured, Links: []IssueChangeLink{}}
 	if s.opts.WatchDir == "" {
 		return out
@@ -257,21 +257,27 @@ func compareConfig(baseline, firstSeen string, configs map[string]map[string]str
 	c.Baseline = &b
 	if b.Recorded && c.FirstSeen.Recorded {
 		c.Compared = true
-		c.Changed = nonNilStrings(evidence.DiffFingerprints(b.Components, c.FirstSeen.Components))
+		c.Changed = nonNilStrings(evidence.AttributableChanges(b.Components, c.FirstSeen.Components))
 	}
 	return c
 }
 
 func toIssueFinding(f reconcile.Finding) IssueFinding {
-	return IssueFinding{Rule: f.Rule, Class: string(f.Class), Severity: string(f.Severity), Container: f.Container, Key: f.Key,
+	cat := string(f.Category)
+	if cat == "" { // a pack of a rule set before rs-1.3.0: its findings carry none; the rule's
+		r, _ := reconcile.RuleByID(f.Rule)
+		cat = string(r.Category)
+	}
+	reqs := append([]int{}, f.Requests...)
+	return IssueFinding{Rule: f.Rule, Class: string(f.Class), Severity: string(f.Severity), Category: cat, Container: f.Container, Key: f.Key,
 		ChildKey: f.ChildKey, Field: f.Field, ProviderID: f.ProviderID, Expected: f.Expected, Observed: f.Observed, RawRef: f.RawRef,
-		Explanation: f.Explanation, Annotations: nonNilStrings(f.Annotations), Limitation: f.Limitation}
+		Requests: reqs, Explanation: f.Explanation, Annotations: nonNilStrings(f.Annotations), Limitation: f.Limitation}
 }
 
 // readIssuePack verifies a run's pack and, when it verifies, reads its manifest, ground truth and
 // collection. The two data files are hashed as read and must equal the hashes in the verified
 // manifest, so a file replaced after verification is never used.
-func (s *Server) readIssuePack(run RunSummary, opts evidence.VerifyOptions) *issuePack {
+func (s *orgServer) readIssuePack(run RunSummary, opts evidence.VerifyOptions) *issuePack {
 	dir := s.store.RunDir(run.RunID)
 	ps := s.packState(dir, run)
 	switch {
@@ -328,21 +334,28 @@ func readPinned(path, want string, v any) error {
 	return json.NewDecoder(bytes.NewReader(b)).Decode(v)
 }
 
-// signatureKey returns the fixture item key of a signature (rule|container|key|childKey|field),
-// or "" when the signature names no item (container-level findings) or is not in that form.
+// signatureKey returns the fixture item key of a signature (rule|container|key|childKey|field, with
+// |A or |B for one path of a dual-path run), or "" when the signature names no item
+// (container-level findings) or is not in that form.
 func signatureKey(sig string) string {
-	parts := strings.Split(sig, "|")
-	if len(parts) != 5 {
+	_, _, key, _, _, _, ok := reconcile.SignatureParts(sig)
+	if !ok {
 		return ""
 	}
-	return parts[2]
+	return key
 }
 
 // affectedItems lists the items the issue names. With a fixture key in the signature that is one
 // item: its record in the baseline run (before) and in the first run that saw the issue (after).
 // Without one, the first run's findings may name collected items by provider ID (an unexpected
 // item matches no fixture item, so it has no "before"). Container-level issues name no item.
+//
+// For a finding of path B of a dual-path run (signature ending in |B, ADR-0017) the collected
+// records come from that path's collection (collection.json → pathB).
 func affectedItems(sig string, baseline *IssueRun, basePack *issuePack, firstRun string, firstPack *issuePack, findings []IssueFinding) ([]AffectedItem, int) {
+	if _, _, _, _, _, path, ok := reconcile.SignatureParts(sig); ok && path == reconcile.PathB {
+		basePack, firstPack = pathBPack(basePack), pathBPack(firstPack)
+	}
 	items := []AffectedItem{}
 	if key := signatureKey(sig); key != "" {
 		it := AffectedItem{Key: key}
@@ -394,6 +407,16 @@ func affectedItems(sig string, baseline *IssueRun, basePack *issuePack, firstRun
 		items = append(items, it)
 	}
 	return items, omitted
+}
+
+// pathBPack returns pk reading path B's collection when the run has one (a dual-path run), else pk.
+func pathBPack(pk *issuePack) *issuePack {
+	if pk == nil || pk.col == nil || pk.col.PathB == nil {
+		return pk
+	}
+	cp := *pk
+	cp.col = pk.col.PathB
+	return &cp
 }
 
 func expectedItem(gt *provider.GroundTruth, key string) *model.Item {

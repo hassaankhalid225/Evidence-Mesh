@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,12 @@ func TestDriftIssueDetail(t *testing.T) {
 				if sig != issue.Signature || f.Explanation == "" || f.Annotations == nil {
 					t.Fatalf("finding %+v does not belong to %s", f, issue.Signature)
 				}
+				// Contract (PRD FR-ENG-06, NFR-AUD-01): every finding carries all five links:
+				// rule ID, error category, fixture key, request rows and raw capture.
+				r, _ := reconcile.RuleByID(f.Rule)
+				if f.Rule == "" || f.Category == "" || f.Category != string(r.Category) || f.Key == "" || f.RawRef == "" || len(f.Requests) == 0 {
+					t.Fatalf("finding %+v lacks a link", f)
+				}
 			}
 		}
 		// Before / after: the canonical records of the edited item. The baseline collection shows
@@ -107,16 +114,20 @@ func TestDriftIssueDetail(t *testing.T) {
 			it.After.Request.Method != http.MethodGet || it.After.Record.RawRef == "" {
 			t.Fatalf("record or request %+v %+v", it.After.Record, it.After.Request)
 		}
+		// The finding's request rows include the request that returned the drifted record.
+		if f := d.FirstSeenRun.Findings[0]; f.RawRef != it.After.Record.RawRef || !slices.Contains(f.Requests, it.After.Request.Seq) {
+			t.Fatalf("finding links %v / %s, record request %d / %s", f.Requests, f.RawRef, it.After.Request.Seq, it.After.Record.RawRef)
+		}
 		for k := range it.After.Request.Headers {
 			if k == "authorization" || k == "set-cookie" || k == "cookie" {
 				t.Fatalf("credential header %s", k)
 			}
 		}
 		// Configuration: both fingerprints recorded and equal (same build), and the hash is the
-		// manifest's configurationFingerprint.
+		// manifest's configurationFingerprint. Every component but pathB (single-path runs).
 		c := d.Config
 		if c.Baseline == nil || !c.Compared || len(c.Changed) != 0 || !c.Baseline.Recorded || !c.FirstSeen.Recorded ||
-			c.Baseline.RunID != ts.chat[0] || c.FirstSeen.RunID != ts.chat[1] || len(c.FirstSeen.Components) != len(evidence.FingerprintComponents) {
+			c.Baseline.RunID != ts.chat[0] || c.FirstSeen.RunID != ts.chat[1] || len(c.FirstSeen.Components) != len(evidence.FingerprintComponents)-1 {
 			t.Fatalf("configuration %+v", c)
 		}
 		rd := decode[RunDetail](t, get(t, s, "/api/v1/runs/"+ts.chat[1]))

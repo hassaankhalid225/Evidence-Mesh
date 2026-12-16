@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
+	"github.com/hassaankhalid225/evidence-mesh/internal/grant"
 	"github.com/hassaankhalid225/evidence-mesh/internal/oidc/oidctest"
 )
 
@@ -183,14 +184,17 @@ func TestAuthFlagErrors(t *testing.T) {
 		"stray oidc flag":    {[]string{"--store", dir, "--oidc-allow-email", "a@example.com"}, "without --oidc-issuer"},
 		"http issuer": {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--oidc-issuer", "http://idp.example", "--oidc-client-id", "c",
 			"--oidc-redirect-url", "http://127.0.0.1:8080/auth/callback", "--oidc-client-secret-env", "EM_TEST_SECRET", "--oidc-allow-subject", "u"}, "https"},
-		"bad allow email":     {append(append([]string(nil), oidcArgs...), "--oidc-allow-email", "nobody"), "not an email address"},
-		"malformed tokens":    {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--api-tokens", badTokens}, "line 1"},
-		"proxy flag and auth": {[]string{"--store", dir, "--api-tokens", badTokens, "--no-auth-behind-proxy"}, "cannot be combined"},
-		"bad public url":      {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--public-url", "ftp://em.example.test"}, "public URL"},
-		"roles without oidc":  {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--roles", badRoles}, "--roles needs --oidc-issuer"},
-		"roles unknown field": {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", badRoles), "unknown field"},
-		"roles unknown role":  {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", unknownRole), "Superuser"},
-		"roles missing":       {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", filepath.Join(dir, "nope.json")), "roles"},
+		"bad allow email":       {append(append([]string(nil), oidcArgs...), "--oidc-allow-email", "nobody"), "not an email address"},
+		"malformed tokens":      {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--api-tokens", badTokens}, "line 1"},
+		"proxy flag and auth":   {[]string{"--store", dir, "--api-tokens", badTokens, "--no-auth-behind-proxy"}, "cannot be combined"},
+		"bad public url":        {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--public-url", "ftp://em.example.test"}, "public URL"},
+		"roles without oidc":    {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--roles", badRoles}, "--roles needs --oidc-issuer"},
+		"roles unknown field":   {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", badRoles), "unknown field"},
+		"roles unknown role":    {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", unknownRole), "Superuser"},
+		"roles missing":         {append(append([]string(nil), oidcArgs...), "--oidc-allow-subject", "u", "--roles", filepath.Join(dir, "nope.json")), "roles"},
+		"grants malformed":      {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--auditor-grants", badTokens}, "auditor grants"},
+		"grants missing":        {[]string{"--store", dir, "--addr", "127.0.0.1:0", "--auditor-grants", filepath.Join(dir, "nope.jsonl")}, "auditor grants"},
+		"proxy flag and grants": {[]string{"--store", dir, "--auditor-grants", badTokens, "--no-auth-behind-proxy"}, "cannot be combined"},
 	} {
 		var stderr bytes.Buffer
 		code := run(context.Background(), c.args, io.Discard, &stderr, nil)
@@ -257,6 +261,45 @@ func TestServeWithAuth(t *testing.T) {
 	}
 }
 
+// A grants file alone enables authentication: a grant token reads its run only, and nothing else.
+func TestServeWithAuditorGrants(t *testing.T) {
+	dir := t.TempDir()
+	grants := filepath.Join(dir, "grants.jsonl")
+	const run = "run_0123456789abcdef0123456789abcdef"
+	now := time.Now()
+	_, tok, err := grant.Add(grants, grant.Request{Name: "firm-x", Token: true, Runs: []string{run}, Now: now, Expires: now.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, stop, logs := start(t, "--store", dir, "--addr", "127.0.0.1:0", "--auditor-grants", grants)
+	client := &http.Client{Timeout: 5 * time.Second}
+	status := func(path string) int {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+addr+path, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	// The empty store records no run: the granted run is 404, anything else 403.
+	for path, want := range map[string]int{"/api/v1/me": 200, "/api/v1/runs/" + run: 404,
+		"/api/v1/runs/run_ffffffffffffffffffffffffffffffff": 403, "/api/v1/streams": 403} {
+		if got := status(path); got != want {
+			t.Errorf("%s: %d, want %d", path, got, want)
+		}
+	}
+	if code := stop(); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	l := logs.String()
+	if !strings.Contains(l, "auth=auditor-grants") || !strings.Contains(l, "auditorGrants="+grants) ||
+		!strings.Contains(l, "--auditor-grants without --roles") || strings.Contains(l, tok) {
+		t.Fatalf("log: %s", l)
+	}
+}
+
 // safeBuffer is a bytes.Buffer safe for the server's logger and the test to share.
 type safeBuffer struct {
 	mu sync.Mutex
@@ -273,4 +316,79 @@ func (s *safeBuffer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.String()
+}
+
+// --orgs (ADR-0018): each organisation's token reads that organisation only; the per-store flags
+// and running without authentication are refused.
+func TestServeWithOrgs(t *testing.T) {
+	dir := t.TempDir()
+	tok := map[string]string{}
+	for _, id := range []string{"acme", "beta"} {
+		if err := os.MkdirAll(filepath.Join(dir, id, "store"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if tok[id], err = apitoken.Add(filepath.Join(dir, id, "tokens.jsonl"), id+"-ci", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	orgsFile := write("orgs.json", `{"version":1,"organisations":[
+	  {"id":"acme","name":"Acme","store":"acme/store","apiTokens":"acme/tokens.jsonl"},
+	  {"id":"beta","name":"Beta","store":"beta/store","apiTokens":"beta/tokens.jsonl"}]}`)
+	addr, stop, logs := start(t, "--orgs", orgsFile, "--addr", "127.0.0.1:0")
+	client := &http.Client{Timeout: 5 * time.Second}
+	me := func(authz string) (int, string) {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+addr+"/api/v1/me", nil)
+		if authz != "" {
+			req.Header.Set("Authorization", authz)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	for id, want := range map[string]string{"acme": `"organisation":{"id":"acme","name":"Acme"}`, "beta": `"organisation":{"id":"beta","name":"Beta"}`} {
+		if code, body := me("Bearer " + tok[id]); code != 200 || !strings.Contains(body, want) {
+			t.Errorf("%s: %d %s", id, code, body)
+		}
+	}
+	if code, _ := me(""); code != http.StatusUnauthorized {
+		t.Errorf("no credential: %d", code)
+	}
+	if code := stop(); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if l := logs.String(); !strings.Contains(l, "orgs=acme,beta") || !strings.Contains(l, "auth=tokens") || strings.Contains(l, tok["acme"]) {
+		t.Fatalf("log: %s", l)
+	}
+
+	rolesOnly := write("roles-only.json", `{"version":1,"organisations":[{"id":"acme","name":"Acme","store":"acme/store","roles":"acme/roles.json"}]}`)
+	shared := write("shared.json", `{"version":1,"organisations":[
+	  {"id":"acme","name":"Acme","store":"acme/store","apiTokens":"acme/tokens.jsonl"},
+	  {"id":"beta","name":"Beta","store":"acme/store","apiTokens":"beta/tokens.jsonl"}]}`)
+	for name, args := range map[string][]string{
+		"orgs and store":    {"--orgs", orgsFile, "--store", dir},
+		"orgs and tokens":   {"--orgs", orgsFile, "--api-tokens", filepath.Join(dir, "acme", "tokens.jsonl")},
+		"orgs and watch":    {"--orgs", orgsFile, "--watch-dir", dir},
+		"orgs and key":      {"--orgs", orgsFile, "--key", orgsFile},
+		"orgs behind proxy": {"--orgs", orgsFile, "--no-auth-behind-proxy"},
+		"missing file":      {"--orgs", filepath.Join(dir, "nope.json")},
+		"shared store":      {"--orgs", shared},
+		"no authentication": {"--orgs", rolesOnly},
+	} {
+		var stderr bytes.Buffer
+		if code := run(context.Background(), append(args, "--addr", "127.0.0.1:0"), io.Discard, &stderr, nil); code != 2 {
+			t.Errorf("%s: exit %d, want 2 (%s)", name, code, stderr.String())
+		}
+	}
 }

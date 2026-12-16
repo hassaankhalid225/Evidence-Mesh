@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAge, formatUTC, safeHttpUrl, splitStream } from "./format";
+import { formatAge, formatUTC, formatWait, safeHttpUrl, splitStream } from "./format";
 import { nonNegInt, parseSearch, stringifySearch } from "./search";
 
 describe("formatUTC", () => {
@@ -65,5 +65,15 @@ describe("formatAge", () => {
     expect(formatAge("2026-12-17T00:00:00Z", now)).toBe("less than a minute");
     expect(formatAge("not a date", now)).toBe("");
     expect(formatAge(null, now)).toBe("");
+  });
+});
+
+describe("formatWait", () => {
+  it("shows milliseconds below a second, else seconds to one decimal", () => {
+    expect(formatWait(750)).toBe("750 ms");
+    expect(formatWait(1500)).toBe("1.5 s");
+    expect(formatWait(2000)).toBe("2 s");
+    expect(formatWait(1234)).toBe("1.2 s");
+    expect(formatWait(-1)).toBe("");
   });
 });

@@ -5,6 +5,375 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Dual official-path runs** (PRD F-REC-04, FR-REC-05; ADR-0017), rule set **`rs-1.5.0`**.
+  - The signed plan can pre-register a second official path to the same containers
+    (`plan.pathB`: same provider, evidence type, containers and deleted-item setting, another
+    method). One run collects both paths (`collection.json` → `pathB`, `manifest.pathB`,
+    fingerprint component `pathB`).
+  - Each path is reconciled against the same ground truth by the same rules; findings carry
+    `path` `A` or `B` (drift signatures end in `|A` or `|B`). The two paths are then compared by
+    two new rules: **XPATH-001** (an item or child in scope returned by one path and not the
+    other, unless a documented limitation covers the miss) and **XPATH-002** (a compared field
+    differs between the paths). `results.paths` gives each path's verdict and statistics,
+    `results.crossPath` the comparison.
+  - Verdict: the worst of path A, path B and the cross-path verdict (FAIL, INCONCLUSIVE, WARN,
+    PASS); SEED_INCOMPLETE still takes precedence. A single-path run is computed exactly as under
+    `rs-1.4.0`. New catalogue (22 rules), hash `72b00a14…5f7a1`; earlier rule sets keep their
+    frozen catalogue and every earlier committed test pack still verifies.
+  - Verifier: V09 (path B as pre-registered), V10 (no dual-path field before `rs-1.5.0`;
+    consistency, comparable pair, no listing cap, path tags under it), V12 (path B root, item and
+    request counts), V13 (path B captures), V14 (both paths and the comparison recomputed), V18
+    (path-B findings link path B's request rows). Criteria version **`ac-1.1.0`**: AC-XPATH-001/002
+    only in dual-path plans.
+  - Shown in the run report (HTML and PDF: path B's recipe, a per-path results table, the
+    comparison, each finding's path), `emverify` output and V14 detail, and the API run detail
+    (`manifest.dualPath`, shown on the web run page).
+  - Simulator: export path (`GET /api/containers/{id}/export`, method `export`) and profile
+    `export-drops-item` (the export path silently omits the newest item of every container).
+    `emctl demo --path-b export`.
+  - Gmail: `list` (`format=full`) and `list-raw` (`format=raw`) run as two paths against the
+    contract fake; live agreement is UNVERIFIED.
+  - Committed test packs `internal/evidence/testdata/rulesets/rs-1.5.0/` (seed-item-lost) and
+    `rs-1.5.0/dual-path/` (export-drops-item: FAIL, path A PASS, path B FAIL).
+  - **Not built:** Purview eDiscovery export, Google Vault export and Slack workspace export
+    paths (they need E5 / Vault licences or workspace export on real tenants); per-path listing
+    caps.
+- **Several organisations on one server** (PRD F-ADM-06, FR-ADM-04; ADR-0018). `emserver --orgs
+  FILE` serves several organisations, each from its own run store, key material, change watcher
+  directory and API token, roles and auditor grants files, in place of `--store` and the
+  per-store flags.
+  - The organisation is taken from the credential, never from the request: a token belongs to
+    the organisation whose file holds its hash, and a session to the organisation it was bound
+    to at sign-in (`/auth/login?org=<id>`; the person must be named in that organisation's roles
+    file). No route takes an organisation; an `org` query parameter is 400.
+  - Each organisation has its own handler set built at start; its permission check refuses an
+    identity of another organisation (500, logged).
+  - The organisations file (`internal/orgs`) is strict JSON. Stores, watcher directories and
+    credential files may not be shared or nested (also through hard and symbolic links), and a
+    token or grant token may not be in two organisations' files. `emctl orgs check --config FILE`
+    runs the same checks without starting a server.
+  - `GET /api/v1/me` adds `organisation` and, for a session, `organisations` (multi-organisation
+    servers only). The web app shows the organisation's name in the header and, for a person in
+    several, switches by signing in again.
+  - Tests: for every route of the route table and every credential kind, a credential of one
+    organisation gets exactly what a single-store server over its own store answers, and
+    nothing of the other organisation's (`TestOrgIsolationRouteTable`, `FuzzOrgIsolation`);
+    token and session binding; start-up refusals; E2E with two organisations
+    (`web/e2e/orgs.spec.ts`).
+  - `emserver --store` and `api.New` are unchanged. **Not built:** per-organisation OIDC issuers
+    and allow-lists, organisation administration over HTTP, the per-organisation audit log.
+- **Compare any two runs' configuration** (PRD FR-EVD-04) in the web app: `/runs/compare?a=&b=`
+  shows every configuration fingerprint component of both runs side by side with its hash, which
+  components changed or are recorded for one run only, and the changed values as a line diff.
+  Reached by ticking two runs on the Runs page, from a run page ("Compare with another run") or
+  from a drift issue's configuration section. Components are compared generically, so components
+  added to the fingerprint later are shown by name and hash. E2E: `web/e2e/compare.spec.ts`.
+- API: the run detail's manifest summary gains `configurationComponents` (name, SHA-256,
+  `described`, `detail`): the value a component hashes is given only when its canonical JSON
+  hashes to the recorded component hash; an unknown component is listed with `described: false`.
+- Configuration fingerprint: **build digest, dependency modules and TSA identity** (PRD
+  F-EVD-04 / FR-EVD-04). Each run records `configuration.build` (the sealing binary's main
+  package and module, Go version, allow-listed build settings, the SHA-256 of the running
+  executable, and every module linked into it, from `runtime/debug.ReadBuildInfo`) and
+  `configuration.tsaIdentity` (subject, issuer, serial and SHA-256 of the certificate that signed
+  `plan.tsr`, and the token's TSA policy OID, with the TSA's name). New optional fingerprint
+  components `build`, `dependencies` and `tsa`, hashed only when present, so older packs (and the
+  committed rule-set test packs) recompute exactly as before. V16 also checks that the build
+  record is well formed and reads the TSA identity again from `plan.tsr`; a `manifest.tsr` signed
+  by another certificate passes with a warning. Shown in the run report (HTML and PDF, section B),
+  `emverify` output and the API run detail (`manifest.build`, `manifest.tsaIdentity`; null for
+  older packs). Free-text build flags (`-ldflags`, `CGO_*FLAGS`) are not recorded. Rule set,
+  results and verdicts are unchanged. **Not built:** tenant licence SKUs and region (need live
+  tenants).
+- **External Auditor grants** (PRD F-ADM-08, FR-ADM-05; ADR-0013 §4, amended): an expiring grant
+  lets one auditor read only the runs it names: each run's detail, HTML and PDF report and
+  evidence pack. Every other route and run answers 403.
+  - `emserver --auditor-grants FILE` reads a strict JSON Lines grants file, re-read when it
+    changes and fail-closed when invalid.
+  - `emctl grants new|list|revoke` writes it:
+    - the holder is a signed-in person whose role is `External Auditor` (`--subject`, or a
+      verified `--email`), or a grant token (`--token`, `Bearer ema_…`, printed once, stored as
+      SHA-256, compared in constant time, never logged);
+    - every grant expires (default 30 days, at most 365, no `never`);
+    - `--store` checks the runs against the verified ledger;
+    - revocation is recorded and applies on the next request.
+  - Expiry is checked on every request against the server's clock. An expired or revoked token
+    gets 401; a signed-in auditor without an active grant gets 403.
+  - `GET /api/v1/me` gains `method: grant` and a `grants` list (OpenAPI `MeGrant`).
+  - The web app shows "Your auditor access" with the granted runs and their expiry, and hides
+    the main navigation for an auditor. E2E: `web/e2e/auditor.spec.ts`.
+  - **Not built:** the tamper-evident audit entry per view (needs the audit log, FR-ADM-03);
+    each view is logged with slog (`auditor grant used`) only. Also not built: granting from the
+    app, and grants of period packs (the server stores none).
+- Rule set **`rs-1.4.0`** (PRD FR-ENG-04): documented **listing caps** are known limitations. A
+  registry cap of behaviour `listing` generates a COMP-001 limitation (`limits.CapLimitation`) with
+  the cap's ID, kind, source, access date and `beyondListingPosition` = its number; a `page` cap
+  generates none. A plan registers it when its collector sends the capped request
+  (`limits.CapLimitations`; the simulator's cap only under the `silent-listing-cap` profile; the
+  Graph delta `$filter` and `$search` caps have no collector yet, so no plan carries them). Under
+  `rs-1.4.0` the engine classes `expected` only the COMP-001 finding of an item the cap documents
+  as not returned: at position N or later of the kind's documented listing order, or, where the
+  order is undocumented, every item not returned when exactly N were returned. An item missing
+  before the cap still fails the run. Covered items are left out of page-boundary analysis
+  (COMP-005), annotated `listing-cap: …`, and cite the source's access date. Same 20 rules and
+  catalogue hash; earlier rule sets recompute exactly as before, and V10 rejects a plan
+  limitation with `beyondListingPosition` or `accessDate` in a pack of an earlier rule set. New
+  optional plan fields `limitations[].accessDate` and `.beyondListingPosition`.
+- Committed `rs-1.4.0` test packs: `internal/evidence/testdata/rulesets/rs-1.4.0/` (the standard
+  `seed-item-lost` run) and `rs-1.4.0/listing-cap/` (the simulator's cap probe under
+  `silent-listing-cap`: PASS with one COMP-001 finding classed `expected`).
+- Run and period reports show each limitation's scope ("items after the first N of one container
+  listing") and its source with the access date; the period JSON (`period-report/v1`) gains
+  optional `accessDate` and `beyondListingPosition` in `limitations.declared[]`.
+- Public methodology and known-limitations pages (PRD F-WEB-08, ADR-0016): `emctl public
+  [--docs DIR] [--out DIR]` writes `methodology.html` and `limitations.html`, static and
+  self-contained, generated from `METHODOLOGY.md`, `LIMITATIONS.md` and the registry of the build
+  (`internal/publicpages`). Every limitation and count cap shows its source link and access date
+  (a repository source is named as such); a stale `LIMITATIONS.md`, a missing access date or
+  forbidden wording is refused. A strict Markdown subset renderer (standard library) refuses
+  constructs it does not know. The pages use the web app's colour tokens (light and dark), allow
+  nothing but their own style element by CSP, and are deterministic (source hashes in the
+  footer). Each provider package exports `DocsAccessDate`. Publishing the pages is a founder
+  decision. E2E: `web/e2e/public.spec.ts` (axe in light and dark, keyboard, CSP, sources).
+- Public feeds of the provider changelog (F-FEED-02 / FR-FEED-02): `emctl changelog` also writes
+  `changelog.feed.json` (JSON Feed 1.1) and, with `--site-url URL`, `changelog.rss` (RSS 2.0). They
+  list only the public changelog's entries; the `emserver` drift feeds remain the authenticated
+  feeds. Not yet written by `emctl schedule --changelog-out`.
+- Offline feed checks (FR-FEED-02, `internal/feedspec`): the required elements of JSON Feed 1.1 and
+  RSS 2.0, each rule quoted from the specification (accessed 2026-12-16), with a negative test per
+  rule; the drift feeds (renderers and `emctl watch feed` output) and the changelog feeds are
+  checked. Not yet run through an external validator (`UNVERIFIED`).
+- JSON Schema (draft 2020-12) for the Fixture Definition Language v1 (PRD F-FIX-01):
+  `internal/fixture/fdl-v1.schema.json`, `$id https://evidencemesh.io/schemas/fdl/v1`, printed by
+  `emctl fixtures schema`. Kept in step with the Go loader by tests: every fixture under
+  `fixtures/` (probes included) and two "kitchen sink" sets validate; every negative test file of
+  an unknown field or a wrong type is refused by both; 500+ generated mutations of shipped sets
+  must get the same answer from schema and loader wherever the schema refuses (the loader is the
+  authority and checks more: references, catalogue kinds, integral floats such as `3.0`, which
+  JSON Schema counts as integers); the schema's properties match the Go types. The validator is
+  a small test-only subset (no new dependency). FIXTURE_LANGUAGE §1.3.
+- Golden `expectedHash` pins for every shipped fixture set (PRD FR-FIX-03): M365, Slack and Gmail
+  sets and the probes now pinned with the simulator's, by name, version, `sourceHash`,
+  `expectedHash` and counts. A content change without a new `metadata.version` fails; so does a
+  new version without a pin.
+- CI job `fixture-golden` (PRD FR-FIX-01): the golden, determinism and schema tests on Linux
+  amd64, Linux 386, macOS and Windows (actions pinned by commit SHA, `core.autocrlf` off).
+- Fixture registry (PRD FR-FIX-04; `internal/fixture/registry`, FIXTURE_LANGUAGE §7): each
+  fixture set version with its `sourceHash` and `expectedHash`; the same name and version with
+  other content is refused as **immutable**. Stores: memory, the run store's
+  `<store>/fixtures.jsonl` (file lock, atomic writes, strict reading that fails closed) and
+  PostgreSQL (`pgregistry`, migration `0001_fixture_registry.sql`; rows cannot be updated or
+  deleted), all under one conformance suite; `scripts/test-postgres.sh` runs the PostgreSQL one.
+  `emctl demo --store` and `emctl schedule` register their sets before the first run, so a changed
+  set under a used version stops the run before anything is signed. `emctl fixtures register
+  --store <dir> | --registry-dsn-env <VAR>` and `emctl fixtures list [--json]`.
+- `GET /api/v1/fixtures` (permission `read`): the store's fixture registry, with `ETag`; 503
+  `fixture-registry-unverified` for a registry file that does not verify. Read only: registering
+  over HTTP (`409 immutable`) waits for the write-endpoint prerequisites (ADR-0013 §7b recommends
+  `scenarios:request` for it).
+- Silent-cap probes (PRD F-FIX-04, FR-FIX-05): registry entries of type **cap**
+  (`model.CountCap`, `Caps()` next to each provider catalogue) with request, number, behaviour
+  (`page`: the rest follows behind a continuation; `listing`: the rest is not returned), the
+  collector that reaches the request, source URL and access date, and what is `UNVERIFIED`. The
+  known-limitations registry is now **`lr-1.1.0`**: its hash covers the caps, and
+  `LIMITATIONS.md` and `emctl limitations --json` list them. Entries: Graph `$top` 1,000,
+  message delta `$filter` 5,000 and `$search` 1,000 (both without a collector yet); Gmail
+  `maxResults` 500; Slack `limit` 999 and the 15-object non-Marketplace page; the simulator's own
+  25-item silent listing cap. (Introduced without reclassifying any finding under `rs-1.3.0`;
+  `rs-1.4.0`, above, classes the items beyond a listing cap as `expected`.)
+- Fixture `caps` generator (FIXTURE_LANGUAGE §5.1): containers of cap−1, cap and cap+1 items around
+  a named registry cap (up to 10,000 items per container). Probe fixtures for every cap under
+  `fixtures/probes/`. `emctl fixtures validate` refuses a probe whose cap is unknown or whose
+  number, kind or provider differ from the registry.
+- `emctl probe caps`: runs the simulator's cap probes offline and applies the deterministic count
+  check (`limits.EvaluateProbe`: exactly the documented count per container, the rest COMP-001
+  findings and nothing else; under `rs-1.4.0` those findings must also be classed `expected`
+  under the cap, counted as `covered`, and the cap probe's run verdict is PASS); exit status 1
+  when a probe differs from the registry. `--coverage`
+  fails unless every cap has a probe crossing it (also a test, so CI).
+- Simulator knob `SilentListingCap` and profile `silent-listing-cap`: a listing returns at most 25
+  items with no next cursor and an agreeing total. `emctl demo --fixtures fixtures/probes/sim
+  --drift silent-listing-cap` seals a verifiable pack with one COMP-001 finding (PASS under
+  `rs-1.4.0`, the finding classed `expected`; the demo prints the registered cap on a `limits` line).
+- Scope manifests and `SCOPE_EXCESS` (PRD FR-SEED-04; part of F-EVD-04/FR-EVD-04 "granted
+  scopes"). Every connector declares its least-privilege API scopes per role (seed, collect,
+  verify), each cited to the provider's documentation with an access date
+  (`sim/m365/gmail/slack.ScopeManifest()`; tables in `docs/providers/*.md` §3). Each run records
+  the declared manifest, the scopes the identities were granted and the derived warnings in the
+  signed manifest (`configuration.scopes`) and adds an optional `scopes` component to the
+  configuration fingerprint. Granted scopes come from the token response's `scope` (Gmail
+  collector; the simulator's new `POST /oauth/token`) or Slack's `x-oauth-scopes` header; M365
+  grants are not observable (the token response carries none and Microsoft says not to read the
+  token), so M365 packs record the declared permissions only. A role granted a scope it does not
+  declare gives `SCOPE_EXCESS <role>: <extra scopes, sorted>`; fewer scopes give no warning. New
+  verifier check **V19** recomputes the warnings and passes with a caveat when one is recorded;
+  the run report (HTML and PDF section B), `emverify`, `emctl demo` and the API/web run detail
+  (as the V19 check) show it. The warning is configuration-level: findings, verdict and result
+  hash are unchanged, so there is **no rule-set change** (still `rs-1.3.0`) and committed packs
+  `rs-1.0.0`..`rs-1.3.0` verify as before (V19 "not recorded"). Simulator profile knobs
+  `ExtraScopes` / `WithheldScopes` and the named profile `scope-excess`
+  (`emctl demo --drift scope-excess`).
+- Per-assertion acceptance criteria (PRD FR-EVD-03 / F-EVD-03), criteria version **`ac-1.0.0`**
+  (no rule-set change; results, `resultHash` and verdicts unchanged): the signed plan
+  pre-registers one explicit criterion per assertion (`plan.assertionCriteria`), derived by a
+  fixed rule from the fixture and the rule catalogue: one per rule except transport (STRUCT-001
+  only with a registered baseline) and one per compared field of each kind, each with its
+  population ("100% of 209 expected items") and the purpose-built note (FSR-G-218 §7.3.3). An
+  optional customer requirement profile (`requirement-profile/v1`, `emctl demo
+  --requirement-profile FILE`) adds requirement references and thresholds; the plan records its
+  ID and SHA-256. The manifest records the met / not met / not assessed assessment
+  (`criteriaAssessment`, outside `results`). New verifier check **V20** "Acceptance criteria
+  assessed" checks the criteria and recomputes the assessment from the recomputed results; packs
+  without criteria (all committed rule-set test packs) pass it as "not applicable". Shown in the
+  run report (HTML and PDF sections C and E), the period report (HTML, PDF and period-report/v1
+  section H: `runs[].criteria`, `acceptanceCriteria`), the API run detail
+  (`manifest.criteriaAssessment`) and the web app's run page. EVIDENCE_PACK_SPEC §5.1, §6.2, V20.
+- Finding traceability (PRD FR-ENG-06, NFR-AUD-01), rule set **`rs-1.3.0`** (switch
+  `FindingTrace`; same 20 rules and catalogue hash, no verdict changes): every finding carries
+  its rule's error-taxonomy `category` and `requests`, the sequence numbers of the request rows in
+  `collection.json` whose responses are its evidence, beside the fixture key, `rawRef` and rule ID
+  it already had. Rows are chosen by a fixed rule per finding (`reconcile.linkRequests`); a new
+  schema path (STRUCT-001) links the first response showing it (`reconcile.FingerprintSources`);
+  COMP-003, ORDER-001 and a new STRUCT-001 path also carry a `rawRef`. New verifier check **V18**
+  "Finding evidence links resolve": category matches the rule, every linked row is in
+  `collection.json`, every linked capture is in the pack. Packs of `rs-1.0.0` to `rs-1.2.0`
+  recompute exactly as before: their findings have no links, V18 passes as "not applicable", and
+  V10 fails if a finding in them carries `category` or `requests`. An `rs-1.3.0` test pack is
+  committed (`internal/evidence/testdata/rulesets/rs-1.3.0`). Shown in the run report (HTML and
+  PDF "Evidence" column), the API drift issue detail (`category`, `requests`; for an older pack
+  the category comes from the rule catalogue and `requests` is empty) and the web app's drift
+  issue page. Manifest schema stays v1 (optional fields, pre-release note in EVIDENCE_PACK_SPEC
+  §10).
+- Multi-rule-set verification (PRD F-ENG-07, EVIDENCE_PACK_SPEC §10 rule 4): a registry of
+  released rule sets (`internal/reconcile/rulesets.go`) keeps, per rule set, its frozen catalogue
+  and catalogue hash, the verdicts it can give and the behaviour that differs between rule sets.
+  `emverify` recomputes a pack's results (V14) under the rule set the pack names, so packs sealed
+  under `rs-1.0.0` verify again. V10 ("Rule set released and known to this verifier") fails with
+  the reason for an unknown rule set ("newer than this verifier" or "not a released rule set"),
+  and for a pack that contradicts its rule set (for example `SEED_INCOMPLETE`, a seed check or a
+  seed read-back in an `rs-1.0.0` pack, a settle window or stability re-read in an `rs-1.1.0`
+  pack, or finding evidence links in an `rs-1.2.0` pack); V14 then fails without a recomputation. `emverify
+  --rule-sets` lists the rule sets a build has. Real packs sealed by the `rs-1.0.0`, `rs-1.1.0`,
+  `rs-1.2.0` and `rs-1.3.0` builds are committed as test data and must keep verifying. Procedure for adding a rule set:
+  EVIDENCE_PACK_SPEC §10.
+- Browser end-to-end tests of the web app against the real server (PRD FR-WEB-01..04, FR-WEB-07
+  in part): `make e2e` / `scripts/e2e.sh` builds `emserver` with the app embedded, writes a
+  simulated store with fixed scheduler clocks (a missed day, a confirmed and resolved drift, an
+  open drift, a polled local change feed linked to an issue), starts the server on a free loopback
+  port and runs Playwright in Chromium (`web/e2e`, 28 tests): the Overview matrix with status text
+  and icon and axe-core in light and dark themes; run filters and the evidence pack ZIP download
+  verified by `emverify` (a changed copy fails); a Change Event download 3 clicks from the
+  Overview; the pack preview refusing to exclude a FAIL run (app and API); gaps, weekly, provider
+  changes, the alerts:admin 403 explanation, the CSP, the theme and keyboard-only journeys. CI job
+  `e2e`. Dev dependencies `@playwright/test` and `playwright-core` 1.63.0, `@axe-core/playwright`
+  4.14.1. web/README.md, "E2E tests", lists what is not covered yet and why.
+- Settle window before the seed read-back (PRD FR-SEED-02). A seed verifier may declare a
+  provider-specific window (`provider.SeedSettler`); the plan pre-registers it
+  (`plan.seedSettle`: window, first and maximum backoff in milliseconds, source), so it cannot be
+  changed after the results are known. Items not yet read back as planted are re-read with
+  doubling backoff until all are proven or the window, counted from the first round, ends; no
+  round starts after the deadline; every round's raw responses ship in the pack. The read-back
+  records the window it followed (`seedReadBack.settle`, per-read `round`, `readAt`,
+  `earlierCaptureRefs`); `reconcile.CheckSeed` proves nothing when the record does not match the
+  plan and ignores a read from a round after the deadline. Simulator: documented window 2 s,
+  knob `Profile.VisibilityDelay` with an injectable clock, profiles
+  `visibility-lag-within-settle` (scored as usual) and `visibility-lag-beyond-settle`
+  (SEED_INCOMPLETE). Microsoft 365, Gmail and Slack: not configured, because no official
+  documentation stating a read-after-write delay has been cited (UNVERIFIED) and they do not
+  implement seed verification yet.
+- Stability re-read before a drift is confirmed (PRD FR-SEED-05). After collection, every item
+  of a COMP-001 finding not covered by a limitation is read back again by provider ID
+  (`collection.stabilityReadBack`, pre-registered as `plan.stabilityReRead`);
+  `reconcile.CheckStability` records `results.stabilityCheck`. An item absent or changed on the
+  re-read is labelled `tenant-instability-suspected` and the run is SEED_INCOMPLETE, so it is
+  never confirmed as provider drift; a pre-registered re-read that is missing leaves the items
+  unproven. The drift ledger records `tenantInstability` and `stabilityVerified` per run and
+  `stabilityVerified` on COMP-001 events; the `seed-incomplete` alert lists the items as tenant
+  instability and a COMP-001 drift alert says the item was still present on a direct read;
+  `emctl demo` and `emctl schedule` print `settle` and `stability` lines; `emverify` prints the
+  re-read. Simulator knob `Profile.LostAtFirstListing`, profile
+  `seed-item-lost-during-collection`. `scripts/demo.sh` step 5c. METHODOLOGY §3a and §3b,
+  RULES.md, EVIDENCE_PACK_SPEC §5, §6.1, §10, §11.
+- Synthetic-content check in the fixture loader (PRD FR-FIX-06, NFR-PRIV-01): a fixture whose
+  content is not provably synthetic is refused before expansion with a stable code:
+  `FDL-EMAIL-DOMAIN` and `FDL-URL-DOMAIN` (addresses and hosts must be on RFC 2606 / RFC 6761
+  reserved domains or on a test tenant domain passed explicitly), `FDL-IP-ADDRESS` (RFC 5737 /
+  RFC 3849 documentation ranges only), `FDL-PHONE-NUMBER` (no run of 7+ digits unless
+  allow-listed; fictional phone ranges are UNVERIFIED and not accepted by default) and
+  `FDL-PERSONA` (`author`, `user` and tenant-domain local parts from a fabricated-persona list).
+  `emctl fixtures validate --tenant-domain D --allow-number N`; `fixture.Policy` with
+  `ParseWithPolicy`, `LoadFileWithPolicy`, `LoadDirWithPolicy`. No real tenant domain is
+  committed. All shipped fixtures pass unchanged; negative fixtures for each code in
+  `internal/fixture/testdata/invalid`. FIXTURE_LANGUAGE.md §1.2.
+- `emctl report --as-of RFC3339` (with `--period` or `--pack`, HTML, JSON and PDF): fixes the
+  report time (`generatedAt`, section A `reportDate`) so two reports of the same pack are
+  byte-identical. UTC with a `Z` suffix and whole seconds only; anything else exits 2. Default
+  stays the current time. PERIOD_PACKS.md §3.
+- Endpoint allow-list for every provider integration (PRD FR-REC-02): `provider.AllowList` with
+  one entry per documented endpoint (role collect, seed, verify or auth; method; path template;
+  documentation link) for Microsoft 365, Gmail, Slack and the simulator. Every request, including
+  server-returned nextLinks and file URLs, is checked before a token is requested; a request off
+  the list, or on it for another role (a seeding write from the collector), fails with an
+  allow-list error. `internal/provider/endpointscan` fails the build when provider source builds a
+  path that is not on the list or names a URL off the listed origins. Rule set unchanged
+  (`rs-1.1.0`): no verdict depends on it.
+- Fixture loader error codes (PRD FR-FIX-02): every refused fixture file fails with a stable code
+  (`FDL-ANCHOR`, `FDL-ALIAS`, `FDL-CUSTOM-TAG`, `FDL-FLOAT`, `FDL-UNKNOWN-FIELD`,
+  `FDL-DUPLICATE-KEY`, `FDL-MULTIPLE-DOCS`, `FDL-TYPE`, `FDL-SYNTAX`) before expansion; negative
+  fixture files for each code in `internal/fixture/testdata/invalid`. FIXTURE_LANGUAGE.md §1.1.
+- `sizes` fixture generator (PRD F-FIX-02): content exactly at, below or above a size threshold
+  declared, with its source, in the provider's kind catalogue (`model.SizeThreshold`). The
+  Microsoft 365 `mail.attachment` kind declares the single-request upload limit ("under 3 MB").
+  FIXTURE_LANGUAGE.md §6.1.
+- Overview: provider × evidence-type matrix (PRD FR-WEB-01, UJ-1). Rows are providers, columns
+  evidence types, grouped from `GET /api/v1/streams` (no API change). Each cell shows the most
+  severe latest verdict of its test streams as text and icon (never colour alone), the last run
+  and last PASS with links, open drift issues and gap slots with links; a combination without a
+  test stream or without a run says "not tested". The status rules are printed with the table.
+- Forbidden-terms lint (PRD FR-EVD-12) on every outward text that lacked it: alerts in every
+  channel (webhook and JSONL JSON, Slack, Teams, email, text line), the Atom, JSON Feed and RSS
+  drift feeds, the weekly report JSON and email subject and text, the public changelog JSON, and
+  any mail sent by `Email.SendMail`. Each renderer lints its own output and refuses it; a refused
+  alert is a failed delivery (class `rejected`) in the delivery history. Verbatim third-party
+  text (a gap's recorded detail, a provider change's title and summary, a link's rationale) is set
+  aside as quotation, as the PRD wording rules allow. The lint moved to `internal/wording` (no
+  dependencies; `report.LintText` and `report.LintHTML` remain) and gained `LintJSON`.
+- Alert delivery retries and delivery history (PRD FR-ALR-03, ALERTS.md §2). Each alert to each
+  destination is a delivery with a stable ID, sent by the signed webhook as `Idempotency-Key`.
+  Within a dispatch a failing delivery is retried up to 4 times with exponential backoff and
+  equal jitter (`--retries`, `--retry-base`; `--alert-` prefixed in `emctl schedule`);
+  `Retry-After` on 429/503 is honoured; HTTP 4xx other than 408/429, SMTP 5xx and unsendable
+  messages are not retried. A delivery still failing 24 hours after its first attempt, or refused
+  for good, is `failed`: it stops holding back the alert cursor, is printed as an
+  `ALERT ops delivery-failed` line and makes `emctl alerts` exit 1. A destination that accepted an
+  alert is no longer sent it again because another destination was down. Every attempt is
+  appended to `<store>/alerts.deliveries.jsonl` (time, destination host, outcome, HTTP status,
+  error class, redacted error; never a URL path or query, secret or payload).
+  `emctl alerts history` lists deliveries or attempts; `emctl alerts redeliver --delivery ID`
+  resends a failed one; delivery tests are recorded too.
+- Web app **Alert deliveries** page (`/alerts`, `/alerts/:deliveryId`) over
+  `GET /api/v1/alerts/deliveries`: totals by state, a state filter, the deliveries with their last
+  outcome, and one delivery's every attempt (time, destination kind and host, outcome, HTTP status,
+  error class, redacted error, retry wait or `notBefore`). Read only. A 403 says the page needs the
+  `alerts:admin` permission. web/README.md.
+- `GET /api/v1/alerts/deliveries`: the alert delivery history, read only. The first route that
+  needs `alerts:admin` (ADR-0013 "Manage subscriptions"); a caller with `read` only, including a
+  loopback server without authentication, gets 403.
+- Per-item Merkle inclusion proofs (PRD F-EVD-11 / FR-EVD-13): `emctl proof --pack DIR|ZIP
+  (--item KEY | --provider-id ID | --index N) [--tree collection|ground-truth]` exports a
+  self-contained proof (schema `item-proof/v1`) that one item record was part of a sealed run,
+  without the other items; `emverify --proof FILE [--item KEY] [--run RUNID]` verifies it offline
+  with checks I01–I12. Proofs use the roots and counts the signed manifest and plan already carry,
+  so every existing v1 pack can produce them. EVIDENCE_PACK_SPEC.md §14; VERIFYING_EVIDENCE.md;
+  demo step 4b. The Merkle code is tested against the 98 inclusion-proof probes of the
+  transparency-dev/merkle reference implementation.
+- Period Validation Evidence Report as JSON: `emctl report --period DIR --format json` writes
+  schema `period-report/v1` (`internal/report/period-report-v1.schema.json`, embedded) from the
+  same model as the HTML and PDF. Every FR-EVD-05 section A–P is present in order with its clause
+  tags as `clauseRefs`, or `[]` with an explicit `clauseNone` reason (FR-EVD-06), plus `empty` and
+  `emptyStatement`. Deterministic bytes (golden test); wording lint on every string; tests validate
+  real period packs against the schema. EVIDENCE_PACK_SPEC.md §12.6.1.
+- Public demo on Vercel (ADR-0015): `scripts/vercel-demo.sh` stages a read-only demo (the real API and web app over a simulated run store, public keys only, a "simulated data" banner) and deploys it with `--deploy`; `deploy/vercel/server` refuses any non-simulated stream or private key.
 - Project brief, Phase 0 research, product concept and PRD, ADR-0000…0005, GATE log.
 - Fixture Definition Language v1 and three simulated fixture sets (mail, chat, files).
 - Simulated provider with switchable behaviour regressions.
@@ -168,8 +537,8 @@ versioning: [SemVer](https://semver.org/).
   (header, what changed, side-by-side JSON line diff marked with -/+ text, our configuration,
   state history), linked from the Drift page's issues and events and the Weekly page's open
   issues. Linked provider changes (`changeLinks`, from the watcher's verified link log, with
-  who linked them and why) are shown with the issue. Not yet: raw response bodies, page tokens,
-  recommended action and change-event export.
+  who linked them and why) are shown with the issue. Not yet: raw response bodies, page tokens.
+  The recommended action and the Change Event export are in the Change Event (below).
 - Downloads (PRD UJ-3 "download the proof", FR-WEB-03): `GET /api/v1/runs/{runId}/pack` serves
   the run's evidence pack as a deterministic ZIP (entries sorted, stored, fixed 1980-01-01 time,
   no extra fields) only when the pack matches the ledger and verifies on the request; the server
@@ -257,8 +626,108 @@ versioning: [SemVer](https://semver.org/).
   - alert delivery, change-watcher polls and links, the scheduler's weekly report and the
     creation of a store's first key and development TSA each hold a lock;
   - checkpointed campaign steps are deferred (ADR-0014).
+- `emverify` verifies a ZIP archive directly (PRD UJ-7, FR-WEB-03 "download → emverify passes"):
+  `emverify [flags] PACK` takes a run pack or period pack as a directory or a ZIP, recognised by
+  its signature; `--previous` too. The archive is read under strict rules (regular files under
+  one top-level directory and inside the pack layout; no `..`, absolute paths, backslashes,
+  colons, symbolic links, duplicate or case-colliding names, encryption, or methods other than
+  Store and Deflate) and limits (100,000 entries, 256 MiB per file, 1 GiB in all, 64 MiB of
+  central directory); a refused archive exits 2 with the reason. Files are decompressed once into
+  memory and verified there (`evidence.VerifyFS`, `bundle.VerifyFS`), never extracted. New check
+  Z01 reports the archive and fails on a CRC-32 mismatch. `internal/packzip` holds the writer the
+  server uses for `GET /api/v1/runs/{runId}/pack` and the reader, sharing one set of layout rules
+  (`evidence.PackPathAllowed`, `bundle.PathAllowed`). Documented in VERIFYING_EVIDENCE.md
+  ("Verifying a ZIP archive"), with the manual `unzip` alternative.
+- Period Validation Evidence Report: every pack-content section of PRD FR-EVD-05, in its order
+  (A–P), in HTML and PDF, each with its clause tags in the margin (FR-EVD-06) and an explicit
+  "none" statement when empty:
+  - scope and applicability (cover), customer requirement profile (a placeholder supplied by
+    the customer, never filled in), test specification ("applies to / does not cover", shared
+    with the run report), pre-registered plans grouped by content, methodology version and rule
+    sets, fixture summary (objects by kind, stress data), configuration fingerprints with the
+    components that changed, run table;
+  - **performance characteristics** per stream (F-ENG-08, FR-ENG-08): item and child-object
+    completeness and repeatability over the N conclusive runs of the period, with N and the
+    period stated; deterministic formulas in METHODOLOGY.md §8;
+  - drift, anomalies (flaky signatures with their presence pattern, INCONCLUSIVE runs, gaps),
+    limitations (entries declared in the plans and findings observed under them), references,
+    personnel and roles, integrity checks with raw-data access, and a clause map that also lists
+    the records only the customer completes.
+
+  Every value comes from the verified period pack: the verified index and run manifests, and
+  plan and ground-truth files used only when they hash to what the verified manifest commits
+  to. The signed pack format is unchanged.
+- Change Event export (PRD F-DRF-07, FR-DRF-08, F-WEB-02; `docs/user-guide/CHANGE_EVENTS.md`):
+  - format `change-event/v1` (`internal/changeevent`, JSON Schema
+    `change-event-v1.schema.json`). It records one drift issue:
+    - what changed and what is affected;
+    - severity, class and error category;
+    - open since and age, measured against the ledger's time;
+    - the full state history with ledger entry numbers and run IDs;
+    - the configuration fingerprint comparison and the verified runs;
+    - linked provider change entries with linker and rationale verbatim;
+    - one fixed, non-prescriptive recommended action per rule ID;
+    - eight customer-decision fields, always `null` and marked `suppliedBy: "customer"`;
+  - an HTML rendering in the report style;
+  - checks: a structural check refuses an event whose customer fields have a value; the
+    forbidden-terms and validity-wording lints run on every string EvidenceMesh wrote;
+  - deterministic output: canonical JSON, no clock, and identical bytes from the same input;
+  - `emctl changeevent (--store DIR | --ledger FILE) --stream S --signature SIG [--watch-dir DIR]
+    [--out DIR]`: built only from a verified ledger and verified run packs (and verified
+    watcher logs); anything else is refused and nothing is written. Demo step 9b checks a
+    repeated export and a refused tampered ledger;
+  - `GET /api/v1/drift/issues/change-event?stream=&signature=&format=json|html`: an attachment
+    with `ETag`/`304`; `409 pack-not-verified` or `503` when input does not verify. Permission
+    `read` (ADR-0013 §7a);
+  - web: an "Export Change Event" section with JSON and HTML downloads on the Drift issue page.
+  - `report.ExecuteTemplate` renders another package's report template with the shared style.
+- Seed verification and the `SEED_INCOMPLETE` verdict (PRD FR-SEED-02, FR-DRF-03):
+  - `provider.SeedVerifier`: before collection every seeded item is read back by the provider ID
+    recorded at seed time; the simulator implements it with a new read-back endpoint
+    `GET /api/items/{id}` (404 when absent); raw read-back responses ship in the pack;
+  - `reconcile.CheckSeed` compares the read-back with the ground truth (kind, container, parent,
+    deletion state; sorted, deterministic) and records `results.seedCheck`; if any seeded item is
+    missing or mismatched the verdict is `SEED_INCOMPLETE`, never PASS, WARN or FAIL (findings are
+    kept); the plan pre-registers it (`seedVerification`) and `emverify` recomputes it (V14);
+  - SEED_INCOMPLETE runs change no drift state, raise a `seed-incomplete` ops alert naming the
+    items, and are counted as inconclusive in period packs, the period report (HTML, PDF and JSON: listed
+    under anomalies, left out of N), the API, the weekly report and the provider changelog matrix; the API run detail and the web app show the seed check, the run
+    list can be filtered by `SEED_INCOMPLETE`, and the run report has a seed verification section;
+  - simulator fault knobs `lostItemsPerContainer` and `lostItemId`, and the named profile
+    `seed-item-lost` (`emctl demo --drift seed-item-lost`).
 
 ### Changed
+- Drift attribution ("the provider changed" or "we changed", FR-DRF-06): a changed `build` or
+  `dependencies` component is our change; the `tsa` component is never counted
+  (`evidence.NotAttributableComponents`), because the time-stamp authority cannot change what a
+  run collects. Applies to drift events, the drift issue detail ("No change on our side") and the
+  Change Event export ("Did our configuration change?").
+- The fixture loader refuses implicit string conversions and empty values (FDL-TYPE): an
+  unquoted number or boolean where text is expected (`name: 123`), and `null` or an empty value
+  for any key. Quote the text or leave the key out. No shipped fixture changed.
+- `scripts/vercel-demo.sh` copies the store's `fixtures.jsonl` with the ledger.
+- Rule set `rs-1.2.0`: SEED_INCOMPLETE also when the read-back does not follow the plan's settle
+  window and when the stability re-read does not find an item the collection missed; the 20 rules
+  and the rule catalogue hash are unchanged. Packs and plans gained optional fields within v1
+  (`plan.seedSettle`, `plan.stabilityReRead`, `results.stabilityCheck`,
+  `collection.stabilityReadBack`, `seedReadBack.settle`); the drift ledger gained optional
+  `observation.tenantInstability`, `observation.stabilityVerified` and `events[].stabilityVerified`
+  (older entries replay unchanged). A verifier built for `rs-1.1.0` stops at V10 on new packs.
+- Fixture files with an unquoted float (`1.5`, `1e3`, `.inf`, `.nan`, `!!float`) are now refused
+  by the loader (`FDL-FLOAT`); FDL v1 never had a float type, but such a value used to reach a
+  string field as its text. Quote it if it is text. All shipped fixture sets load unchanged.
+- Verifier checks V11 and V12 also require the number of ground-truth and collected items to
+  equal the signed counts (`plan.groundTruthItems`, `manifest.evidence.collectionItems`), which
+  item proofs use as tree sizes. Packs written by EvidenceMesh always had matching counts.
+- A locked ledger append (`drift.LedgerFile`) verifies only the entries added since the process
+  last verified the ledger, after checking the SHA-256 of the bytes it verified then; any
+  mismatch falls back to the full verification, which refuses the same tampered ledgers as
+  before. About 6 ms instead of about 0.49 s per append on a 5,000-entry ledger
+  (`BenchmarkLedgerFileAppend5000`). Appended entries are verified against the replayed ledger
+  before they are saved. Readers and verifiers are unchanged (ADR-0014 addendum).
+- Rule set `rs-1.1.0`: `rs-1.0.0` plus the SEED_INCOMPLETE verdict; the 20 rules and the rule
+  catalogue hash are unchanged. Packs sealed under `rs-1.0.0` are recomputed under `rs-1.0.0`
+  (multi-rule-set verification, above).
 - On platforms without `flock(2)` in Go's standard library (Windows among them), emctl refuses
   the writes that now need a lock (`schedule`, `demo --store/--ledger`, `alerts`, `watch
   poll|link`, creating a key directory) instead of running them unprotected (ADR-0014).
@@ -268,6 +737,10 @@ versioning: [SemVer](https://semver.org/).
   such characters replaced by U+FFFD.
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots
   before it as one missed gap.
+- `emverify --previous` with a path that is neither a directory nor a ZIP archive is now a usage
+  error (exit 2) instead of a failed P10 (exit 1).
+- The verifiers read packs through `io/fs` (`evidence.VerifyFS`, `bundle.VerifyFS`,
+  `capture.FS`); `evidence.Verify(dir)` and `bundle.Verify(dir)` are unchanged wrappers.
 
 ### Security
 - The M365, Slack and Gmail HTTP clients never follow redirects, so credentials go only to the
@@ -275,6 +748,15 @@ versioning: [SemVer](https://semver.org/).
 - CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.
 
 ### Fixed
+- PostgreSQL migrations: concurrent `Migrate` calls (job queue with job queue, or with the
+  fixture registry) failed about once in ten with `42P07 relation "schema_version" already
+  exists`, because `to_regclass` answered from a catalog cache not refreshed after the advisory
+  lock wait. The check now reads `pg_class` with the statement's snapshot.
+- Web app: after client-side navigation, focus went to `<body>` instead of the new page's
+  heading (the previous page's heading was focused just before it unmounted); found by the E2E
+  keyboard test. Focus now moves on the router's `onRendered` event.
+- Web app: the Packs page's stream checkboxes were smaller than 24 px and closer than 24 px
+  apart (axe `target-size`, WCAG 2.2 2.5.8); found by the E2E axe check. They are now spaced.
 - Two processes writing one run store (`emctl schedule` and `emctl demo --store`, or two of
   either) silently lost ledger entries: each saved its own copy of the ledger and the last save
   won, leaving a valid but shorter chain. They could also delete each other's half-written pack

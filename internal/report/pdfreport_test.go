@@ -78,7 +78,8 @@ func TestRunReportPDF(t *testing.T) {
 		"FSR Code 24.8.1–24.8.2", "CLAUSE MAP", "To be completed by the recipient", "Trust warnings from offline verification",
 		"V14 Results recomputed independently", evidence.WordingText, "A. Identification and scope", "F. Raw data and integrity",
 		d.Manifest.ResultHash, d.Manifest.RunID+" (plan "+d.Plan.PlanID+")", "This result does not cover", d.DoesNotApply[3],
-		"Where they differ, the signed pack is authoritative.", d.Manifest.CollectionStarted+" -> "+d.Manifest.CollectionEnded)
+		"Where they differ, the signed pack is authoritative.", d.Manifest.CollectionStarted+" -> "+d.Manifest.CollectionEnded,
+		"Evidence: the request rows of collection.json")
 	if !bytes.Contains(b, []byte("/CreationDate (D:20261215000000+00'00)")) {
 		t.Error("CreationDate is not the report date from the data")
 	}
@@ -137,7 +138,7 @@ func TestPeriodReportPDF(t *testing.T) {
 	wantAll(t, text, "Period Validation Evidence Report", "This pack contains every run", "MEAN-002", "CONFIRMED",
 		"Continuity with an earlier period pack was not checked", "Published ledger heads were not checked",
 		"P05 Every recorded run and gap in the period is included", d.Index.Ledger.HeadHash, "33% pass, 67% fail",
-		"None: no scheduled slot without a run was recorded in this period.", "SWGDE 18-Q-001 5.1.2.4", "D. Every run in the period",
+		"None: no scheduled slot without a run was recorded in this period.", "SWGDE 18-Q-001 5.1.2.4", "H. Results: every run and its verdict", "Every run in the period",
 		d.Index.Wording, "Our configuration")
 
 	// Gaps, with the arrow written as "->".

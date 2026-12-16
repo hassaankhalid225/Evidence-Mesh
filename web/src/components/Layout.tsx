@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { Link, Outlet, useRouter } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { healthQuery, meQuery } from "../api/queries";
-import { signOut } from "../lib/auth";
-import { FEED_URL, JSON_FEED_URL, OPENAPI_URL } from "../api/client";
+import { nav as browser, signOut, switchOrganisationUrl } from "../lib/auth";
+import { FEED_URL, JSON_FEED_URL, OPENAPI_URL, type Me, type MeGrant, type MeOrganisation } from "../api/client";
 import {
   applyTheme,
   readThemePreference,
@@ -12,8 +12,12 @@ import {
   type ThemePreference,
 } from "../lib/theme";
 import { FeedIcon } from "./icons";
+import { Time } from "./Time";
 
-const nav: { to: "/" | "/runs" | "/drift" | "/gaps" | "/weekly" | "/packs" | "/changes"; label: string }[] = [
+const nav: {
+  to: "/" | "/runs" | "/drift" | "/gaps" | "/weekly" | "/packs" | "/changes" | "/alerts";
+  label: string;
+}[] = [
   { to: "/", label: "Overview" },
   { to: "/runs", label: "Runs" },
   { to: "/drift", label: "Drift" },
@@ -21,6 +25,7 @@ const nav: { to: "/" | "/runs" | "/drift" | "/gaps" | "/weekly" | "/packs" | "/c
   { to: "/weekly", label: "Weekly" },
   { to: "/packs", label: "Packs" },
   { to: "/changes", label: "Provider changes" },
+  { to: "/alerts", label: "Alert deliveries" },
 ];
 
 function ThemeSelect() {
@@ -51,18 +56,126 @@ function ThemeSelect() {
   );
 }
 
-/** Moves focus to the page heading after client-side navigation (not on first load). */
+/**
+ * Moves focus to the page heading after client-side navigation to another path (not on first
+ * load, not when only the search changes). It waits for the router's onRendered event: when the
+ * pathname changes, the previous page (and its heading, with the same id) is still rendered, and
+ * focusing it would leave focus on <body> once that page unmounts (found by the E2E keyboard test).
+ */
 function useFocusHeadingOnNavigate() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    const h = document.getElementById("page-title");
-    h?.focus();
-  }, [pathname]);
+  const router = useRouter();
+  useEffect(
+    () =>
+      router.subscribe("onRendered", (e) => {
+        if (!e.fromLocation || !e.pathChanged) return;
+        document.getElementById("page-title")?.focus();
+      }),
+    [router],
+  );
+}
+
+/**
+ * The caller's External Auditor grants (ADR-0013 §4), or undefined when the caller is not an
+ * auditor on a server with grants: a grant token, or a signed-in External Auditor.
+ */
+function auditorGrants(me: Me | undefined): MeGrant[] | undefined {
+  if (!me || (me.method !== "session" && me.method !== "grant")) return undefined;
+  return me.grants;
+}
+
+/**
+ * What an External Auditor may open: the runs each active grant names, and until when. Every
+ * other page answers 403 for an auditor, so the main navigation is hidden for them.
+ */
+function AuditorAccess() {
+  const me = useQuery(meQuery());
+  const grants = auditorGrants(me.data);
+  if (!grants) return null;
+  return (
+    <section aria-label="Your auditor access" className="mb-6 rounded border border-border bg-surface p-4">
+      <p className="font-semibold">Your auditor access</p>
+      {grants.length === 0 ? (
+        <p className="mt-2 text-sm">
+          You have no active auditor grant on this server: none was given, or it expired or was revoked. Ask the
+          server&apos;s operator.
+        </p>
+      ) : (
+        <ul className="mt-2 space-y-3">
+          {grants.map((g) => (
+            <li key={g.name}>
+              <p className="text-sm">
+                Grant <strong>{g.name}</strong>: read-only access to {g.runs.length === 1 ? "this run" : "these runs"}{" "}
+                (detail, report and evidence pack) until <Time iso={g.expiresAt} />.
+              </p>
+              <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                {g.runs.map((r) => (
+                  <li key={r}>
+                    <Link to="/runs/$runId" params={{ runId: r }} className="font-mono text-sm break-all">
+                      {r}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-2 text-sm text-muted">Other pages of this server are not open to auditor access.</p>
+    </section>
+  );
+}
+
+/** The caller's organisation on a server with several organisations (ADR-0018); undefined otherwise. */
+function organisationOf(me: Me | undefined): MeOrganisation | undefined {
+  return me && me.method !== "none" ? me.organisation : undefined;
+}
+
+/**
+ * The organisation whose data the app shows, on a server with several organisations. A signed-in
+ * person named by several organisations' roles files can switch: the server binds a new sign-in
+ * to the chosen organisation (the credential, never a request parameter, selects the data). API
+ * tokens and grant tokens belong to one organisation and cannot switch.
+ */
+function CurrentOrganisation() {
+  const me = useQuery(meQuery());
+  const [choice, setChoice] = useState<string | null>(null);
+  const org = organisationOf(me.data);
+  if (!org) return null;
+  const options = me.data?.method === "session" ? (me.data.organisations ?? []) : [];
+  if (options.length < 2) {
+    return (
+      <span className="text-sm">
+        Organisation: <strong className="break-all">{org.name}</strong>
+      </span>
+    );
+  }
+  const selected = choice ?? org.id;
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <label className="flex items-center gap-2">
+        <span>Organisation</span>
+        <select
+          className="rounded border border-border-strong bg-bg px-2 py-1 text-sm text-fg"
+          value={selected}
+          onChange={(e) => setChoice(e.target.value)}
+        >
+          {options.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        type="button"
+        disabled={selected === org.id}
+        className="rounded border border-border-strong bg-bg px-2 py-1 text-sm font-medium text-fg hover:bg-surface-2 disabled:opacity-60"
+        onClick={() => browser.assign(switchOrganisationUrl(selected))}
+      >
+        Switch (signs in again)
+      </button>
+    </div>
+  );
 }
 
 /** The signed-in user and a sign-out button; nothing when the server has no authentication. */
@@ -70,6 +183,14 @@ function CurrentUser() {
   const me = useQuery(meQuery());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  if (me.data?.method === "grant") {
+    // An auditor grant token: no session to sign out of.
+    return (
+      <span className="text-sm">
+        Auditor grant <strong className="break-all">{me.data.grantName}</strong>
+      </span>
+    );
+  }
   // Nothing to show: no authentication on this server ({method: "none"}), an older server without
   // /me (404), or no valid session (401). API tokens are for automation, not browsers.
   if (me.isError || !me.data || me.data.method !== "session") return null;
@@ -120,6 +241,10 @@ function ServerVersion() {
 
 export function Layout({ children }: { children?: ReactNode }) {
   useFocusHeadingOnNavigate();
+  const me = useQuery(meQuery());
+  // An auditor without "read" can open only the runs their grants name: the other pages would
+  // all answer 403, so they are not offered.
+  const auditorOnly = auditorGrants(me.data) !== undefined && !me.data?.permissions.includes("read");
   return (
     <div className="flex min-h-screen flex-col">
       <a
@@ -137,27 +262,33 @@ export function Layout({ children }: { children?: ReactNode }) {
           <Link to="/" className="text-lg font-bold text-fg no-underline">
             EvidenceMesh
           </Link>
-          <nav aria-label="Main" className="flex-1">
-            <ul className="flex flex-wrap gap-1">
-              {nav.map((n) => (
-                <li key={n.to}>
-                  <Link
-                    to={n.to}
-                    activeOptions={{ exact: n.to === "/", includeSearch: false }}
-                    className="block rounded px-3 py-1.5 text-sm font-medium text-fg no-underline hover:bg-surface-2"
-                    activeProps={{ className: "bg-surface-2 underline decoration-2 underline-offset-4" }}
-                  >
-                    {n.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </nav>
+          {auditorOnly ? (
+            <div className="flex-1" />
+          ) : (
+            <nav aria-label="Main" className="flex-1">
+              <ul className="flex flex-wrap gap-1">
+                {nav.map((n) => (
+                  <li key={n.to}>
+                    <Link
+                      to={n.to}
+                      activeOptions={{ exact: n.to === "/", includeSearch: false }}
+                      className="block rounded px-3 py-1.5 text-sm font-medium text-fg no-underline hover:bg-surface-2"
+                      activeProps={{ className: "bg-surface-2 underline decoration-2 underline-offset-4" }}
+                    >
+                      {n.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          )}
+          <CurrentOrganisation />
           <CurrentUser />
           <ThemeSelect />
         </div>
       </header>
       <main id="main" tabIndex={-1} className="mx-auto w-full max-w-screen-2xl flex-1 px-4 py-6 focus:outline-none">
+        <AuditorAccess />
         {children ?? <Outlet />}
       </main>
       <footer className="border-t border-border bg-surface">

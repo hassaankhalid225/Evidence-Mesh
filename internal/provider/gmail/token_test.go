@@ -19,6 +19,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 )
 
 const (
@@ -313,14 +315,14 @@ func TestProviderUsesServiceAccount(t *testing.T) {
 	now := time.Now()
 	p := New(api.URL, testMailbox, newTestSA(t, login, &now))
 	p.Client = api.Client()
-	if _, err := p.send(context.Background(), http.MethodGet, p.apiPath("profile"), nil, ""); err != nil {
+	if _, err := p.send(context.Background(), provider.RoleCollect, http.MethodGet, p.apiPath("profile"), nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := seen.Load().(string); got != "Bearer gmail-token" {
 		t.Fatalf("Authorization = %q", got)
 	}
 	failing := New(api.URL, testMailbox, TokenFunc(func(context.Context) (string, error) { return "", context.Canceled }))
-	if _, err := failing.send(context.Background(), http.MethodGet, failing.apiPath("profile"), nil, ""); err == nil || !strings.Contains(err.Error(), "token source") {
+	if _, err := failing.send(context.Background(), provider.RoleCollect, http.MethodGet, failing.apiPath("profile"), nil, ""); err == nil || !strings.Contains(err.Error(), "token source") {
 		t.Fatalf("err = %v", err)
 	}
 }

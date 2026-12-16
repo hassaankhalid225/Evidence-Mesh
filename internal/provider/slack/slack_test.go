@@ -666,7 +666,7 @@ func TestTokenNeverSentElsewhere(t *testing.T) {
 	calls := 0
 	tok := TokenFunc(func(context.Context) (string, error) { calls++; return testCollectToken, nil })
 	p := New("http://slack.example/api", nil, tok, tok)
-	if _, err := p.callAPI(context.Background(), tok, http.MethodGet, "auth.test", nil); err == nil || !strings.Contains(err.Error(), "https required") {
+	if _, err := p.callAPI(context.Background(), provider.RoleCollect, tok, http.MethodGet, "conversations.history", nil); err == nil || !strings.Contains(err.Error(), "https required") {
 		t.Fatalf("plain http: err = %v", err)
 	}
 	p = New(DefaultBaseURL, nil, tok, tok)
@@ -1017,7 +1017,7 @@ func TestOversizeResponseIsAnError(t *testing.T) {
 	maxResponseBytes = 1024
 	t.Cleanup(func() { maxResponseBytes = old })
 	p := standalone(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(bytes.Repeat([]byte("x"), 2048)) })
-	_, err := p.callAPI(context.Background(), p.CollectTokens, http.MethodGet, "conversations.history", url.Values{})
+	_, err := p.callAPI(context.Background(), provider.RoleCollect, p.CollectTokens, http.MethodGet, "conversations.history", url.Values{})
 	if err == nil || !strings.Contains(err.Error(), "truncated") {
 		t.Fatalf("err = %v, want refusal to record a truncated body", err)
 	}

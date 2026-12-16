@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -76,11 +78,12 @@ func TestAlertsCommand(t *testing.T) {
 	// A receiver that is down: nothing is lost, the cursor stays.
 	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
 	t.Setenv(defaultSecretEnv, testSecret)
-	if code, _, e := runCLI("alerts", "--store", store, "--webhook", down.URL); code != 1 || !strings.Contains(e, "503") {
-		t.Fatalf("receiver down: %d %q", code, e)
+	code, out, e := runCLI("alerts", "--store", store, "--webhook", down.URL, "--retries", "2", "--retry-base", "1ms")
+	if code != 1 || !strings.Contains(e, "503") || strings.Count(out, "http-5xx 503") != 3 || !strings.Contains(out, "attempt 3 deferred") {
+		t.Fatalf("receiver down: %d %q\n%s", code, e, out)
 	}
 	down.Close()
-	code, out, _ := runCLI("alerts", "--store", store, "--min-severity", "info")
+	code, out, _ = runCLI("alerts", "--store", store, "--min-severity", "info")
 	if code != 0 || !strings.Contains(out, "ALERT") || strings.Contains(out, " 0 alert(s) sent") {
 		t.Fatalf("text alerts: %d %s", code, out)
 	}
@@ -100,6 +103,8 @@ func TestAlertsCommand(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"alerts", "--store", store, "--min-severity", "urgent"},
+		{"alerts", "--store", store, "--retries", "-1"},
+		{"alerts", "--store", store, "--retry-base", "0s"},
 		{"alerts", "--store", store, "--webhook", "http://example.com/h"},
 		{"alerts", "--store", store, "--webhook", "https://example.com/h", "--secret-env", "EM_UNSET_SECRET_VAR"},
 		{"schedule", "--spec", spec, "--store", store, "--once", "--alerts", "--alert-min-severity", "urgent"},
@@ -374,5 +379,87 @@ func TestAlertsDeliveryTest(t *testing.T) {
 	}
 	if code, _, e := runCLI("alerts", "--store", store, "--test", "--dry-run"); code != 1 || !strings.Contains(e, "not both") {
 		t.Errorf("both: %d %q", code, e)
+	}
+}
+
+// A receiver that refuses (4xx) is not retried: the delivery fails for good, shows as an ops
+// alert and in `emctl alerts history`, and `emctl alerts redeliver` sends it again once the
+// receiver is fixed. Neither the output nor the history holds the URL's token or the secret.
+func TestAlertsHistoryAndRedeliver(t *testing.T) {
+	var mu sync.Mutex
+	refuse := true
+	var keys []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		keys = append(keys, r.Header.Get(alert.HeaderIdempotencyKey))
+		if refuse {
+			http.Error(w, "unknown hook "+r.URL.Path, http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv(defaultSecretEnv, testSecret)
+	dir := t.TempDir()
+	spec := writeSpec(t, dir, "drifted", chatDrifted)
+	store := filepath.Join(dir, "store")
+	if code, _, e := runCLI("schedule", "--spec", spec, "--store", store, "--once", "--now", "2026-12-15T09:00:00Z"); code != 0 {
+		t.Fatal(e)
+	}
+	hook := srv.URL + "/hooks/SECRETPATHTOKEN"
+	code, out, e := runCLI("alerts", "--store", store, "--webhook", hook, "--retry-base", "1ms")
+	if code != 1 || !strings.Contains(out, "ALERT ops    delivery-failed") || !strings.Contains(e, "failed for good") {
+		t.Fatalf("refused: %d %q\n%s", code, e, out)
+	}
+	mu.Lock()
+	n := len(keys)
+	mu.Unlock()
+	if n == 0 || strings.Count(out, "attempt 1 failed (http-4xx 404") != n {
+		t.Errorf("%d requests; a 4xx must not be retried:\n%s", n, out)
+	}
+	// The cursor moved on: nothing pending, nothing sent again.
+	if code, out, _ := runCLI("alerts", "--store", store, "--webhook", hook); code != 0 || !strings.Contains(out, "0 delivery attempt(s)") {
+		t.Errorf("after failure: %d %s", code, out)
+	}
+	code, hist, _ := runCLI("alerts", "history", "--store", store, "--state", "failed")
+	if code != 0 || strings.Count(hist, "  failed  ") != n || !strings.Contains(hist, fmt.Sprintf("%d failed", n)) {
+		t.Fatalf("history: %d\n%s", code, hist)
+	}
+	raw, _ := os.ReadFile(filepath.Join(store, alert.FileHistory))
+	for _, s := range []string{out, hist, e, string(raw)} {
+		if strings.Contains(s, "SECRETPATHTOKEN") || strings.Contains(s, testSecret) {
+			t.Errorf("secret in output or history: %s", s)
+		}
+	}
+	id := strings.Fields(hist)[0]
+	mu.Lock()
+	refuse = false
+	mu.Unlock()
+	if code, out, e := runCLI("alerts", "redeliver", "--store", store, "--delivery", id, "--webhook", hook); code != 0 || !strings.Contains(out, "delivered (attempt 2)") {
+		t.Fatalf("redeliver: %d %q %s", code, e, out)
+	}
+	mu.Lock()
+	if keys[len(keys)-1] != `"`+id+`"` {
+		t.Errorf("redelivery key %s, want %s", keys[len(keys)-1], id)
+	}
+	mu.Unlock()
+	code, out, _ = runCLI("alerts", "history", "--store", store, "--delivery", id, "--attempts", "--json")
+	var got struct{ Attempts []alert.Attempt }
+	if err := json.Unmarshal([]byte(out), &got); code != 0 || err != nil || len(got.Attempts) != 2 || got.Attempts[1].Outcome != alert.OutcomeDelivered {
+		t.Errorf("attempts json: %d %v %s", code, err, out)
+	}
+	for _, args := range [][]string{
+		{"alerts", "redeliver", "--store", store, "--delivery", id, "--webhook", hook},     // already delivered
+		{"alerts", "redeliver", "--store", store, "--delivery", id},                        // destination not configured
+		{"alerts", "redeliver", "--store", store, "--delivery", "nope", "--webhook", hook}, // unknown
+		{"alerts", "history", "--store", store, "--state", "lost"},
+	} {
+		if code, _, _ := runCLI(args...); code != 1 {
+			t.Errorf("%v: code %d, want 1", args, code)
+		}
+	}
+	for _, args := range [][]string{{"alerts", "history", "x"}, {"alerts", "redeliver", "--store", store}} {
+		if code, _, _ := runCLI(args...); code != 2 {
+			t.Errorf("%v: code %d, want 2", args, code)
+		}
 	}
 }

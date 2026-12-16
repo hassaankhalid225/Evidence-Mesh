@@ -15,7 +15,10 @@ func TestWeeklyMailText(t *testing.T) {
 			{Stream: "gws/c", Status: WeeklyNotTested, GapSlots: 7},
 		},
 		Watching: true, Changes: []WeeklyChange{{ID: "x"}}}
-	subject, text := WeeklyMailText(w)
+	subject, text, err := WeeklyMailText(w)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if subject != "[EvidenceMesh] Weekly Drift Report 2026-W50: 1 drift detected, 0 under confirmation, 1 not tested" {
 		t.Errorf("subject %q", subject)
 	}
@@ -44,7 +47,9 @@ func TestWeeklyMailText(t *testing.T) {
 	// Nothing to report, no watcher, empty ledger.
 	w = &Weekly{Week: "2026-W51", From: "2026-12-14T00:00:00Z", To: "2026-12-21T00:00:00Z", Summary: WeeklySummary{Streams: 1, Pass: 1},
 		Streams: []WeeklyStream{{Stream: "s", Status: WeeklyPass}}}
-	_, text = WeeklyMailText(w)
+	if _, text, err = WeeklyMailText(w); err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{"No stream needs attention", "change watcher was not configured", "(empty ledger)"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text lacks %q:\n%s", want, text)

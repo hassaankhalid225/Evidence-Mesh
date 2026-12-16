@@ -18,17 +18,19 @@ type Permission string
 
 // Permissions, one per row of the PRD §9.11 matrix (ADR-0013 §2 gives the row each comes from).
 const (
-	// Read: "View overview, runs, drift". Every current API route except the public ones and
-	// GET /api/v1/me needs it.
+	// Read: "View overview, runs, drift". Every current API route except the public ones,
+	// GET /api/v1/me and the alert delivery history needs it.
 	Read Permission = "read"
 	// PackGenerate: "Generate packs / export Change Events". Reserved: no route uses it yet
 	// (ADR-0012 slice 2).
 	PackGenerate Permission = "pack:generate"
-	// AlertsAdmin: "Manage subscriptions" (alert and feed subscriptions, webhooks). Reserved.
+	// AlertsAdmin: "Manage subscriptions" (alert and feed subscriptions, webhooks). Used by the
+	// alert delivery history (GET /api/v1/alerts/deliveries).
 	AlertsAdmin Permission = "alerts:admin"
 	// ScenariosRequest: "Request custom scenarios". Reserved.
 	ScenariosRequest Permission = "scenarios:request"
-	// AuditorsGrant: "Grant External Auditor access". Reserved.
+	// AuditorsGrant: "Grant External Auditor access". Reserved for an HTTP route: grants are
+	// managed with `emctl grants` on the server host today (ADR-0013 §4).
 	AuditorsGrant Permission = "auditors:grant"
 	// UsersAdmin: "Manage users, SSO, API keys". Reserved.
 	UsersAdmin Permission = "users:admin"
@@ -121,8 +123,8 @@ const (
 var Roles = []Role{Owner, Admin, QualityReviewer, Analyst, Viewer, ExternalAuditor}
 
 // rolePermissions is the PRD §9.11 matrix: the ✓ cells of each role's column. External Auditor
-// has none: its "pack-scoped" read needs pack-scoped, expiring grants (FR-ADM-05), which do not
-// exist yet (ADR-0013 §4). TestMatrixMatchesPRD compares this table with the PRD.
+// has none: its "pack-scoped" read is not a permission but an expiring grant that names runs
+// (internal/grant, FR-ADM-05, ADR-0013 §4). TestMatrixMatchesPRD compares this table with the PRD.
 var rolePermissions = map[Role][]Permission{
 	Owner:           {Read, PackGenerate, AlertsAdmin, ScenariosRequest, AuditorsGrant, UsersAdmin, AuditRead, BillingAdmin},
 	Admin:           {Read, PackGenerate, AlertsAdmin, ScenariosRequest, AuditorsGrant, UsersAdmin, AuditRead},

@@ -18,6 +18,7 @@ Any conclusion about fitness for purpose belongs to the recipient's own validati
 Supply the publisher's key and a trusted TSA root to <code>emverify</code> to remove these warnings.</div>{{end}}
 
 <p>Recorded test result: <span class="verdict v-{{.VerdictClass}}">{{.Manifest.Results.Verdict}}</span></p>
+<p><strong>Assessment of compliance with acceptance criteria:</strong> {{.CriteriaSummary}}{{if .Criteria}} Criterion by criterion in section E.{{end}}</p>
 <div class="grid">
  <div class="stat"><b>{{.Manifest.Results.Stats.MatchedItems}} / {{.Manifest.Results.Stats.ExpectedItems}}</b><span>items matched</span></div>
  <div class="stat"><b>{{.Manifest.Results.Stats.MatchedChildren}} / {{.Manifest.Results.Stats.ExpectedChildren}}</b><span>child objects matched</span></div>
@@ -46,11 +47,21 @@ Supply the publisher's key and a trusted TSA root to <code>emverify</code> to re
 <tr><th>Collector</th><td>{{.Manifest.Versions.Collector}}</td></tr>
 <tr><th>Rule set</th><td>{{.Manifest.Versions.RuleSet}} (catalogue <code>{{short .Plan.RuleCatalogueHash}}</code>)</td></tr>
 <tr><th>Normalisers</th><td>{{join .Manifest.Versions.Normalizers ", "}}</td></tr>
-<tr><th>Recipe</th><td>{{.Manifest.Recipe.Name}} — method {{.Manifest.Recipe.Method}}, page size {{.Manifest.Recipe.PageSize}}, include deleted {{.Manifest.Recipe.IncludeDeleted}}, include history {{.Manifest.Recipe.IncludeHistory}}, download content {{.Manifest.Recipe.DownloadContent}}</td></tr>
+<tr><th>Recipe{{if .Manifest.PathB}} (path A){{end}}</th><td>{{.Manifest.Recipe.Name}} — method {{.Manifest.Recipe.Method}}, page size {{.Manifest.Recipe.PageSize}}, include deleted {{.Manifest.Recipe.IncludeDeleted}}, include history {{.Manifest.Recipe.IncludeHistory}}, download content {{.Manifest.Recipe.DownloadContent}}</td></tr>
+{{with .Manifest.PathB}}<tr><th>Recipe (path B)</th><td>{{.Recipe.Name}} — method {{.Recipe.Method}}, page size {{.Recipe.PageSize}}, include deleted {{.Recipe.IncludeDeleted}}, include history {{.Recipe.IncludeHistory}}, download content {{.Recipe.DownloadContent}}</td></tr>{{end}}
 {{range $k, $v := .Manifest.Configuration.APIMeta}}<tr><th>API: {{$k}}</th><td><code>{{$v}}</code></td></tr>{{end}}
 {{range $k, $v := .Manifest.Configuration.TenantSettings}}<tr><th>Tenant: {{$k}}</th><td>{{$v}}</td></tr>{{end}}
 {{range $k, $v := .Manifest.Configuration.Environment}}<tr><th>Environment: {{$k}}</th><td>{{$v}}</td></tr>{{end}}
+{{range .BuildRows}}<tr><th>{{.Key}}</th><td>{{if .Mono}}<code>{{.Value}}</code>{{else}}{{.Value}}{{end}}</td></tr>{{end}}
+{{range .TSARows}}<tr><th>{{.Key}}</th><td>{{if .Mono}}<code>{{.Value}}</code>{{else}}{{.Value}}{{end}}</td></tr>{{end}}
 </table>
+{{if or .BuildRows .TSARows}}<p>The build, its dependency modules and the time-stamp authority are configuration fingerprint components (<code>build</code>, <code>dependencies</code>, <code>tsa</code>), recomputed offline by check V16; the TSA identity is read again from the plan's time-stamp token. A changed build or dependency module is reported as our change in drift tracking; a changed TSA is not, as it cannot change what a run collects.</p>{{end}}
+{{if .Scopes}}<h3>Provider identities and scopes (least privilege)</h3>
+<table>
+<thead><tr><th>Role</th><th>Identity</th><th>Declared scopes</th><th>Granted scopes</th><th>Warning</th></tr></thead>
+<tbody>{{range .Scopes}}<tr><td>{{.Role}}</td><td>{{.Identity}}</td><td><code>{{.Declared}}</code></td><td><code>{{.Granted}}</code></td><td>{{if .Excess}}<span class="bad">{{.Excess}}</span>{{else}}—{{end}}</td></tr>{{end}}</tbody>
+</table>
+<p>{{.ScopeNote}}</p>{{end}}
 </div><div class="clauses"><b>Clause map</b>FSR Code 24.12.2 c<br>FSR Code 97.4.10<br>ISO/IEC 17025 6.4.13 a<br>SWGDE 18-Q-001 5.1.2.1</div></div>
 
 <h2>C. Acceptance criteria (pre-registered) and error categories</h2>
@@ -58,12 +69,19 @@ Supply the publisher's key and a trusted TSA root to <code>emverify</code> to re
 <p>The criteria below were signed and time-stamped at <strong>{{.PlanTime}}</strong>, before any result existed. Offline check V07 confirms the order.</p>
 <ol>{{range .Plan.Acceptance}}<li>{{.}}</li>{{end}}</ol>
 <p>A 100% criterion is used because the dataset is purpose-built with known ground truth.</p>
+<h3>Per-assertion acceptance criteria</h3>
+{{if .Criteria}}<p>One explicit criterion per assertion, pre-registered in the signed plan (criteria version <code>{{.Plan.AssertionCriteria.Version}}</code>), derived from the fixture, the recipe, the rule catalogue and the customer requirement profile below. A finding covered by a documented known limitation does not count against a criterion. The verdict above follows the verdict policy; the criteria never change it.</p>
+<p><small>{{purpose}}</small></p>
+<p>Customer requirement profile: {{.CriteriaProfile}}</p>
+<table><tr><th>ID</th><th>Criterion</th><th>Applies to</th><th>Source</th></tr>
+{{range .Criteria}}<tr><td class="mono">{{.ID}}</td><td>{{.Text}}{{if .PurposeBuilt}} <small>(100% criterion: purpose-built dataset)</small>{{end}}{{if .Requirement}}<br><small>Customer requirement: {{.Requirement}}</small>{{end}}</td><td>{{.Population}}</td><td>{{.Source}}</td></tr>{{end}}
+</table>{{else}}<p>{{.CriteriaSummary}}</p>{{end}}
 <h3>Error categories covered by the rules</h3>
 <table><tr><th>Category</th><th>Rules</th></tr>
 {{range .Categories}}<tr><td>{{.Category}}</td><td>{{join .Rules ", "}}</td></tr>{{end}}</table>
 <h3>Documented known limitations declared in the plan</h3>
 {{if .Plan.Limitations}}<table><tr><th>ID</th><th>Rule</th><th>Scope</th><th>Reason</th><th>Source</th></tr>
-{{range .Plan.Limitations}}<tr><td>{{.ID}}</td><td>{{.Rule}}</td><td>{{.Kind}} {{.Field}}</td><td>{{.Reason}}</td><td class="mono">{{.Source}}</td></tr>{{end}}</table>
+{{range .Plan.Limitations}}<tr><td>{{.ID}}</td><td>{{.Rule}}</td><td>{{.Scope}}</td><td>{{.Reason}}</td><td class="mono">{{.Cite}}</td></tr>{{end}}</table>
 {{else}}<p>None declared.</p>{{end}}
 </div><div class="clauses"><b>Clause map</b>FSR Code 24.8.1–24.8.2<br>FSR Code 24.12.2 f, i<br>FSR-G-218 7.3.3<br>FSR-G-218 5.1.3</div></div>
 
@@ -89,15 +107,31 @@ Supply the publisher's key and a trusted TSA root to <code>emverify</code> to re
 <tr><th>Child objects expected / matched</th><td>{{.Manifest.Results.Stats.ExpectedChildren}} / {{.Manifest.Results.Stats.MatchedChildren}}</td></tr>
 <tr><th>API requests</th><td>{{.Manifest.Counts.Requests}}</td></tr>
 </table>
+<h3>Assessment of compliance with acceptance criteria</h3>
+<p>{{.CriteriaSummary}}</p>
+{{if .Criteria}}<table><tr><th>ID</th><th>Assertion</th><th>Threshold</th><th class="num">Findings outside limitations</th><th class="num">Covered by limitations</th><th>Outcome</th></tr>
+{{range .Criteria}}<tr><td class="mono">{{.ID}}</td><td>{{.Assertion}}{{if .Subjects}}<br><small class="mono">{{join .Subjects "; "}}</small>{{end}}</td><td>{{.Threshold}}</td><td class="num">{{.Findings}}</td><td class="num">{{.Covered}}</td><td>{{if eq .Status "met"}}<span class="ok">{{status .Status}}</span>{{else if eq .Status "not-met"}}<span class="bad">{{status .Status}}</span>{{else}}<span class="w">{{status .Status}}</span>{{end}}</td></tr>{{end}}
+</table>
+<p><small>Computed from the results by the explicit rules of criteria version {{.Plan.AssertionCriteria.Version}} and recomputed offline by check V20. A criterion is met when its findings outside documented known limitations do not exceed its threshold; when the seeded ground truth is not proven intact (SEED_INCOMPLETE), no criterion is assessed.</small></p>{{end}}
+{{if .Paths}}<h3>Dual official-path results</h3>
+<p>Both paths were collected in this run and reconciled against the same ground truth by the same rules; the two paths were then compared with each other. The verdict above is the worst of the two path verdicts and the cross-path verdict.</p>
+<table><tr><th>Path</th><th>Recipe (method)</th><th>Verdict</th><th class="num">Items expected / collected / matched</th><th class="num">Fields compared</th><th class="num">Findings outside limitations</th></tr>
+{{range .Paths}}<tr><td>{{.Path}}</td><td class="mono">{{.Recipe}} ({{.Method}})</td><td><span class="verdict v-{{.VerdictClass}}">{{.Verdict}}</span></td><td class="num">{{.Expected}} / {{.Collected}} / {{.Matched}}</td><td class="num">{{.Fields}}</td><td class="num">{{.Findings}}</td></tr>{{end}}
+</table>
+<p>{{.CrossPath}}</p>
+<p><small>Each finding below names its path. A path-B finding links the request rows of path B's collection (<code>collection.json</code>, field <code>pathB</code>); a cross-path finding cites the capture of the observation it compares.</small></p>{{end}}
+{{if .Seed}}<h3>Seed verification</h3>
+<p>{{.Seed}}</p>{{if .SeedIssues}}<ul>{{range .SeedIssues}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
 <h3>Findings</h3>
-{{if .Findings}}<table><tr><th>Rule</th><th>Severity</th><th>Category</th><th>Subject</th><th>Expected</th><th>Observed</th><th>Explanation</th></tr>
-{{range .Findings}}<tr><td class="rule">{{.Rule}}<br><small>{{(index $.Rules .Rule).Name}}</small></td><td class="sev-{{.Severity}}">{{.Severity}}</td><td>{{(index $.Rules .Rule).Category}}</td><td class="mono">{{subject .}}</td><td class="mono">{{.Expected}}</td><td class="mono">{{.Observed}}</td><td>{{.Explanation}}</td></tr>{{end}}
-</table>{{else}}<p>No findings: every expected item and child object was returned and matched under the declared comparison modes.</p>{{end}}
+{{if .Findings}}<table><tr><th>Rule</th><th>Severity</th><th>Category</th><th>Subject</th><th>Expected</th><th>Observed</th><th>Explanation</th><th>Evidence</th></tr>
+{{range .Findings}}<tr><td class="rule">{{.Rule}}<br><small>{{(index $.Rules .Rule).Name}}</small>{{with pathTag .}}<br><small>{{.}}</small>{{end}}</td><td class="sev-{{.Severity}}">{{.Severity}}</td><td>{{category .}}</td><td class="mono">{{subject .}}</td><td class="mono">{{.Expected}}</td><td class="mono">{{.Observed}}</td><td>{{.Explanation}}</td><td class="mono">{{evidence .}}</td></tr>{{end}}
+</table>
+<p><small>Evidence: the request rows of <code>collection.json</code> (by sequence number) and the raw provider response (<code>captures/</code>, by SHA-256) behind each finding. A missing item links every request made for its container.</small></p>{{else}}<p>No findings: every expected item and child object was returned and matched under the declared comparison modes.</p>{{end}}
 <h3>Findings covered by documented limitations</h3>
-{{if .Limited}}<table><tr><th>Rule</th><th>Limitation</th><th>Subject</th><th>Explanation</th></tr>
-{{range .Limited}}<tr><td>{{.Rule}}</td><td>{{.Limitation}}</td><td class="mono">{{subject .}}</td><td>{{.Explanation}}</td></tr>{{end}}</table>
+{{if .Limited}}<table><tr><th>Rule</th><th>Limitation</th><th>Subject</th><th>Explanation</th><th>Evidence</th></tr>
+{{range .Limited}}<tr><td>{{.Rule}}{{with pathTag .}}<br><small>{{.}}</small>{{end}}</td><td>{{.Limitation}}</td><td class="mono">{{subject .}}</td><td>{{.Explanation}}</td><td class="mono">{{evidence .}}</td></tr>{{end}}</table>
 {{else}}<p>None.</p>{{end}}
-</div><div class="clauses"><b>Clause map</b>FSR Code 24.12.2 g, i, j<br>ISO/IEC 17025 7.2.2.4 c<br>SWGDE 18-Q-001 §6</div></div>
+</div><div class="clauses"><b>Clause map</b>FSR Code 24.12.2 g, i, j<br>FSR Code 24.3.8 h<br>ISO/IEC 17025 7.2.2.4 c, d<br>SWGDE 18-Q-001 §6</div></div>
 
 <h2>F. Raw data and integrity</h2>
 <div class="sec"><div>

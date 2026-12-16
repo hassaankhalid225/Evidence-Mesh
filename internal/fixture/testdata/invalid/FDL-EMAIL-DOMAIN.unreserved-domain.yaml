@@ -1,0 +1,19 @@
+# Negative fixture (PRD FR-FIX-06): the loader must refuse this file with code FDL-EMAIL-DOMAIN.
+# A sender on a domain that is not reserved by RFC 2606 / RFC 6761 and not a configured tenant domain.
+# The values are invented for this test and are not a real address, number or person.
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: negative-email-domain
+  version: 1.0.0
+  provider: sim
+  evidenceType: mail
+spec:
+  seed: 1
+  containers:
+    - {key: inbox, kind: mail.folder, name: Inbox}
+  items:
+    - key: m1
+      kind: mail.message
+      container: inbox
+      fields: {subject: Hello, from: alice@unreserved-domain.zz, to: [bob@example.test]}

@@ -48,7 +48,7 @@ function WeeklyStatusBadge({ status }: { status: WeeklyStatus }) {
   );
 }
 
-const VERDICT_ORDER = ["PASS", "WARN", "FAIL", "INCONCLUSIVE"];
+const VERDICT_ORDER = ["PASS", "WARN", "FAIL", "INCONCLUSIVE", "SEED_INCOMPLETE"];
 
 function Verdicts({ verdicts }: { verdicts: WeeklyStream["verdicts"] }) {
   const keys = Object.keys(verdicts).sort(

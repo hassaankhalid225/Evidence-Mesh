@@ -96,7 +96,7 @@ func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r prov
 // get performs a GET with bounded retries on 429 and 5xx and records every attempt.
 func (c *collector) get(ctx context.Context, rawURL, ck string, page int, prefer ...string) (*exchange, provider.RequestRecord, error) {
 	for attempt := 0; ; attempt++ {
-		ex, err := c.p.send(ctx, http.MethodGet, rawURL, nil, prefer...)
+		ex, err := c.p.send(ctx, provider.RoleCollect, http.MethodGet, rawURL, nil, prefer...)
 		if err != nil {
 			return nil, provider.RequestRecord{}, fmt.Errorf("m365 collect: %w", err)
 		}

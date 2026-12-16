@@ -76,9 +76,13 @@ func (c *Chat) Name() string {
 }
 
 // Send implements Sink. It spaces messages to stay within the chat tool's documented rate
-// limit. A refused or throttled message (for example HTTP 429) is an error: the alert cursor
-// stays and the next dispatch retries.
+// limit. A refused or throttled message (for example HTTP 429) is an error; the dispatcher
+// retries a throttled one after its Retry-After (delivery.go). An alert whose text breaks the
+// wording rules (Lint) is refused before anything is sent.
 func (c *Chat) Send(ctx context.Context, a Alert) error {
+	if err := checkWording(a, c.format); err != nil {
+		return err
+	}
 	var body []byte
 	var err error
 	switch c.format {
@@ -87,11 +91,11 @@ func (c *Chat) Send(ctx context.Context, a Alert) error {
 	default:
 		body, err = json.Marshal(TeamsMessage(a))
 		if err == nil && len(body) > teamsMaxBytes {
-			err = fmt.Errorf("message is %d bytes, over the Teams limit of %d", len(body), teamsMaxBytes)
+			err = Permanent(fmt.Errorf("message is %d bytes, over the Teams limit of %d", len(body), teamsMaxBytes))
 		}
 	}
 	if err != nil {
-		return err
+		return Permanent(err)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -174,6 +178,9 @@ func facts(a Alert) [][2]string {
 		if g.Detail != "" {
 			out = append(out, [2]string{"Detail", clip(g.Detail)})
 		}
+	}
+	if sd := a.Seed; sd != nil {
+		out = append(out, [2]string{"Run", sd.RunID}, [2]string{"Seeded items not proven present", clip(strings.Join(sd.Items, ", "))})
 	}
 	out = append(out, [2]string{"Alert ID", a.ID})
 	if a.LedgerSeq >= 0 { // a delivery test comes from no ledger entry

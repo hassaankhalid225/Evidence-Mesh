@@ -10,6 +10,7 @@ import type {
   IssueRun,
   ItemSnapshot,
 } from "../api/client";
+import { changeEventUrl } from "../api/client";
 import { driftIssueQuery } from "../api/queries";
 import { Badge, DriftStatusBadge, VerdictBadge } from "../components/Badge";
 import { Hash } from "../components/Hash";
@@ -17,9 +18,10 @@ import { LedgerPanel } from "../components/LedgerPanel";
 import { Empty, PageHeader, Section, TableRegion, td, tdNum, th, thNum } from "../components/Page";
 import { QueryView } from "../components/QueryView";
 import { Time } from "../components/Time";
-import { diffLines, jsonLines, sideBySide, type DiffCell } from "../lib/diff";
+import { diffLines, jsonLines, sideBySide } from "../lib/diff";
+import { diffCounts, LineDiffTable } from "../components/LineDiff";
 import { ExternalIcon } from "../components/icons";
-import { formatAge, plural, safeHttpUrl } from "../lib/format";
+import { formatAge, isRunId, plural, safeHttpUrl } from "../lib/format";
 
 const route = getRouteApi("/drift/issue");
 
@@ -187,6 +189,20 @@ function RunsTable({ d }: { d: DriftIssueDetail }) {
   );
 }
 
+// evidenceLinks names what a finding links in its pack (PRD FR-ENG-06): its error category, the
+// request rows of collection.json and the raw capture, e.g. "inaccuracy:alteration; requests 3, 4;
+// capture 1a2b3c4d5e6f…".
+function evidenceLinks(f: IssueFinding): string {
+  const parts = [f.category];
+  if (f.requests.length > 0) {
+    const shown = f.requests.slice(0, 6).join(", ");
+    const more = f.requests.length > 6 ? ` … (${f.requests.length} in all)` : "";
+    parts.push(`${f.requests.length === 1 ? "request" : "requests"} ${shown}${more}`);
+  }
+  if (f.rawRef !== "") parts.push(`capture ${f.rawRef.slice(0, 12)}…`);
+  return parts.join("; ");
+}
+
 function FindingsTable({ runs }: { runs: IssueRun[] }) {
   const rows: [IssueRun, IssueFinding, number][] = [];
   for (const r of runs) r.findings.forEach((f, k) => rows.push([r, f, k]));
@@ -217,6 +233,9 @@ function FindingsTable({ runs }: { runs: IssueRun[] }) {
             <th scope="col" className={th}>
               Explanation
             </th>
+            <th scope="col" className={th}>
+              Evidence
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -233,6 +252,7 @@ function FindingsTable({ runs }: { runs: IssueRun[] }) {
               <td className={`${td} font-mono text-xs break-all`}>{f.expected}</td>
               <td className={`${td} font-mono text-xs break-all`}>{f.observed}</td>
               <td className={`${td} text-xs`}>{f.explanation}</td>
+              <td className={`${td} font-mono text-xs break-all`}>{evidenceLinks(f)}</td>
             </tr>
           ))}
         </tbody>
@@ -321,41 +341,6 @@ function WhatChanged({ d }: { d: DriftIssueDetail }) {
 
 // ---- Before / after ---------------------------------------------------------------------------
 
-const marker: Record<DiffCell["kind"], string> = { same: " ", del: "-", add: "+" };
-const srMarker: Record<DiffCell["kind"], string> = { same: "", del: "removed:", add: "added:" };
-const cellTone: Record<DiffCell["kind"], string> = {
-  same: "",
-  del: "bg-fail-bg text-fail-fg",
-  add: "bg-pass-bg text-pass-fg",
-};
-
-function DiffSide({ cell }: { cell: DiffCell | null }) {
-  if (!cell) {
-    return (
-      <>
-        <td className="border-b border-border px-2 align-top" />
-        <td className="border-b border-border px-2 align-top" />
-      </>
-    );
-  }
-  return (
-    <>
-      <td className="border-b border-border px-2 text-right align-top text-xs text-muted tabular-nums select-none">
-        {cell.line}
-      </td>
-      <td
-        className={`border-b border-border px-2 align-top font-mono text-xs whitespace-pre-wrap break-all ${cellTone[cell.kind]}`}
-      >
-        <span aria-hidden="true" className="select-none">
-          {marker[cell.kind]}{" "}
-        </span>
-        {srMarker[cell.kind] ? <span className="sr-only">{srMarker[cell.kind]}</span> : null}
-        {cell.text}
-      </td>
-    </>
-  );
-}
-
 function snapshotLabel(s: ItemSnapshot | null, side: "before" | "after"): string {
   if (!s) return side === "before" ? "no baseline record" : "no record";
   return s.runId;
@@ -430,8 +415,7 @@ function ItemDiff({ it, d, index }: { it: AffectedItem; d: DriftIssueDetail; ind
     );
   }
   const rows = sideBySide(diffLines(jsonLines(before), jsonLines(after)));
-  const removed = rows.filter((r) => r.left?.kind === "del").length;
-  const added = rows.filter((r) => r.right?.kind === "add").length;
+  const { removed, added } = diffCounts(rows);
   return (
     <div className="space-y-2">
       <h3 id={headingId} className="text-base font-semibold">
@@ -449,38 +433,26 @@ function ItemDiff({ it, d, index }: { it: AffectedItem; d: DriftIssueDetail; ind
           ? "The two records are identical."
           : `${plural(removed, "line")} removed, ${plural(added, "line")} added (marked - and +).`}
       </p>
-      <TableRegion label={`Before and after of item ${name}`}>
-        <table className="w-full border-collapse">
-          <caption className="sr-only">
+      <LineDiffTable
+        label={`Before and after of item ${name}`}
+        caption={
+          <>
             Canonical record of item {name}: before (run {snapshotLabel(it.before, "before")}) and after (run{" "}
             {snapshotLabel(it.after, "after")}), line by line
-          </caption>
-          <thead>
-            <tr>
-              <th scope="col" className={thNum}>
-                Line
-              </th>
-              <th scope="col" className={th}>
-                Before: <span className="font-mono normal-case">{snapshotLabel(it.before, "before")}</span>
-              </th>
-              <th scope="col" className={thNum}>
-                Line
-              </th>
-              <th scope="col" className={th}>
-                After: <span className="font-mono normal-case">{snapshotLabel(it.after, "after")}</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r, k) => (
-              <tr key={k}>
-                <DiffSide cell={r.left} />
-                <DiffSide cell={r.right} />
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </TableRegion>
+          </>
+        }
+        left={
+          <>
+            Before: <span className="font-mono normal-case">{snapshotLabel(it.before, "before")}</span>
+          </>
+        }
+        right={
+          <>
+            After: <span className="font-mono normal-case">{snapshotLabel(it.after, "after")}</span>
+          </>
+        }
+        rows={rows}
+      />
       <div className="grid gap-4 sm:grid-cols-2">
         {it.before ? <RequestFacts s={it.before} label="Before: recorded request" /> : <div />}
         {it.after ? <RequestFacts s={it.after} label="After: recorded request" /> : null}
@@ -609,6 +581,14 @@ function OurConfiguration({ d }: { d: DriftIssueDetail }) {
           </Fields>
         ) : null}
         {c.baseline && c.compared ? <ConfigTable base={c.baseline} first={c.firstSeen} changed={c.changed} /> : null}
+        {c.baseline && isRunId(c.baseline.runId) && isRunId(c.firstSeen.runId) ? (
+          <p className="text-sm">
+            <Link to="/runs/compare" search={{ a: c.baseline.runId, b: c.firstSeen.runId }}>
+              Compare the two runs&apos; configuration values
+            </Link>{" "}
+            <span className="text-muted">(each changed component&apos;s value, from the signed manifests)</span>
+          </p>
+        ) : null}
       </div>
     </Section>
   );
@@ -693,6 +673,48 @@ function LinkedChanges({ d }: { d: DriftIssueDetail }) {
   );
 }
 
+// ---- Change Event export (FR-DRF-08, UJ-2 step 8) ----------------------------------------------
+
+function ExportChangeEvent({ d }: { d: DriftIssueDetail }) {
+  const q = { stream: d.issue.stream, signature: d.issue.signature };
+  // The server builds a Change Event only from verified input; say so up front when this page
+  // already shows that something it needs does not verify.
+  const blocked =
+    d.firstSeenRun.pack.state !== "verified" || d.lastSeenRun.pack.state !== "verified"
+      ? "the run pack of a run that recorded a transition of this issue does not verify (see the runs above)"
+      : d.changeLinks.state === "unverified"
+        ? "the change watcher's logs do not verify"
+        : null;
+  return (
+    <Section title="Export Change Event" id="export-heading">
+      <p className="mb-3 max-w-3xl text-sm">
+        The Change Event holds this issue&apos;s facts for your own change impact assessment: what changed, severity
+        and error category, open since and age, the state history with ledger entries and runs, whether our
+        configuration changed, linked provider changes and a recommended action. Every assessment and decision field in
+        it, such as &ldquo;potential to influence results?&rdquo;, is empty: those are yours to fill in.
+      </p>
+      {blocked ? (
+        <Empty>No Change Event can be exported: {blocked}. The server builds it only from verified input.</Empty>
+      ) : (
+        <div className="flex flex-wrap gap-x-6 gap-y-2">
+          <a href={changeEventUrl({ ...q, format: "json" })} download className="font-semibold">
+            Download Change Event (JSON)
+          </a>
+          <a href={changeEventUrl({ ...q, format: "html" })} download className="font-semibold">
+            Download Change Event (HTML)
+          </a>
+        </div>
+      )}
+      <p className="mt-3 max-w-3xl text-xs text-muted">
+        The JSON follows the change-event/v1 schema. The server verifies the ledger, the run pack of every run that
+        recorded a transition of this issue and the change watcher&apos;s logs again for each download, and refuses the
+        export if any of them does not verify. The same inputs always give the same file; it is unsigned, and{" "}
+        <code className="font-mono">emctl changeevent</code> produces the same bytes from the run store.
+      </p>
+    </Section>
+  );
+}
+
 // ---- State history ----------------------------------------------------------------------------
 
 function History({ events }: { events: DriftEvent[] }) {
@@ -756,7 +778,6 @@ function History({ events }: { events: DriftEvent[] }) {
       )}
       <p className="mt-3 max-w-3xl text-xs text-muted">
         &ldquo;Our configuration changed&rdquo; compares each run with the stream&apos;s previous conclusive run.
-        Recommended actions and change-event export are not shown on this page yet.
       </p>
     </Section>
   );
@@ -798,6 +819,7 @@ export function DriftIssuePage() {
               <OurConfiguration d={d} />
               <LinkedChanges d={d} />
               <History events={d.events} />
+              <ExportChangeEvent d={d} />
             </>
           )}
         </QueryView>

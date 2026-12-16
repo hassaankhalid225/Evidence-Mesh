@@ -45,7 +45,7 @@ type snapshot struct {
 // the size and modification time is still caught, and parsing the bytes that were hashed means
 // the file cannot change between the check and the use. A ledger that fails verification is
 // never cached and never served: the caller answers 503.
-func (s *Server) loadSnapshot() (*snapshot, *Problem) {
+func (s *orgServer) loadSnapshot() (*snapshot, *Problem) {
 	b, err := s.readLedger()
 	if errors.Is(err, os.ErrNotExist) {
 		runs, rerr := s.storeHasRuns()
@@ -92,7 +92,7 @@ func (e *tooLargeError) Error() string {
 	return fmt.Sprintf("the ledger is larger than this server's limit of %d bytes", e.limit)
 }
 
-func (s *Server) readLedger() ([]byte, error) {
+func (s *orgServer) readLedger() ([]byte, error) {
 	f, err := os.Open(s.store.LedgerPath())
 	if err != nil {
 		return nil, err
@@ -108,7 +108,7 @@ func (s *Server) readLedger() ([]byte, error) {
 	return b, nil
 }
 
-func (s *Server) storeHasRuns() (bool, error) {
+func (s *orgServer) storeHasRuns() (bool, error) {
 	entries, err := os.ReadDir(filepath.Join(s.store.Root, bundle.DirRuns))
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -179,8 +179,8 @@ func buildSnapshot(l *drift.Ledger, sum string) (*snapshot, error) {
 			ss.Warn++
 		case reconcile.Fail:
 			ss.Fail++
-		case reconcile.Inconclusive:
-			ss.Inconclusive++
+		case reconcile.Inconclusive, reconcile.SeedIncomplete:
+			ss.Inconclusive++ // SEED_INCOMPLETE gave no PASS/FAIL either
 		}
 		// Within a stream the ledger refuses backfilled runs, so ledger order is time order.
 		ss.LastRun = &LastRun{RunID: o.RunID, At: o.At, Verdict: string(o.Verdict)}

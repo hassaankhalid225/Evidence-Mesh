@@ -106,6 +106,14 @@ Why these arguments:
   message, not the one asked for. The seeder sets both `oldest` and `latest` to the `ts` with
   `inclusive=true`, which selects exactly one message under either reading.
 
+**Allow-list (PRD FR-REC-02).** The methods above are enforced in code: `slack.Endpoints()`
+lists each Web API method with its role (collect, seed) and its reference page. Every call is
+checked against it before a token is requested; anything else (for example `chat.postMessage` from
+the collector, or `conversations.history` by POST) fails with an allow-list error. File URLs are
+checked twice: the host against `FileHosts`, then the role (the collector may only GET from a file
+host, the seeder may only POST an upload). `TestEndpointAllowListStatic` fails the build when the
+source names a method that is not on the list (`internal/provider/endpointscan`).
+
 ## 3. Scopes (least privilege) and tokens
 
 Use **two tokens**, so the collector can never change evidence. Tokens come from an injected
@@ -132,6 +140,28 @@ Why a **bot** token for collecting: a bot token reads "Any conversation the rele
 member of" (conversations.history), so the bot must be **invited to the test channel**. It cannot
 read any channel it has not joined. A user token would read "all public conversations", which is
 wider than needed.
+
+### Scope manifest and `SCOPE_EXCESS` (PRD FR-SEED-04)
+
+The table above is declared in code as `slack.ScopeManifest()` (version
+`slack-messages-scopes-1`) and recorded in every run's manifest (`configuration.scopes`) and
+configuration fingerprint (component `scopes`). `files:read` is declared for the seeder because
+the allow-list lets it call `files.info` for the share lookup. `TestScopeManifestMatchesAllowList`
+checks, method by method, that each role declares exactly the scopes its allow-listed methods need.
+
+| Role | Declared scopes | Identity | Source (all accessed 2026-12-15) |
+|---|---|---|---|
+| seed | `channels:history`, `channels:read`, `chat:write`, `files:read`, `files:write`, `reactions:write` | user token (`xoxp-`) of a dedicated test user | conversations.history, conversations.info, chat.postMessage, files.info, files.getUploadURLExternal, reactions.add pages (§2) |
+| collect | `channels:history`, `files:read` | bot token (`xoxb-`), invited to the test channel | conversations.history; working-with-files |
+| verify | none | none | No seed verifier yet (§7a) |
+
+**How the grant is observed.** "a `x-oauth-scopes` HTTP header will be returned with every
+response", listing the calling token's scopes, comma-separated in the example
+(https://docs.slack.dev/authentication/installing-with-oauth, section "Appending scopes", accessed
+2026-12-16). The connector records the header of the Web API calls each role made in the run's
+process; a role that made no call (usually the seeder, which runs earlier) is not observed. File
+host requests are not used. **UNVERIFIED** against a live workspace: that the header is sent on
+every method for both token types.
 
 `chat:write.public` is **not** requested: it is only needed to post in channels the app has not
 joined (chat.postMessage). `channels:join`, `groups:*`, `im:*` and `mpim:*` are not requested:
@@ -267,13 +297,41 @@ drift. When a live workspace shows a caveat firing a rule, it will be added with
 | Deleted messages are not returned by history | message_deleted event page | Already expected absent (`deletedVisible=false`); no rule fires. |
 | Earlier text of edited messages is not available | message event page | Declared `editHistory=false`; no rule fires. |
 | Free workspaces: `is_limited` and limited history visibility; data over 1 year deleted (research: 90-day visible history) | conversations.history (`is_limited`); docs/research/02-provider-apis.md [S13][S17] | A limitation would hide every missing message. Seed and collect run minutes apart, well inside any window. A stale fixture would be re-seeded, not excused. |
-| Non-Marketplace (unlisted, distributed) apps created or newly installed after 2025-05-29: Tier 1 (1 request per minute) and at most 15 items per history/replies page | https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps | Transport behaviour, not content. The small pages are recorded (`pageSizeDeviates`); retries follow `Retry-After`. Internal apps are not affected, which is why §8 asks for an internal app. |
+| Non-Marketplace (unlisted, distributed) apps created or newly installed after 2025-05-29: Tier 1 (1 request per minute) and at most 15 items per history/replies page | https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps | Transport behaviour, not content. The small pages are recorded (`pageSizeDeviates`); retries follow `Retry-After`. Internal apps are not affected, which is why §8 asks for an internal app. Registered as cap `slack-history-non-marketplace` (§7b). |
 | "Fewer than the requested number of items may be returned" | conversations.history; pagination guide | Handled by `listOrder: unspecified` (no COMP-005 claim) and recorded as evidence. |
 | Reaction `users` "might not always contain all users" | reactions.get | `users` is not compared; `count` is ignored. |
 | "Your message may mutate" (chat.postMessage response) | chat.postMessage | A real change to stored text is exactly the drift this test must detect (MEAN-001). Link formatting is avoided with `parse=none`. |
 | Text over 4,000 characters may be split; over 40,000 truncated | chat.postMessage | The seeder refuses texts over 4,000 characters. |
 | Invalid `limit` values "are currently magically adjusted" | pagination guide | The collector never sends a limit outside 1–999. |
 | Cursors expire (`invalid_cursor`) | pagination guide | The listing fails with the error code; it is re-run, not excused. |
+
+### 7a. Settle window and stability re-read (FR-SEED-02, FR-SEED-05)
+
+**Not configured.** This connector does not implement seed verification (`provider.SeedVerifier`)
+yet, so its plans pre-register no seed read-back, no settle window (`plan.seedSettle`) and no
+stability re-read (`plan.stabilityReRead`); its COMP-001 drift is confirmed without a re-read
+(METHODOLOGY §3b, point 4). When it does, the direct read would be `conversations.history` / `conversations.replies` with a single-message window. A settle window will be
+set only from the Slack Web API official documentation stating how soon a written message can be read back that
+way (URL and access date). None has been cited: **UNVERIFIED** whether such a statement exists.
+No value is assumed meanwhile.
+
+### 7b. Count caps (silent-cap probes, PRD F-FIX-04, FR-FIX-05)
+
+Registry entries of type `cap` (`Caps()` in `catalogue.go`; generated table in
+`docs/methodology/LIMITATIONS.md`). A cap reclassifies no finding: it states what a probe
+collection must return, and its probe fixture seeds cap−1, cap and cap+1 items into separate
+containers (`docs/architecture/FIXTURE_LANGUAGE.md` §5.1). **No probe has run against a live
+tenant yet**; each row is as documented, not as observed.
+
+| Cap ID | Request | Cap | Behaviour | Source (accessed 2026-12-15) | Probe | Status |
+|---|---|---|---|---|---|---|
+| `slack-history-limit` | `conversations.history`, `limit` | 999 | `page` | "Maximum of 999" — https://docs.slack.dev/reference/methods/conversations.history | `fixtures/probes/slack/slack-messages-cap-history-limit.yaml` (998 / 999 / 1,000), collected at `pageSize: 999` | Collector exists (`history`); needs three more pre-provisioned channels (`cap-n998`, `cap-n999`, `cap-n1000`) and about 3,000 `chat.postMessage` calls |
+| `slack-history-non-marketplace` | `conversations.history` / `replies` per request | 15 | `page` | https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps | `fixtures/probes/slack/slack-messages-cap-non-marketplace.yaml` (14 / 15 / 16), collected at `pageSize: 15` | Internal apps (ours) are exempt, so with them this checks paging at a 15-item page; it reaches the cap only with a non-Marketplace distributed app |
+
+Since "Fewer than the requested number of items may be returned", a page cap probe checks the
+total returned by the listing, never the size of a page. Not registered: the 4,000 / 40,000
+character text limits (a size, not a count; the seeder refuses texts over 4,000 characters), and
+`conversations.replies` (no documented maximum beyond its default of 1,000).
 
 ## 8. What needs the founder
 
@@ -353,6 +411,9 @@ conservative choice shown, and the seeder refuses plans that would depend on a g
     argument). The fixture's file message has no URL.
 27. Whether `Retry-After` is sent with the `ok:false` + `ratelimited` form (the rate-limits page
     documents it for HTTP 429). Backoff is used when it is absent.
+28. Whether the `x-oauth-scopes` header is sent on every method for both user and bot tokens, and
+    in which format (the example is comma-separated without spaces; commas and spaces are both
+    accepted). Without it the role is recorded as not observed (§3, scope manifest).
 
 ## 10. How to run
 

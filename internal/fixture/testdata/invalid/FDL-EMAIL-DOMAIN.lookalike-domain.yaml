@@ -1,0 +1,19 @@
+# Negative fixture (PRD FR-FIX-06): the loader must refuse this file with code FDL-EMAIL-DOMAIN.
+# A recipient under example.com.zz: only names that END in a reserved name are reserved.
+# The values are invented for this test and are not a real address, number or person.
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: negative-email-lookalike
+  version: 1.0.0
+  provider: sim
+  evidenceType: mail
+spec:
+  seed: 1
+  containers:
+    - {key: inbox, kind: mail.folder, name: Inbox}
+  items:
+    - key: m1
+      kind: mail.message
+      container: inbox
+      fields: {subject: Hello, from: alice@example.test, to: [bob@example.test, carol@example.com.zz]}

@@ -1,0 +1,20 @@
+# Negative fixture (PRD FR-FIX-06): the loader must refuse this file with code FDL-PHONE-NUMBER.
+# Generator templates are checked too: this one writes a 7-digit run into every item.
+# The values are invented for this test and are not a real number.
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: negative-phone-template
+  version: 1.0.0
+  provider: sim
+  evidenceType: chat
+spec:
+  seed: 1
+  containers:
+    - {key: general, kind: chat.channel, name: general}
+  generators:
+    - key: chatter
+      kind: chat.message
+      container: general
+      count: 3
+      template: {text: "Ticket {{index}}: call 000-0000", author: "{{word}}"}

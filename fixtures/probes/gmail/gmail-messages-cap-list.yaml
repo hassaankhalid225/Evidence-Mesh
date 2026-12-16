@@ -1,0 +1,23 @@
+# Cap probe for Gmail users.messages.list (PRD F-FIX-04, FR-FIX-05): registry cap
+# gmail-messages-list-max-results, maxResults "The maximum allowed value for this field is 500."
+# Labels of 499, 500 and 501 messages, collected with the list recipe at pageSize 500
+# (model.CountCap.ProbePageSize). A page cap: every message must come back, the 501st behind
+# nextPageToken. A shortfall is a COMP-001 finding per message not returned.
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: gmail-messages-cap-list
+  version: 1.0.0
+  provider: gmail
+  evidenceType: mail
+  description: Cap probe, labels of cap-1, cap and cap+1 messages around the documented 500-message maxResults maximum.
+spec:
+  seed: 500
+  generators:
+    - key: cap
+      kind: mail.message
+      containerKind: mail.label
+      caps: { cap: gmail-messages-list-max-results, items: 500, offsets: [-1, 0, 1] }
+      baseTime: "2026-06-01T09:00:00Z"
+      stepSeconds: 61
+      template: { subject: "Cap probe {{index}}", body: "{{sentence}}", from: pager@example.test, sentAt: "{{time}}" }

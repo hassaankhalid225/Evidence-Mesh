@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/limits"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/gmail"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/m365"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
@@ -28,32 +30,65 @@ func cmdProfiles(_ context.Context, _ []string, stdout, _ io.Writer) error {
 	return nil
 }
 
-func cmdFixtures(_ context.Context, args []string, stdout, stderr io.Writer) error {
-	if len(args) < 2 || args[0] != "validate" {
-		fmt.Fprintln(stderr, "usage: emctl fixtures validate PATH...   (files or directories)")
+const fixturesUsage = `usage: emctl fixtures validate [--tenant-domain D]... [--allow-number N]... PATH...   (files or directories)
+       emctl fixtures schema                 print the FDL v1 JSON Schema (for editors)
+       emctl fixtures register (--store DIR | --registry-dsn-env NAME) [--tenant-domain D]... [--allow-number N]... PATH...
+       emctl fixtures list (--store DIR | --registry-dsn-env NAME) [--json]
+
+register validates each set as validate does and records name@version with its content and
+expected-state hashes in the fixture registry (PRD FR-FIX-04): the run store's fixtures.jsonl, or
+PostgreSQL with the DSN in the named environment variable. A registered version is immutable:
+the same content again is a no-op, other content is refused (exit 1). emctl demo --store and
+emctl schedule register the sets they run in the store's registry first.
+
+Fixture content must be synthetic (PRD FR-FIX-06): addresses and hosts on reserved test domains
+(RFC 2606, RFC 6761) only, IP addresses in the documentation ranges, no phone-number-like digit
+runs, persona fields from the fabricated-persona list (FIXTURE_LANGUAGE.md §1.2).
+  --tenant-domain D   also accept addresses on D, your own test tenant domain (repeatable); the
+                      local part of such an address must be a fabricated persona
+  --allow-number N    accept the digit run N although it looks like a phone number (repeatable)`
+
+func cmdFixtures(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) < 1 {
+		fmt.Fprintln(stderr, fixturesUsage)
 		return errUsage
 	}
-	var sets []*fixture.Set
-	for _, p := range args[1:] {
-		st, err := os.Stat(p)
-		if err != nil {
-			return err
+	switch args[0] {
+	case "validate":
+		return fixturesValidate(args, stdout, stderr)
+	case "schema":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, fixturesUsage)
+			return errUsage
 		}
-		if st.IsDir() {
-			ss, err := fixture.LoadDir(p)
-			if err != nil {
-				return err
-			}
-			sets = append(sets, ss...)
-			continue
-		}
-		s, err := fixture.LoadFile(p)
-		if err != nil {
-			return err
-		}
-		sets = append(sets, s)
+		_, err := stdout.Write(fixture.Schema())
+		return err
+	case "register":
+		return fixturesRegister(ctx, args, stdout, stderr)
+	case "list":
+		return fixturesList(ctx, args, stdout, stderr)
 	}
-	sort.Slice(sets, func(i, j int) bool { return sets[i].Metadata.Name < sets[j].Metadata.Name })
+	fmt.Fprintln(stderr, fixturesUsage)
+	return errUsage
+}
+
+// fixturesValidate is `emctl fixtures validate`; args[0] is "validate".
+func fixturesValidate(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("fixtures validate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { fmt.Fprintln(stderr, fixturesUsage) }
+	policy := policyFlags(fs)
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		fmt.Fprintln(stderr, fixturesUsage)
+		return errUsage
+	}
+	sets, err := loadFixturePaths(fs.Args(), policy())
+	if err != nil {
+		return err
+	}
 	var problems []string
 	for _, s := range sets {
 		x, err := expandFor(s)
@@ -70,10 +105,48 @@ func cmdFixtures(_ context.Context, args []string, stdout, stderr io.Writer) err
 	return nil
 }
 
+// policyFlags adds the synthetic-content policy flags to fs; call the result after fs.Parse.
+func policyFlags(fs *flag.FlagSet) func() fixture.Policy {
+	var tenants, numbers stringList
+	fs.Var(&tenants, "tenant-domain", "test tenant domain whose addresses are accepted (repeatable)")
+	fs.Var(&numbers, "allow-number", "digit run accepted although it looks like a phone number (repeatable)")
+	return func() fixture.Policy { return fixture.Policy{TenantDomains: tenants, AllowedNumbers: numbers} }
+}
+
+// loadFixturePaths loads fixture files and directories (non-recursive), sorted by set name.
+func loadFixturePaths(paths []string, policy fixture.Policy) ([]*fixture.Set, error) {
+	var sets []*fixture.Set
+	for _, p := range paths {
+		st, err := os.Stat(p)
+		if err != nil {
+			return nil, err
+		}
+		if st.IsDir() {
+			ss, err := fixture.LoadDirWithPolicy(p, policy)
+			if err != nil {
+				return nil, err
+			}
+			sets = append(sets, ss...)
+			continue
+		}
+		s, err := fixture.LoadFileWithPolicy(p, policy)
+		if err != nil {
+			return nil, err
+		}
+		sets = append(sets, s)
+	}
+	sort.Slice(sets, func(i, j int) bool { return sets[i].Metadata.Name < sets[j].Metadata.Name })
+	return sets, nil
+}
+
 // expandFor expands a fixture set against the catalogue of the provider it names
 // (metadata.provider) and applies that provider's own seeding checks, so a fixture is reported
-// invalid here exactly when its provider would refuse to seed it.
+// invalid here exactly when its provider would refuse to seed it. A caps generator (a cap probe)
+// must also match the registry cap it names (limits.CheckProbeSet).
 func expandFor(s *fixture.Set) (*fixture.Expanded, error) {
+	if err := limits.CheckProbeSet(s); err != nil {
+		return nil, err
+	}
 	switch s.Metadata.Provider {
 	case "sim":
 		return fixture.Expand(s, sim.Catalogue())
