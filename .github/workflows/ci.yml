@@ -29,6 +29,39 @@ jobs:
         run: ./scripts/demo.sh
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+  fixture-golden:
+    # PRD FR-FIX-01: expanding a fixture set is a pure function of the file, so its expectedHash is
+    # byte-identical on every OS and architecture. The golden pins (internal/fixture/golden_test.go)
+    # and the determinism tests run on Linux amd64, Linux 386 (32-bit int), macOS arm64 and
+    # Windows amd64. The ubuntu job above runs them too, with -race.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+          - os: ubuntu-latest
+            goarch: "386"
+          - os: macos-latest
+          - os: windows-latest
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Check out the fixture files byte for byte (no CRLF conversion on Windows), so the test sees
+      # the same input everywhere.
+      - name: no line-ending conversion
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: golden fixture hashes and determinism
+        env:
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          go env GOOS GOARCH
+          go test -count=1 -run 'Golden|Determinism' -v ./internal/fixture/
   postgres:
     # ADR-0002: the PostgreSQL job queue (internal/queue/pgqueue) runs the same conformance suite
     # as the in-memory queue, plus the emctl schedule --queue-dsn-env test, against a real server.
