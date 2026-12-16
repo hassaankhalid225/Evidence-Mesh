@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (delegated, see ADR-0000; not a GATE, so there is no GATE-LOG entry).
   Implemented: `internal/filelock`, `drift.LedgerFile`, `emctl schedule --worker`.
+  Addendum 2026-12-16: incremental verification of locked appends (end of this ADR).
 - **Date:** 2026-12-16
 - **Related:** ADR-0002 (job queue; this ADR answers its follow-up "several scheduler processes on
   one store" and decides about "checkpointed campaign steps"), `docs/architecture/SCHEDULER.md`.
@@ -172,8 +173,104 @@ crashed worker resumes. We defer them:
   `schedule/<name>.lock`, `keys/keys.lock`, `watch/watch.lock`, and `.weekly.lock` in the weekly
   report directory. None is part of a pack (tested: the period pack of a store written by three
   concurrent `emctl demo --store` runs verifies and contains no lock file).
-- A ledger append now re-reads and re-verifies the whole ledger under the lock. Measured on the
-  development container (2026-12-16): about 0.34 s per append on a 5,000-entry ledger (the
-  replay dominates); at today's daily cadence with three streams that is about four and a half
-  years of entries. Acceptable next to runs that take seconds to minutes. If it matters, cache
-  the verified prefix (its byte length and SHA-256) and replay only the new entries.
+- A ledger append re-reads the ledger under the lock but verifies only the bytes added since this
+  process last verified it (addendum below). Measured on the development container
+  (2026-12-16, `BenchmarkLedgerFileAppend5000`): about **6 ms** per append on a 5,000-entry
+  (3.2 MB) ledger, against about 0.49 s when every append replays the whole ledger (the first
+  version of this ADR measured 0.34 s on a ledger whose entries were not recorded). The first
+  append of a process, and any append after the check below fails, still verifies the whole
+  ledger (about 0.48 s at 5,000 entries).
+
+## Addendum (2026-12-16): incremental verification of locked appends
+- **Status:** Accepted (delegated, ADR-0000; not a GATE). Implemented in `drift.LedgerFile`.
+
+### Problem
+Every append ran `ReadJSONL` over the whole file (hash check and replay of every entry, about
+0.34 s of the 0.49 s at 5,000 entries) and then `SaveFile`, which serialised every entry again
+(about 0.15 s). Both are JSON work per entry, so the cost grew with the ledger, not with the
+append.
+
+### How to know the verified prefix is unchanged
+| Check | Sound? | Cost per append |
+|---|---|---|
+| (1) Size, the head entry's line, modification time and inode | **No.** An in-place rewrite of the same size keeps the inode, and `utimes(2)` restores the mtime (the tests do exactly this). ctime cannot be set from user space, but file timestamps are taken from a coarse clock, so two writes within one tick can share it, and inode numbers are reused once a renamed-over file is freed | O(1) |
+| (2) SHA-256 of the file's first *size* bytes, against the digest kept after the last verification | **Yes**, assuming SHA-256 collision resistance, the assumption the hash chain, manifests and signatures already make | O(bytes): 1.8 ms for 3.2 MB here (SHA-NI) |
+| (3) Keep the prefix bytes in memory and compare them | Yes, without any assumption | O(bytes), faster, but a second copy of the ledger stays in memory |
+| (4) Append in place (`O_APPEND`) instead of writing a new file and renaming it | — | O(new entries) to write, but readers could see a half-written last line, and a crash would leave a torn line that every reader refuses. Gives up the "old or new file, never a partial one" property this ADR relies on |
+
+**Decision: (2), with the atomic rename kept.** A metadata check (1) is not used even as a fast
+path: it cannot be sound, and (2) costs about 1.8 ms.
+
+### Design
+- After every successful change `LedgerFile` keeps, in memory, the **verified prefix**: the
+  replayed ledger (entries and tracker), its length in bytes and the SHA-256 of those bytes.
+  Invariant: the bytes are exactly the canonical serialisation of the cached entries
+  (`WriteJSONL`), and the cached ledger is what `ReadJSONL` returns for them.
+- The next change, under the lock, reads the file. If it is at least as long as the prefix and
+  the SHA-256 of its first *size* bytes equals the digest, only the bytes after them are verified:
+  `readEntries` (the loop `ReadJSONL` itself runs) continues the cached replay line by line, and
+  the new lines must be canonical. **Anything else** (shorter file, different digest, a new line
+  that does not verify or is not canonical) drops the cache and runs the full `ReadJSONL` as
+  before, which then refuses or accepts the file exactly as it did, with the same error.
+- Entries a change appends are serialised canonically and verified by the same continuation
+  (hash, chain, replay) against the cached state **before** they are written. The new file is the
+  bytes just verified plus the new lines (unique temporary file, `fsync`, rename, as before); the
+  hasher continues over the new lines, so the digest costs nothing extra.
+- The cached state is never handed out: the update function gets its own copy of the entry slice
+  and a deep copy of the tracker (`Tracker.Clone`), and `Update` returns another copy.
+- An empty ledger is never cached (`ReadJSONL` takes the policy from the first entry); reading an
+  empty file costs nothing anyway.
+- The first read by a process is a full verification; it also serialises the ledger once to check
+  that the file is canonical (a non-canonical but valid file is not cached; the next save writes
+  the canonical form, as `SaveFile` always did).
+- **Readers outside `LedgerFile` do not change:** `emverify`, `emctl bundle`, the API, alerts,
+  the weekly report and every other reader still run the full `ReadJSONL`. What a verifier checks
+  is unchanged.
+
+### Why it is sound
+1. `ReadJSONL` checks lines in order, each only against the state the lines before it left. The
+   cached prefix ends with a newline, so `ReadJSONL(P‖T)` is `readEntries(ReadJSONL(P), T)`.
+2. If the SHA-256 of the file's first *size* bytes equals the digest of P, those bytes are P, so
+   the cached state is what a full read of them gives, and extending it with T gives exactly the
+   full verification of the file. Errors are reported by the full read the fallback runs.
+3. The check that the file still extends the entries this process saw (`ErrLedgerRewritten`) is
+   unchanged and runs on that result.
+4. The saved file is byte for byte what the previous implementation wrote (canonical
+   serialisation of all entries); the property test compares it after every step.
+5. One difference, a stricter one: entries that would not replay to themselves are now refused
+   before they are saved. Before, they were saved and left a ledger no reader accepts (example
+   in `TestLedgerFileRefusesEntriesThatDoNotReplay`: an empty, non-nil configuration fingerprint).
+6. The update function and callers can change only copies. What remains outside the guarantee is
+   in-process code that breaks `Update`'s documented contract by writing through maps or
+   pointers inside existing entries; that is not a change to the file, and any full reader would
+   refuse an entry it caused.
+
+### Tests (`internal/drift/ledgerfile_incremental_test.go`)
+- Property: two writers, random sequences of appends, multi-entry updates, refused appends
+  (backfills, overlapping gaps), failed updates and reads; after every step the cached state and
+  the returned ledger equal the full replay by deep equality and the file is canonical; each
+  writer verifies the whole file at most once.
+- Refused as before: a rewritten ledger and a truncated one (existing test); an earlier entry
+  edited in place with the same size, same inode and the mtime restored; a different valid
+  history of the same size written in place with the mtime restored (`ErrLedgerRewritten`); an
+  edited entry in another writer's tail; a garbage line and an entry with a wrong hash appended by
+  someone else. A valid non-canonical tail falls back to the full verification.
+- The concurrency tests (goroutines, shared `LedgerFile`, four processes) pass with `-race`.
+
+### Measured
+Development container, 2026-12-16: Go 1.24.7, 4 vCPU Intel Xeon with SHA-NI, ext4 mounted
+`nobarrier`. `go test -run '^$' -bench LedgerFile ./internal/drift`; entries of about 630 bytes
+(three streams, configuration fingerprint, manifest digest, findings).
+
+| Ledger | Before (full verification per append) | After (incremental) |
+|---|---|---|
+| 1,000 entries (0.64 MB) | — | 2.8 ms |
+| 5,000 entries (3.2 MB) | 488 ms (505 ms at commit `88b7fed`, before this change) | 5.7 ms |
+| 20,000 entries (12.6 MB) | — | 23 ms |
+| First read of 5,000 entries by a process | 342 ms (`LoadFile`) | 478 ms (`OpenLedgerFile`; includes the canonical check) |
+
+The remaining per-append cost grows with the file's **bytes** (read, SHA-256, copy into the new
+file, `fsync`), about 1 ms per MB here, no longer with per-entry JSON work. The `fsync` of the
+whole file was already there before. How much `fsync` costs on a production disk rather than this
+`nobarrier` mount is **UNVERIFIED**. Revisit (option 4 with a recovery rule for a torn last line,
+or segment files) only if ledgers reach tens of megabytes.

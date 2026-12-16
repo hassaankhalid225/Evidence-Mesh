@@ -169,9 +169,13 @@ the state file keeps only the stream state (no `queue` key). Everything else sta
   that process's state file, so `--worker` needs `--queue-dsn-env`. The operating system releases
   the lock when the process ends, crash included; lock files are never deleted.
 - **Ledger lock.** Every run and gap is appended through `drift.LedgerFile`: lock
-  `<store>/ledger.jsonl.lock`, read and fully verify the ledger, check it still extends the last
+  `<store>/ledger.jsonl.lock`, read and verify the ledger, check it still extends the last
   entry this process saw (else refuse: the ledger was replaced or rewritten), append, save
   atomically, unlock. `emctl demo --store` does the same, so it can run beside a scheduler.
+  Verification is incremental (ADR-0014 addendum): when the SHA-256 of the bytes this process
+  verified last is unchanged, only the entries added since are verified, so an append costs
+  about 6 ms on a 5,000-entry ledger instead of about 0.5 s; otherwise the whole ledger is
+  verified as before. Readers (`emverify`, `emctl bundle`, the API) always verify it whole.
 - **Other shared files.** Packs are written into a uniquely named `runs/.pending-<set>-<random>`
   directory; the first signing key and the development TSA are created under
   `<store>/keys/keys.lock`; alert delivery holds `alerts.state.json.lock`, a watcher poll holds

@@ -259,6 +259,12 @@ versioning: [SemVer](https://semver.org/).
   - checkpointed campaign steps are deferred (ADR-0014).
 
 ### Changed
+- A locked ledger append (`drift.LedgerFile`) verifies only the entries added since the process
+  last verified the ledger, after checking the SHA-256 of the bytes it verified then; any
+  mismatch falls back to the full verification, which refuses the same tampered ledgers as
+  before. About 6 ms instead of about 0.49 s per append on a 5,000-entry ledger
+  (`BenchmarkLedgerFileAppend5000`). Appended entries are verified against the replayed ledger
+  before they are saved. Readers and verifiers are unchanged (ADR-0014 addendum).
 - On platforms without `flock(2)` in Go's standard library (Windows among them), emctl refuses
   the writes that now need a lock (`schedule`, `demo --store/--ledger`, `alerts`, `watch
   poll|link`, creating a key directory) instead of running them unprotected (ADR-0014).
