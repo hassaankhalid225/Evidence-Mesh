@@ -123,6 +123,16 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if err != nil {
 		return err
 	}
+	if *storeDir != "" {
+		if *ledgerPath != "" {
+			return errors.New("use either --store or --ledger, not both")
+		}
+		// A set used in a signed run is immutable (PRD FR-FIX-04): register every set before
+		// anything is seeded or signed, and stop if one changed under a registered version.
+		if err := registerInStore(ctx, *storeDir, sets, stdout); err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(*out, 0o750); err != nil {
 		return err
 	}

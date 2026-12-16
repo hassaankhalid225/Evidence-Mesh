@@ -4,6 +4,7 @@
 //	emctl keygen   --out DIR [--tsa-url URL]
 //	emctl keys     show|init|rotate|revoke --dir DIR [...]
 //	emctl fixtures validate [--tenant-domain D] [--allow-number N] PATH... | schema
+//	emctl fixtures register (--store DIR | --registry-dsn-env NAME) PATH... | list (--store DIR | --registry-dsn-env NAME) [--json]
 //	emctl demo     [--fixtures DIR] [--out DIR] [--drift PROFILE] [--key FILE] [--tsa-url URL] [--ledger FILE | --store DIR]
 //	emctl defects  [--fixtures DIR] [--out DIR] [--trials N] [--min-rate 0.95]
 //	emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339]
@@ -49,7 +50,7 @@ func commands() []command {
 		{"version", "print version", cmdVersion},
 		{"keygen", "create an Ed25519 publisher key directory with a signed key history (refuses to overwrite)", cmdKeygen},
 		{"keys", "show, start, rotate or revoke keys in a key directory's signed history", cmdKeys},
-		{"fixtures", "validate fixture files: emctl fixtures validate PATH...", cmdFixtures},
+		{"fixtures", "validate, register or list fixture sets: emctl fixtures validate|register|list|schema", cmdFixtures},
 		{"profiles", "list simulated provider behaviour profiles (for demo --drift)", cmdProfiles},
 		{"demo", "offline end-to-end run: seed -> plan -> collect -> reconcile -> signed pack", cmdDemo},
 		{"defects", "run the seeded defect suite and report detection metrics", cmdDefects},
