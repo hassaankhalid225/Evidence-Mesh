@@ -38,13 +38,13 @@ for (const [file, title, navLabel] of PAGES) {
       // The style sheet applied under the page's own CSP (it would not if its hash were wrong).
       const header = page.locator("header.site");
       const bg = await header.evaluate((el) => getComputedStyle(el).backgroundColor);
-      expect(bg).toBe("rgb(246, 247, 249)"); // --em-surface, light
+      expect(bg).toBe("rgb(247, 248, 250)"); // --em-surface, light (#f7f8fa)
       await expect(page.locator("script")).toHaveCount(0);
       await expectNoSeriousA11yViolations(page, `${file}, light`);
 
       await page.emulateMedia({ colorScheme: "dark" });
       const bgDark = await header.evaluate((el) => getComputedStyle(el).backgroundColor);
-      expect(bgDark).toBe("rgb(18, 25, 38)"); // --em-surface, dark
+      expect(bgDark).toBe("rgb(20, 28, 43)"); // --em-surface, dark (#141c2b)
       await expectNoSeriousA11yViolations(page, `${file}, dark`);
       expect(errors, "console errors").toEqual([]);
     });

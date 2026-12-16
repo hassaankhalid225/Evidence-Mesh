@@ -125,7 +125,7 @@ export const inputClass =
 export const labelClass = "text-xs font-semibold text-fg";
 
 const buttonBase =
-  "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md px-3.5 py-1.5 text-sm no-underline transition-colors disabled:cursor-not-allowed disabled:opacity-60";
+  "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md px-3.5 py-1.5 text-sm no-underline disabled:cursor-not-allowed disabled:opacity-60";
 export const buttonClass = `${buttonBase} border border-accent bg-accent font-semibold text-accent-fg shadow-card hover:opacity-90`;
 export const secondaryButtonClass = `${buttonBase} border border-border-strong bg-bg font-medium text-fg hover:bg-surface-2`;
 /** A small icon-and-text button for toolbars (at least 32 px tall: WCAG 2.5.8 asks 24). */
