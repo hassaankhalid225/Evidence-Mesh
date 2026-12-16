@@ -297,6 +297,11 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   output are locked or uniquely named too. Uses `flock(2)` from the standard library: Linux and
   macOS only. On Windows the commands that write a store now refuse to run (`emverify` and
   read-only commands still work); whether `flock` holds over NFS/SMB is `UNVERIFIED`.
+- **Public demo on Vercel** (ADR-0015, `scripts/vercel-demo.sh`, `deploy/vercel/`): the real
+  API and web app over a simulated run store (a week of runs, one drift suspected → confirmed →
+  resolved), public keys only, a "simulated data" banner on every page; the demo server refuses
+  any non-`sim/` stream or private key. Staged and run locally; the first Vercel deploy needs the
+  founder's Vercel token.
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).

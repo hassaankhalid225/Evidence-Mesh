@@ -307,6 +307,7 @@ inspection. That is the claim; no stronger claim may be made in sales or packs.
 | R16 | Compromised identity provider can sign in as any allowed subject | Low | High | Customer | Allow-list, audit log, 12 h session cap; use the IdP the customer already trusts (§3.8b) |
 | R17 | The roles file and the token file are unsigned configuration: whoever can write them holds every right | Low | High | Operator | File permissions (0600, operator-owned), configuration management; fail closed on a broken file; audit log and in-app role management planned (§3.8c) |
 | R18 | Store on a network filesystem or on Windows: `flock(2)` may not exclude other hosts (NFS emulation **UNVERIFIED**), and Windows has no `flock` in Go's standard library | Low | High | Operator | Keep run stores on a local filesystem; emctl refuses lock-guarded writes where `flock` is missing (ADR-0014); Windows lock (`LockFileEx`) once a Windows CI runner exists |
+| R19 | The public demo (ADR-0015) is unauthenticated: if it were ever given a real store, that data would be public | Low | High | Founder | The demo server refuses any ledger entry outside `sim/...` streams and any private key in the store; the deploy script copies public keys only and checks the staged project; no flag points the demo at another store |
 
 ## 6. Review
 

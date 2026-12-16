@@ -5,6 +5,7 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- Public demo on Vercel (ADR-0015): `scripts/vercel-demo.sh` stages a read-only demo (the real API and web app over a simulated run store, public keys only, a "simulated data" banner) and deploys it with `--deploy`; `deploy/vercel/server` refuses any non-simulated stream or private key.
 - Project brief, Phase 0 research, product concept and PRD, ADR-0000…0005, GATE log.
 - Fixture Definition Language v1 and three simulated fixture sets (mail, chat, files).
 - Simulated provider with switchable behaviour regressions.
