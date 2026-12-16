@@ -5,6 +5,15 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Compare any two runs' configuration** (PRD FR-EVD-04) in the web app: `/runs/compare?a=&b=`
+  shows every configuration fingerprint component of both runs side by side with its hash, which
+  components changed or are recorded for one run only, and the changed values as a line diff.
+  Reached by ticking two runs on the Runs page, from a run page ("Compare with another run") or
+  from a drift issue's configuration section. Components are compared generically, so components
+  added to the fingerprint later are shown by name and hash. E2E: `web/e2e/compare.spec.ts`.
+- API: the run detail's manifest summary gains `configurationComponents` (name, SHA-256,
+  `described`, `detail`): the value a component hashes is given only when its canonical JSON
+  hashes to the recorded component hash; an unknown component is listed with `described: false`.
 - Rule set **`rs-1.4.0`** (PRD FR-ENG-04): documented **listing caps** are known limitations. A
   registry cap of behaviour `listing` generates a COMP-001 limitation (`limits.CapLimitation`) with
   the cap's ID, kind, source, access date and `beyondListingPosition` = its number; a `page` cap
