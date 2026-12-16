@@ -161,6 +161,9 @@ a failure is printed and retried later, and never stops test collection.
   Monday (UTC). The output line is
   `weekly   2026-W50: … drift detected, … under confirmation, … not tested -> …html`
   (`WEEKLY_REPORT.md`).
+- `--weekly-email-to ADDRS` (with `--weekly-out`) then emails that report once, PDF and JSON
+  attached, over the `--alert-email-from` / `--alert-smtp-*` settings; the send is recorded in
+  `weekly-<week>.sent.json` (`WEEKLY_REPORT.md` §6).
 
 ## 7. What is not built yet
 

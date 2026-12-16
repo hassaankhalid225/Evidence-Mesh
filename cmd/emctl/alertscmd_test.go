@@ -149,14 +149,29 @@ func TestScheduleChatAlerts(t *testing.T) {
 
 // `emctl alerts --email-to` sends one message per alert to every recipient through the SMTP
 // server (here a plain-text loopback responder, which the sink allows only on loopback).
-func TestAlertsEmail(t *testing.T) {
+// plainSMTP is a loopback SMTP responder without TLS (allowed to loopback only). It records the
+// messages and the number of RCPT commands.
+type plainSMTP struct {
+	addr  string
+	mu    sync.Mutex
+	rcpts int
+	msgs  []string
+}
+
+func (s *plainSMTP) received() (msgs []string, rcpts int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.msgs...), s.rcpts
+}
+
+func startPlainSMTP(t *testing.T) *plainSMTP {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = ln.Close() }()
-	var mu sync.Mutex
-	var rcpts, msgs int
+	t.Cleanup(func() { _ = ln.Close() })
+	s := &plainSMTP{addr: ln.Addr().String()}
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -175,19 +190,24 @@ func TestAlertsEmail(t *testing.T) {
 					switch strings.ToUpper(strings.Fields(l + " x")[0]) {
 					case "DATA":
 						_, _ = io.WriteString(c, "354 send\r\n")
-						for l != ".\r\n" {
+						var b strings.Builder
+						for {
 							if l, err = r.ReadString('\n'); err != nil {
 								return
 							}
+							if l == ".\r\n" {
+								break
+							}
+							b.WriteString(l)
 						}
-						mu.Lock()
-						msgs++
-						mu.Unlock()
+						s.mu.Lock()
+						s.msgs = append(s.msgs, b.String())
+						s.mu.Unlock()
 						_, _ = io.WriteString(c, "250 queued\r\n")
 					case "RCPT":
-						mu.Lock()
-						rcpts++
-						mu.Unlock()
+						s.mu.Lock()
+						s.rcpts++
+						s.mu.Unlock()
 						_, _ = io.WriteString(c, "250 ok\r\n")
 					case "QUIT":
 						_, _ = io.WriteString(c, "221 bye\r\n")
@@ -199,19 +219,22 @@ func TestAlertsEmail(t *testing.T) {
 			}(c)
 		}
 	}()
+	return s
+}
+
+func TestAlertsEmail(t *testing.T) {
+	srv := startPlainSMTP(t)
 	dir := t.TempDir()
 	spec := writeSpec(t, dir, "drifted", chatDrifted)
 	store := filepath.Join(dir, "store")
 	if code, _, e := runCLI("schedule", "--spec", spec, "--store", store, "--once", "--now", "2026-12-15T09:00:00Z"); code != 0 {
 		t.Fatal(e)
 	}
-	code, out, e := runCLI("alerts", "--store", store, "--email-to", "dfir@lab.example, qa@lab.example", "--email-from", "alerts@lab.example", "--smtp-addr", ln.Addr().String())
+	code, out, e := runCLI("alerts", "--store", store, "--email-to", "dfir@lab.example, qa@lab.example", "--email-from", "alerts@lab.example", "--smtp-addr", srv.addr)
 	if code != 0 || !strings.Contains(out, "ALERT") {
 		t.Fatalf("alerts: %d %s\n%s", code, e, out)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if msgs == 0 || rcpts != 2*msgs {
-		t.Errorf("%d messages, %d recipients", msgs, rcpts)
+	if msgs, rcpts := srv.received(); len(msgs) == 0 || rcpts != 2*len(msgs) {
+		t.Errorf("%d messages, %d recipients", len(msgs), rcpts)
 	}
 }

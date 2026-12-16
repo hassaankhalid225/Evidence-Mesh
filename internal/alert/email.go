@@ -101,6 +101,25 @@ func (e *Email) Send(ctx context.Context, a Alert) error {
 	if err != nil {
 		return err
 	}
+	return e.deliver(ctx, msg)
+}
+
+// SendMail sends m (with its attachments) to the configured recipients, over the same TLS and
+// authentication rules as alerts. It is used for the Weekly Drift Report.
+func (e *Email) SendMail(ctx context.Context, m Mail) error {
+	msg, err := MailMessage(m, e.cfg.From, e.cfg.To, e.now())
+	if err != nil {
+		return err
+	}
+	return e.deliver(ctx, msg)
+}
+
+// Recipients returns the number of configured recipients.
+func (e *Email) Recipients() int { return len(e.cfg.To) }
+
+// deliver sends one rendered message over SMTP. Errors never contain the password.
+func (e *Email) deliver(ctx context.Context, msg []byte) error {
+	var err error
 	ctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
 	defer cancel()
 	tlsConf := &tls.Config{ServerName: e.host, MinVersion: tls.VersionTLS12}

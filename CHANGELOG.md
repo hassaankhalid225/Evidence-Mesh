@@ -125,6 +125,12 @@ versioning: [SemVer](https://semver.org/).
   `emctl weekly` and `emctl schedule --weekly-out` also write `weekly-<week>.pdf`;
   `emctl report --pdf` writes the run or period report as PDF next to the HTML and prints its
   SHA-256. Not PDF/A yet (fonts not embedded).
+- Weekly Drift Report by email (FR-ALR-04): `emctl weekly --email-to` and `emctl schedule
+  --weekly-email-to` send the report with the PDF and JSON attached (the files on disk; the PDF must
+  render from the JSON or nothing is sent), a plain-text summary with the SHA-256 of each
+  attachment and the ledger head hash, and a Message-ID derived from the report. The scheduler sends
+  each week once and records it in `weekly-<week>.sent.json`. New `alert.MailMessage` (deterministic
+  MIME multipart) and `Email.SendMail`, over the alert email transport.
 
 ### Changed
 - After downtime the scheduler runs the latest due slot (not the oldest) and records the slots
