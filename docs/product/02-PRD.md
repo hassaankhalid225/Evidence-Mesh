@@ -241,7 +241,7 @@ needed. Milestones per brief §8.
 | F-EVD-07 | `emverify` offline verifier + manual verification procedure | Must | M3 | Built (`cmd/emverify`, `VERIFYING_EVIDENCE.md`) |
 | F-EVD-08 | Transparency-log anchoring (Rekor or self-hosted) | Could | post-M8 | Not built |
 | F-EVD-09 | Customer templates: end-user requirements, 24.13 statement, impact assessment, reviewer attestation | Must | M3 | Built (`emctl templates`; not yet opened in Word) |
-| F-EVD-10 | Key management: KMS-backed signer, public key history page, rotation | Must | M3 (file key), M8 (KMS) | Partly built (file key, signed history, rotation; KMS signer needs AWS account) |
+| F-EVD-10 | Key management: KMS-backed signer, public key history page, rotation | Must | M3 (file key), M8 (KMS) | Partly built (file key, signed history, rotation, key history page in the web app and `emctl public`; KMS signer needs AWS account) |
 | F-EVD-11 | Per-item Merkle inclusion proofs | Should | M3 | Built (`emctl proof`, `emverify --proof`) |
 | F-EVD-12 | Forbidden-terms lint on all generated text | Must | M3 | Built (`internal/wording`) |
 | F-EVD-13 | Long-term evidence archive (30-year retention, re-timestamping plan) | Should | M8 | Not built |
@@ -251,12 +251,12 @@ needed. Milestones per brief §8.
 | F-CLI-01 | `emctl` (fixtures, seed, collect, reconcile, run, report, pack, demo) | Must | M1–M3 | Partly built (no separate `seed`, `collect`, `reconcile`, `run`, `fixtures expand`) |
 | **Web app** |||||
 | F-WEB-01 | Overview (UJ-1) | Must | M7 | Built (Overview matrix) |
-| F-WEB-02 | Drift detail with JSON diff viewer (UJ-2) | Must | M7 | Partly built (no raw provider JSON or request metadata) |
+| F-WEB-02 | Drift detail with JSON diff viewer (UJ-2) | Must | M7 | Built (raw provider JSON and request metadata added 2026-12-18; "from an alert link" waits for alerts that link to the app) |
 | F-WEB-03 | Run explorer (UJ-3) | Must | M7 | Built (Runs, Run, pack ZIP download) |
 | F-WEB-04 | Pack builder (UJ-4) | Must | M7 | Partly built (preview only; generation waits on audit log and KMS) |
 | F-WEB-05 | Alerts and feed settings (UJ-5) | Must | M7 | Partly built (read-only delivery history; no subscription editing or test-send) |
 | F-WEB-06 | Admin (UJ-6) | Must | M7 | Not built (CLI and roles file only) |
-| F-WEB-07 | Light/dark themes, keyboard navigation, WCAG 2.2 AA | Must | M7 | Partly built (themes, axe in tests; no table virtualisation) |
+| F-WEB-07 | Light/dark themes, keyboard navigation, WCAG 2.2 AA | Must | M7 | Partly built (themes, axe in tests, windowed tables; UJ-5 keyboard journey waits for the alert subscription UI) |
 | F-WEB-08 | Public limitations registry and methodology pages | Should | M6 | Partly built (Markdown docs only; no public pages) |
 | **Alerts and feed** |||||
 | F-ALR-01 | Email alerts | Must | M4 | Built (`alert.Email`; no live delivery yet) |
