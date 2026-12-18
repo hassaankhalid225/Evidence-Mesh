@@ -652,6 +652,27 @@ func TestPackJobRestart(t *testing.T) {
 	}
 }
 
+// TestPackJobReaderStartsFirst: an emserver without a pack key over the same store, started
+// before the signing server, does not take the jobs directory, so the signing server still
+// generates (ADR-0024 "One job runner per store").
+func TestPackJobReaderStartsFirst(t *testing.T) {
+	f := newJobFixture(t, nil)
+	if waitJob(t, f.srv, createJob(t, f.srv, testPeriodBody, f.gen...).JobID, f.gen...).State != JobSucceeded {
+		t.Fatal("first job")
+	}
+	if err := f.srv.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	reader := newServer(t, f.ts.root, Options{Now: f.clk.Now, APITokensFile: f.srv.orgs[0].creds.tokens.Path()})
+	if reader.orgs[0].jobs.lock != nil {
+		t.Fatal("a server without a pack key took the jobs directory at start")
+	}
+	signer := newJobFixtureOn(t, f.ts, f.ts.root, nil)
+	if waitJob(t, signer.srv, createJob(t, signer.srv, testPeriodBody, signer.gen...).JobID, signer.gen...).State != JobSucceeded {
+		t.Error("the signing server cannot generate after a reader started first")
+	}
+}
+
 // TestPackJobDeterminism: building the same job twice (same job ID, creation time, store and key)
 // gives a byte-identical archive except for the RFC 3161 token over the index, which carries the
 // TSA's time, serial number and signature (ADR-0024 "Determinism").

@@ -244,11 +244,15 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 			return nil, err
 		}
 		o.runner = s.runner
-		// Take the store's jobs directory now when it exists, so jobs a previous process left
-		// queued or running are marked failed at start (ADR-0024 "Restart").
-		if _, err := o.ownJobs(false); err != nil {
-			s.releaseJobs()
-			return nil, fmt.Errorf("api: organisation %q: pack jobs: %w", o.id, err)
+		// A server with a pack signing key takes the store's jobs directory now when it exists, so
+		// jobs a previous process left queued or running are marked failed at start (ADR-0024
+		// "Restart"). A server without one does not: started first, it would otherwise hold the
+		// directory and leave the signing server over the same store unable to generate.
+		if opts.PackSigner != nil {
+			if _, err := o.ownJobs(false); err != nil {
+				s.releaseJobs()
+				return nil, fmt.Errorf("api: organisation %q: pack jobs: %w", o.id, err)
+			}
 		}
 		s.orgs = append(s.orgs, o)
 		s.byID[o.id] = o
