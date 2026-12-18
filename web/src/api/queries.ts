@@ -4,6 +4,7 @@ import { infiniteQueryOptions, QueryCache, QueryClient, queryOptions, type Query
 import { redirectToLogin } from "../lib/auth";
 import {
   ApiError,
+  admin,
   api,
   type AlertDeliveriesQuery,
   type AuditQuery,
@@ -40,6 +41,10 @@ export const keys = {
   alertDeliveries: (q: AlertDeliveriesQuery) => ["alerts", "deliveries", q] as const,
   // Not computed from the drift ledger: the audit log is the server's own record (ADR-0021).
   audit: (q: PageFilters<AuditQuery>) => ["audit", q] as const,
+  // Administration settings (ADR-0023): not computed from the drift ledger.
+  alertRoutes: ["admin", "alert-routes"] as const,
+  grants: ["admin", "grants"] as const,
+  roles: ["admin", "roles"] as const,
 };
 
 export const healthQuery = () => queryOptions({ queryKey: keys.health, queryFn: ({ signal }) => api.health(signal) });
@@ -113,6 +118,14 @@ export const auditQuery = (q: PageFilters<AuditQuery>) =>
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.nextCursor ?? null,
   });
+
+/** Alert routes (alerts:admin), without secrets; 403 and 404 not-configured are expected answers. */
+export const alertRoutesQuery = () =>
+  queryOptions({ queryKey: keys.alertRoutes, queryFn: ({ signal }) => admin.alertRoutes(signal) });
+/** External Auditor grants (auditors:grant), never their tokens. */
+export const grantsQuery = () => queryOptions({ queryKey: keys.grants, queryFn: ({ signal }) => admin.grants(signal) });
+/** The roles file, read only (users:admin). */
+export const rolesQuery = () => queryOptions({ queryKey: keys.roles, queryFn: ({ signal }) => admin.roles(signal) });
 
 /** Problems after which no response computed from the drift ledger may be shown any more. */
 const LEDGER_FATAL = new Set(["ledger-unverified"]);

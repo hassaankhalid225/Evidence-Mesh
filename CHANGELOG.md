@@ -27,6 +27,14 @@ versioning: [SemVer](https://semver.org/).
   - **Fixture registry:** `POST /api/v1/fixtures` (`scenarios:request`; 201 new, 200 unchanged,
     `409 immutable`) and `GET /api/v1/fixtures/{name}/{version}`.
   - **Roles view:** `GET /api/v1/admin/roles` (`users:admin`, read only).
+  - **Web app:** Settings → Administration (`/admin`, F-WEB-06) with a section per area, each
+    shown only with its permission (grants, alert routes, signing keys link, audit log and export
+    link, read-only roles view); `/admin/alert-routes` (create, edit with `If-Match`, delete and
+    test-send after a confirmation dialog, labelled fields with hints) and `/admin/grants` (new
+    grant token shown once with a Copy button, revoke after confirmation). Every write sends the
+    session's CSRF token and its own `Idempotency-Key`. Vitest tests per page; a Playwright spec
+    (`web/e2e/admin.spec.ts`) drives the alert routes page against a real `emserver` and a local
+    receiver that checks the test alert's HMAC, then reads the audit log.
   - No new permission: each route uses the PRD matrix row that already describes it.
   - Routes: 31 → 43. OpenAPI, API.md, ADR-0013 tables, THREAT_MODEL §3.8f and R24 updated. The
     contract test now sends writes with bodies; a write may declare 201/204 instead of 200.

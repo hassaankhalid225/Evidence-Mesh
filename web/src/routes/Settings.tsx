@@ -1,12 +1,14 @@
 // Settings: how this dashboard looks and behaves for the person using it. Every choice is kept in
 // this browser only (localStorage) and is never sent to the server; nothing here changes test
 // results, the ledger or what other people see.
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { meQuery } from "../api/queries";
 import type { ReactNode } from "react";
 import { Empty, PageHeader, Section, secondaryButtonClass } from "../components/Page";
 import { clearHiddenColumns } from "../lib/columns";
 import { browserTimeZone, formatLocal, formatUTC, zoneOffsetNow } from "../lib/format";
-import { NAV_ITEMS } from "../lib/nav";
+import { ADMIN_PERMS, NAV_ITEMS } from "../lib/nav";
 import {
   PAGE_SIZES,
   REFRESH_INTERVALS,
@@ -154,6 +156,24 @@ function SavedViewsList() {
   );
 }
 
+/** Settings → Administration: offered only to callers with an administration permission. */
+function AdministrationLink() {
+  const me = useQuery(meQuery());
+  const perms = me.data?.permissions ?? [];
+  if (!ADMIN_PERMS.some((p) => perms.includes(p))) return null;
+  return (
+    <Section
+      title="Administration"
+      id="settings-admin"
+      description="Server settings that affect everyone: auditor grants, alert routes, signing keys, the audit log and roles. Changes there are recorded in the audit log."
+    >
+      <Link to="/admin" className={secondaryButtonClass}>
+        Open Administration
+      </Link>
+    </Section>
+  );
+}
+
 export function SettingsPage() {
   const prefs = usePrefs();
   const zone = browserTimeZone();
@@ -286,6 +306,8 @@ export function SettingsPage() {
       >
         <SavedViewsList />
       </Section>
+
+      <AdministrationLink />
     </>
   );
 }

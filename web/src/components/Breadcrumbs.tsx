@@ -14,6 +14,8 @@ export function crumbsFor(pathname: string): Crumb[] {
   const label = (to: NavPath) => NAV_ITEMS.find((n) => n.to === to)?.label ?? to;
   const page = NAV_ITEMS.find((n) => n.to === pathname);
   if (pathname === "/") return [{ label: label("/") }];
+  // The Administration area's own pages sit under it.
+  if (page && pathname.startsWith("/admin/")) return [{ label: label("/admin"), to: "/admin" }, { label: page.label }];
   if (page) return [{ label: page.label }];
   if (pathname === "/drift/issue") return [{ label: label("/drift"), to: "/drift" }, { label: "Drift issue" }];
   const run = /^\/runs\/([^/]+)$/.exec(pathname);

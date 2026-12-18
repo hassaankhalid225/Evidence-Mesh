@@ -541,13 +541,41 @@ export interface paths {
          *     `emctl demo --store` and `emctl schedule` register their fixture sets before the first
          *     run (and `emctl fixtures register` by hand), and a registered version is immutable: the same
          *     name and version with other content is refused, so a changed set needs a new
-         *     `metadata.version`. This operation only reads; there is no registration endpoint yet.
+         *     `metadata.version`. `POST /api/v1/fixtures` registers a version through the API.
          *     A registry file that does not read as valid entries with unique (name, version) gives 503
          *     `fixture-registry-unverified`, and nothing of it is served. The registry guards against
          *     reusing a version; the evidence is each signed run manifest, which commits to the
          *     fixture's name, version and both hashes.
          */
         get: operations["listFixtures"];
+        put?: never;
+        /**
+         * Register a fixture set version with its canonical hashes (FR-FIX-04)
+         * @description Registers one fixture set version, with the two hashes `emctl fixtures register` computes
+         *     (the server does not see the fixture set itself and cannot recompute them). A new version
+         *     answers `201`; the same name and version with the same hashes answers `200` and changes
+         *     nothing; the same name and version with other content answers `409` with problem type
+         *     `immutable` and the registry is unchanged (a changed set needs a new `metadata.version`).
+         *     Needs `scenarios:request` (PRD "Request new scenario": Owner, Admin, Quality Reviewer,
+         *     Analyst); no API token scope grants it. A write (ADR-0023): see `X-CSRF-Token` and
+         *     `Idempotency-Key`. Audited as `fixture.register` with the SHA-256 of the entry.
+         */
+        post: operations["registerFixture"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fixtures/{name}/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One registered fixture set version */
+        get: operations["getFixture"];
         put?: never;
         post?: never;
         delete?: never;
@@ -798,6 +826,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/alerts/routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The alert routes (F-WEB-05), without their secrets
+         * @description The routes of the server's alert routes file (`emserver --alert-routes FILE`, or
+         *     `alertRoutes` in the organisations file), sorted by name. Secrets are write-only: a
+         *     webhook URL is shown only as `urlFingerprint` and `urlLast4`; a webhook's signing secret
+         *     and a chat webhook URL live in environment variables on the server and only the variable
+         *     names are shown. Each route carries the `etag` that `If-Match` must name to change or
+         *     delete it. Needs `alerts:admin` (ADR-0013 "Manage subscriptions"). `404 not-configured`
+         *     when the server manages no routes file.
+         */
+        get: operations["listAlertRoutes"];
+        put?: never;
+        /**
+         * Create an alert route
+         * @description Adds a route to the routes file (written atomically under a lock; the file stays readable
+         *     by `emctl alerts --routes` and `emctl schedule`, which read it when they start). The API is
+         *     stricter than the file: a webhook URL must be `https` (plain `http` only to a loopback
+         *     address, and only with `--alert-allow-loopback-webhooks`), and the environment variables a
+         *     route names (`webhook.secretEnv`, `chat.urlEnv`) must start with `EVIDENCEMESH_ALERT_`, so
+         *     that a route cannot point at another of the server's secrets. The response never contains
+         *     the webhook URL. `409 conflict` when a route has that name. Needs `alerts:admin`.
+         *     Audited as `alerts.route-create` with the SHA-256 of the route's secret-free view.
+         */
+        post: operations["createAlertRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/routes/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One alert route, without its secrets */
+        get: operations["getAlertRoute"];
+        /**
+         * Replace an alert route (needs If-Match)
+         * @description Replaces the route's filter and destination. `If-Match` must name the route's current
+         *     `ETag` (`428 precondition-required` without it, `412 precondition-failed` when the route
+         *     changed since it was read). The body's `name` must be absent or equal to the path's (a
+         *     route cannot be renamed). A webhook's `url` is write-only: leave it out to keep the stored
+         *     one. Needs `alerts:admin`. Audited as `alerts.route-update` with the before and after
+         *     SHA-256.
+         */
+        put: operations["updateAlertRoute"];
+        post?: never;
+        /**
+         * Delete an alert route (needs If-Match)
+         * @description Removes the route. `If-Match` as for `updateAlertRoute`. Needs `alerts:admin`. Audited as
+         *     `alerts.route-delete` with the SHA-256 of the removed route.
+         */
+        delete: operations["deleteAlertRoute"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/routes/{name}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a clearly marked delivery-test alert to the route's destination
+         * @description Sends one alert of kind `test` and severity `info` ("Delivery test from EvidenceMesh … It
+         *     carries no test result") to the route's destination, once, bypassing the route's filter,
+         *     and records it in the delivery history (`GET /api/v1/alerts/deliveries`). A webhook is
+         *     signed as every alert is (with the secret in the route's `secretEnv`, default
+         *     `EVIDENCEMESH_ALERT_SECRET`). The answer is `200` whether or not the destination accepted
+         *     it: `outcome` says which, and `error` (redacted: no URL, no secret) why not. Email routes
+         *     cannot be tested from the server (it has no SMTP settings): `outcome: failed`,
+         *     `errorClass: not-configured`; use `emctl alerts --test`. Needs `alerts:admin`. Audited as
+         *     `alerts.route-test` (before = after: nothing is changed).
+         */
+        post: operations["testAlertRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/audit": {
         parameters: {
             query?: never;
@@ -855,6 +979,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * External Auditor grants (F-ADM-08), without their tokens
+         * @description Every grant in the server's grants file (`emserver --auditor-grants`), active, expired
+         *     and revoked, sorted by name, with `status` at the server's clock now. A grant token is
+         *     never shown again after creation: only the first 16 hex digits of its stored SHA-256.
+         *     Needs `auditors:grant` (PRD "Grant auditor access": Owner, Admin, Quality Reviewer); no
+         *     API token scope grants it. `404 not-configured` without a grants file.
+         */
+        get: operations["listAuditorGrants"];
+        put?: never;
+        /**
+         * Grant an External Auditor read access to named runs
+         * @description Creates a grant for a signed-in person (`subject` or `email`; it opens runs only while
+         *     the roles file gives that person the role `External Auditor`) or a new grant token
+         *     (`token: true`). Every run named must be in the
+         *     ledger. The token is in this response only (`201`) and is never stored or shown again;
+         *     a replay of the same `Idempotency-Key` answers without it. `409 conflict` when a grant
+         *     has that name (names are kept after revocation). Needs `auditors:grant`. Audited as
+         *     `grant.create` with the SHA-256 of the grant as stored (the token's hash, never the token).
+         */
+        post: operations["createAuditorGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/grants/{name}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke an External Auditor grant
+         * @description Revokes the grant now: its token stops working on the next request and its holder's
+         *     access to the grant's runs ends. `404` for an unknown grant, `409 conflict` when it was
+         *     already revoked. No body. Needs `auditors:grant`. Audited as `grant.revoke`.
+         */
+        post: operations["revokeAuditorGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The roles file and each role's permissions (read only)
+         * @description Who has which role in the server's roles file, and what each role grants (ADR-0013 §1,
+         *     PRD §9.11). Read only: the roles file is edited on the server. Needs `users:admin` (PRD
+         *     "Manage users and roles": Owner, Admin), which only a roles file gives; no API token scope
+         *     grants it.
+         */
+        get: operations["getRoles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -884,7 +1087,7 @@ export interface components {
             method: string;
             /** @description The route template, e.g. /api/v1/runs/{runId}; absent when no route matched. */
             route?: string;
-            /** @description The IDs the path named, by wildcard name (`runId`); a value of the wrong form is `(invalid)`. */
+            /** @description The IDs the path named, by wildcard name (`runId`, `name`, `version`); a value of the wrong form is `(invalid)`. */
             resources?: {
                 [key: string]: string;
             };
@@ -895,6 +1098,7 @@ export interface components {
             status: number;
             outcome: components["schemas"]["AuditOutcome"];
             requestId?: string;
+            change?: components["schemas"]["AuditChange"];
         };
         AuditPage: {
             organisation: string;
@@ -935,7 +1139,7 @@ export interface components {
              * Format: uri
              * @enum {string}
              */
-            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/forbidden" | "https://evidencemesh.io/problems/ledger-changed" | "https://evidencemesh.io/problems/pack-too-large" | "https://evidencemesh.io/problems/fixture-registry-unverified" | "https://evidencemesh.io/problems/audit-unavailable";
+            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/forbidden" | "https://evidencemesh.io/problems/ledger-changed" | "https://evidencemesh.io/problems/pack-too-large" | "https://evidencemesh.io/problems/fixture-registry-unverified" | "https://evidencemesh.io/problems/audit-unavailable" | "https://evidencemesh.io/problems/csrf-refused" | "https://evidencemesh.io/problems/idempotency-key-reused" | "https://evidencemesh.io/problems/idempotency-in-progress" | "https://evidencemesh.io/problems/conflict" | "https://evidencemesh.io/problems/immutable" | "https://evidencemesh.io/problems/precondition-failed" | "https://evidencemesh.io/problems/precondition-required" | "https://evidencemesh.io/problems/unsupported-media-type" | "https://evidencemesh.io/problems/not-configured";
             title: string;
             status: number;
             detail: string;
@@ -944,6 +1148,137 @@ export interface components {
              *     extension member). Every problem this server sends has it.
              */
             requestId?: string;
+        };
+        /**
+         * @description What a write changed (ADR-0023 §6): the target and the SHA-256 of its secret-free
+         *     representation before and after (RFC 8785 canonical JSON). `before` is absent for a
+         *     creation, `after` for a deletion; equal hashes mean nothing changed (a refused write, a
+         *     replay or a test send). Never a body, a URL or a secret.
+         */
+        AuditChange: {
+            /** @description kind:name, e.g. alert-route:ops, grant:acme-q4, fixture:sim-chat-core@1.0.0. */
+            target: string;
+            before?: string;
+            after?: string;
+        };
+        /** @description The route's filter. An empty list matches everything. */
+        AlertRouteMatch: {
+            providers?: string[];
+            evidenceTypes?: string[];
+            streams?: string[];
+            kinds?: string[];
+            states?: string[];
+            /** @enum {string} */
+            minSeverity?: "info" | "low" | "medium" | "high";
+        };
+        /** @description Where the route sends alerts, without secrets. */
+        AlertRouteDestination: {
+            /** @enum {string} */
+            kind: "webhook" | "chat" | "email";
+            /** @description Webhook: the first 16 hex digits of the URL's SHA-256. The URL itself is write-only. */
+            urlFingerprint?: string;
+            /** @description Webhook: the URL's last four characters. */
+            urlLast4?: string;
+            /** @description Webhook: the environment variable on the server that holds the signing secret (default EVIDENCEMESH_ALERT_SECRET). */
+            secretEnv?: string;
+            /** @enum {string} */
+            chatFormat?: "slack" | "teams";
+            /** @description Chat: the environment variable on the server that holds the chat webhook URL. */
+            urlEnv?: string;
+            /** @description Email: the recipients. */
+            to?: string[];
+        };
+        AlertRoute: {
+            name: string;
+            match: components["schemas"]["AlertRouteMatch"];
+            destination: components["schemas"]["AlertRouteDestination"];
+            /** @description The value If-Match must name to change or delete the route. */
+            etag?: string;
+        };
+        AlertRouteList: {
+            routes: components["schemas"]["AlertRoute"][];
+        };
+        /** @description Exactly one of `webhook`, `chat` and `email`. */
+        AlertRouteInput: {
+            /** @description Required on create; on PUT absent or equal to the path's. */
+            name?: string;
+            match?: components["schemas"]["AlertRouteMatch"];
+            webhook?: {
+                /** @description https URL (write-only). On PUT, leave it out to keep the stored URL. */
+                url?: string;
+                secretEnv?: string;
+            };
+            chat?: {
+                /** @enum {string} */
+                format: "slack" | "teams";
+                urlEnv: string;
+            };
+            email?: {
+                to: string[];
+            };
+        };
+        AlertTestResult: {
+            route: string;
+            alertId: string;
+            /** @enum {string} */
+            outcome: "delivered" | "failed";
+            /** @description The destination's HTTP status, when it answered. */
+            httpStatus?: number;
+            errorClass?: string;
+            /** @description Why the delivery failed, redacted (no URL, no secret). */
+            error?: string;
+        };
+        /** @description An External Auditor grant as the API shows it; never its token. */
+        AuditorGrant: {
+            name: string;
+            /** @enum {string} */
+            holder: "subject" | "email" | "token";
+            subject?: string;
+            email?: string;
+            /** @description The first 16 hex digits of the token's stored SHA-256. */
+            tokenFingerprint?: string;
+            runs: string[];
+            auditLog: boolean;
+            /** Format: date-time */
+            created: string;
+            /** Format: date-time */
+            expires: string;
+            /** Format: date-time */
+            revoked?: string;
+            /** @enum {string} */
+            status: "active" | "expired" | "revoked";
+        };
+        AuditorGrantList: {
+            grants: components["schemas"]["AuditorGrant"][];
+        };
+        /** @description Exactly one holder: `subject`, `email`, or `token: true`. */
+        AuditorGrantInput: {
+            name: string;
+            subject?: string;
+            email?: string;
+            token?: boolean;
+            runs?: string[];
+            /** @description Also give audit:read (the organisation's audit log). */
+            auditLog?: boolean;
+            /** @description 0 or absent: 30 days. */
+            expiresInDays?: number;
+        };
+        AuditorGrantCreated: {
+            grant: components["schemas"]["AuditorGrant"];
+            /** @description The grant token, only in this response for a token grant. Not stored; cannot be shown again. */
+            token?: string;
+        };
+        RolesView: {
+            people: {
+                subject?: string;
+                email?: string;
+                /** @enum {string} */
+                role: "Owner" | "Admin" | "Quality Reviewer" | "Analyst" | "Viewer" | "External Auditor";
+            }[];
+            roles: {
+                role: string;
+                permissions: string[];
+            }[];
         };
         /**
          * @description JSON Feed 1.1 (https://www.jsonfeed.org/version/1.1/, accessed 2026-12-16). Only the
@@ -1031,6 +1366,8 @@ export interface components {
              * @description When the session ends unless it is used again (idle timeout), capped by the absolute timeout.
              */
             expiresAt: string;
+            /** @description The session's CSRF token: send it as X-CSRF-Token on every write (ADR-0023 §1). It is the same for the whole session. */
+            csrfToken?: string;
             /**
              * @description The person's role in the server's roles file. Absent when the server has no roles file (every allowed person then has `read`) or the file does not name the person (no permission).
              * @enum {string}
@@ -2655,7 +2992,9 @@ export interface components {
          *     it, a person the roles file does not name, or any person while the roles file cannot be
          *     read; or an External Auditor whose active grants do not name this run, or who calls an
          *     operation no grant opens. Problem type `forbidden`. The detail names the missing
-         *     permission, or says that the auditor grant does not cover the request.
+         *     permission, or says that the auditor grant does not cover the request. A write
+         *     authenticated by the session cookie without the session's `X-CSRF-Token`, or from a
+         *     foreign origin, is also `403`, with problem type `csrf-refused` (ADR-0023 §1).
          */
         Forbidden: {
             headers: {
@@ -2676,7 +3015,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Any other error, for example 403 (Host header not allowed) or 405 (this API is read-only). */
+        /** @description Any other error, for example 403 (Host header not allowed), 405 (the resource does not support the method) or 413 (a write's body is larger than 64 KiB). */
         Error: {
             headers: {
                 "X-Request-Id": components["headers"]["XRequestId"];
@@ -2786,6 +3125,76 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /**
+         * @description No such resource (problem type `not-found`), or the server does not manage this kind of
+         *     file (problem type `not-configured`: no `--alert-routes` or `--auditor-grants`).
+         */
+        NotConfigured: {
+            headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description The write conflicts with the stored state (problem type `conflict`: the name is taken, or
+         *     the grant was already revoked), or a request with the same `Idempotency-Key` is still
+         *     running (`idempotency-in-progress`). Nothing was changed.
+         */
+        Conflict: {
+            headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The request body is not `application/json` (problem type `unsupported-media-type`). */
+        UnsupportedMediaType: {
+            headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description The `Idempotency-Key` was used by the same caller for a request with another method, path
+         *     or body (problem type `idempotency-key-reused`). Nothing was changed.
+         */
+        IdempotencyKeyReused: {
+            headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description `If-Match` does not name the resource's current `ETag` (problem type `precondition-failed`). Read it again and retry. */
+        PreconditionFailed: {
+            headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The request has no `If-Match` (problem type `precondition-required`, RFC 6585 §3). */
+        PreconditionRequired: {
+            headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         /** @description A run ID as written by the evidence sealer. */
@@ -2802,6 +3211,38 @@ export interface components {
         PageCursor: string;
         /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
         IfNoneMatch: string;
+        /**
+         * @description Optional (FR-API-03; draft-ietf-httpapi-idempotency-key-header-09, a Structured Field
+         *     String, e.g. `"8e03978e-40d5-43e8-bc93-6894a57f9324"`; an unquoted value of the same
+         *     characters is also accepted). A key the same caller used in the last 24 hours with the
+         *     same method, path and body replays the stored response with `Idempotent-Replayed: true`
+         *     and changes nothing; with another method, path or body it is `422
+         *     idempotency-key-reused`; while the first request is still running it is `409
+         *     idempotency-in-progress`. Server errors (5xx) are not stored. Keys are kept in memory
+         *     per organisation and are lost when the server restarts.
+         */
+        IdempotencyKey: string;
+        /**
+         * @description The resource's current `ETag` (from `GET`, or from the list's `etag`), or `*`. Without it
+         *     the answer is `428 precondition-required`; when the resource has changed since, `412
+         *     precondition-failed` and nothing is changed.
+         */
+        IfMatch: string;
+        /**
+         * @description Required on every write authenticated by the session cookie: the session's `csrfToken`
+         *     from `GET /api/v1/me` (ADR-0023 §1). The request must also come from the server's own
+         *     origin (`Origin`, or `Sec-Fetch-Site: same-origin` when the browser sends no `Origin`).
+         *     Otherwise `403 csrf-refused`. Not needed with an API token.
+         */
+        XCSRFToken: string;
+        /** @description The alert route's name. */
+        RouteName: string;
+        /** @description The grant's name. */
+        GrantName: string;
+        /** @description The fixture set's `metadata.name`. */
+        FixtureName: string;
+        /** @description The fixture set's `metadata.version`. */
+        FixtureVersion: string;
     };
     requestBodies: never;
     headers: {
@@ -2826,6 +3267,14 @@ export interface components {
         ContentSecurityPolicy: string;
         /** @description Always `nosniff`. */
         XContentTypeOptions: "nosniff";
+        /**
+         * @description Strong entity tag naming the resource's current version (the SHA-256 of the canonical JSON
+         *     of its secret-free view, in hex, in double quotes). Send it back in `If-Match` to change or
+         *     delete the resource. Unlike the read-only lists' `ETag`, it is not a digest of the body.
+         */
+        ResourceVersion: string;
+        /** @description The path of the created or registered resource. */
+        Location: string;
     };
     pathItems: never;
 }
@@ -3711,6 +4160,146 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    registerFixture: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Required on every write authenticated by the session cookie: the session's `csrfToken`
+                 *     from `GET /api/v1/me` (ADR-0023 §1). The request must also come from the server's own
+                 *     origin (`Origin`, or `Sec-Fetch-Site: same-origin` when the browser sends no `Origin`).
+                 *     Otherwise `403 csrf-refused`. Not needed with an API token.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["XCSRFToken"];
+                /**
+                 * @description Optional (FR-API-03; draft-ietf-httpapi-idempotency-key-header-09, a Structured Field
+                 *     String, e.g. `"8e03978e-40d5-43e8-bc93-6894a57f9324"`; an unquoted value of the same
+                 *     characters is also accepted). A key the same caller used in the last 24 hours with the
+                 *     same method, path and body replays the stored response with `Idempotent-Replayed: true`
+                 *     and changes nothing; with another method, path or body it is `422
+                 *     idempotency-key-reused`; while the first request is still running it is `409
+                 *     idempotency-in-progress`. Server errors (5xx) are not stored. Keys are kept in memory
+                 *     per organisation and are lost when the server restarts.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FixtureEntry"];
+            };
+        };
+        responses: {
+            /** @description The version was already registered with exactly these hashes; nothing changed. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixtureEntry"];
+                };
+            };
+            /** @description The version is registered. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixtureEntry"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /**
+             * @description `immutable`: this name and version are registered with other hashes; or
+             *     `idempotency-in-progress`.
+             */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["IdempotencyKeyReused"];
+            /** @description The fixture registry file does not verify, or the audit log cannot record the request. */
+            503: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getFixture: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path: {
+                /** @description The fixture set's `metadata.name`. */
+                name: components["parameters"]["FixtureName"];
+                /** @description The fixture set's `metadata.version`. */
+                version: components["parameters"]["FixtureVersion"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The registered version and its hashes. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixtureEntry"];
+                };
+            };
+            304: components["responses"]["NotModified"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description That name and version are not registered. */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The fixture registry file does not verify. */
+            503: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listChanges: {
         parameters: {
             query?: {
@@ -4083,6 +4672,304 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listAlertRoutes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The routes (empty when the file has none yet). */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRouteList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotConfigured"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createAlertRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Required on every write authenticated by the session cookie: the session's `csrfToken`
+                 *     from `GET /api/v1/me` (ADR-0023 §1). The request must also come from the server's own
+                 *     origin (`Origin`, or `Sec-Fetch-Site: same-origin` when the browser sends no `Origin`).
+                 *     Otherwise `403 csrf-refused`. Not needed with an API token.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["XCSRFToken"];
+                /**
+                 * @description Optional (FR-API-03; draft-ietf-httpapi-idempotency-key-header-09, a Structured Field
+                 *     String, e.g. `"8e03978e-40d5-43e8-bc93-6894a57f9324"`; an unquoted value of the same
+                 *     characters is also accepted). A key the same caller used in the last 24 hours with the
+                 *     same method, path and body replays the stored response with `Idempotent-Replayed: true`
+                 *     and changes nothing; with another method, path or body it is `422
+                 *     idempotency-key-reused`; while the first request is still running it is `409
+                 *     idempotency-in-progress`. Server errors (5xx) are not stored. Keys are kept in memory
+                 *     per organisation and are lost when the server restarts.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "ops",
+                 *       "match": {
+                 *         "providers": [
+                 *           "m365"
+                 *         ],
+                 *         "minSeverity": "high"
+                 *       },
+                 *       "webhook": {
+                 *         "url": "https://hooks.example.com/evidencemesh",
+                 *         "secretEnv": "EVIDENCEMESH_ALERT_OPS"
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["AlertRouteInput"];
+            };
+        };
+        responses: {
+            /** @description The route was created. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    Location: components["headers"]["Location"];
+                    ETag: components["headers"]["ResourceVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRoute"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotConfigured"];
+            409: components["responses"]["Conflict"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["IdempotencyKeyReused"];
+            503: components["responses"]["AuditUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getAlertRoute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The alert route's name. */
+                name: components["parameters"]["RouteName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The route; `ETag` is the value `If-Match` must name. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    ETag: components["headers"]["ResourceVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRoute"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotConfigured"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateAlertRoute: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description The resource's current `ETag` (from `GET`, or from the list's `etag`), or `*`. Without it
+                 *     the answer is `428 precondition-required`; when the resource has changed since, `412
+                 *     precondition-failed` and nothing is changed.
+                 */
+                "If-Match": components["parameters"]["IfMatch"];
+                /**
+                 * @description Required on every write authenticated by the session cookie: the session's `csrfToken`
+                 *     from `GET /api/v1/me` (ADR-0023 §1). The request must also come from the server's own
+                 *     origin (`Origin`, or `Sec-Fetch-Site: same-origin` when the browser sends no `Origin`).
+                 *     Otherwise `403 csrf-refused`. Not needed with an API token.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["XCSRFToken"];
+                /**
+                 * @description Optional (FR-API-03; draft-ietf-httpapi-idempotency-key-header-09, a Structured Field
+                 *     String, e.g. `"8e03978e-40d5-43e8-bc93-6894a57f9324"`; an unquoted value of the same
+                 *     characters is also accepted). A key the same caller used in the last 24 hours with the
+                 *     same method, path and body replays the stored response with `Idempotent-Replayed: true`
+                 *     and changes nothing; with another method, path or body it is `422
+                 *     idempotency-key-reused`; while the first request is still running it is `409
+                 *     idempotency-in-progress`. Server errors (5xx) are not stored. Keys are kept in memory
+                 *     per organisation and are lost when the server restarts.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The alert route's name. */
+                name: components["parameters"]["RouteName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertRouteInput"];
+            };
+        };
+        responses: {
+            /** @description The route as stored now. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    ETag: components["headers"]["ResourceVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRoute"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotConfigured"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["IdempotencyKeyReused"];
+            428: components["responses"]["PreconditionRequired"];
+            503: components["responses"]["AuditUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteAlertRoute: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description The resource's current `ETag` (from `GET`, or from the list's `etag`), or `*`. Without it
+                 *     the answer is `428 precondition-required`; when the resource has changed since, `412
+                 *     precondition-failed` and nothing is changed.
+                 */
+                "If-Match": components["parameters"]["IfMatch"];
+                /**
+                 * @description Required on every write authenticated by the session cookie: the session's `csrfToken`
+                 *     from `GET /api/v1/me` (ADR-0023 §1). The request must also come from the server's own
+                 *     origin (`Origin`, or `Sec-Fetch-Site: same-origin` when the browser sends no `Origin`).
+                 *     Otherwise `403 csrf-refused`. Not needed with an API token.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["XCSRFToken"];
+                /**
+                 * @description Optional (FR-API-03; draft-ietf-httpapi-idempotency-key-header-09, a Structured Field
+                 *     String, e.g. `"8e03978e-40d5-43e8-bc93-6894a57f9324"`; an unquoted value of the same
+                 *     characters is also accepted). A key the same caller used in the last 24 hours with the
+                 *     same method, path and body replays the stored response with `Idempotent-Replayed: true`
+                 *     and changes nothing; with another method, path or body it is `422
+                 *     idempotency-key-reused`; while the first request is still running it is `409
+                 *     idempotency-in-progress`. Server errors (5xx) are not stored. Keys are kept in memory
+                 *     per organisation and are lost when the server restarts.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The alert route's name. */
+                name: components["parameters"]["RouteName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The route was deleted. No body. */
+            204: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotConfigured"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["IdempotencyKeyReused"];
+            428: components["responses"]["PreconditionRequired"];
+            503: components["responses"]["AuditUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    testAlertRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Required on every write authenticated by the session cookie: the session's `csrfToken`
+                 *     from `GET /api/v1/me` (ADR-0023 §1). The request must also come from the server's own
+                 *     origin (`Origin`, or `Sec-Fetch-Site: same-origin` when the browser sends no `Origin`).
+                 *     Otherwise `403 csrf-refused`. Not needed with an API token.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["XCSRFToken"];
+                /**
+                 * @description Optional (FR-API-03; draft-ietf-httpapi-idempotency-key-header-09, a Structured Field
+                 *     String, e.g. `"8e03978e-40d5-43e8-bc93-6894a57f9324"`; an unquoted value of the same
+                 *     characters is also accepted). A key the same caller used in the last 24 hours with the
+                 *     same method, path and body replays the stored response with `Idempotent-Replayed: true`
+                 *     and changes nothing; with another method, path or body it is `422
+                 *     idempotency-key-reused`; while the first request is still running it is `409
+                 *     idempotency-in-progress`. Server errors (5xx) are not stored. Keys are kept in memory
+                 *     per organisation and are lost when the server restarts.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The alert route's name. */
+                name: components["parameters"]["RouteName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the destination answered. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertTestResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotConfigured"];
+            422: components["responses"]["IdempotencyKeyReused"];
+            503: components["responses"]["AuditUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     listAuditEntries: {
         parameters: {
             query?: {
@@ -4146,6 +5033,162 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             503: components["responses"]["AuditUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listAuditorGrants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The grants. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditorGrantList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotConfigured"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createAuditorGrant: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Required on every write authenticated by the session cookie: the session's `csrfToken`
+                 *     from `GET /api/v1/me` (ADR-0023 §1). The request must also come from the server's own
+                 *     origin (`Origin`, or `Sec-Fetch-Site: same-origin` when the browser sends no `Origin`).
+                 *     Otherwise `403 csrf-refused`. Not needed with an API token.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["XCSRFToken"];
+                /**
+                 * @description Optional (FR-API-03; draft-ietf-httpapi-idempotency-key-header-09, a Structured Field
+                 *     String, e.g. `"8e03978e-40d5-43e8-bc93-6894a57f9324"`; an unquoted value of the same
+                 *     characters is also accepted). A key the same caller used in the last 24 hours with the
+                 *     same method, path and body replays the stored response with `Idempotent-Replayed: true`
+                 *     and changes nothing; with another method, path or body it is `422
+                 *     idempotency-key-reused`; while the first request is still running it is `409
+                 *     idempotency-in-progress`. Server errors (5xx) are not stored. Keys are kept in memory
+                 *     per organisation and are lost when the server restarts.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuditorGrantInput"];
+            };
+        };
+        responses: {
+            /** @description The grant was created; `token` is shown this once. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditorGrantCreated"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotConfigured"];
+            409: components["responses"]["Conflict"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["IdempotencyKeyReused"];
+            503: components["responses"]["AuditUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeAuditorGrant: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Required on every write authenticated by the session cookie: the session's `csrfToken`
+                 *     from `GET /api/v1/me` (ADR-0023 §1). The request must also come from the server's own
+                 *     origin (`Origin`, or `Sec-Fetch-Site: same-origin` when the browser sends no `Origin`).
+                 *     Otherwise `403 csrf-refused`. Not needed with an API token.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["XCSRFToken"];
+                /**
+                 * @description Optional (FR-API-03; draft-ietf-httpapi-idempotency-key-header-09, a Structured Field
+                 *     String, e.g. `"8e03978e-40d5-43e8-bc93-6894a57f9324"`; an unquoted value of the same
+                 *     characters is also accepted). A key the same caller used in the last 24 hours with the
+                 *     same method, path and body replays the stored response with `Idempotent-Replayed: true`
+                 *     and changes nothing; with another method, path or body it is `422
+                 *     idempotency-key-reused`; while the first request is still running it is `409
+                 *     idempotency-in-progress`. Server errors (5xx) are not stored. Keys are kept in memory
+                 *     per organisation and are lost when the server restarts.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The grant's name. */
+                name: components["parameters"]["GrantName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The grant as stored now. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditorGrant"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotConfigured"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyKeyReused"];
+            503: components["responses"]["AuditUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The role assignments and the role table. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RolesView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             default: components["responses"]["Error"];
         };
     };

@@ -253,3 +253,18 @@ export const LogoMark = ({ className = "h-7 w-7" }: IconProps) => (
     />
   </svg>
 );
+
+export const ShieldIcon = ({ className }: IconProps) => (
+  <Svg {...(className ? { className } : {})}>
+    <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z" />
+    <path d="M9 12l2 2 4-4" />
+  </Svg>
+);
+
+export const UserCheckIcon = ({ className }: IconProps) => (
+  <Svg {...(className ? { className } : {})}>
+    <circle cx="9.5" cy="8" r="3.5" />
+    <path d="M3 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6" />
+    <path d="M16 11l2 2 3.5-3.5" />
+  </Svg>
+);
