@@ -51,12 +51,13 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	changelogOut := fs.String("changelog-out", "", "after jobs, write the public provider changelog (changelog.html, changelog.json; see emctl changelog) into this directory when its content changed. Writes files only; it never publishes")
 	changelogDelay := fs.Duration("changelog-delay", report.DefaultChangelogDelay, "publication delay of the changelog (needs --changelog-out)")
 	queueDSNEnv := fs.String("queue-dsn-env", "", "keep the job queue in PostgreSQL (ADR-0002): name of the environment variable holding the connection string; the DSN itself is never a flag and never printed. Default: the queue lives in the state file")
+	kmsKey := fs.String("kms-key", "", "sign the scheduled runs with this AWS KMS Ed25519 key instead of the store's file key (key ID, ARN or alias; added by `emctl keys add-kms`; credentials from the standard AWS chain)")
 	workerOnly := fs.Bool("worker", false, "run jobs only, beside the one scheduler process of this store and schedule (needs --queue-dsn-env; ADR-0014): no ticking, no state file, no side tasks")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *specPath == "" || *storeDir == "" || fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339] [--alerts] [--alert-webhook URL] [--alert-chat slack|teams] [--alert-email-to ADDRS] [--weekly-out DIR [--weekly-email-to ADDRS]] [--changelog-out DIR [--changelog-delay 168h]] [--queue-dsn-env NAME [--worker]]")
+		fmt.Fprintln(stderr, "usage: emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339] [--alerts] [--alert-webhook URL] [--alert-chat slack|teams] [--alert-email-to ADDRS] [--weekly-out DIR [--weekly-email-to ADDRS]] [--changelog-out DIR [--changelog-delay 168h]] [--queue-dsn-env NAME [--worker]] [--kms-key KEY]")
 		return errUsage
 	}
 	if *workerOnly {
@@ -103,7 +104,7 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		}
 		defer func() { _ = lock.Release() }()
 	}
-	runner, err := newStoreRunner(ctx, spec, *storeDir, stdout)
+	runner, err := newStoreRunner(ctx, spec, *storeDir, *kmsKey, stdout)
 	if err != nil {
 		return err
 	}
@@ -354,7 +355,11 @@ type storeRunner struct {
 	stdout     io.Writer
 }
 
-func newStoreRunner(ctx context.Context, spec *scheduler.Spec, store string, stdout io.Writer) (*storeRunner, error) {
+// newStoreRunner opens the store, its fixture sets and the publisher that signs every run. With
+// kmsKey the runs are signed by that AWS KMS key (ADR-0020), which the store's key history must
+// hold as valid; the check is made once here, before any job runs, and again for each run's
+// verification (V17).
+func newStoreRunner(ctx context.Context, spec *scheduler.Spec, store, kmsKey string, stdout io.Writer) (*storeRunner, error) {
 	sets, err := loadStreamSets(spec)
 	if err != nil {
 		return nil, err
@@ -373,7 +378,7 @@ func newStoreRunner(ctx context.Context, spec *scheduler.Spec, store string, std
 	if err := registerInStore(ctx, store, ordered, stdout); err != nil {
 		return nil, err
 	}
-	pub, err := openSigningPublisher(ctx, "", filepath.Join(store, "keys"), "", "")
+	pub, err := openSigningPublisher(ctx, "", filepath.Join(store, "keys"), "", kmsKey)
 	if err != nil {
 		return nil, err
 	}

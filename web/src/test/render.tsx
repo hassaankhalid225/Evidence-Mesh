@@ -4,14 +4,17 @@ import { vi } from "vitest";
 import { App } from "../App";
 import { createQueryClient } from "../api/queries";
 
-export type Route = (url: URL) => { status?: number; body: unknown; contentType?: string } | undefined;
+export type Route = (
+  url: URL,
+  init?: RequestInit,
+) => { status?: number; body: unknown; contentType?: string; headers?: Record<string, string> } | undefined;
 
 /** Stubs fetch with a router of canned responses; unknown URLs get a 404 problem. */
 export function mockApi(route: Route, delayMs = 0) {
-  const fn = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+  const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
     const url = new URL(String(input), "http://localhost");
-    const r = route(url);
+    const r = route(url, init);
     const status = r?.status ?? (r ? 200 : 404);
     const body =
       r?.body ??
@@ -22,7 +25,7 @@ export function mockApi(route: Route, delayMs = 0) {
         detail: "no route",
       } as const);
     const contentType = r?.contentType ?? (status >= 400 ? "application/problem+json" : "application/json");
-    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": contentType } });
+    return new Response(JSON.stringify(body), { status, headers: { ...r?.headers, "Content-Type": contentType } });
   });
   vi.stubGlobal("fetch", fn);
   return fn;

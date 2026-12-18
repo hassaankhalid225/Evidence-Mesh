@@ -445,6 +445,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/packs/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start generating a period Validation Evidence Pack or a run-pack export on the server
+         * @description Server-side pack generation (ADR-0024, ADR-0012 slice 2, FR-WEB-04). Needs
+         *     `pack:generate`. The request names what to build; the server answers `202 Accepted` at
+         *     once with the job and its URL in `Location`, and builds in a bounded worker pool. Poll
+         *     `GET /api/v1/packs/jobs/{jobId}` until `state` is final, then download the result.
+         *
+         *     A `period-pack` job builds the same period Validation Evidence Pack as `emctl bundle`
+         *     over the same period and streams (the run set of `GET /api/v1/packs/preview`; **no run
+         *     can be excluded**), signs its index with the server's pack key (`emserver --pack-key` or
+         *     `--kms-key`; never a key sent in a request) and time-stamps it, then verifies the finished
+         *     ZIP with the period verifier (P01–P12) before it offers it. Without a pack key the answer
+         *     is `503` with problem type `signing-unavailable`; the preview keeps working. A `run-pack`
+         *     job exports one run's sealed pack as `GET /api/v1/runs/{runId}/pack` does (nothing is
+         *     signed), for runs too large for a synchronous download.
+         *
+         *     **Idempotency** (draft-ietf-httpapi-idempotency-key-header-09). With an `Idempotency-Key`
+         *     header (a Structured Field String), the same key from the same caller with the same
+         *     request returns the same job (`202` again, also after it finished); the same key with a
+         *     different request is `422`. Keys are per caller and kept as long as the job.
+         *
+         *     **If-Match.** A `period-pack` request may carry the `ETag` of the preview the person
+         *     looked at; when the preview of the same period and streams has a different tag now (the
+         *     ledger moved), the answer is `412` and nothing is built.
+         *
+         *     A browser session must send an `Origin` the server allows (`--public-url` or the OIDC
+         *     redirect URL's origin); API tokens need none. The audit log records the create before it
+         *     is carried out (`503 audit-unavailable` otherwise) and names the new job's ID.
+         */
+        post: operations["createPackJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/packs/jobs/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A pack job's state, progress and result
+         * @description Needs `pack:generate`. Poll this until `state` is `succeeded`, `failed` or `cancelled`.
+         *     `steps` lists the job's steps in order; `step` is the one it is in, `stepsDone` how many
+         *     are complete. A job a server restart interrupted is `failed` with error type
+         *     `job-interrupted`; jobs are never resumed. A finished job is kept until `expiresAt`,
+         *     then answers `404`.
+         */
+        get: operations["getPackJob"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel a queued or running pack job
+         * @description Needs `pack:generate`. A queued or running job becomes `cancelled` at once; its partial
+         *     files are removed and nothing is offered for download. Cancelling a cancelled job again
+         *     answers the same. A finished job is `409` (it is deleted when its retention ends).
+         */
+        delete: operations["cancelPackJob"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/packs/jobs/{jobId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A succeeded pack job's result as a ZIP
+         * @description Needs `pack:generate`. The ZIP the job wrote and verified, byte for byte (every download
+         *     is the same file; it is not rebuilt). The server checks the file's SHA-256 against the one
+         *     it recorded before serving it. Check it offline with the job's `result.verify.command`
+         *     (`emverify`), with an independently obtained publisher key and TSA root.
+         */
+        get: operations["downloadPackJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/keys/history": {
         parameters: {
             query?: never;
@@ -935,7 +1033,7 @@ export interface components {
              * Format: uri
              * @enum {string}
              */
-            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/forbidden" | "https://evidencemesh.io/problems/ledger-changed" | "https://evidencemesh.io/problems/pack-too-large" | "https://evidencemesh.io/problems/fixture-registry-unverified" | "https://evidencemesh.io/problems/audit-unavailable";
+            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/forbidden" | "https://evidencemesh.io/problems/ledger-changed" | "https://evidencemesh.io/problems/pack-too-large" | "https://evidencemesh.io/problems/fixture-registry-unverified" | "https://evidencemesh.io/problems/audit-unavailable" | "https://evidencemesh.io/problems/signing-unavailable" | "https://evidencemesh.io/problems/job-not-finished" | "https://evidencemesh.io/problems/job-finished" | "https://evidencemesh.io/problems/too-many-jobs" | "https://evidencemesh.io/problems/idempotency-key-reused" | "https://evidencemesh.io/problems/precondition-failed" | "https://evidencemesh.io/problems/unsupported-media-type" | "https://evidencemesh.io/problems/jobs-unavailable";
             title: string;
             status: number;
             detail: string;
@@ -2316,6 +2414,83 @@ export interface components {
             /** @description What a period pack is and is not (the pack index's wording). */
             wording: string;
         };
+        /**
+         * @description What a pack job builds. `period-pack`: `from` and `to` (RFC 3339 in whole seconds, both
+         *     inclusive, as `emctl bundle`) and optional `streams` (distinct; default every stream).
+         *     `run-pack`: `runId` only. Unknown fields are `400`: there is no field that excludes a
+         *     run and no field that carries a key.
+         */
+        PackJobRequest: {
+            /** @enum {string} */
+            kind: "period-pack" | "run-pack";
+            /** Format: date-time */
+            from?: string;
+            /** Format: date-time */
+            to?: string;
+            streams?: string[];
+            runId?: components["schemas"]["RunId"];
+        };
+        /** @enum {string} */
+        PackJobState: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+        /** @description A server-side pack job (ADR-0024). */
+        PackJob: {
+            jobId: string;
+            /** @enum {string} */
+            kind: "period-pack" | "run-pack";
+            state: components["schemas"]["PackJobState"];
+            /** @description The step the job is in, or the last one it reached. */
+            step: string;
+            stepsDone: number;
+            stepsTotal: number;
+            /** @description The job's steps in order, after queued. */
+            steps: string[];
+            /** Format: date-time */
+            createdAt: string;
+            startedAt: string | null;
+            finishedAt: string | null;
+            /** @description When a finished job and its result are deleted; null while it runs. */
+            expiresAt: string | null;
+            createdBy: {
+                /** @enum {string} */
+                authMethod: "session" | "token";
+                subject: string;
+            };
+            request: components["schemas"]["PackJobRequest"];
+            result: components["schemas"]["PackJobResult"] | null;
+            error: {
+                /** Format: uri */
+                type: string;
+                detail: string;
+            } | null;
+            /** @description What the result is and is not. */
+            wording: string;
+            links: {
+                self: string;
+                download: string;
+            };
+        };
+        PackJobResult: {
+            filename: string;
+            bytes: number;
+            sha256: string;
+            download: string;
+            /** @description The period pack's bundleId; null for a run pack. */
+            bundleId: string | null;
+            /** @description The exported run; null for a period pack. */
+            runId: components["schemas"]["RunId"] | null;
+            runs: number;
+            /** @description The key that signed the period pack's index (SHA-256 of the raw Ed25519 public key); null for a run pack. */
+            signingKeyId: string | null;
+            verify: {
+                /** @description The emverify command that checks the downloaded ZIP offline. */
+                command: string;
+                variables: {
+                    name: string;
+                    meaning: string;
+                }[];
+                note: string;
+            };
+        };
         /** @enum {string} */
         WeeklyStatus: "drift-detected" | "under-confirmation" | "pass" | "inconclusive" | "not-tested";
         WeeklyEvent: {
@@ -2676,7 +2851,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Any other error, for example 403 (Host header not allowed) or 405 (this API is read-only). */
+        /** @description Any other error, for example 403 (Host header not allowed, or a browser write whose Origin is not allowed) or 405 (the method is not supported). */
         Error: {
             headers: {
                 "X-Request-Id": components["headers"]["XRequestId"];
@@ -2790,6 +2965,8 @@ export interface components {
     parameters: {
         /** @description A run ID as written by the evidence sealer. */
         RunId: string;
+        /** @description A pack job ID (ADR-0024). */
+        JobId: string;
         /** @description An ISO 8601 week, e.g. 2026-W50 (Monday 00:00 UTC to the next Monday). Default the last complete week. */
         Week: string;
         /** @description Items per page. */
@@ -2820,7 +2997,7 @@ export interface components {
          *     (`sha-256=:<base64>:`). The same digest as the `ETag`, in another encoding.
          */
         ReprDigest: string;
-        /** @description `attachment; filename="<name>"` with an ASCII file name: `<runId>.zip`, `<runId>-report.pdf`, `weekly-<week>.pdf` or `change-event-<id>.json` / `.html`. */
+        /** @description `attachment; filename="<name>"` with an ASCII file name: `<runId>.zip`, `<bundleId>.zip` (a pack job), `<runId>-report.pdf`, `weekly-<week>.pdf` or `change-event-<id>.json` / `.html`. */
         ContentDisposition: string;
         /** @description Set on every response. JSON responses allow nothing; the report allows inline styles only. */
         ContentSecurityPolicy: string;
@@ -3548,6 +3725,259 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createPackJob: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description An RFC 9651 String (in double quotes), 1 to 255 printable ASCII characters.
+                 * @example "9b2c1e7a-generate-december"
+                 */
+                "Idempotency-Key"?: string;
+                /** @description The `ETag` of `GET /api/v1/packs/preview` for the same period and streams, or `*`. Strong comparison. Not allowed with `run-pack`. */
+                "If-Match"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "kind": "period-pack",
+                 *       "from": "2026-12-01T00:00:00Z",
+                 *       "to": "2027-01-01T00:00:00Z"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PackJobRequest"];
+            };
+        };
+        responses: {
+            /** @description The job was created (or, with the same Idempotency-Key and request, found). */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    /** @description The job's URL path, `/api/v1/packs/jobs/<jobId>`. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackJob"];
+                };
+            };
+            /**
+             * @description A malformed body or Idempotency-Key, an unknown field (there is no field that
+             *     excludes a run, and no field that carries a key), a bad period or stream list, a
+             *     stream the ledger does not record, If-Match with a run-pack, or a query string.
+             */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Problem type `pack-not-verified`, the period and streams hold no run. */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Problem type `precondition-failed`, the preview's ETag is no longer the one in If-Match. */
+            412: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Problem type `unsupported-media-type`, the body is not `application/json`. */
+            415: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Problem type `idempotency-key-reused`, this caller used the key for a different request. */
+            422: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Problem type `too-many-jobs`, the organisation has as many queued and running jobs as the server allows. */
+            429: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    /** @description Seconds to wait before trying again. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description Problem type `signing-unavailable` (no pack key, a key the store's key history does not
+             *     hold as valid now, a key history that does not verify, or no time-stamping authority),
+             *     `jobs-unavailable` (another emserver process runs this store's jobs),
+             *     `audit-unavailable`, or the ledger does not verify.
+             */
+            503: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPackJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A pack job ID (ADR-0024). */
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackJob"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelPackJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A pack job ID (ADR-0024). */
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cancelled job. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackJob"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Problem type `job-finished`. */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Problem type `jobs-unavailable` (another emserver process runs this store's jobs) or `audit-unavailable`. */
+            503: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    downloadPackJob: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path: {
+                /** @description A pack job ID (ADR-0024). */
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result as a ZIP archive. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    ETag: components["headers"]["ETag"];
+                    "Repr-Digest": components["headers"]["ReprDigest"];
+                    "Content-Disposition": components["headers"]["ContentDisposition"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            304: components["responses"]["NotModified"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Problem type `job-not-finished` (the job has not succeeded), or `pack-not-verified` (the stored file is missing or changed since it was written). */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             503: components["responses"]["Unavailable"];
             default: components["responses"]["Error"];
         };

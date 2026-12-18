@@ -114,6 +114,20 @@ type Options struct {
 	// AuditSigner signs audit tree heads on demand (GET /api/v1/audit/export). Nil: the export
 	// answers 503 audit-unavailable; listing still works.
 	AuditSigner evidence.Signer
+	// PackSigner signs the period Validation Evidence Packs generated on the server (ADR-0024): a
+	// file key (emserver --pack-key) or an AWS KMS key (--kms-key, ADR-0020). It signs only while
+	// the organisation's key history says it may. Nil: creating a period-pack job answers 503
+	// signing-unavailable; the preview and run-pack exports still work. Never a key sent in a
+	// request: no route accepts key material.
+	PackSigner evidence.Signer
+	// PackTSA time-stamps generated packs (emserver --pack-tsa-url). Nil: each organisation's
+	// store development TSA (<store>/keys/dev-tsa-*.pem) when it has one, else 503.
+	PackTSA evidence.Timestamper
+	// PackTSARootPEM is the TSA root shipped in packs PackTSA stamps; nil for a production TSA,
+	// whose root verifiers obtain independently.
+	PackTSARootPEM []byte
+	// PackJobs bounds the pack job runner (workers, jobs per organisation, result size, retention).
+	PackJobs PackJobLimits
 }
 
 // Server is the read-only HTTP API over one run store, or over several organisations' run stores
@@ -135,6 +149,8 @@ type Server struct {
 	// audit receives the entries of requests that reach no organisation (ADR-0021): the
 	// organisation's log on a single-store server, the server's own log with several.
 	audit *auditlog.Log
+	// runner runs pack generation jobs for every organisation (ADR-0024).
+	runner *jobRunner
 }
 
 type route struct {
@@ -199,7 +215,8 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 			return nil, fmt.Errorf("api: web app has no index.html: %w", err)
 		}
 	}
-	s := &Server{opts: opts, log: opts.Logger, multi: multi, byID: map[string]*orgServer{}, audit: opts.AuditLog}
+	s := &Server{opts: opts, log: opts.Logger, multi: multi, byID: map[string]*orgServer{}, audit: opts.AuditLog,
+		runner: newJobRunner(opts.PackJobs)}
 	if multi {
 		if err := checkOrgs(list, opts); err != nil {
 			return nil, err
@@ -223,7 +240,19 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 	for _, oo := range list {
 		o, err := newOrgServer(oo, opts, multi, s.auth != nil, verify)
 		if err != nil {
+			s.releaseJobs()
 			return nil, err
+		}
+		o.runner = s.runner
+		// A server with a pack signing key takes the store's jobs directory now when it exists, so
+		// jobs a previous process left queued or running are marked failed at start (ADR-0024
+		// "Restart"). A server without one does not: started first, it would otherwise hold the
+		// directory and leave the signing server over the same store unable to generate.
+		if opts.PackSigner != nil {
+			if _, err := o.ownJobs(false); err != nil {
+				s.releaseJobs()
+				return nil, fmt.Errorf("api: organisation %q: pack jobs: %w", o.id, err)
+			}
 		}
 		s.orgs = append(s.orgs, o)
 		s.byID[o.id] = o
@@ -271,6 +300,7 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 			}
 			h, perm, runScoped := rt.Handler, rt.Perm, grantRoutes[rt.Pattern]
 			pattern, action, closed := rt.Pattern, rt.Action, failClosed(rt.Method, rt.Pattern)
+			write := rt.Method != http.MethodGet && rt.Method != http.MethodHead
 			// The one place permissions are enforced (ADR-0013): every route goes through authorize
 			// before its handler runs. The audit record learns the route first, so a refusal is
 			// recorded with it (ADR-0021).
@@ -279,6 +309,12 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 				if p := o.authorize(w, r, perm, runScoped); p != nil {
 					writeProblem(w, p)
 					return
+				}
+				if write {
+					if p := s.checkWriteOrigin(r); p != nil {
+						writeProblem(w, p)
+						return
+					}
 				}
 				if closed {
 					if p := o.auditBefore(r); p != nil {
@@ -318,6 +354,12 @@ func (s *Server) routeTable(o *orgServer) []route {
 		{http.MethodGet, "/api/v1/drift/issues/change-event", authz.Read, o.handleChangeEvent, "drift.change-event-export"},
 		{http.MethodGet, "/api/v1/gaps", authz.Read, o.handleGaps, "gaps.list"},
 		{http.MethodGet, "/api/v1/packs/preview", authz.Read, o.handlePackPreview, "packs.preview"},
+		// Server-side pack generation (ADR-0024): "Generate packs" in the PRD §9.11 matrix. The
+		// create and cancel are fail-closed writes (ADR-0021) with an Origin check for sessions.
+		{http.MethodPost, "/api/v1/packs/jobs", authz.PackGenerate, o.handleCreatePackJob, "packs.job-create"},
+		{http.MethodGet, "/api/v1/packs/jobs/{jobId}", authz.PackGenerate, o.handlePackJob, "packs.job-read"},
+		{http.MethodDelete, "/api/v1/packs/jobs/{jobId}", authz.PackGenerate, o.handleCancelPackJob, "packs.job-cancel"},
+		{http.MethodGet, "/api/v1/packs/jobs/{jobId}/download", authz.PackGenerate, o.handlePackJobDownload, "packs.job-download"},
 		{http.MethodGet, "/api/v1/heads", authz.Read, o.handleHeads, "heads.read"},
 		// The publisher key history is public trust material (F-EVD-10): any reader may see it.
 		{http.MethodGet, "/api/v1/keys/history", authz.Read, o.handleKeyHistory, "keys.history-read"},
@@ -343,6 +385,27 @@ func (s *Server) routeTable(o *orgServer) []route {
 		// it is served (F-ADM-08).
 		{http.MethodGet, "/api/v1/audit", authz.AuditRead, o.handleAudit, "audit.list"},
 		{http.MethodGet, "/api/v1/audit/export", authz.AuditRead, o.handleAuditExport, "audit.export"},
+	}
+}
+
+// Close stops the pack job runner: no new job starts, running and queued jobs are cancelled and
+// recorded as failed ("interrupted"), and each store's jobs directory is released. It waits for
+// the jobs to stop until ctx ends. The HTTP handler keeps answering reads.
+func (s *Server) Close(ctx context.Context) error {
+	err := s.runner.close(ctx)
+	s.releaseJobs()
+	return err
+}
+
+// releaseJobs releases every organisation's jobs directory lock.
+func (s *Server) releaseJobs() {
+	for _, o := range s.orgs {
+		o.jobs.mu.Lock()
+		if o.jobs.lock != nil {
+			_ = o.jobs.lock.Release()
+			o.jobs.lock = nil
+		}
+		o.jobs.mu.Unlock()
 	}
 }
 
@@ -465,7 +528,7 @@ func serveRoute(w http.ResponseWriter, r *http.Request, mux *http.ServeMux) {
 		}
 		if rec.status == http.StatusMethodNotAllowed {
 			writeProblem(w, newProblem(http.StatusMethodNotAllowed, ProblemMethodNotAllowed,
-				"this API is read-only; the resource supports: "+rec.header.Get("Allow")))
+				"the resource supports: "+rec.header.Get("Allow")))
 			return
 		}
 		writeProblem(w, notFound("no such resource"))

@@ -36,6 +36,8 @@ export const keys = {
   changes: (q: ChangesQuery) => ["changes", q] as const,
   weekly: (q: WeeklyQuery) => ["ledger", "weekly", q] as const,
   packPreview: (q: PackPreviewQuery) => ["ledger", "packs", "preview", q] as const,
+  // A pack job (ADR-0024): its own state, not computed from the ledger on each request.
+  packJob: (jobId: string) => ["packs", "jobs", jobId] as const,
   // Not computed from the drift ledger: the alert delivery history is operational data.
   alertDeliveries: (q: AlertDeliveriesQuery) => ["alerts", "deliveries", q] as const,
   // Not computed from the drift ledger: the audit log is the server's own record (ADR-0021).
@@ -93,9 +95,24 @@ export const changesQuery = (q: ChangesQuery) =>
 export const weeklyQuery = (q: WeeklyQuery) =>
   queryOptions({ queryKey: keys.weekly(q), queryFn: ({ signal }) => api.weekly(q, signal) });
 
-/** The period pack preview (read-only; the server builds and signs nothing). */
+/**
+ * The period pack preview (read-only), with its ETag: generating the pack sends it as If-Match, so
+ * the server builds only the selection the person looked at (412 when the ledger moved since).
+ */
 export const packPreviewQuery = (q: PackPreviewQuery) =>
-  queryOptions({ queryKey: keys.packPreview(q), queryFn: ({ signal }) => api.packPreview(q, signal) });
+  queryOptions({ queryKey: keys.packPreview(q), queryFn: ({ signal }) => api.packPreviewTagged(q, signal) });
+
+/** Whether a pack job has reached a final state. */
+export const packJobDone = (state: string | undefined) =>
+  state === "succeeded" || state === "failed" || state === "cancelled";
+
+/** A pack job, polled every second until it is finished. */
+export const packJobQuery = (jobId: string, pollMs = 1000) =>
+  queryOptions({
+    queryKey: keys.packJob(jobId),
+    queryFn: ({ signal }) => api.packJob(jobId, signal),
+    refetchInterval: (q) => (packJobDone(q.state.data?.state) ? false : pollMs),
+  });
 
 /** The alert delivery history (read only; needs alerts:admin, so 403 is an expected answer). */
 export const alertDeliveriesQuery = (q: AlertDeliveriesQuery) =>

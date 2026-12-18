@@ -73,6 +73,10 @@ func TestRoutesDeclarePermissions(t *testing.T) {
 		case "/api/v1/feed.atom", "/api/v1/feed.json", "/api/v1/feed.rss":
 			// The authenticated drift feeds (ADR-0013 §7c): feed:read, implied by read.
 			want = authz.FeedRead
+		case "/api/v1/packs/jobs", "/api/v1/packs/jobs/{jobId}", "/api/v1/packs/jobs/{jobId}/download":
+			// Server-side pack generation (ADR-0024): every job route, reads included, needs
+			// pack:generate; a job's record names its creator and its result is a signed pack.
+			want = authz.PackGenerate
 		case "/api/v1/vendor-feed.json":
 			// The vendor feed preview (ADR-0013 §7c): feed:vendor, never implied.
 			want = authz.FeedVendor
@@ -81,7 +85,7 @@ func TestRoutesDeclarePermissions(t *testing.T) {
 			t.Errorf("%s %s: permission %q, want %q", r.Method, r.Pattern, r.Perm, want)
 		}
 	}
-	if len(s.routes) != 31 {
+	if len(s.routes) != 35 {
 		t.Errorf("%d routes; update this test and the route → permission table in ADR-0013 and API.md", len(s.routes))
 	}
 	h := func(http.ResponseWriter, *http.Request) *Problem { return nil }

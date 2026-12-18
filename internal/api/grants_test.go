@@ -54,7 +54,9 @@ func runPaths(run string) []string {
 }
 
 // concretePath fills a route pattern's wildcard with run.
-func concretePath(pattern, run string) string { return strings.ReplaceAll(pattern, "{runId}", run) }
+func concretePath(pattern, run string) string {
+	return strings.NewReplacer("{runId}", run, "{jobId}", "job_0123456789abcdef01234567").Replace(pattern)
+}
 
 // grantRoutes is pinned here: a change to what a grant opens must change this test, ADR-0013 §4
 // and API.md together.
@@ -128,7 +130,7 @@ func TestGrantToken(t *testing.T) {
 		if r.Perm == permPublic || r.Perm == permAuthenticated || grantRoutes[r.Pattern] {
 			continue
 		}
-		rec := bearer(concretePath(r.Pattern, granted), tok)
+		rec := do(t, s, r.Method, concretePath(r.Pattern, granted), "Authorization", "Bearer "+tok)
 		pr := problem(t, rec, http.StatusForbidden, ProblemForbidden)
 		if !strings.Contains(pr.Detail, "covers only the runs a grant names") {
 			t.Errorf("%s: %q", r.Pattern, pr.Detail)
