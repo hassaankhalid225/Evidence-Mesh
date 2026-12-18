@@ -336,10 +336,10 @@ func TestPlanVersionSuccession(t *testing.T) {
 	}
 }
 
-// The committed rs-1.8.0 packs (sealed by a make build binary, EVIDENCE_PACK_SPEC.md §10) pass V23,
-// and the plan-change pack's plan 1.1.0 (a requirement profile added: a judgement change, so the
-// next MINOR) supersedes the definition of the main pack's plan 1.0.0. The simulated drift of the
-// main pack (seed-item-lost) is provider behaviour, not part of the definition.
+// The committed rs-1.8.0 packs (sealed by a make build binary, EVIDENCE_PACK_SPEC.md §10) pass V22
+// and V23, and the plan-change pack's plan 1.1.0 (a requirement profile added: a judgement change,
+// so the next MINOR) supersedes the definition of the main pack's plan 1.0.0. The simulated drift
+// of the main pack (seed-item-lost) is provider behaviour, not part of the definition.
 func TestCommittedPlanBeforeSeedPacks(t *testing.T) {
 	var reps []*evidence.Report
 	for _, sub := range [][]string{nil, {"plan-change"}} {
@@ -350,6 +350,9 @@ func TestCommittedPlanBeforeSeedPacks(t *testing.T) {
 		}
 		if v := checkOf(rep, "V23"); !v.OK || !strings.Contains(v.Detail, "pre-registered") {
 			t.Fatalf("V23: %+v", v)
+		}
+		if v := checkOf(rep, "V22"); !v.OK || strings.Contains(v.Detail, "not applicable") {
+			t.Fatalf("V22: %+v", v)
 		}
 		reps = append(reps, rep)
 	}
@@ -363,5 +366,10 @@ func TestCommittedPlanBeforeSeedPacks(t *testing.T) {
 	}
 	if reps[1].Manifest.PlanVersion == nil || *reps[1].Manifest.PlanVersion != next {
 		t.Fatalf("manifest.planVersion %+v", reps[1].Manifest.PlanVersion)
+	}
+	// The second run was the stream's first compared under the new plan, and its sealed drift
+	// record says so (V22; a period pack checks it against the ledger, P13).
+	if d := reps[1].Manifest.Drift; d == nil || d.PlanChanged == nil || d.PlanChanged.From != "1.0.0" || d.PlanChanged.To != "1.1.0" {
+		t.Fatalf("manifest.drift %+v", d)
 	}
 }

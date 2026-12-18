@@ -46,11 +46,15 @@ import (
 //	          in a simulator pack: every simulator kind shows deleted items. It is covered by
 //	          internal/reconcile/deletednotobservable_test.go and the Slack and Microsoft 365 seed
 //	          verifier tests.
-//	rs-1.8.0: 939eaf7, seed-item-lost: SEED_INCOMPLETE, pre-registered before seeding (V23, plan
-//	          1.0.0); and plan-change/: two `emctl demo --fixtures <dir holding only
-//	          fixtures/sim/sim-files-core.yaml> --store <store>` runs, the second with
-//	          `--requirement-profile` (one criterion's requirement text): the second run's pack, PASS,
-//	          plan 1.1.0 superseding the first plan's definition (ADR-0026).
+//	rs-1.7.0: sealed by a build of 67feb13, seed-item-lost: SEED_INCOMPLETE with the run record
+//	          (V22); and drift-record/ (internal/evidence/runrecord_test.go)
+//	rs-1.8.0: sealed by a build of merge commit d638489 (rs-1.7.0 plus PlanBeforeSeed),
+//	          seed-item-lost: SEED_INCOMPLETE, the run record (V22) and the plan pre-registered
+//	          before seeding (V23, plan 1.0.0); and plan-change/: two `emctl demo --fixtures <dir
+//	          holding only fixtures/sim/sim-files-core.yaml> --store <store>` runs, the second with
+//	          `--requirement-profile` (one criterion's requirement text): the second run's pack,
+//	          PASS, plan 1.1.0 superseding the first plan's definition, with a drift record that
+//	          names the plan change (ADR-0026).
 //
 // seed-item-lost loses one seeded file from the simulated tenant after seeding: FAIL under rs-1.0.0
 // (no seed verification), SEED_INCOMPLETE under rs-1.1.0. Only public keys and certificates are

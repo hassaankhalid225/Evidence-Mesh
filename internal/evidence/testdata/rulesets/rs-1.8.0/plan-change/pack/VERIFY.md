@@ -4,7 +4,7 @@ This pack contains objective test results. It is not a statement that any method
 
 1. Obtain the publisher's public key **independently** (not only from `keys/`). Its key ID (SHA-256 of the raw Ed25519 key) is:
 
-   `1c6c29b8e8b34fa1a671aea3dce8afc307ac362ddcb6620799b562afe1e9d006`
+   `490b529d927ad3d653a0f3447c1cb56d6b61452db41c8a404c4de6fc3704c759`
 
 2. Run: `emverify . --key <publisher-key.pem> [--tsa-root <tsa-root.pem>]`
 3. Or follow docs/methodology/VERIFYING_EVIDENCE.md to re-implement every check with standard tools.
