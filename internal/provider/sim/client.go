@@ -346,7 +346,10 @@ func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r prov
 					return nil, perr
 				}
 				rec := provider.RequestRecord{Seq: seq, Method: http.MethodGet, Endpoint: path, Status: status, Container: ck, Page: page, CaptureRef: ref, Retry: attempt > 0,
-					StartedAt: started.UTC().Format(time.RFC3339Nano), DurationMillis: elapsed.Milliseconds(), Headers: provider.SafeResponseHeaders(hdr)}
+					StartedAt: started.UTC().Format(time.RFC3339Nano), DurationMillis: elapsed.Milliseconds(), Headers: provider.SafeResponseHeaders(hdr),
+					// PRD FR-REC-03: the hash of the cursor this page continues from, and the API
+					// version the response states.
+					PageTokenHash: provider.PageTokenHash(cursor), APIVersion: hdr.Get("X-Sim-Api-Version")}
 				seq++
 				if status == http.StatusTooManyRequests {
 					col.Telemetry.Throttled++
@@ -453,7 +456,8 @@ func (p *Provider) collectExport(ctx context.Context, gt *provider.GroundTruth, 
 				return nil, err
 			}
 			rec := provider.RequestRecord{Seq: seq, Method: http.MethodGet, Endpoint: path, Status: status, Container: ck, CaptureRef: ref, Retry: attempt > 0,
-				StartedAt: started.UTC().Format(time.RFC3339Nano), DurationMillis: elapsed.Milliseconds(), Headers: provider.SafeResponseHeaders(hdr)}
+				StartedAt: started.UTC().Format(time.RFC3339Nano), DurationMillis: elapsed.Milliseconds(), Headers: provider.SafeResponseHeaders(hdr),
+				APIVersion: hdr.Get("X-Sim-Api-Version")}
 			seq++
 			if status == http.StatusTooManyRequests {
 				col.Telemetry.Throttled++
