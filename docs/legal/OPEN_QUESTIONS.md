@@ -199,9 +199,23 @@ Source details are in `docs/research/02-provider-apis.md`. All sources were acce
     The founder must have a patent attorney check US8510566B1 (status and claims) and Guardtime's
     KSI family before public launch; ADR-0021 "How to reverse" lists the fallback designs.
 
+### Added 2026-12-18 with server-side pack generation (ADR-0024)
+
+34. **Signing in the customer's name on a hosted server.** With `emserver --kms-key` the server
+    signs period packs with the publisher key of the organisation whose store it serves. When
+    EvidenceMesh hosts that server (or the KMS key) for a customer, who is the "publisher" of the
+    pack, and what must the contract say about signing authority, key custody (whose AWS account
+    holds the key), who may trigger a signature (`pack:generate`), and liability for a pack signed
+    by a compromised server? Not legal advice; needs counsel before a hosted offering.
+35. **Generated packs kept on the server.** A generated pack (every run pack of the period,
+    including raw provider items from test tenants) is kept in the store's `jobs/` directory for
+    the retention period (7 days by default) and can be downloaded by any `pack:generate` caller
+    of that organisation. Open: whether data-processing terms must name this copy and its
+    retention, and whether customers need a shorter or zero retention option.
+
 ### Added 2026-12-18 with plan-before-seed and plan versioning (ADR-0026)
 
-_(Items 32–37 are reserved for work on parallel branches; renumber at merge if they stay unused.)_
+_(Items 32–33 and 36–37 are reserved: not used on this branch.)_
 
 38. **Does pre-registration as built meet "in advance" for a customer's accreditation?** Under
     `rs-1.8.0` the test definition, including the expected ground truth and the acceptance rules,

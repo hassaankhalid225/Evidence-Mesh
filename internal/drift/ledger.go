@@ -174,6 +174,25 @@ func (l *Ledger) PlanChanges() map[int]*PlanChange {
 	return out
 }
 
+// ComparisonPlanChanges returns, by sequence number, the plan change the drift tracker treated
+// each run as when it was recorded (Tracker.PlanChangeFor): only conclusive runs, compared with
+// the stream's previous conclusive run. This is what a run's sealed drift record states
+// (manifest.drift.planChanged) and what a period pack's P13 checks it against.
+func (l *Ledger) ComparisonPlanChanges() map[int]*PlanChange {
+	out := map[int]*PlanChange{}
+	t := &Tracker{LastPlan: map[string]*evidence.PlanVersion{}}
+	for _, e := range l.Entries {
+		o := e.Observation
+		if c := t.PlanChangeFor(o); c != nil {
+			out[e.Seq] = c
+		}
+		if o.Gap == nil && o.Verdict.Conclusive() {
+			t.LastPlan[o.Stream] = o.Plan
+		}
+	}
+	return out
+}
+
 // Gaps returns the gaps recorded for a stream, in ledger order.
 func (l *Ledger) Gaps(stream string) []Gap {
 	var out []Gap

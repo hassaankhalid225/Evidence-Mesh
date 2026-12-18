@@ -30,7 +30,18 @@ func TestSealingRuleSet(t *testing.T) {
 	a.ID, b.ID, a.Summary, b.Summary, a.PlanBeforeSeed = "", "", "", "", false
 	if a.CatalogueSHA256 != b.CatalogueSHA256 || a.SeedCheck != b.SeedCheck || a.SettleWindow != b.SettleWindow ||
 		a.StabilityReRead != b.StabilityReRead || a.FindingTrace != b.FindingTrace || a.ListingCaps != b.ListingCaps ||
-		a.DualPath != b.DualPath || a.DeletedNotObservable != b.DeletedNotObservable {
+		a.DualPath != b.DualPath || a.DeletedNotObservable != b.DeletedNotObservable || a.RunRecord != b.RunRecord {
 		t.Errorf("%s differs from %s in more than PlanBeforeSeed", cur.ID, legacy.ID)
+	}
+}
+
+// rs-1.8.0 keeps the run record of rs-1.7.0 (V22), and a legacy run, which can record it too, is
+// sealed under rs-1.7.0.
+func TestPlanBeforeSeedKeepsRunRecord(t *testing.T) {
+	if cur := CurrentRuleSet(); cur.ID != "rs-1.8.0" || !cur.RunRecord || !cur.PlanBeforeSeed {
+		t.Fatalf("current rule set %+v", cur)
+	}
+	if legacy := SealingRuleSet(false); legacy.ID != "rs-1.7.0" || !legacy.RunRecord {
+		t.Fatalf("legacy rule set %s (RunRecord %v)", legacy.ID, legacy.RunRecord)
 	}
 }

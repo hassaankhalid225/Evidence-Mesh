@@ -118,6 +118,25 @@ function explain(err: ApiError): Explanation {
       return { heading: "The request was refused.", tone: "warn", body: <p>A filter or parameter is not valid.</p> };
     case "busy":
       return { heading: "The server is busy.", tone: "warn", body: <p>Try again in a moment.</p> };
+    case "signing-unavailable":
+      return {
+        heading: "This server cannot sign a pack now.",
+        tone: "info",
+        body: (
+          <p>
+            Generating a period pack needs the server&apos;s pack signing key, valid in the publisher key history. The
+            preview and its <code className="font-mono">emctl bundle</code> command still work.
+          </p>
+        ),
+      };
+    case "precondition-failed":
+      return {
+        heading: "The preview has changed since you looked at it.",
+        tone: "warn",
+        body: <p>New results reached the ledger. Look at the preview again, then generate the pack from it.</p>,
+      };
+    case "too-many-jobs":
+      return { heading: "Too many packs are being generated.", tone: "warn", body: <p>Try again in a minute.</p> };
     case "host-not-allowed":
       return {
         heading: "The server refused this host name.",
@@ -194,7 +213,9 @@ export function ProblemAlert({ error, title }: { error: unknown; title?: string 
               <>
                 <dt className="font-semibold">Request</dt>
                 <dd>
-                  <code className="font-mono break-all">GET {err.path}</code>
+                  <code className="font-mono break-all">
+                    {err.method} {err.path}
+                  </code>
                 </dd>
               </>
             ) : null}

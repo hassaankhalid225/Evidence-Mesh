@@ -287,6 +287,10 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 	// explicit rules give for the pre-registered criteria and the recomputed results.
 	ok, detail := checkCriteria(&plan, &man, rs, res, &gt)
 	rep.add("V20", "Acceptance criteria assessed", ok, detail)
+
+	// 10. The run record of PRD FR-EVD-01 (rs-1.7.0): settle window, counts per container,
+	// registry version, request page-token hashes and drift transitions.
+	checkRunRecord(rep, rs, &plan, &man, &gt, &col)
 	rep.finish()
 	return rep
 }
@@ -318,7 +322,8 @@ func ruleSetProblems(rs reconcile.RuleSet, plan *Plan, man *Manifest, col *provi
 		for _, x := range []struct {
 			present bool
 			what    string
-		}{{hasPreReg, FilePreRegistration}, {plan.SeedRecord != nil, "plan.seedRecord"}, {man.PlanVersion != nil, "manifest.planVersion"}} {
+		}{{hasPreReg, FilePreRegistration}, {plan.SeedRecord != nil, "plan.seedRecord"}, {man.PlanVersion != nil, "manifest.planVersion"},
+			{man.Drift != nil && man.Drift.PlanChanged != nil, "manifest.drift.planChanged"}} {
 			if x.present {
 				out = append(out, fmt.Sprintf("%s is present, but a plan pre-registered before seeding is not part of %s", x.what, rs.ID))
 			}
@@ -391,6 +396,9 @@ func ruleSetProblems(rs reconcile.RuleSet, plan *Plan, man *Manifest, col *provi
 		}
 	}
 	out = append(out, dualPathProblems(rs, plan, man, col)...)
+	if !rs.RunRecord {
+		out = append(out, runRecordPresence(rs, plan, man)...)
+	}
 	if man.Results.RuleSet != plan.RuleSet {
 		out = append(out, fmt.Sprintf("results.ruleSet %q differs from plan.ruleSet %q", man.Results.RuleSet, plan.RuleSet))
 	}

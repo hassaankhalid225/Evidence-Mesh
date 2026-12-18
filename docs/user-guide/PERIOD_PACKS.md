@@ -1,7 +1,8 @@
 # Building a period pack
 
-_PRD UJ-4, FR-EVD-05/07, FR-WEB-04. ADR-0012. Commands: `emctl bundle`, `emverify`, `emctl report
---period`, `emctl templates`. Web app: **Packs**. API: `GET /api/v1/packs/preview`._
+_PRD UJ-4, FR-EVD-05/07, FR-WEB-04. ADR-0012, ADR-0024. Commands: `emctl bundle`, `emverify`,
+`emctl report --period`, `emctl templates`. Web app: **Packs**. API: `GET /api/v1/packs/preview`,
+`/api/v1/packs/jobs`._
 
 A **period pack** is a signed, time-stamped Validation Evidence Pack. It holds every recorded test
 run of chosen test streams in a chosen period: the run table with verdicts, drift events, gaps,
@@ -13,8 +14,9 @@ Building one takes two steps:
 
 1. **Preview** in the web app (or the API): choose the period and the streams, and check what the
    pack will hold.
-2. **Build** with `emctl bundle` on a machine that holds the publisher's signing key, using the
-   command the preview shows. The server holds no signing key, so it cannot build the pack.
+2. **Build**, either on the server with **Generate pack** (step 2a: needs the permission
+   `pack:generate` and a server with a pack signing key), or with `emctl bundle` on a machine
+   that holds the publisher's signing key, using the command the preview shows (step 2b).
 
 ## 1. Preview the pack
 
@@ -56,7 +58,37 @@ profile. Step 3 below renders the clause map.
 With the API, the same preview is `GET /api/v1/packs/preview?from=…&to=…[&streams=a,b]`
 (`docs/architecture/API.md`, "Period pack preview").
 
-## 2. Build the pack
+## 2a. Generate the pack on the server
+
+Under the preview, **Generate the pack on the server** offers **Generate pack** when:
+
+- you have the permission `pack:generate` (roles Owner, Admin, Quality Reviewer, or an API token
+  created with `emctl tokens new --scope pack:generate`); otherwise the section says so;
+- the preview lists no blockers;
+- the server's operator started `emserver` with a pack signing key: `--kms-key KEY` (AWS KMS,
+  `KMS_SIGNING.md`) or, for development, `--pack-key FILE`. Without one the page explains that
+  the server cannot sign (`signing-unavailable`) and the command in step 2b still works.
+
+Choose **Generate pack**. The server builds exactly the previewed selection: the request carries
+the preview's version (`If-Match`), so if runs were recorded since you opened the preview the
+server refuses (`precondition-failed`) and you preview again. A retried click returns the same job
+instead of a second one. The page shows the steps (checking, building, archiving, verifying) and
+a **Cancel** button. The server verifies the finished ZIP before offering it; a pack that fails a
+check is never offered.
+
+When it is done the page shows **Download bundle_….zip**, its SHA-256, the signing key ID and the
+exact command to check it:
+
+```sh
+emverify --key "$EM_PUBLISHER_KEY" --tsa-root "$EM_TSA_ROOT" bundle_….zip
+```
+
+Obtain the publisher key and the TSA root independently of the server. The server keeps the result
+for 7 days by default (`emserver --pack-retention`); then it is deleted. Each job creation and each
+download is in the audit log (ADR-0021). The API steps are in `docs/architecture/API.md`, "Pack
+generation jobs".
+
+## 2b. Build the pack with `emctl bundle`
 
 On the machine that holds the signing key, set the four variables the commands use:
 
@@ -113,12 +145,8 @@ development TSA, which are for demos only.
 
 ## Not yet in the web app
 
-Generating, signing, time-stamping and downloading the pack from the browser is planned (ADR-0012
-slice 2). It needs these first:
-
-- write endpoints with scoped tokens;
-- roles;
-- the audit log, which records who generated which pack (built: ADR-0021; a write request
-  is refused when it cannot be recorded);
-- a signing key the server may use (a KMS);
-- a production time-stamping authority.
+- The period report (HTML, PDF, JSON) and the customer templates: still `emctl report --period`
+  and `emctl templates` (step 3).
+- A production time-stamping authority is the operator's choice (`emserver --pack-tsa-url`);
+  without it the server uses the store's development TSA, which is for demos only.
+- Continuity with the previous pack (P10) is not checked by the server.

@@ -4,8 +4,11 @@ _Status: public, versioned with the rule set (`rs-1.8.0`: `rs-1.0.0` plus the SE
 verdict, its settle window, the stability re-read, evidence links on every finding, documented
 listing caps classed `expected` (§3c), dual official-path runs (§3d) with the two new rules
 XPATH-001 and XPATH-002, deleted items a provider does not show listed as not observable by
-the seed check (§3a), and the plan pre-registered before seeding (§3e); scope manifests and
-`SCOPE_EXCESS` are configuration records outside the rule set). Last reviewed
+the seed check (§3a), the run record: the known-limitations registry version, the recipe's
+declared endpoint, ID type and settle window, the settle record, counts per container and the
+run's drift transitions in the signed manifest, with no change to any result or verdict, and the
+plan pre-registered before seeding (§3e); scope manifests and `SCOPE_EXCESS` are configuration
+records outside the rule set). Last reviewed
 2026-12-18.
 This is the document a quality manager, examiner, opposing expert or court-appointed reviewer
 reads to understand exactly what an EvidenceMesh test proves and what it does not._
@@ -470,7 +473,11 @@ FSR Code 24.3.7 says "If a method is amended during validation, then the validat
 (quoted in `docs/research/01-standards-validation.md`, accessed 2026-12-15). So a plan change is a
 boundary for drift: confirmation counts restart, an issue confirmed under the old plan must be
 confirmed again under the new one, every drift event of that run is flagged with the change, and
-period packs list every plan change. Runs under different plans are never compared silently.
+period packs list every plan change. The run record's drift transitions in the signed manifest
+name the plan change too (`manifest.drift.planChanged`), and a period pack checks them against the
+ledger (P13). Runs under different plans are never compared silently. Packs from the older
+seed-then-plan flow (`emctl probe`, the defect library) name `rs-1.7.0`: they carry the run record
+but no pre-registration, so V23 does not apply to them.
 
 ## 4. How we test the tester (error rates)
 
@@ -566,8 +573,9 @@ verdict gets a new rule-set version; a change to the rule catalogue text also ge
 rule-catalogue hash (`rs-1.1.0` and `rs-1.2.0` changed the verdict policy, `rs-1.3.0` the finding content and `rs-1.4.0` the
 classification under documented listing caps, not the catalogue, so they kept the `rs-1.0.0` hash;
 `rs-1.5.0` added the rules XPATH-001 and XPATH-002, so it has a new catalogue hash; `rs-1.6.0`
-changed only which seeded items the seed check requires, and `rs-1.8.0` only when the plan is
-fixed, so both keep the `rs-1.5.0` hash). Every released rule set stays in the verifier: a pack's results are recomputed
+changed only which seeded items the seed check requires, so it keeps the `rs-1.5.0` hash;
+`rs-1.7.0` adds the run record to the manifest and changes no finding or verdict, and `rs-1.8.0`
+changes only when the plan is fixed, so both keep it too). Every released rule set stays in the verifier: a pack's results are recomputed
 under the rule set the pack names, never a newer one, so older packs remain verifiable
 (`emverify --rule-sets` lists the rule sets a verifier has; EVIDENCE_PACK_SPEC §10). A pack naming
 a rule set the verifier does not have fails verification with that reason; it never passes.

@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
+	"sort"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/canon"
 	"github.com/hassaankhalid225/evidence-mesh/internal/merkle"
@@ -80,6 +82,17 @@ type Plan struct {
 	// still pins the seeded ground truth (groundTruthSha256), so it binds the provider IDs to the
 	// pre-registration. Absent in packs under earlier rule sets.
 	SeedRecord *SeedRecord `json:"seedRecord,omitempty"`
+	// LimitationsRegistry identifies the known-limitations registry state the plan's limitations
+	// were taken from (PRD FR-ENG-05 "registry version in plan and manifest", FR-EVD-01 #10).
+	// From rule set rs-1.7.0 (RunRecord); absent when the run was given no registry.
+	LimitationsRegistry *RegistryRef `json:"limitationsRegistry,omitempty"`
+}
+
+// RegistryRef names one state of the known-limitations registry (internal/limits): its version
+// (limits.Version, "lr-MAJOR.MINOR.PATCH") and content hash (limits.Hash, "sha256:<hex>").
+type RegistryRef struct {
+	Version string `json:"version"`
+	Hash    string `json:"hash"`
 }
 
 // DefaultAcceptance is the verdict policy recorded in every plan (docs/architecture/RULES.md).
@@ -105,6 +118,10 @@ type Versions struct {
 	Collector   string   `json:"collector"`
 	Normalizers []string `json:"normalizers"`
 	Go          string   `json:"go"`
+	// LimitationsRegistry is the known-limitations registry version of the plan
+	// (plan.limitationsRegistry.version; PRD FR-EVD-01 #10). From rs-1.7.0; absent when the plan
+	// names no registry.
+	LimitationsRegistry string `json:"limitationsRegistry,omitempty"`
 }
 
 // Configuration is the configuration fingerprint of the method under test (FSR Code 97.4.10:
@@ -154,6 +171,135 @@ type PathBRecord struct {
 	CollectionRoot  string          `json:"collectionRoot"`
 	CollectionItems int             `json:"collectionItems"`
 	Requests        int             `json:"requests"`
+	// CountsByContainer is ContainerCounts of path B's collection (rs-1.7.0, V22).
+	CountsByContainer []ContainerCount `json:"countsByContainer,omitempty"`
+}
+
+// ContainerCount is the expected and retrieved number of top-level items of one container (PRD
+// FR-EVD-01 #8), computed by ContainerCounts.
+type ContainerCount struct {
+	Container string `json:"container"`
+	// Kind is the container's kind from the fixture (groundTruth.containerKinds); empty when the
+	// ground truth does not record one.
+	Kind string `json:"kind,omitempty"`
+	// Expected counts the ground-truth items of the container that the collection must return:
+	// the container is in the recipe's scope and the item is not deleted, or is deleted and its
+	// kind exposes deleted items and the recipe asks for them (the reconciliation engine's rule).
+	Expected int `json:"expected"`
+	// Retrieved counts the collection's top-level items in the container, duplicates included.
+	Retrieved int `json:"retrieved"`
+}
+
+// DriftRecord is the drift-state transitions a run caused (PRD FR-EVD-01 #17), computed before
+// the manifest was sealed against the drift ledger's state for the run's stream, the same way the
+// ledger computes them when the run is recorded (internal/drift). A period pack's P13 checks that
+// the ledger entry of the run shows the same transitions.
+type DriftRecord struct {
+	// Stream is the run's test stream (StreamID of the manifest).
+	Stream string `json:"stream"`
+	// Policy is the ledger's drift policy (drift.Policy).
+	Policy DriftPolicy `json:"policy"`
+	// LedgerEntries is the number of ledger entries the transitions were computed after.
+	LedgerEntries int `json:"ledgerEntries"`
+	// PreviousRun is the run ID of the stream's latest run recorded in the ledger then; empty for
+	// the stream's first run.
+	PreviousRun string `json:"previousRun,omitempty"`
+	// Transitions in signature order; empty when the run changes no drift state (an INCONCLUSIVE or
+	// SEED_INCOMPLETE run changes none).
+	Transitions []DriftTransition `json:"transitions"`
+	// PlanChanged is set when the run's test plan version differs from that of the stream's
+	// previous conclusive run (ADR-0026; rule sets with PlanBeforeSeed): drift states restart and
+	// the transitions are not a comparison under one plan. "" names a run without a plan version.
+	PlanChanged *DriftPlanChange `json:"planChanged,omitempty"`
+}
+
+// DriftPlanChange is a change of a stream's test plan version (drift.PlanChange, ADR-0026).
+type DriftPlanChange struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// DriftPolicy mirrors drift.Policy (confirmations, flaky window and flips).
+type DriftPolicy struct {
+	Confirmations int `json:"confirmations"`
+	FlakyWindow   int `json:"flakyWindow"`
+	FlakyFlips    int `json:"flakyFlips"`
+}
+
+// DriftTransition is one drift-state change of one finding signature: from "" (untracked),
+// suspected, confirmed, resolved or flaky to one of the last four.
+type DriftTransition struct {
+	Signature string `json:"signature"`
+	Rule      string `json:"rule"`
+	From      string `json:"from"`
+	To        string `json:"to"`
+}
+
+// StreamID is the drift-ledger stream of runs with these coordinates (bundle.StreamOf).
+func StreamID(provider, evidenceType, fixture, recipe string) string {
+	return provider + "/" + evidenceType + "/" + fixture + "/" + recipe
+}
+
+// DriftSignatures returns the drift signatures of a result: the sorted, unique
+// reconcile.Finding.Signature of every finding not classed expected or transport (documented
+// known limitations and transport telemetry are not drift), with each one's rule.
+// drift.ObservationFromResult builds its observations from it.
+func DriftSignatures(r *reconcile.Result) ([]string, map[string]string) {
+	sigs, rules := []string{}, map[string]string{}
+	for _, f := range r.Findings {
+		if f.Class == reconcile.Expected || f.Class == reconcile.Transport {
+			continue
+		}
+		s := f.Signature()
+		if _, ok := rules[s]; !ok {
+			rules[s] = f.Rule
+			sigs = append(sigs, s)
+		}
+	}
+	sort.Strings(sigs)
+	return sigs, rules
+}
+
+// ContainerCounts returns, for every container of the ground truth in the collection recipe's
+// scope and every container the collection returned items in, the expected and retrieved number
+// of top-level items (PRD FR-EVD-01 #8), sorted by container key. Nil when there is none.
+func ContainerCounts(gt *provider.GroundTruth, col *provider.Collection) []ContainerCount {
+	inScope := func(c string) bool {
+		return len(col.Recipe.Containers) == 0 || slices.Contains(col.Recipe.Containers, c)
+	}
+	counts := map[string]*ContainerCount{}
+	get := func(c string) *ContainerCount {
+		if counts[c] == nil {
+			counts[c] = &ContainerCount{Container: c, Kind: gt.ContainerKinds[c]}
+		}
+		return counts[c]
+	}
+	for c := range gt.ContainerIDs {
+		if inScope(c) {
+			get(c)
+		}
+	}
+	for _, it := range gt.Items {
+		if !inScope(it.Container) {
+			continue
+		}
+		cc := get(it.Container)
+		if !it.Deleted || (gt.Cat[it.Kind].Observability.DeletedVisible && col.Recipe.IncludeDeleted) {
+			cc.Expected++
+		}
+	}
+	for _, it := range col.Items {
+		get(it.Container).Retrieved++
+	}
+	if len(counts) == 0 {
+		return nil
+	}
+	out := make([]ContainerCount, 0, len(counts))
+	for _, c := range counts {
+		out = append(out, *c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Container < out[j].Container })
+	return out
 }
 
 // Manifest is the signed record of one run.
@@ -193,6 +339,21 @@ type Manifest struct {
 	// flagged and runs of different plan versions are never silently compared. Checked by V23.
 	// Absent in packs under earlier rule sets.
 	PlanVersion *PlanVersion `json:"planVersion,omitempty"`
+
+	// The fields below complete the run record of PRD FR-EVD-01 (rule set rs-1.7.0, RunRecord;
+	// checked by V22). Each is absent in packs sealed under earlier rule sets.
+
+	// SeedSettle is the seed settle window the seed read-back followed (FR-EVD-01 #7): a copy of
+	// collection.seedReadBack.settle, whose window is the plan's seedSettle. Absent when the plan
+	// pre-registered no settle window.
+	SeedSettle *provider.SeedSettleRecord `json:"seedSettle,omitempty"`
+	// CountsByContainer is the expected and retrieved number of items per container of path A
+	// (FR-EVD-01 #8; ContainerCounts), recomputed by V22. Path B's are in pathB.countsByContainer.
+	CountsByContainer []ContainerCount `json:"countsByContainer,omitempty"`
+	// Drift is the drift-state transitions the run caused (FR-EVD-01 #17). Present when the run
+	// was sealed with a drift ledger (emctl demo --store or --ledger, emctl schedule); the ledger
+	// entry that records the run carries the same transitions (P13).
+	Drift *DriftRecord `json:"drift,omitempty"`
 }
 
 // VerificationText is embedded in every manifest.

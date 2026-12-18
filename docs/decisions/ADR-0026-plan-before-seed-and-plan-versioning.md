@@ -10,13 +10,11 @@
 - **Related:** ADR-0004 (DSSE + Ed25519 + RFC 3161), ADR-0007 (publisher key history), ADR-0009
   (published ledger heads), ADR-0017 (dual-path), ADR-0022 (archive chain, V21),
   EVIDENCE_PACK_SPEC §5, §9, §10, §11; METHODOLOGY "Pre-registration".
-- **Numbering dependency.** Written on a branch whose newest released rule set is `rs-1.6.0`.
-  A parallel branch adds `rs-1.7.0` with check V22 (run record). This branch uses `rs-1.8.0` and
-  V23 so the two do not collide. `rs-1.8.0` here is `rs-1.6.0` **plus** the `PlanBeforeSeed`
-  switch; at merge it must become `rs-1.7.0` plus the switch (and is renumbered by the lead if
-  needed). The switch is a separate field in `internal/reconcile/rulesets.go`, and every code
-  path keys off that field, not off a version string, so renumbering touches only the registry
-  entry, `RuleSetVersion`, the committed test pack and the docs.
+- **Rule-set numbering.** `rs-1.7.0` (the run record, check V22) was
+  released first. `rs-1.8.0` is `rs-1.7.0` **plus** the `PlanBeforeSeed` switch: an `rs-1.8.0`
+  pack carries the run record and passes V22 as well as V23. The switch is a separate field in
+  `internal/reconcile/rulesets.go`, and every code path keys off that field, not off a version
+  string.
 
 ## Context
 
@@ -173,6 +171,15 @@ Runs under different plan versions are **never silently compared**:
   an issue confirmed under the old plan and seen again goes back to *suspected* (it must be
   confirmed again under the new plan), and every event caused by that run carries
   `planChanged {from, to, supersedes}`;
+- the run's own drift record (`manifest.drift`, the run record of `rs-1.7.0`) is previewed against
+  the ledger before sealing. The preview passes the run's plan version to the tracker, so it sees
+  the same boundary, and records it as `manifest.drift.planChanged {from, to}`. V22 checks it
+  against the pack (from ≠ to, `to` is the manifest's plan version, there is a previous run and the
+  verdict is conclusive); V10 rejects it under a rule set without the switch; P13 checks it
+  against the ledger replay (`drift.Ledger.ComparisonPlanChanges`, which follows the tracker:
+  conclusive runs only). `drift.Ledger.PlanChanges`, used by the period index (P06) and the API,
+  lists every change between consecutive runs of a stream, gaps excluded, inconclusive runs
+  included, because the index reports what was run, not what was compared;
 - `emctl` prints "[test plan changed: X -> Y; compared across a plan change]" on such a run;
 - the period pack's index lists `planChanges` (stream, run, time, from, to, supersedes); P06
   recomputes them from the ledger, and P08 requires each run pack's `manifest.planVersion` to
@@ -190,19 +197,23 @@ silently; the run can be repeated, and then picks the next version from the ledg
 
 - **rs-1.6.0 seed read-back.** Unchanged. The read-back, settle window and stability re-read are
   part of the pre-registered judgement, so a changed settle window is a new MINOR version.
-- **rs-1.7.0 (parallel branch, V22 run record).** Independent: V22 checks the run record; V23
-  checks the pre-registration. At merge `rs-1.8.0` becomes `rs-1.7.0` plus `PlanBeforeSeed`, and
-  V23's pack must also satisfy V22.
+- **rs-1.7.0 (run record, V22).** Kept: V22 checks the run record; V23 checks the
+  pre-registration. An `rs-1.8.0` pack must satisfy both. The pre-registration's judgement also
+  fixes the limitations registry reference (`limitationsRegistry`), so the registry a run was
+  judged against is fixed before seeding too, and a new registry version is a new MINOR plan
+  version.
 - **V21 (archive chain, ADR-0022).** `preregistration.tsr` is one more token for the archive
   chain to cover (the archive renewal test now counts 7 earlier tokens instead of 5).
-- **Older rule sets.** A pack sealed under `rs-1.0.0` … `rs-1.6.0` has no V23 and verifies as
+- **Older rule sets.** A pack sealed under `rs-1.0.0` … `rs-1.7.0` has no V23 and verifies as
   before (committed test packs). A pack that carries pre-registration files, `plan.seedRecord`
   or `manifest.planVersion` under a rule set without the switch fails V10 ("… is present, but a
   plan pre-registered before seeding is not part of rs-x").
 - **Legacy flow.** Code that still seeds before planning (`campaign.Run`, `evidence.BuildPlan`
   without a pre-registration, used by `emctl probe` and the defect library) seals under
-  `reconcile.SealingRuleSet(false)`, the newest rule set without the switch (`rs-1.6.0` here).
-  It cannot produce an `rs-1.8.0` pack, so it can never pass or skip V23.
+  `reconcile.SealingRuleSet(false)`, the newest rule set without the switch: `rs-1.7.0`. That
+  flow can record the run record (`campaign.Config.Registry` and `DriftPreview` are set by the
+  same callers either way), so it keeps V22. It cannot produce an `rs-1.8.0` pack, so it can never
+  pass or skip V23.
 
 ## Consequences
 

@@ -135,7 +135,10 @@ func (c *collector) get(ctx context.Context, rawURL, ck string, page int, okStat
 		}
 		rec := provider.RequestRecord{Seq: c.seq, Method: ex.method, Endpoint: ex.endpoint, Status: ex.status, Container: ck, Page: page,
 			CaptureRef: ref, Retry: attempt > 0, StartedAt: ex.started.UTC().Format(time.RFC3339Nano),
-			DurationMillis: ex.elapsed.Milliseconds(), Headers: provider.SafeResponseHeaders(ex.header)}
+			DurationMillis: ex.elapsed.Milliseconds(), Headers: provider.SafeResponseHeaders(ex.header),
+			// PRD FR-REC-03: the hash of the pageToken the request sent, and the API version its
+			// path names.
+			PageTokenHash: provider.PageTokenHash(queryValue(rawURL, "pageToken")), APIVersion: gmailVersion(ex.endpoint)}
 		c.seq++
 		limited, failed := rateLimited(ex), serverError(ex.status)
 		switch {
@@ -578,4 +581,25 @@ func (c *collector) summarisePages() {
 	}
 	c.col.Telemetry.APIMeta["nonFinalPageItemCounts"] = strings.Join(counts, ",")
 	c.col.Telemetry.APIMeta["pageSizeDeviates"] = strconv.FormatBool(deviates)
+}
+
+// queryValue returns the value of query parameter name in rawURL (a path and query this collector
+// built), or "".
+func queryValue(rawURL, name string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	return u.Query().Get(name)
+}
+
+// gmailVersion is the Gmail API version named by a request path ("/gmail/v1/users/..." gives
+// "v1"), or "" when the path names none.
+func gmailVersion(endpoint string) string {
+	if rest, ok := strings.CutPrefix(endpoint, "/gmail/"); ok {
+		if v, _, ok := strings.Cut(rest, "/"); ok {
+			return v
+		}
+	}
+	return ""
 }

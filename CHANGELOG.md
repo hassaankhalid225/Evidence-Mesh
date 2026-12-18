@@ -5,6 +5,69 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Rule set `rs-1.7.0`: the run record** (PRD FR-EVD-01 #7, #8, #10, #17; FR-REC-01, FR-REC-03;
+  FR-ENG-05). New packs record, in the signed plan and manifest: the known-limitations registry
+  they used (`plan.limitationsRegistry` `{version, hash}`, `versions.limitationsRegistry`, new
+  fingerprint component `limitationsRegistry`); the recipe's declared `endpoint`, `idType` and
+  `settleMillis`; the seed settle record (`manifest.seedSettle`); expected and retrieved counts
+  per container (`manifest.countsByContainer`, also for path B); and the drift-state transitions
+  the run causes (`manifest.drift`), previewed against the drift ledger before sealing
+  (`drift.Ledger.Preview`; `emctl demo`, `schedule` and `reconcile` with a ledger or store).
+  Findings, verdicts and `resultHash` are those of `rs-1.6.0`. Check numbers: V21 and P12 are the
+  archive timestamp chain, so the run record is **V22** and its ledger check **P13**.
+  - New check **V22** (run record) in `emverify` and the in-repo verifier; **V10** rejects the run
+    record in packs of earlier rule sets; older packs verify as before (V22 "not applicable").
+  - New period-pack check **P13**: each run's drift transitions equal its ledger entry's events,
+    with a warning when another run of the same stream was recorded between preview and append.
+    P13 also fails a period pack whose ledger was rebuilt without a run that a later run's
+    manifest names as its previous run.
+  - Committed test packs `internal/evidence/testdata/rulesets/rs-1.7.0/` (and `drift-record/`).
+- **Page-token hashes on request rows** (PRD FR-REC-03): every request row of the simulator, M365,
+  Gmail and Slack collectors carries `pageTokenHash`, the SHA-256 of the opaque page token or
+  cursor it sent (never the token), and `apiVersion` when known (simulator header, Graph
+  `v1.0`/`beta`, Gmail `v1`). V22 checks the form under every rule set.
+- **Recipe documents** (PRD F-REC-02, FR-REC-01): versioned YAML/JSON recipe files
+  (`apiVersion: evidencemesh.io/v1`, `kind: Recipe`) with a JSON Schema
+  (`internal/recipe/recipe-v1.schema.json`), strict parsing and validation against each
+  provider's declared methods (endpoint, ID type, page-size bound, settle window) and endpoint
+  allow-list. The ten recipes the product ships are committed files with golden hashes
+  (`internal/recipe/builtin/`); `emctl demo` and `emctl schedule` run them. New
+  `emctl recipes list|show|validate|schema` and `emctl demo --recipe FILE`. `query` and
+  `dateRange` are declared but refused by every method of this build. See
+  `docs/architecture/RECIPES.md`.
+- **Known-limitations registry `lr-1.2.0`** (PRD FR-ENG-05): every entry has an API path, an
+  access date and a first-observed date (`not-observed` until a live tenant shows it);
+  `LIMITATIONS.md` regenerated.
+- **Finding links contract test** (PRD FR-ENG-06): every finding of every simulated behaviour
+  profile, on both official paths, carries its rule and category, and its fixture key, request
+  rows and raw capture unless a documented exception applies.
+- **Per-field clause tags** (PRD FR-EVD-06, partial): `report.FieldClauses` tags every field of
+  `plan.json` and `manifest.json`, with a reflection lint; the report layout is unchanged.
+- **Server-side pack generation** (ADR-0024, ADR-0012 slice 2; PRD UJ-4 steps 4–6, F-WEB-04 /
+  FR-WEB-04). `POST /api/v1/packs/jobs` (`202` + `Location`), `GET`/`DELETE
+  /api/v1/packs/jobs/{jobId}`, `GET /api/v1/packs/jobs/{jobId}/download`, all `pack:generate`.
+  A job builds, signs, time-stamps and verifies a period pack (exactly `emctl bundle`'s
+  selection; no run can be excluded) or exports one run's evidence pack as a ZIP. The server
+  verifies every generated ZIP as `emverify` reads it before offering it, and the result carries
+  the exact `emverify` command.
+  - **Signing key:** `emserver --pack-key FILE` or `--kms-key KEY` (AWS KMS, ADR-0020), mutually
+    exclusive, never from a request; it must be valid now in the key history. Without one,
+    generating a period pack answers `503 signing-unavailable`; the preview still works.
+    `--pack-tsa-url` names the RFC 3161 TSA.
+  - **Safety:** `Idempotency-Key` (draft-ietf-httpapi-idempotency-key-header-09; `422` on reuse
+    with another request), `If-Match` with the preview's ETag (`412` when the ledger moved),
+    `Origin` check for sessions, fail-closed audit entries for create and cancel, audit entries for
+    reads and downloads.
+  - **Limits:** `--pack-workers`, `--pack-max-jobs` (`429 too-many-jobs`), `--pack-max-bytes`
+    (`pack-too-large`), `--pack-retention` (7 days). Jobs persist in `<store>/jobs/`; one process
+    per store runs them; a restart marks unfinished jobs `failed` (`job-interrupted`).
+  - **Web app:** "Generate pack" on the Packs preview with progress, Cancel, download, SHA-256 and
+    the `emverify` command. Playwright test `web/e2e/generate.spec.ts` verifies the download with
+    `emverify`.
+- **`emctl schedule --kms-key`** signs scheduled runs with an AWS KMS key (ADR-0020 follow-up).
+- **`emctl keys retire-file-key --kms-key`** retires the store's file key with an ADR-0007
+  `retire` event signed by the KMS key, then moves the key files to `keys/retired/`. Packs the
+  file key signed before stay verifiable; anything it signs afterwards fails `emverify`.
 - **Plan before seed and plan versioning** (ADR-0026; PRD FR-EVD-02; rule set `rs-1.8.0`, check
   V23). The test plan is now pre-registered **before the first seed request**:
   `preregistration.json` (signed, DSSE payload type `…pre-registration+json; version=1`, and RFC
@@ -24,15 +87,19 @@ versioning: [SemVer](https://semver.org/).
     carry `planChanged`); period packs list `planChanges` (P06) and P08 compares each run's plan
     version with the ledger.
   - `emctl seed`, `emctl demo` and `emctl schedule` pre-register first and print the plan version
-    and any plan change. The seed-then-plan flow (`emctl probe`, defect library) still seals
-    `rs-1.6.0` packs (`reconcile.SealingRuleSet`). Older packs verify unchanged.
+    and any plan change. The seed-then-plan flow (`emctl probe`, defect library) seals `rs-1.7.0`
+    packs, which keep the run record (`reconcile.SealingRuleSet`). Older packs verify unchanged.
+  - `rs-1.8.0` is `rs-1.7.0` plus `PlanBeforeSeed`: packs carry both the run record (V22) and the
+    pre-registration (V23). The pre-registration also fixes the limitations registry reference.
+    The drift preview sealed in `manifest.drift` sees the plan change as the ledger does, and
+    records it (`manifest.drift.planChanged`, checked by V22 and P13).
   - **API and web app:** the run detail gains `plan` (plan version, pre-registration time, first
     seed request, V23 pass / fail / not-checked) and `planChanged`; drift events gain
     `planChanged`. OpenAPI and `web/src/api/schema.d.ts` updated; the run page shows a Test plan
     section.
   - Committed test packs `internal/evidence/testdata/rulesets/rs-1.8.0/` (`pack/`,
-    `plan-change/`). Numbering: `rs-1.7.0` and V22 are taken by a parallel branch; `rs-1.8.0`
-    here is `rs-1.6.0` plus `PlanBeforeSeed` and becomes `rs-1.7.0` plus it at merge.
+    `plan-change/`).
+  - Run reports: a closing note of up to three lines is kept on one page.
 - **Tamper-evident audit log** (ADR-0021; PRD F-ADM-05, FR-ADM-03, FR-ADM-05; provisional pending
   the founder's patent-attorney review before public launch). `emserver` records every request
   (refused ones included: 401, 403, 400, 404/405, 429, the Host check), sign-in, sign-in start and

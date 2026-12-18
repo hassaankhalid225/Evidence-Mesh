@@ -78,7 +78,7 @@ func PreRegister(ctx context.Context, c Config, exp *fixture.Expanded) (*PreRegi
 	}
 	pre, err := evidence.BuildPreRegistration(evidence.PreRegistrationInput{
 		ProviderName: c.Provider.Name(), Catalogue: c.Provider.Catalogue(), Expanded: exp, Recipe: c.Recipe, PathB: c.PathB,
-		Limitations: c.Limitations, Profile: c.RequirementProfile, SeedVerification: seedVer, SeedSettle: settle,
+		Limitations: c.Limitations, Registry: c.Registry, Profile: c.RequirementProfile, SeedVerification: seedVer, SeedSettle: settle,
 		StabilityReRead: stability, BaselineSchema: c.BaselineSchema, EngineVersion: version.Version, Now: c.Now(),
 		Previous: c.PreviousPlan,
 	})

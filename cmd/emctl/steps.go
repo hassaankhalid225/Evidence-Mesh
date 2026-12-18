@@ -378,16 +378,14 @@ func stepSeed(ctx context.Context, f stepFlags, stdout io.Writer) error {
 	captures := capturesOf(out)
 	// The run's ledger (with --store or --ledger) gives each stream's latest plan version, which
 	// the new pre-registration versions against (ADR-0026).
-	var ledger ledgerAppender
+	var ledger *drift.Ledger
 	if lp := st.Ledger; lp != "" || st.Store != "" {
 		if st.Store != "" {
 			lp = bundle.Store{Root: st.Store}.LedgerPath()
 		}
-		led, err := drift.LoadFile(lp, drift.DefaultPolicy)
-		if err != nil {
+		if ledger, err = drift.LoadFile(lp, drift.DefaultPolicy); err != nil {
 			return fmt.Errorf("ledger: %w", err)
 		}
-		ledger = led
 	}
 	for _, s := range sets {
 		name := s.Metadata.Name
@@ -407,8 +405,8 @@ func stepSeed(ctx context.Context, f stepFlags, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if cfg.PreviousPlan, err = latestPlan(ledger, bundle.StreamID(cfg.Recipe.Provider, exp.Metadata.EvidenceType, name, cfg.Recipe.Name)); err != nil {
-			return err
+		if ledger != nil {
+			cfg.PreviousPlan = ledger.LatestPlan(bundle.StreamID(cfg.Recipe.Provider, exp.Metadata.EvidenceType, name, cfg.Recipe.Name))
 		}
 		// Plan before seed (ADR-0026): the pre-registration is signed and time-stamped into the
 		// pack, then the fixture is seeded, then the seed record (plan.json) binds the provider
@@ -461,8 +459,10 @@ func stepSeed(ctx context.Context, f stepFlags, stdout io.Writer) error {
 	return nil
 }
 
-// resumeSet reopens one set's ground truth and signed plan in a run directory.
-func resumeSet(st *runState, out string, s runStateSet, prov provider.Provider, pub *publisher) (*campaign.Planned, error) {
+// resumeSet reopens one set's ground truth and signed plan in a run directory. ledger, when not
+// nil (the reconcile step), previews the drift transitions the run will cause, so Finish seals
+// them into the manifest's run record (rule set rs-1.7.0, PRD FR-EVD-01 #17).
+func resumeSet(st *runState, out string, s runStateSet, prov provider.Provider, pub *publisher, ledger ledgerAppender) (*campaign.Planned, error) {
 	b, err := os.ReadFile(filepath.Join(st.workDir(out, s.Name), fileGT))
 	if err != nil {
 		return nil, fmt.Errorf("%s: ground truth: %w", s.Name, err)
@@ -472,7 +472,8 @@ func resumeSet(st *runState, out string, s runStateSet, prov provider.Provider, 
 		return nil, fmt.Errorf("%s: ground truth: %w", s.Name, err)
 	}
 	p, err := campaign.ResumePlan(campaign.Config{Provider: prov, GroundTruth: &gt, Store: capturesOf(out),
-		Signer: pub.Signer, TSA: pub.TSA, TSARootPEM: pub.TSARoot, KeyHistory: pub.History, PackDir: s.Pack, TenantSettings: simTenantSettings()})
+		Signer: pub.Signer, TSA: pub.TSA, TSARootPEM: pub.TSARoot, KeyHistory: pub.History, PackDir: s.Pack, TenantSettings: simTenantSettings(),
+		DriftPreview: driftPreview(ledger)})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", s.Name, err)
 	}
@@ -522,7 +523,7 @@ func stepCollect(ctx context.Context, out string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "provider behaviour changed after seeding: %s\n", st.Drift)
 	}
 	for _, s := range st.Sets {
-		p, err := resumeSet(st, out, s, tn.env.prov, pub)
+		p, err := resumeSet(st, out, s, tn.env.prov, pub, nil)
 		if err != nil {
 			return err
 		}
@@ -593,7 +594,7 @@ func stepReconcile(ctx context.Context, out string, stdout io.Writer) error {
 	for i := range st.Sets {
 		s := &st.Sets[i]
 		if s.Result == nil { // not sealed by an earlier, failed attempt
-			p, err := resumeSet(st, out, *s, tn.env.prov, pub)
+			p, err := resumeSet(st, out, *s, tn.env.prov, pub, ledger)
 			if err != nil {
 				return err
 			}

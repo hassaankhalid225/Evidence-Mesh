@@ -99,7 +99,7 @@ func (l Limits) withDefaults() Limits {
 type Kind int
 
 const (
-	// KindRun is one run's evidence pack (VERIFYING_EVIDENCE.md, V01–V20).
+	// KindRun is one run's evidence pack (VERIFYING_EVIDENCE.md, V01–V22).
 	KindRun Kind = iota + 1
 	// KindPeriod is a period Validation Evidence Pack (bundle.json at the root, P01–P11).
 	KindPeriod

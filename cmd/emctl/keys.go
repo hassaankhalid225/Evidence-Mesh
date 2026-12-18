@@ -15,6 +15,8 @@ package main
 // A key held in AWS KMS (ADR-0020) has no file here: commands that sign take --kms-key (a key
 // ID, key ARN, alias name or alias ARN), and the key must first be added to history.jsonl with
 // `emctl keys add-kms`. Its AWS credentials come from the standard AWS credential chain only.
+// Once every signer uses KMS, `emctl keys retire-file-key` retires the file key with a retire
+// event signed by the KMS key and moves the private key file to retired/ (ADR-0024 §8).
 
 import (
 	"context"
@@ -189,7 +191,7 @@ func devOrRealTSA(url, dir string) (evidence.Timestamper, []byte, error) {
 // createRootKey generates the first key of a directory and starts its history with it.
 func createRootKey(ctx context.Context, dir string, tsa evidence.Timestamper, roots *x509.CertPool) (*evidence.FileSigner, error) {
 	if exists(filepath.Join(dir, fileHistory)) {
-		return nil, fmt.Errorf("%s has a key history but no %s; refusing to start a second history", dir, fileSigningKey)
+		return nil, fmt.Errorf("%s has a key history but no %s (a retired file key? sign with --kms-key); refusing to start a second history", dir, fileSigningKey)
 	}
 	s, err := evidence.GenerateKey(dir)
 	if err != nil {
@@ -242,13 +244,14 @@ func cmdKeygen(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	return nil
 }
 
-// cmdKeys dispatches `emctl keys show|init|rotate|revoke|add-kms`.
+// cmdKeys dispatches `emctl keys show|init|rotate|revoke|add-kms|retire-file-key`.
 func cmdKeys(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	sub := map[string]func(context.Context, []string, io.Writer, io.Writer) error{
 		"show": keysShow, "init": keysInit, "rotate": keysRotate, "revoke": keysRevoke, "add-kms": keysAddKMS,
+		"retire-file-key": keysRetireFileKey,
 	}
 	if len(args) == 0 || sub[args[0]] == nil {
-		fmt.Fprintln(stderr, "usage: emctl keys show|init|rotate|revoke|add-kms --dir DIR [flags]")
+		fmt.Fprintln(stderr, "usage: emctl keys show|init|rotate|revoke|add-kms|retire-file-key --dir DIR [flags]")
 		return errUsage
 	}
 	return sub[args[0]](ctx, args[1:], stdout, stderr)
@@ -271,12 +274,20 @@ func keysShow(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		fs.Usage()
 		return errUsage
 	}
-	if !exists(filepath.Join(*dir, fileSigningKey)) {
+	var p *publisher
+	var err error
+	switch {
+	case exists(filepath.Join(*dir, fileSigningKey)):
+		if p, err = openPublisher(ctx, "", *dir, *tsaURL, ""); err != nil {
+			return err
+		}
+	case exists(filepath.Join(*dir, fileHistory)):
+		// No file key (retired by `keys retire-file-key`): show the history, with no current key.
+		if p, err = openHistoryOnly(*dir, *tsaURL); err != nil {
+			return err
+		}
+	default:
 		return fmt.Errorf("%s has no %s", *dir, fileSigningKey)
-	}
-	p, err := openPublisher(ctx, "", *dir, *tsaURL, "")
-	if err != nil {
-		return err
 	}
 	if p.History == nil {
 		fmt.Fprintf(stdout, "%s has no key history; packs it signs warn on V17. Start one with `emctl keys init --dir %s`.\n", *dir, *dir)
@@ -300,7 +311,7 @@ func keysShow(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		if id == h.Root {
 			tags = append(tags, "root")
 		}
-		if id == p.Signer.KeyID() {
+		if p.Signer != nil && id == p.Signer.KeyID() {
 			tags = append(tags, "current")
 		}
 		fmt.Fprintf(stdout, "  %s  added %s  %-40s %s\n", id, k.AddedAt.UTC().Format(time.RFC3339), state, strings.Join(tags, ","))
@@ -490,6 +501,128 @@ func keysAddKMS(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	}
 	fmt.Fprintf(stdout, "added KMS key %s (key id %s) to %s, signed by %s\n", ks.KeyARN(), ks.KeyID(), p.historyPath(), p.Signer.KeyID())
 	fmt.Fprintf(stdout, "Sign with --kms-key %s; verifiers keep pinning the root key %s.\n", *kmsKey, filepath.Join(*dir, fileRootPub))
+	return nil
+}
+
+// openHistoryOnly reads a key directory's history and TSA root without any signing key: for a
+// directory whose file key was retired and whose signer is now in KMS.
+func openHistoryOnly(dir, tsaURL string) (*publisher, error) {
+	p := &publisher{Dir: dir}
+	if tsaURL == "" && !exists(filepath.Join(dir, "dev-tsa-root.pem")) {
+		return nil, fmt.Errorf("%s has no development TSA root; give --tsa-url", dir)
+	}
+	var err error
+	if p.TSA, p.TSARoot, err = devOrRealTSA(tsaURL, dir); err != nil {
+		return nil, err
+	}
+	if p.TSARoot != nil {
+		p.Roots = x509.NewCertPool()
+		if !p.Roots.AppendCertsFromPEM(p.TSARoot) {
+			return nil, errors.New("development TSA root is not valid PEM")
+		}
+	}
+	return p, p.loadHistory()
+}
+
+// keysRetireFileKey retires the directory's file key once signing has moved to AWS KMS (ADR-0020
+// follow-up, ADR-0024 §8): a retire event for the file key, in the ADR-0007 key history format,
+// signed by the KMS key (which the history must hold as valid now) and time-stamped like every
+// other event. Packs the file key signed before the event still verify (it was valid when they
+// were time-stamped); a signature it makes afterwards fails V17. The private key file is then
+// moved to retired/ (destroy it when no longer needed), so no command signs with it by accident.
+// It is the KMS key that signs, not the file key: the operator shows control of the key that
+// takes over, and the event still counts if the file key is later found compromised (a revoke of
+// the file key does not undo an event its successor signed).
+func keysRetireFileKey(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs, dir, tsaURL := keysFlags("retire-file-key", stderr)
+	kmsKey := fs.String("kms-key", "", "AWS KMS key that signs the retire event: key ID, key ARN, alias name or alias ARN, already in the key history (required)")
+	reason := fs.String("reason", "signing moved to AWS KMS", "reason recorded in the history")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dir == "" || *kmsKey == "" || fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage: emctl keys retire-file-key --dir DIR --kms-key KEY [--reason TEXT] [--tsa-url URL]")
+		return errUsage
+	}
+	keyFile := filepath.Join(*dir, fileSigningKey)
+	if !exists(keyFile) {
+		return fmt.Errorf("%s has no %s: no file key to retire", *dir, fileSigningKey)
+	}
+	file, err := evidence.LoadFileSigner(keyFile)
+	if err != nil {
+		return err
+	}
+	// The KMS publisher: refuses a KMS key the history does not hold as valid now.
+	p, err := openSigningPublisher(ctx, "", *dir, *tsaURL, *kmsKey)
+	if err != nil {
+		return err
+	}
+	if p.History == nil {
+		return fmt.Errorf("%s has no key history", *dir)
+	}
+	h, err := evidence.EvaluateKeyHistory(p.History, nil, p.Roots)
+	if err != nil {
+		return err
+	}
+	fileID := file.KeyID()
+	st, ok := h.Keys[fileID]
+	switch {
+	case !ok:
+		return fmt.Errorf("the file key %s is not in %s", fileID, p.historyPath())
+	case st.CompromisedSince != nil:
+		return fmt.Errorf("the file key %s is revoked (compromised since %s); it needs no retirement", fileID, st.CompromisedSince.UTC().Format(time.RFC3339))
+	case st.RetiredAt != nil:
+		return fmt.Errorf("the file key %s is already retired (at %s)", fileID, st.RetiredAt.UTC().Format(time.RFC3339))
+	case fileID == p.Signer.KeyID():
+		return errors.New("--kms-key names the file key itself")
+	}
+	// A key is valid until strictly before its retirement time, and RFC 3161 times here are whole
+	// seconds: a pack the file key had time-stamped in the same second as the retire event would
+	// fail V17. Wait for the next second, so every time-stamp obtained before this command started
+	// is earlier than the event's (stop every process that signs with the file key first).
+	select {
+	case <-time.After(time.Until(time.Now().Truncate(time.Second).Add(time.Second))):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	ev := evidence.KeyEvent{Type: evidence.KeyRetire, KeyID: fileID, Reason: *reason}
+	if err := evidence.AppendKeyEvent(ctx, p.historyPath(), ev, p.Signer, p.TSA, p.Roots); err != nil {
+		return fmt.Errorf("retire file key: %w", err)
+	}
+	// Read the history back as a verifier would: the event must count (signed by a key valid then).
+	if err := p.loadHistory(); err != nil {
+		return err
+	}
+	if h, err = evidence.EvaluateKeyHistory(p.History, nil, p.Roots); err != nil {
+		return err
+	}
+	if st := h.Keys[fileID]; st == nil || st.RetiredAt == nil {
+		return fmt.Errorf("the retire event was appended to %s but does not count; check `emctl keys show --dir %s`", p.historyPath(), *dir)
+	}
+	retired := filepath.Join(*dir, dirRetired)
+	if err := os.MkdirAll(retired, 0o700); err != nil {
+		return err
+	}
+	base := filepath.Join(retired, fileID[:16])
+	for _, m := range [][2]string{{keyFile, base + ".pem"}, {filepath.Join(*dir, fileSigningPub), base + ".pub.pem"}} {
+		if !exists(m[0]) {
+			continue
+		}
+		if exists(m[1]) {
+			return fmt.Errorf("%s already exists; the retire event is recorded, move %s yourself", m[1], m[0])
+		}
+		if err := os.Rename(m[0], m[1]); err != nil {
+			return err
+		}
+	}
+	arn := *kmsKey
+	if ks, ok := p.Signer.(*kmssign.Signer); ok {
+		arn = ks.KeyARN()
+	}
+	fmt.Fprintf(stdout, "retired file key %s at %s, signed by KMS key %s (key id %s)\n", fileID,
+		h.Keys[fileID].RetiredAt.UTC().Format(time.RFC3339), arn, p.Signer.KeyID())
+	fmt.Fprintf(stdout, "Private key moved to %s.pem: destroy it when no longer needed. Sign with --kms-key %s from now on;\n", base, *kmsKey)
+	fmt.Fprintf(stdout, "verifiers keep pinning the root key %s, and packs signed before now still verify.\n", filepath.Join(*dir, fileRootPub))
 	return nil
 }
 

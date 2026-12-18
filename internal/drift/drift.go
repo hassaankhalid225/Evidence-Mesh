@@ -144,19 +144,11 @@ func ObservationFromResult(stream, runID, at, manifestSHA256 string, r *reconcil
 		o.TenantInstability = st.IncompleteKeys()
 		o.StabilityVerified = st.VerifiedKeys()
 	}
-	seen := map[string]bool{}
-	for _, f := range r.Findings {
-		if f.Class == reconcile.Expected || f.Class == reconcile.Transport {
-			continue
-		}
-		s := f.Signature()
-		if !seen[s] {
-			seen[s] = true
-			o.Signatures = append(o.Signatures, s)
-			o.Rules[s] = f.Rule
-		}
+	// The same signatures a sealed manifest's drift record is checked against (V22).
+	sigs, rules := evidence.DriftSignatures(r)
+	if len(sigs) > 0 {
+		o.Signatures, o.Rules = sigs, rules
 	}
-	sort.Strings(o.Signatures)
 	return o
 }
 
@@ -320,6 +312,21 @@ func (t *Tracker) Clone() *Tracker {
 	return c
 }
 
+// PlanChangeFor is the plan change Observe would treat o as (ADR-0026): the change from the plan
+// version of the stream's previous conclusive run to o's, nil when there is none, when o is a gap
+// or an INCONCLUSIVE or SEED_INCOMPLETE run (which compare nothing), or when o is the stream's
+// first conclusive run.
+func (t *Tracker) PlanChangeFor(o Observation) *PlanChange {
+	if o.Gap != nil || !o.Verdict.Conclusive() {
+		return nil
+	}
+	prev, ok := t.LastPlan[o.Stream]
+	if !ok {
+		return nil
+	}
+	return ChangeOf(prev, o.Plan)
+}
+
 // Observe applies one run and returns the resulting transitions in a stable order.
 func (t *Tracker) Observe(o Observation) []Event {
 	if o.Gap != nil || !o.Verdict.Conclusive() {
@@ -339,12 +346,9 @@ func (t *Tracker) Observe(o Observation) []Event {
 	// compared silently. Every issue's consecutive count and flaky window restart, a confirmed
 	// issue seen again goes back to suspected (it must be confirmed again under the new plan), one
 	// not seen is resolved, and every transition of this run is flagged with the change.
-	var planChange *PlanChange
+	planChange := t.PlanChangeFor(o)
 	if t.LastPlan == nil {
 		t.LastPlan = map[string]*evidence.PlanVersion{}
-	}
-	if prev, ok := t.LastPlan[o.Stream]; ok {
-		planChange = ChangeOf(prev, o.Plan)
 	}
 	t.LastPlan[o.Stream] = o.Plan
 	iss := t.Issues[o.Stream]

@@ -3,6 +3,9 @@
 - **Status:** Accepted (delegated, see ADR-0000; not a GATE, so no GATE-LOG entry). Implemented
   2026-12-16 and tested **only against a local contract fake**: there is no AWS account yet
   (STATUS "Next steps" 2). The first live test is listed under "Not verified" below.
+  Amended 2026-12-18 by ADR-0024: `emserver --kms-key` signs server-generated period packs,
+  `emctl schedule --kms-key` signs scheduled runs, and `emctl keys retire-file-key` retires the
+  file key with a KMS-signed event (the §8 follow-ups are done).
 - **Date:** 2026-12-16
 - **Milestone:** M8 (KMS signer).
 - **Requirements:** PRD FR-EVD-10 (keys in a KMS), FR-EVD-11 (key history; packs of retired keys
@@ -106,12 +109,15 @@ to the pack format. So the first question is what AWS KMS offers.
    `NotFoundException`, `DisabledException`, `KMSInvalidStateException`) are not retried.
 7. **Dependency.** The official AWS SDK for Go v2, pinned in `go.mod`: `aws-sdk-go-v2 v1.51.0`,
    `config v1.34.1`, `service/kms v1.65.1`, `smithy-go v1.31.0` (all declare `go 1.24`, matching
-   the repository's toolchain). Only `emctl` links it: `emverify` and `emserver` do not import
-   `internal/kmssign`, so the verifier's dependency set is unchanged.
+   the repository's toolchain). `emctl` and (since ADR-0021's `--audit-kms-key` and ADR-0024's
+   `--kms-key`) `emserver` link it; `emverify` does not import `internal/kmssign`, so the
+   verifier's dependency set is unchanged.
 8. **Scope of this ADR: `emctl` only.** `emserver` holds no signing key and has no write endpoint
    (ADR-0012 slice 2 is not built), so it gets no `--kms-key` flag now. Slice 2's question 5
    ("signer custody") is answered in part: when the server signs, it uses this signer, the same
-   history check and the IAM policy below. Follow-ups:
+   history check and the IAM policy below. Follow-ups (all done 2026-12-18, ADR-0024: `emserver
+   --kms-key`, `emctl schedule --kms-key`, `emctl keys retire-file-key`; `keys revoke` and
+   `keys rotate` still sign with the file key while it is valid):
    - `emctl schedule` still signs with the store's file key; it needs `--kms-key` (or a key
      reference in the schedule spec);
    - `emctl keys revoke` and `keys rotate` sign only with the file key, and no command yet

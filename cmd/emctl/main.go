@@ -2,7 +2,7 @@
 //
 //	emctl version
 //	emctl keygen   --out DIR [--tsa-url URL]
-//	emctl keys     show|init|rotate|revoke|add-kms --dir DIR [...]
+//	emctl keys     show|init|rotate|revoke|add-kms|retire-file-key --dir DIR [...]
 //	emctl fixtures validate [--tenant-domain D] [--allow-number N] PATH... | expand [--out FILE] PATH | schema
 //	emctl fixtures register (--store DIR | --registry-dsn-env NAME) PATH... | list (--store DIR | --registry-dsn-env NAME) [--json]
 //	emctl seed     [--fixtures PATH] [--out DIR] [--drift PROFILE] [--tenant DIR] [--namespace NS | --rotate run|day|week|month] [--keep-namespaces N] [demo's signing, --store, --ledger, --path-b, --requirement-profile flags]
@@ -12,7 +12,7 @@
 //	emctl tenant   list|reset --tenant DIR [...]
 //	emctl demo     [--fixtures DIR] [--out DIR] [--drift PROFILE] [--key FILE | --kms-key KEY] [--tsa-url URL] [--ledger FILE | --store DIR]
 //	emctl defects  [--fixtures DIR] [--out DIR] [--trials N] [--min-rate 0.95]
-//	emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339]
+//	emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339] [--kms-key KEY]
 //	emctl bundle   --store DIR --out DIR [--from T] [--to T] [--streams a,b] [--key FILE | --kms-key KEY] [--tsa-url URL]
 //	emctl heads    [--store DIR] [--out FILE] [--key FILE | --kms-key KEY] [--tsa-url URL]
 //	emctl alerts   [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--email-to ADDRS] [--min-severity low] [--retries 3]
@@ -59,7 +59,7 @@ func commands() []command {
 	return []command{
 		{"version", "print version", cmdVersion},
 		{"keygen", "create an Ed25519 publisher key directory with a signed key history (refuses to overwrite)", cmdKeygen},
-		{"keys", "show, start, rotate or revoke keys in a key directory's signed history, or add an AWS KMS key to it", cmdKeys},
+		{"keys", "show, start, rotate or revoke keys in a key directory's signed history, add an AWS KMS key to it, or retire the file key once KMS signs", cmdKeys},
 		{"fixtures", "validate, register or list fixture sets: emctl fixtures validate|register|list|schema", cmdFixtures},
 		{"profiles", "list simulated provider behaviour profiles (for demo --drift)", cmdProfiles},
 		{"demo", "offline end-to-end run: seed -> plan -> collect -> reconcile -> signed pack", cmdDemo},
@@ -84,6 +84,7 @@ func commands() []command {
 		{"archive", "long-term archive: add an RFC 3161 archive timestamp over a pack and its earlier timestamps (renew), or check the chain and when renewal is due (status)", cmdArchive},
 		{"proof", "export the inclusion proof of one item of a verified run pack, for `emverify --proof` (the other items are not disclosed)", cmdProof},
 		{"rules", "print the reconciliation rule catalogue (--write FILE updates RULES.md)", cmdRules},
+		{"recipes", "list, show or validate collection recipe documents (recipe/v1), or print their JSON Schema", cmdRecipes},
 		{"limitations", "print the known-limitations registry (--json, or --write FILE updates LIMITATIONS.md)", cmdLimitations},
 		{"probe", "silent-cap probes: run the simulator's (probe caps), or check that every registry cap has a probe (probe caps --coverage)", cmdProbe},
 		{"changelog", "write the public provider changelog (HTML, JSON and its JSON Feed / RSS feeds): confirmed, person-attributed drift after a publication delay", cmdChangelog},

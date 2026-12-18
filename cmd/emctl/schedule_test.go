@@ -179,7 +179,7 @@ func TestRecordGapIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := newStoreRunner(context.Background(), spec, filepath.Join(dir, "store"), io.Discard)
+	r, err := newStoreRunner(context.Background(), spec, filepath.Join(dir, "store"), "", io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

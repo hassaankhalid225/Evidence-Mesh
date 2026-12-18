@@ -103,15 +103,18 @@ type PlanSubject struct {
 // acceptance-criteria rules and customer profile, and the seed verification with its settle
 // window.
 type PlanJudgement struct {
-	RuleSet            string                 `json:"ruleSet"`
-	RuleCatalogueHash  string                 `json:"ruleCatalogueHash"`
-	Limitations        []reconcile.Limitation `json:"limitations"`
-	Acceptance         []string               `json:"acceptanceCriteria"`
-	CriteriaVersion    string                 `json:"criteriaVersion"`
-	RequirementProfile *ProfileRef            `json:"requirementProfile,omitempty"`
-	SeedVerification   string                 `json:"seedVerification,omitempty"`
-	SeedSettle         *provider.SeedSettle   `json:"seedSettle,omitempty"`
-	StabilityReRead    string                 `json:"stabilityReRead,omitempty"`
+	RuleSet           string                 `json:"ruleSet"`
+	RuleCatalogueHash string                 `json:"ruleCatalogueHash"`
+	Limitations       []reconcile.Limitation `json:"limitations"`
+	// LimitationsRegistry is the known-limitations registry state the limitations come from
+	// (plan.limitationsRegistry, rule set rs-1.7.0 run record); nil when the run names none.
+	LimitationsRegistry *RegistryRef         `json:"limitationsRegistry,omitempty"`
+	Acceptance          []string             `json:"acceptanceCriteria"`
+	CriteriaVersion     string               `json:"criteriaVersion"`
+	RequirementProfile  *ProfileRef          `json:"requirementProfile,omitempty"`
+	SeedVerification    string               `json:"seedVerification,omitempty"`
+	SeedSettle          *provider.SeedSettle `json:"seedSettle,omitempty"`
+	StabilityReRead     string               `json:"stabilityReRead,omitempty"`
 }
 
 // PlanVersion identifies a version of a stream's test plan (ADR-0026). Version is semantic:
@@ -139,12 +142,6 @@ type SeedRecord struct {
 	EndedAt        string `json:"endedAt"`
 	// LogEntries is the number of entries in groundTruth.log (one per seeding request).
 	LogEntries int `json:"logEntries"`
-}
-
-// StreamID is the drift-ledger stream of runs with these coordinates: provider/evidenceType/
-// fixture/recipe (bundle.StreamOf).
-func StreamID(provider, evidenceType, fixture, recipe string) string {
-	return strings.Join([]string{provider, evidenceType, fixture, recipe}, "/")
 }
 
 // SHA256 returns the definition hash.
@@ -241,7 +238,9 @@ type PreRegistrationInput struct {
 	Recipe       provider.Recipe
 	PathB        *provider.Recipe
 	Limitations  []reconcile.Limitation
-	Profile      *RequirementProfile
+	// Registry is the known-limitations registry the limitations come from (nil: none named).
+	Registry *RegistryRef
+	Profile  *RequirementProfile
 	// SeedVerification, SeedSettle and StabilityReRead are set when the provider supports seed
 	// verification (campaign.CommitPlan sets them the same way).
 	SeedVerification string
@@ -309,7 +308,7 @@ func BuildPreRegistration(in PreRegistrationInput) (*PreRegistration, error) {
 			ExpectedItems: len(exp.Items), ExpectedGroundTruthSHA256: expected, Recipe: in.Recipe, PathB: in.PathB,
 		},
 		Judgement: PlanJudgement{
-			RuleSet: rs.ID, RuleCatalogueHash: rs.CatalogueSHA256, Limitations: lims, Acceptance: acceptance,
+			RuleSet: rs.ID, RuleCatalogueHash: rs.CatalogueSHA256, Limitations: lims, LimitationsRegistry: in.Registry, Acceptance: acceptance,
 			CriteriaVersion: CriteriaVersion, RequirementProfile: profile,
 			SeedVerification: in.SeedVerification, SeedSettle: in.SeedSettle, StabilityReRead: in.StabilityReRead,
 		},
@@ -525,7 +524,7 @@ func BuildSeededPlan(pre *PreRegistration, preSHA256 string, gt *provider.Ground
 		Recipe: s.Recipe, RuleSet: j.RuleSet, RuleCatalogueHash: j.RuleCatalogueHash, Limitations: j.Limitations,
 		EngineVersion: pre.EngineVersion, Acceptance: j.Acceptance, BaselineSchema: pre.BaselineSchema,
 		SeedVerification: j.SeedVerification, SeedSettle: j.SeedSettle, StabilityReRead: j.StabilityReRead,
-		PathB: s.PathB, SeedRecord: &rec,
+		PathB: s.PathB, SeedRecord: &rec, LimitationsRegistry: j.LimitationsRegistry,
 	}
 	if err := p.RegisterCriteria(gt, profile); err != nil {
 		return nil, err
@@ -576,6 +575,7 @@ func planProblems(pre *PreRegistration, p *Plan) []string {
 	diff("ruleSet", p.RuleSet == j.RuleSet)
 	diff("ruleCatalogueHash", p.RuleCatalogueHash == j.RuleCatalogueHash)
 	diff("limitations", canonEqual(p.Limitations, j.Limitations))
+	diff("limitationsRegistry", reflect.DeepEqual(p.LimitationsRegistry, j.LimitationsRegistry))
 	diff("acceptanceCriteria", reflect.DeepEqual(p.Acceptance, j.Acceptance))
 	diff("seedVerification", p.SeedVerification == j.SeedVerification)
 	diff("seedSettle", reflect.DeepEqual(p.SeedSettle, j.SeedSettle))

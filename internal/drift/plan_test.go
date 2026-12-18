@@ -3,12 +3,14 @@ package drift
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/canon"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
+	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
 
 // Plan versions in the drift ledger (ADR-0026): a plan change is recorded in the stream, flagged on
@@ -173,5 +175,53 @@ func TestGapCarriesNoPlan(t *testing.T) {
 	l, _ := NewLedger(DefaultPolicy)
 	if _, err := l.Append(g); err == nil {
 		t.Fatal("a gap with a plan version was appended")
+	}
+}
+
+// A run's drift record, previewed before sealing, names the plan change the tracker compares it
+// across, exactly as the ledger replay does (ComparisonPlanChanges, checked by P13): not for the
+// stream's first run, not for an inconclusive run, and against the last conclusive run's plan.
+func TestPreviewRecordsPlanChange(t *testing.T) {
+	v1, v11, _ := planVersions(t)
+	l, err := NewLedger(DefaultPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inconclusive := withPlan(obs(3), v11)
+	inconclusive.Verdict = reconcile.Inconclusive
+	change := &evidence.DriftPlanChange{From: "1.0.0", To: "1.1.0"}
+	steps := []struct {
+		o    Observation
+		want *evidence.DriftPlanChange
+	}{
+		{withPlan(obs(1, a), v1), nil}, // first run: no change
+		{withPlan(obs(2, a), v1), nil}, // same plan
+		{inconclusive, nil},            // not compared, so no change recorded
+		{withPlan(obs(4, a), v11), change},
+		{withPlan(obs(5, a), v11), nil},
+	}
+	var seqs []int
+	for i, st := range steps {
+		rec := l.Preview(st.o).Record(st.o.Stream, DefaultPolicy)
+		if !reflect.DeepEqual(rec.PlanChanged, st.want) {
+			t.Errorf("step %d: planChanged %+v, want %+v", i, rec.PlanChanged, st.want)
+		}
+		e, err := l.Append(st.o)
+		if err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+		seqs = append(seqs, e.Seq)
+		var replay *evidence.DriftPlanChange
+		if c := l.ComparisonPlanChanges()[e.Seq]; c != nil {
+			replay = &evidence.DriftPlanChange{From: c.From, To: c.To}
+		}
+		if !reflect.DeepEqual(replay, st.want) {
+			t.Errorf("step %d: ledger replay %+v, want %+v", i, replay, st.want)
+		}
+	}
+	// The period index lists the change at the first run that has the new plan, inconclusive or
+	// not: it reports what was run, not what was compared.
+	if pc := l.PlanChanges(); len(pc) != 1 || pc[seqs[2]] == nil {
+		t.Errorf("PlanChanges %+v, want one change at the inconclusive run (seq %d)", pc, seqs[2])
 	}
 }
