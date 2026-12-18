@@ -16,7 +16,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/grant"
 )
 
-const grantsUsage = /* #nosec G101 -- usage text, not a credential */ `usage: emctl grants new    --name NAME --file FILE --run RUN_ID... (--subject SUB | --email ADDR | --token) [--expires 30d] [--store DIR]
+const grantsUsage = /* #nosec G101 -- usage text, not a credential */ `usage: emctl grants new    --name NAME --file FILE [--run RUN_ID]... [--audit-log] (--subject SUB | --email ADDR | --token) [--expires 30d] [--store DIR]
        emctl grants list   --file FILE
        emctl grants revoke --name NAME --file FILE`
 
@@ -40,6 +40,7 @@ func cmdGrants(_ context.Context, args []string, stdout, stderr io.Writer) error
 	subject := fs.String("subject", "", "new: the auditor's ID token subject (sub claim); the roles file must give them External Auditor")
 	email := fs.String("email", "", "new: the auditor's email address (matched only when the identity provider marks it verified)")
 	token := fs.Bool("token", false, "new: mint a grant token (Bearer ema_…) instead of naming a signed-in person; printed once")
+	auditLog := fs.Bool("audit-log", false, "new: also let the auditor view and export the organisation's audit log (audit:read, ADR-0021); --run is then optional")
 	expires := fs.String("expires", "30d", "new: lifetime, in days (30d, at most 365d) or a Go duration (72h)")
 	store := fs.String("store", "", "new: run store whose verified ledger must record every --run (recommended)")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -48,7 +49,7 @@ func cmdGrants(_ context.Context, args []string, stdout, stderr io.Writer) error
 	newOnly := false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "run", "subject", "email", "token", "expires", "store":
+		case "run", "subject", "email", "token", "expires", "store", "audit-log":
 			newOnly = true
 		}
 	})
@@ -73,7 +74,7 @@ func cmdGrants(_ context.Context, args []string, stdout, stderr io.Writer) error
 			return usage(errors.New("give exactly one of --subject, --email and --token"))
 		}
 		norm, err := grant.NormalizeRuns(runs)
-		if err != nil {
+		if err != nil && !(*auditLog && len(runs) == 0) {
 			return usage(err)
 		}
 		d, err := parseLifetime(*expires)
@@ -90,24 +91,28 @@ func cmdGrants(_ context.Context, args []string, stdout, stderr io.Writer) error
 		}
 		now := time.Now()
 		g, tok, err := grant.Add(*file, grant.Request{Name: *name, Subject: *subject, Email: *email, Token: *token,
-			Runs: norm, Now: now, Expires: now.Add(d)})
+			Runs: norm, AuditLog: *auditLog, Now: now, Expires: now.Add(d)})
 		if err != nil {
 			return err
 		}
 		if tok != "" {
 			fmt.Fprintln(stdout, tok)
 		}
-		fmt.Fprintf(stderr, "Auditor grant %q created for %s: read-only access to %d run(s) until %s; recorded in %s.\n",
-			g.Name, holderText(g), len(g.Runs), g.Expires, *file)
+		what := fmt.Sprintf("%d run(s)", len(g.Runs))
+		if g.AuditLog {
+			what += " and the organisation's audit log"
+		}
+		fmt.Fprintf(stderr, "Auditor grant %q created for %s: read-only access to %s until %s; recorded in %s.\n",
+			g.Name, holderText(g), what, g.Expires, *file)
 		if tok != "" {
 			fmt.Fprintln(stderr, "Give the token above to the auditor over a secure channel now. It is shown only once and cannot be recovered; if it is lost, revoke the grant and create a new one.")
 		} else {
 			fmt.Fprintln(stderr, "The grant applies only while the server's roles file (--roles) gives this person the role External Auditor.")
 		}
-		if *store == "" {
+		if *store == "" && len(g.Runs) > 0 {
 			fmt.Fprintln(stderr, "The runs were not checked against a store (--store); a run the ledger does not record answers 404.")
 		}
-		fmt.Fprintln(stderr, "Views are logged by emserver (\"auditor grant used\"); a tamper-evident audit entry per view is not built yet.")
+		fmt.Fprintln(stderr, "Every view is recorded in emserver's tamper-evident audit log (ADR-0021).")
 		return nil
 	case "list":
 		grants, err := grant.ReadFile(*file)
@@ -120,8 +125,12 @@ func cmdGrants(_ context.Context, args []string, stdout, stderr io.Writer) error
 			if g.Revoked != "" {
 				revoked = "\trevoked " + g.Revoked
 			}
-			fmt.Fprintf(stdout, "%s\t%s\t%s\tcreated %s\texpires %s%s\truns %s\n",
-				g.Name, g.Status(now), holderText(g), g.Created, g.Expires, revoked, strings.Join(g.Runs, ","))
+			audit := ""
+			if g.AuditLog {
+				audit = "\taudit log"
+			}
+			fmt.Fprintf(stdout, "%s\t%s\t%s\tcreated %s\texpires %s%s\truns %s%s\n",
+				g.Name, g.Status(now), holderText(g), g.Created, g.Expires, revoked, strings.Join(g.Runs, ","), audit)
 		}
 		return nil
 	case "revoke":

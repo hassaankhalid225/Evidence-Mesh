@@ -10,7 +10,11 @@
 //
 // The grants file holds one JSON object per line:
 //
-//	{"name": ..., "subject"|"email"|"sha256": ..., "runs": [...], "created": ..., "expires": ..., "revoked": ...}
+//	{"name": ..., "subject"|"email"|"sha256": ..., "runs": [...], "auditLog": true, "created": ..., "expires": ..., "revoked": ...}
+//
+// "auditLog": true also lets the auditor view and export the organisation's tamper-evident audit
+// log (the permission audit:read, ADR-0021); such a grant may name no run. Without it a grant
+// names at least one run.
 //
 // Every grant expires (at most MaxLifetime after it was created). `emctl grants revoke` records a
 // revocation time instead of deleting the line, so `emctl grants list` still shows the grant.
@@ -79,9 +83,12 @@ type Grant struct {
 	Subject string `json:"subject,omitempty"`
 	Email   string `json:"email,omitempty"`
 	SHA256  string `json:"sha256,omitempty"`
-	// Runs are the run IDs the grant covers, sorted and unique.
-	Runs    []string `json:"runs"`
-	Created string   `json:"created"`
+	// Runs are the run IDs the grant covers, sorted and unique. Empty only when AuditLog is set.
+	Runs []string `json:"runs"`
+	// AuditLog, when true, also opens the organisation's audit log (view and export, the
+	// permission audit:read; ADR-0021). Every view the grant makes is itself an audit entry.
+	AuditLog bool   `json:"auditLog,omitempty"`
+	Created  string `json:"created"`
 	// Expires is the RFC 3339 time from which the grant is refused. It is required.
 	Expires string `json:"expires"`
 	// Revoked, when set, is the RFC 3339 time the grant was revoked; it is refused from then on.
@@ -208,8 +215,11 @@ func (g Grant) check() error {
 		return errors.New("sha256 must be 64 lowercase hex characters")
 	}
 	norm, err := NormalizeRuns(g.Runs)
-	if err != nil {
+	if err != nil && !(g.AuditLog && len(g.Runs) == 0) {
 		return errors.New(strings.TrimPrefix(err.Error(), "grant: "))
+	}
+	if g.Runs == nil {
+		return errors.New("runs is required (an empty list for an audit-log-only grant)")
 	}
 	for i := range norm {
 		if norm[i] != g.Runs[i] {
@@ -315,8 +325,10 @@ type Request struct {
 	Email   string
 	Token   bool
 	Runs    []string
-	Now     time.Time
-	Expires time.Time
+	// AuditLog also opens the organisation's audit log; Runs may then be empty.
+	AuditLog bool
+	Now      time.Time
+	Expires  time.Time
 }
 
 // Add records a new grant in the file at path (created with mode 0600 if missing) and returns
@@ -324,8 +336,11 @@ type Request struct {
 // again. The file is rewritten atomically.
 func Add(path string, req Request) (Grant, string, error) {
 	runs, err := NormalizeRuns(req.Runs)
-	if err != nil {
+	if err != nil && !(req.AuditLog && len(req.Runs) == 0) {
 		return Grant{}, "", err
+	}
+	if runs == nil {
+		runs = []string{}
 	}
 	holders := 0
 	for _, set := range []bool{req.Subject != "", req.Email != "", req.Token} {
@@ -336,7 +351,7 @@ func Add(path string, req Request) (Grant, string, error) {
 	if holders != 1 {
 		return Grant{}, "", errors.New("grant: give exactly one holder: a subject, an email address or a token")
 	}
-	g := Grant{Name: req.Name, Subject: req.Subject, Email: req.Email, Runs: runs,
+	g := Grant{Name: req.Name, Subject: req.Subject, Email: req.Email, Runs: runs, AuditLog: req.AuditLog,
 		Created: req.Now.UTC().Format(time.RFC3339), Expires: req.Expires.UTC().Format(time.RFC3339)}
 	var tok string
 	if req.Token {

@@ -262,3 +262,38 @@ func TestSetFailsClosed(t *testing.T) {
 		t.Fatal("missing file opened")
 	}
 }
+
+// An audit-log grant (ADR-0021) may name no run; without auditLog a grant needs at least one.
+func TestAuditLogGrant(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "grants.jsonl")
+	g, tok := addOK(t, path, Request{Name: "audit-only", Token: true, AuditLog: true})
+	if !g.AuditLog || g.Runs == nil || len(g.Runs) != 0 {
+		t.Fatalf("grant %+v", g)
+	}
+	g2, _ := addOK(t, path, Request{Name: "both", Email: "auditor@example.com", AuditLog: true, Runs: []string{runA}})
+	if !g2.AuditLog || !g2.Covers(runA) {
+		t.Fatalf("grant %+v", g2)
+	}
+	got, err := ReadFile(path)
+	if err != nil || len(got) != 2 || !got[0].AuditLog || !strings.Contains(string(Marshal(got)), `"runs":[],"auditLog":true`) {
+		t.Fatalf("read back %+v %v", got, err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lg, err := s.LookupToken(tok, t0.Add(time.Hour)); err != nil || !lg.AuditLog {
+		t.Fatalf("lookup %+v %v", lg, err)
+	}
+	if _, _, err := Add(path, Request{Name: "nothing", Token: true, Now: t0, Expires: t0.Add(time.Hour)}); err == nil {
+		t.Fatal("a grant with no run and no audit log was added")
+	}
+	for _, line := range []string{
+		`{"name":"x","sha256":"` + strings.Repeat("a", 64) + `","runs":[],"created":"2026-12-16T09:00:00Z","expires":"2026-12-17T09:00:00Z"}`,
+		`{"name":"x","sha256":"` + strings.Repeat("a", 64) + `","auditLog":true,"created":"2026-12-16T09:00:00Z","expires":"2026-12-17T09:00:00Z"}`,
+	} {
+		if _, err := Parse([]byte(line + "\n")); err == nil {
+			t.Errorf("accepted %s", line)
+		}
+	}
+}
