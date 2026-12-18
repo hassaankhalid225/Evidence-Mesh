@@ -103,6 +103,9 @@ type runStateSet struct {
 	ExpectedHash string `json:"expectedHash"`
 	Items        int    `json:"seededItems"`
 	PlanID       string `json:"planId"`
+	// PlanVersion is the version of the stream's test plan pre-registered before seeding
+	// (ADR-0026).
+	PlanVersion string `json:"planVersion,omitempty"`
 	// Pack is the pack directory: <out>/<set>, or a pending directory in the store until
 	// reconcile moves the sealed pack to <store>/runs/<runId>.
 	Pack   string          `json:"pack"`
@@ -246,8 +249,10 @@ func abs(p string) (string, error) {
 	return filepath.Abs(p)
 }
 
-// stepSeed is `emctl seed`: seed every fixture set into the simulated tenant, record the ground
-// truth, and pre-register (sign and time-stamp) each set's plan. Nothing is collected.
+// stepSeed is `emctl seed`: for every fixture set, pre-register (sign and time-stamp) its test plan
+// before anything is seeded (ADR-0026), seed it into the simulated tenant, record the ground truth,
+// and sign and time-stamp the seed record (plan.json) that binds the provider IDs to the
+// pre-registration. Nothing is collected.
 func stepSeed(ctx context.Context, f stepFlags, stdout io.Writer) error {
 	out := *f.out
 	if err := checkFreshOut(out); err != nil {
@@ -371,23 +376,19 @@ func stepSeed(ctx context.Context, f stepFlags, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "tenant   %s (%s), namespace %s\n", tn.env.srv.Tenant(), st.Tenant, ns)
 	captures := capturesOf(out)
+	// The run's ledger (with --store or --ledger) gives each stream's latest plan version, which
+	// the new pre-registration versions against (ADR-0026).
+	var ledger *drift.Ledger
+	if lp := st.Ledger; lp != "" || st.Store != "" {
+		if st.Store != "" {
+			lp = bundle.Store{Root: st.Store}.LedgerPath()
+		}
+		if ledger, err = drift.LoadFile(lp, drift.DefaultPolicy); err != nil {
+			return fmt.Errorf("ledger: %w", err)
+		}
+	}
 	for _, s := range sets {
 		name := s.Metadata.Name
-		gt, err := seedSet(ctx, tn.env.prov, s, captures, stdout)
-		if err != nil {
-			return err
-		}
-		gtBytes, _, err := evidence.CanonicalSHA256(gt)
-		if err != nil {
-			return err
-		}
-		wd := st.workDir(out, name)
-		if err := os.MkdirAll(wd, 0o750); err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(wd, fileGT), gtBytes, 0o600); err != nil {
-			return err
-		}
 		pack := filepath.Join(out, name)
 		if st.Store != "" {
 			// As runSet: a uniquely named pending directory in the store, renamed to
@@ -399,22 +400,47 @@ func stepSeed(ctx context.Context, f stepFlags, stdout io.Writer) error {
 		if pack, err = abs(pack); err != nil {
 			return err
 		}
-		cfg, err := setConfig(setRun{Prov: tn.env.prov, Set: s, GroundTruth: gt, Captures: captures, Pub: pub, Profile: reqProfile,
+		cfg, exp, err := setConfig(setRun{Prov: tn.env.prov, Set: s, Captures: captures, Pub: pub, Profile: reqProfile,
 			SimProfile: profile.Name, PathB: st.PathB}, pack, stdout)
 		if err != nil {
 			return err
 		}
-		planned, err := campaign.CommitPlan(ctx, cfg)
-		if err != nil {
-			return fmt.Errorf("plan %s: %w", name, err)
+		if ledger != nil {
+			cfg.PreviousPlan = ledger.LatestPlan(bundle.StreamID(cfg.Recipe.Provider, exp.Metadata.EvidenceType, name, cfg.Recipe.Name))
 		}
-		fmt.Fprintf(stdout, "plan     %-18s signed and time-stamped %s -> %s\n", name, planned.Plan().PlanID, pack)
-		x, err := expandFor(s)
+		// Plan before seed (ADR-0026): the pre-registration is signed and time-stamped into the
+		// pack, then the fixture is seeded, then the seed record (plan.json) binds the provider
+		// IDs to it.
+		pre, err := campaign.PreRegister(ctx, cfg, exp)
+		if err != nil {
+			return fmt.Errorf("pre-register %s: %w", name, err)
+		}
+		pv := pre.PreRegistration().PlanVersion
+		fmt.Fprintf(stdout, "prereg   %-18s plan %s signed and time-stamped %s, before seeding%s\n",
+			name, pv.Version, pre.Time().UTC().Format(time.RFC3339), supersedesNote(pv))
+		gt, err := pre.Seed(ctx)
+		if err != nil {
+			return fmt.Errorf("seed %s: %w", name, err)
+		}
+		fmt.Fprintf(stdout, "seeded   %-18s %4d items\n", name, len(gt.Items))
+		gtBytes, _, err := evidence.CanonicalSHA256(gt)
 		if err != nil {
 			return err
 		}
-		st.Sets = append(st.Sets, runStateSet{Name: name, Version: s.Metadata.Version, SourceHash: x.SourceHash, ExpectedHash: x.ExpectedHash,
-			Items: len(gt.Items), PlanID: planned.Plan().PlanID, Pack: pack})
+		wd := st.workDir(out, name)
+		if err := os.MkdirAll(wd, 0o750); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(wd, fileGT), gtBytes, 0o600); err != nil {
+			return err
+		}
+		planned, err := pre.CommitPlan(ctx)
+		if err != nil {
+			return fmt.Errorf("plan %s: %w", name, err)
+		}
+		fmt.Fprintf(stdout, "plan     %-18s seed record signed and time-stamped %s -> %s\n", name, planned.Plan().PlanID, pack)
+		st.Sets = append(st.Sets, runStateSet{Name: name, Version: s.Metadata.Version, SourceHash: exp.SourceHash, ExpectedHash: exp.ExpectedHash,
+			Items: len(gt.Items), PlanID: planned.Plan().PlanID, PlanVersion: pv.Version, Pack: pack})
 	}
 	tn.openRun(ns, st.ID)
 	if rep := tn.rotate(*f.keep); len(rep.Namespaces) > 0 {

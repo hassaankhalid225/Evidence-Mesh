@@ -2,14 +2,14 @@
 
 _Status: v1 · 2026-12-18 · simulated provider only · PRD F-CLI-01, FR-CLI-01, F-SEED-07_
 
-`emctl demo` runs the whole test in one go: seed → sign the plan → collect → reconcile → sign the
+`emctl demo` runs the whole test in one go: pre-register the plan → seed → sign the seed record → collect → reconcile → sign the
 pack → verify. The commands on this page run the same test **one step at a time**, so you can look
 at what each step did before the next one starts. They write the same evidence packs as `emctl
 demo`, and `emverify` checks them the same way.
 
 | Command | What it does | What it writes |
 |---|---|---|
-| `emctl seed` | Seeds every fixture set into the simulated tenant, records the ground truth, then signs and time-stamps each set's **plan** (pre-registration). | `run-state.json`, `work/<set>/ground-truth.json`, `<set>/plan.json`, `plan.dsse.json`, `plan.tsr` |
+| `emctl seed` | For every fixture set: signs and time-stamps the **pre-registration** (the test definition and plan version, before any write to the tenant; ADR-0026), seeds the set into the simulated tenant, records the ground truth, then signs and time-stamps the **seed record** (`plan.json`). | `run-state.json`, `work/<set>/ground-truth.json`, `<set>/preregistration.json`, `preregistration.dsse.json`, `preregistration.tsr`, `plan.json`, `plan.dsse.json`, `plan.tsr` |
 | `emctl collect` | Reads every seeded item back (seed verification), then collects every set through its signed plan's recipe (and second path, if any). | `work/<set>/collected.json`, raw responses in `work/captures/` |
 | `emctl reconcile` | Reconciles each collection against its ground truth, re-reads missed items (stability re-read), **seals and signs the pack**, verifies it, and records it in the store / ledger. | the rest of each `<set>/` pack (or `<store>/runs/<runId>`), `summary.json` |
 | `emctl run` | `seed`, then `collect`, then `reconcile`, through the same run directory. Same flags as `seed`. | everything above |

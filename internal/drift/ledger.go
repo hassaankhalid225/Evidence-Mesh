@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/canon"
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 )
 
 // Entry is one append-only ledger record. Entries are hash-chained: Hash = SHA-256 of the
@@ -87,6 +88,17 @@ func (l *Ledger) Append(o Observation) (Entry, error) {
 		}
 		break
 	}
+	if o.Gap == nil && o.Plan != nil {
+		// The plan version chain (ADR-0026): a run's plan is its stream's previous plan, or the
+		// next version that supersedes it. Replaying a ledger checks every link again, so a
+		// supersedes link edited, dropped or pointing elsewhere is rejected.
+		if o.Plan.Stream != o.Stream {
+			return Entry{}, fmt.Errorf("drift: run %s: plan version names stream %q, the run is in %q", o.RunID, o.Plan.Stream, o.Stream)
+		}
+		if err := evidence.CheckPlanSuccession(l.lastPlan(o.Stream), o.Plan); err != nil {
+			return Entry{}, fmt.Errorf("drift: run %s: %w", o.RunID, err)
+		}
+	}
 	if o.Gap != nil {
 		// A slot is recorded as missing at most once. Gaps need not arrive in slot order (a run
 		// can fail for good after the next slot was already skipped), so check them all.
@@ -115,6 +127,70 @@ func (l *Ledger) Append(o Observation) (Entry, error) {
 	}
 	l.Entries = append(l.Entries, e)
 	return e, nil
+}
+
+// lastPlan returns the plan version of the stream's latest run that records one, nil when none
+// does.
+func (l *Ledger) lastPlan(stream string) *evidence.PlanVersion {
+	for k := len(l.Entries) - 1; k >= 0; k-- {
+		o := l.Entries[k].Observation
+		if o.Stream == stream && o.Gap == nil && o.Plan != nil {
+			return o.Plan
+		}
+	}
+	return nil
+}
+
+// LatestPlan returns the plan version of the stream's latest run that records one (ADR-0026),
+// nil when none does: the previous plan a new run's pre-registration versions against.
+func (l *Ledger) LatestPlan(stream string) *evidence.PlanVersion {
+	if p := l.lastPlan(stream); p != nil {
+		cp := *p
+		return &cp
+	}
+	return nil
+}
+
+// PlanChanges returns, by sequence number, the runs whose plan version differs from that of the
+// previous run of the same stream (gaps skipped; ADR-0026), including a change to or from a run
+// with no plan version. A stream's first run is no change. This is what a period pack lists
+// (bundle.Index.PlanChanges) and what the API shows on a run.
+func (l *Ledger) PlanChanges() map[int]*PlanChange {
+	out := map[int]*PlanChange{}
+	last := map[string]*evidence.PlanVersion{}
+	seen := map[string]bool{}
+	for _, e := range l.Entries {
+		o := e.Observation
+		if o.Gap != nil {
+			continue
+		}
+		if seen[o.Stream] {
+			if c := ChangeOf(last[o.Stream], o.Plan); c != nil {
+				out[e.Seq] = c
+			}
+		}
+		seen[o.Stream], last[o.Stream] = true, o.Plan
+	}
+	return out
+}
+
+// ComparisonPlanChanges returns, by sequence number, the plan change the drift tracker treated
+// each run as when it was recorded (Tracker.PlanChangeFor): only conclusive runs, compared with
+// the stream's previous conclusive run. This is what a run's sealed drift record states
+// (manifest.drift.planChanged) and what a period pack's P13 checks it against.
+func (l *Ledger) ComparisonPlanChanges() map[int]*PlanChange {
+	out := map[int]*PlanChange{}
+	t := &Tracker{LastPlan: map[string]*evidence.PlanVersion{}}
+	for _, e := range l.Entries {
+		o := e.Observation
+		if c := t.PlanChangeFor(o); c != nil {
+			out[e.Seq] = c
+		}
+		if o.Gap == nil && o.Verdict.Conclusive() {
+			t.LastPlan[o.Stream] = o.Plan
+		}
+	}
+	return out
 }
 
 // Gaps returns the gaps recorded for a stream, in ledger order.

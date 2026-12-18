@@ -360,9 +360,12 @@ func (d *Doc) Para(t Text) {
 	d.record(plainText(ls))
 }
 
-// Small writes a paragraph in small muted type.
+// Small writes a paragraph in small muted type. A note of up to three lines is kept on one page.
 func (d *Doc) Small(t Text) {
 	ls := d.wrap(recolor(t, Muted), d.width(), smallSize)
+	if len(ls) <= 3 {
+		d.ensure(float64(len(ls)) * float64(smallSize*leading))
+	}
 	d.flow(ls, marginLeft, smallSize)
 	d.y -= 5
 	d.record(plainText(ls))

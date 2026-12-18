@@ -32,7 +32,82 @@ import { Time } from "../components/Time";
 
 const route = getRouteApi("/runs/$runId");
 
-
+/** The run's test plan as pre-registered before seeding, and check V23 (ADR-0026). */
+function TestPlanSection({ d }: { d: RunDetail }) {
+  const p = d.plan;
+  const changed = d.planChanged;
+  const changeNote = changed ? (
+    <p className="text-sm" role="note">
+      <Badge tone="warn">plan changed</Badge> Test plan{" "}
+      {changed.from || "none pre-registered"} →{" "}
+      {changed.to || "none pre-registered"} since the stream&apos;s previous
+      run. Drift states restart here; this run is not compared with earlier runs
+      as if they ran the same test.
+    </p>
+  ) : null;
+  if (!p) {
+    return (
+      <Section title="Test plan" id="test-plan-heading">
+        <div className="space-y-2">
+          {changeNote}
+          <Empty>
+            This pack&apos;s rule set does not pre-register the plan before
+            seeding: its plan was signed after seeding and before collection.
+          </Empty>
+        </div>
+      </Section>
+    );
+  }
+  const v = p.version;
+  const status = p.planPrecedesSeed.status;
+  return (
+    <Section title="Test plan" id="test-plan-heading">
+      <div className="space-y-3">
+        {changeNote}
+        <Fields>
+          <Field label="Plan version">
+            {v ? (
+              <span className="font-mono">{v.version}</span>
+            ) : (
+              <span className="text-muted">none recorded</span>
+            )}
+          </Field>
+          <Field label="Plan precedes seed (V23)">
+            {status === "pass" ? (
+              <Badge tone="pass">PASS</Badge>
+            ) : status === "fail" ? (
+              <Badge tone="fail">FAIL</Badge>
+            ) : (
+              <Badge tone="neutral">not checked</Badge>
+            )}
+          </Field>
+          <Field label="Pre-registered (RFC 3161)">
+            <Time iso={p.preRegisteredAt} />
+          </Field>
+          <Field label="First seed request (publisher clock)">
+            <Time iso={p.firstSeedRequestAt} />
+          </Field>
+          <Field label="Plan definition SHA-256">
+            <Hash
+              value={v?.definitionSha256 ?? ""}
+              what="plan definition SHA-256"
+            />
+          </Field>
+          <Field label="Supersedes definition">
+            <Hash
+              value={v?.supersedes ?? ""}
+              empty="none (first plan of the stream)"
+              what="superseded plan definition SHA-256"
+            />
+          </Field>
+        </Fields>
+        <p className="break-words text-xs text-muted">
+          {p.planPrecedesSeed.detail}
+        </p>
+      </div>
+    </Section>
+  );
+}
 
 function CheckResult({ c }: { c: Check }) {
   if (!c.ok) return <Badge tone="fail">FAIL</Badge>;
@@ -256,13 +331,19 @@ function DualPathResults({ dp }: { dp: DualPath }) {
 // linked to its drift issue (the issue page shows the raw provider JSON before and after).
 function RunDriftTable({ d }: { d: RunDetail }) {
   if (d.drift.length === 0) {
-    return <Empty>This run&apos;s ledger entry recorded no finding signature and no drift status change.</Empty>;
+    return (
+      <Empty>
+        This run&apos;s ledger entry recorded no finding signature and no drift
+        status change.
+      </Empty>
+    );
   }
   return (
     <TableRegion label="Drift recorded by this run">
       <table className="w-full border-collapse">
         <caption className="sr-only">
-          Finding signatures this run&apos;s ledger entry observed or changed, with the status change it recorded
+          Finding signatures this run&apos;s ledger entry observed or changed,
+          with the status change it recorded
         </caption>
         <thead>
           <tr>
@@ -297,7 +378,8 @@ function RunDriftTable({ d }: { d: RunDetail }) {
               <td className={td}>
                 {x.transition ? (
                   <>
-                    {x.transition.from || "not tracked"} &rarr; {x.transition.to}
+                    {x.transition.from || "not tracked"} &rarr;{" "}
+                    {x.transition.to}
                   </>
                 ) : (
                   <span className="text-muted">none</span>
@@ -387,6 +469,8 @@ function RunBody({ d }: { d: RunDetail }) {
         </div>
       </Section>
 
+      <TestPlanSection d={d} />
+
       <Section
         title="Ledger record"
         id="ledger-record-heading"
@@ -422,7 +506,11 @@ function RunBody({ d }: { d: RunDetail }) {
             )}
           </Field>
           <Field label="Manifest SHA-256 (disk)">
-            <Hash value={d.pack.manifestSha256} empty="(no manifest)" what="pack manifest SHA-256" />
+            <Hash
+              value={d.pack.manifestSha256}
+              empty="(no manifest)"
+              what="pack manifest SHA-256"
+            />
           </Field>
           <Field label="Matches the ledger">
             {d.pack.matchesLedger ? (
@@ -524,11 +612,17 @@ function RunBody({ d }: { d: RunDetail }) {
                 label={
                   <>
                     Configuration fingerprint{" "}
-                    <HelpTip term="fingerprint" label="a configuration fingerprint" />
+                    <HelpTip
+                      term="fingerprint"
+                      label="a configuration fingerprint"
+                    />
                   </>
                 }
               >
-                <Hash value={m.configurationFingerprint} what="configuration fingerprint" />{" "}
+                <Hash
+                  value={m.configurationFingerprint}
+                  what="configuration fingerprint"
+                />{" "}
                 <span className="text-muted">
                   ({m.configurationComponents.length} components)
                 </span>{" "}
@@ -669,7 +763,13 @@ export function RunPage() {
           </>
         }
         summary="This run's verdict, findings, verifier checks and downloads."
-        actions={<CopyButton value={runId} what="run ID" className="h-8 w-8 border border-border-strong" />}
+        actions={
+          <CopyButton
+            value={runId}
+            what="run ID"
+            className="h-8 w-8 border border-border-strong"
+          />
+        }
       >
         The ledger&apos;s record of this run, a summary of its signed manifest,
         and the offline verifier&apos;s checks, computed by the server on this

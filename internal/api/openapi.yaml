@@ -2654,10 +2654,24 @@ components:
     RunDetail:
       type: object
       additionalProperties: false
-      required: [ledger, run, pack, manifest, verification, trust, drift]
+      required: [ledger, run, pack, manifest, verification, trust, drift, plan, planChanged]
       properties:
         ledger: {$ref: "#/components/schemas/LedgerState"}
         run: {$ref: "#/components/schemas/RunSummary"}
+        plan:
+          description: >-
+            The run's test plan as pre-registered before seeding, and check V23 "Plan precedes seed" (ADR-0026). Null for a pack
+            sealed under a rule set without plan-before-seed that records no plan version.
+          oneOf:
+            - {$ref: "#/components/schemas/RunPlan"}
+            - {type: "null"}
+        planChanged:
+          description: >-
+            Set when this run's plan version differs from that of the stream's previous run in the ledger (gaps skipped;
+            ADR-0026). Drift states restart at a plan change and runs are not compared across it.
+          oneOf:
+            - {$ref: "#/components/schemas/PlanChange"}
+            - {type: "null"}
         drift:
           description: What this run's own ledger entry recorded about drift (signatures observed, transitions made), sorted by signature. Nothing from other runs.
           type: array
@@ -2835,6 +2849,57 @@ components:
                   - {type: "null"}
               payloadSha256: {type: string, pattern: "^[0-9a-f]{64}$"}
               counted: {type: boolean, description: "false: the signer was not valid at that time, so the event changes nothing."}
+    RunPlan:
+      description: A run's pre-registered test plan (ADR-0026) and the outcome of check V23.
+      type: object
+      additionalProperties: false
+      required: [version, preRegisteredAt, firstSeedRequestAt, planPrecedesSeed]
+      properties:
+        version:
+          description: The plan version the pack records (pre-registration, else manifest); null when it records none.
+          oneOf:
+            - {$ref: "#/components/schemas/PlanVersionRef"}
+            - {type: "null"}
+        preRegisteredAt:
+          description: RFC 3161 time of the pre-registration's time-stamp token; null when not established.
+          type: [string, "null"]
+          format: date-time
+        firstSeedRequestAt:
+          description: First seed request recorded in the seed record (plan.seedRecord), by the publisher's clock; null when absent.
+          type: [string, "null"]
+          format: date-time
+        planPrecedesSeed:
+          type: object
+          additionalProperties: false
+          required: [status, detail]
+          properties:
+            status:
+              description: V23's outcome; not-checked when the verification report has no V23.
+              type: string
+              enum: [pass, fail, not-checked]
+            detail: {type: string}
+    PlanVersionRef:
+      description: A version of a stream's test plan (manifest.planVersion, EVIDENCE_PACK_SPEC).
+      type: object
+      additionalProperties: false
+      required: [version, stream, definitionSha256, subjectSha256, supersedes]
+      properties:
+        version: {type: string, pattern: "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"}
+        stream: {type: string}
+        definitionSha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+        subjectSha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+        supersedes:
+          description: definitionSha256 of the plan version this one replaces; null for a stream's first plan.
+          type: [string, "null"]
+          pattern: "^[0-9a-f]{64}$"
+    PlanChange:
+      description: A change of a stream's test plan version between two runs; an empty string means that run recorded no plan version.
+      type: object
+      additionalProperties: false
+      required: [from, to]
+      properties:
+        from: {type: string}
+        to: {type: string}
     RunDrift:
       type: object
       additionalProperties: false
@@ -2858,7 +2923,7 @@ components:
     DriftEvent:
       type: object
       additionalProperties: false
-      required: [seq, stream, signature, rule, from, to, runId, at, configChanged]
+      required: [seq, stream, signature, rule, from, to, runId, at, configChanged, planChanged]
       properties:
         seq: {type: integer, minimum: 0, description: "Ledger entry that recorded the event."}
         stream: {type: string}
@@ -2878,6 +2943,13 @@ components:
             provider side can explain the transition.
           type: array
           items: {type: string}
+        planChanged:
+          description: >-
+            Set when the run that recorded the event ran a different test plan version from the stream's previous conclusive
+            run (ADR-0026): the transition crosses a plan change and is not a comparison of like with like.
+          oneOf:
+            - {$ref: "#/components/schemas/PlanChange"}
+            - {type: "null"}
     DriftEventList:
       type: object
       additionalProperties: false

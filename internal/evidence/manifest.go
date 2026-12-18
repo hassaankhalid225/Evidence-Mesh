@@ -76,6 +76,12 @@ type Plan struct {
 	// too, reconciles both paths against the ground truth and compares them with each other.
 	// Absent in single-path plans. Set it with SetPathB, before CommitPlan.
 	PathB *provider.Recipe `json:"pathB,omitempty"`
+	// SeedRecord makes this plan the signed seed record of a pre-registered run (ADR-0026; rule
+	// sets with PlanBeforeSeed, from rs-1.8.0): it names the pre-registration signed before
+	// seeding (preregistration.json) and its plan version, and records when seeding ran. The plan
+	// still pins the seeded ground truth (groundTruthSha256), so it binds the provider IDs to the
+	// pre-registration. Absent in packs under earlier rule sets.
+	SeedRecord *SeedRecord `json:"seedRecord,omitempty"`
 	// LimitationsRegistry identifies the known-limitations registry state the plan's limitations
 	// were taken from (PRD FR-ENG-05 "registry version in plan and manifest", FR-EVD-01 #10).
 	// From rule set rs-1.7.0 (RunRecord); absent when the run was given no registry.
@@ -201,6 +207,16 @@ type DriftRecord struct {
 	// Transitions in signature order; empty when the run changes no drift state (an INCONCLUSIVE or
 	// SEED_INCOMPLETE run changes none).
 	Transitions []DriftTransition `json:"transitions"`
+	// PlanChanged is set when the run's test plan version differs from that of the stream's
+	// previous conclusive run (ADR-0026; rule sets with PlanBeforeSeed): drift states restart and
+	// the transitions are not a comparison under one plan. "" names a run without a plan version.
+	PlanChanged *DriftPlanChange `json:"planChanged,omitempty"`
+}
+
+// DriftPlanChange is a change of a stream's test plan version (drift.PlanChange, ADR-0026).
+type DriftPlanChange struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // DriftPolicy mirrors drift.Policy (confirmations, flaky window and flips).
@@ -318,6 +334,11 @@ type Manifest struct {
 	// PathB records the second path of a dual-path run (rule set rs-1.5.0; checked by V09 and
 	// V12, fingerprint component "pathB"). Absent in single-path runs.
 	PathB *PathBRecord `json:"pathB,omitempty"`
+	// PlanVersion is the version of the stream's test plan this run followed, as pre-registered
+	// (ADR-0026; rule sets with PlanBeforeSeed): the drift ledger records it, so a plan change is
+	// flagged and runs of different plan versions are never silently compared. Checked by V23.
+	// Absent in packs under earlier rule sets.
+	PlanVersion *PlanVersion `json:"planVersion,omitempty"`
 
 	// The fields below complete the run record of PRD FR-EVD-01 (rule set rs-1.7.0, RunRecord;
 	// checked by V22). Each is absent in packs sealed under earlier rule sets.

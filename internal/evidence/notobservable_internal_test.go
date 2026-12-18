@@ -29,7 +29,7 @@ func TestNotObservableContradictsOlderRuleSets(t *testing.T) {
 		man.Results = reconcile.Result{RuleSet: rs.ID, Verdict: reconcile.Pass,
 			SeedCheck:      &reconcile.SeedCheck{NotObservable: issue},
 			StabilityCheck: &reconcile.StabilityCheck{SeedCheck: reconcile.SeedCheck{NotObservable: issue}}}
-		got := strings.Join(ruleSetProblems(rs, plan, man, &provider.Collection{}), "\n")
+		got := strings.Join(ruleSetProblems(rs, plan, man, &provider.Collection{}, false), "\n")
 		for _, w := range tc.want {
 			if !strings.Contains(got, w) {
 				t.Errorf("%s: problems %q do not name %s", tc.id, got, w)
