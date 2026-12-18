@@ -14,13 +14,29 @@ func parseTree(b []byte) (*etree.Element, error) {
 	}
 	doc := etree.NewDocument()
 	if err := doc.ReadFromBytes(b); err != nil {
-		return nil, fmt.Errorf("not well-formed XML: %w", err)
+		return nil, errors.New("not well-formed XML")
 	}
 	root := doc.Root()
 	if root == nil {
 		return nil, errors.New("no root element")
 	}
 	return root, nil
+}
+
+// safeName returns a tag for an error detail: the callers pass elements already matched by
+// namespace and local name, but a name that is not a short plain word is never echoed.
+func safeName(tag string) string {
+	if len(tag) == 0 || len(tag) > 40 {
+		return "an element"
+	}
+	for i, c := range tag {
+		letter := c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
+		digit := i > 0 && c >= '0' && c <= '9'
+		if !letter && !digit {
+			return "an element"
+		}
+	}
+	return tag
 }
 
 // is reports whether el is the element {ns}local, resolving its prefix through the tree (so a
@@ -50,14 +66,14 @@ func optChild(el *etree.Element, ns, local string) (*etree.Element, error) {
 	case 1:
 		return cs[0], nil
 	}
-	return nil, fmt.Errorf("%s has %d %s elements; at most one is allowed", el.Tag, len(cs), local)
+	return nil, fmt.Errorf("%s has %d %s elements; at most one is allowed", safeName(el.Tag), len(cs), local)
 }
 
 // oneChild returns el's only child {ns}local, or an error when there is none or several.
 func oneChild(el *etree.Element, ns, local string) (*etree.Element, error) {
 	c, err := optChild(el, ns, local)
 	if err == nil && c == nil {
-		err = fmt.Errorf("%s has no %s element", el.Tag, local)
+		err = fmt.Errorf("%s has no %s element", safeName(el.Tag), local)
 	}
 	return c, err
 }
@@ -79,7 +95,7 @@ func text(el *etree.Element) (string, error) {
 	for _, t := range el.Child {
 		cd, ok := t.(*etree.CharData)
 		if !ok {
-			return "", fmt.Errorf("%s holds more than text", el.Tag)
+			return "", fmt.Errorf("%s holds more than text", safeName(el.Tag))
 		}
 		s += cd.Data
 	}

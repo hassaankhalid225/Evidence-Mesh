@@ -49,7 +49,12 @@ func prescan(b []byte) error {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("not well-formed XML: %w", err)
+			// Parser errors can quote element names: keep the line only.
+			var se *xml.SyntaxError
+			if errors.As(err, &se) {
+				return fmt.Errorf("not well-formed XML (line %d)", se.Line)
+			}
+			return errors.New("not well-formed XML")
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
@@ -67,12 +72,12 @@ func prescan(b []byte) error {
 				return fmt.Errorf("more than %d elements", MaxElements)
 			}
 			if len(t.Attr) > MaxAttrs {
-				return fmt.Errorf("element %s has more than %d attributes", t.Name.Local, MaxAttrs)
+				return fmt.Errorf("element number %d has more than %d attributes", elements, MaxAttrs)
 			}
 			seen := make(map[xml.Name]bool, len(t.Attr))
 			for _, a := range t.Attr {
 				if seen[a.Name] {
-					return fmt.Errorf("element %s repeats the attribute %s", t.Name.Local, a.Name.Local)
+					return fmt.Errorf("element number %d repeats an attribute", elements)
 				}
 				seen[a.Name] = true
 				if a.Name.Space == "" && a.Name.Local == "ID" {
@@ -93,7 +98,7 @@ func prescan(b []byte) error {
 				return errors.New("processing instructions are not accepted")
 			}
 			if enc := xmlDeclEncoding(string(t.Inst)); enc != "" && !strings.EqualFold(enc, "utf-8") {
-				return fmt.Errorf("encoding %q is not accepted (UTF-8 only)", enc)
+				return errors.New("the XML declaration names an encoding other than UTF-8 (UTF-8 only)")
 			}
 		case xml.CharData:
 			if depth == 0 && len(bytes.TrimSpace(t)) > 0 {

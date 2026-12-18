@@ -128,7 +128,7 @@ func (sp *SP) ParseResponse(samlResponse string, exp Expect, now time.Time) (*As
 			return nil, err
 		}
 		if response, err = sp.verify(root, now); err != nil {
-			return nil, fail(ReasonSignature, "the Response signature does not verify: %v", err)
+			return nil, fail(ReasonSignature, "the Response signature does not verify: %s", dsigDetail(err))
 		}
 		if !is(response, NSProtocol, "Response") {
 			return nil, fail(ReasonStructure, "the signed Response is not a Response")
@@ -148,15 +148,15 @@ func (sp *SP) ParseResponse(samlResponse string, exp Expect, now time.Time) (*As
 	// namespace in scope declared on it, then verify. Only the verified copy is read from here on.
 	ctx, err := etreeutils.NSBuildParentContext(assertion)
 	if err != nil {
-		return nil, fail(ReasonMalformed, "namespaces: %v", err)
+		return nil, fail(ReasonMalformed, "the assertion's namespace declarations cannot be resolved")
 	}
 	detached, err := etreeutils.NSDetatch(ctx, assertion)
 	if err != nil {
-		return nil, fail(ReasonMalformed, "namespaces: %v", err)
+		return nil, fail(ReasonMalformed, "the assertion's namespace declarations cannot be resolved")
 	}
 	verified, err := sp.verify(detached, now)
 	if err != nil {
-		return nil, fail(ReasonSignature, "the assertion signature does not verify: %v", err)
+		return nil, fail(ReasonSignature, "the assertion signature does not verify: %s", dsigDetail(err))
 	}
 	if !is(verified, NSAssertion, "Assertion") {
 		return nil, fail(ReasonStructure, "the signed element is not an Assertion")
@@ -175,6 +175,25 @@ func (sp *SP) ParseResponse(samlResponse string, exp Expect, now time.Time) (*As
 		return nil, fail(ReasonReplay, "this assertion was already used to sign in")
 	}
 	return a, nil
+}
+
+// dsigMessages are goxmldsig v1.6.1's fixed error texts (validate.go). Only these are passed to
+// the detail; any other error (some quote the message, e.g. an undeclared prefix) becomes a fixed
+// phrase.
+var dsigMessages = map[string]bool{
+	"Missing signature referencing the top-level element": true, "Invalid Signature": true,
+	"Missing SignedInfo": true, "Could not obtain canonical signed info bytes": true,
+	"Signature could not be verified": true, "Could not decode signature": true, "Missing reference": true,
+	"missing X509Certificate within KeyInfo": true, "Failed to parse certificate": true, "Missing x509 Element": true,
+	"Could not verify certificate against trusted certs": true, "Cert is not valid at this time": true,
+	"missing CanonicalizationMethod on Signature": true,
+}
+
+func dsigDetail(err error) string {
+	if dsigMessages[err.Error()] {
+		return err.Error()
+	}
+	return "(XML signature library error not shown)"
 }
 
 func dropXMLSpace(r rune) rune {
@@ -339,7 +358,7 @@ func timeAttr(el *etree.Element, name string) (time.Time, bool, error) {
 	}
 	t, ok := parseTime(v)
 	if !ok {
-		return time.Time{}, true, fail(ReasonMalformed, "%s %s is not a SAML time", el.Tag, name)
+		return time.Time{}, true, fail(ReasonMalformed, "%s %s is not a SAML time", safeName(el.Tag), name)
 	}
 	return t, true, nil
 }

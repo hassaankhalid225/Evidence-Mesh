@@ -93,16 +93,37 @@ const (
 )
 
 // Error is a refused Response: a reason category and a detail for the server log. The detail
-// names which check failed; it never quotes the assertion's content.
+// names which check failed. It never quotes the assertion's content: element and attribute names
+// from the message are not interpolated (a position or count is), and whatever a library error
+// adds is cut to printable ASCII and at most MaxDetailBytes.
 type Error struct {
 	Reason Reason
 	Detail string
 }
 
+// MaxDetailBytes bounds Error.Detail.
+const MaxDetailBytes = 200
+
 func (e *Error) Error() string { return "saml: " + string(e.Reason) + ": " + e.Detail }
 
 func fail(r Reason, format string, args ...any) *Error {
-	return &Error{Reason: r, Detail: fmt.Sprintf(format, args...)}
+	return &Error{Reason: r, Detail: boundDetail(fmt.Sprintf(format, args...), MaxDetailBytes)}
+}
+
+// boundDetail keeps printable ASCII only (anything else becomes '?') and at most n bytes.
+func boundDetail(s string, n int) string {
+	b := make([]byte, 0, min(len(s), n))
+	for i := 0; i < len(s) && len(b) < n; i++ {
+		c := s[i]
+		if c < 0x20 || c > 0x7e {
+			c = '?'
+		}
+		b = append(b, c)
+	}
+	if len(s) > n {
+		b = append(b[:n-3], "..."...)
+	}
+	return string(b)
 }
 
 // NewID returns a fresh SAML ID: "_" and 40 hex digits (160 random bits, SAML core §1.3.4, which

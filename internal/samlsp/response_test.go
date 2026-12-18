@@ -4,6 +4,7 @@ import (
 	"crypto"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -363,5 +364,36 @@ func TestMalformedInput(t *testing.T) {
 			_, err := sp.ParseResponse(in, exp, now)
 			wantReason(t, err, samlsp.ReasonMalformed)
 		})
+	}
+}
+
+// A refusal's detail (logged by the server) never echoes element or attribute names, encodings
+// or library errors quoting the message, and is at most MaxDetailBytes (security review,
+// 2026-12-18).
+func TestErrorDetailBounded(t *testing.T) {
+	idp, sp := fixtures(t)
+	const marker = "ZqMARKER"
+	long := marker + strings.Repeat("x", 100<<10)
+	attrs := ""
+	for i := 0; i <= samlsp.MaxAttrs; i++ {
+		attrs += fmt.Sprintf(` %s%d="v"`, marker, i)
+	}
+	valid := xmlOf(t, idp, nil)
+	for name, doc := range map[string]string{
+		"repeated attribute":   `<` + marker + ` ` + marker + `="1" ` + marker + `="2"/>`,
+		"too many attributes":  `<` + marker + attrs + `/>`,
+		"mismatched end tag":   `<` + long + `></` + marker + `b>`,
+		"encoding":             `<?xml version="1.0" encoding="` + marker + `"?><a/>`,
+		"undeclared prefix":    strings.Replace(valid, "</saml:Assertion>", "<"+marker+":Foo/></saml:Assertion>", 1),
+		"long unknown element": strings.Replace(valid, "</saml:Assertion>", "<"+long+"/></saml:Assertion>", 1),
+	} {
+		_, err := sp.ParseResponse(b64(doc), exp, now)
+		var se *samlsp.Error
+		if !errors.As(err, &se) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if strings.Contains(se.Detail, marker) || len(se.Detail) > samlsp.MaxDetailBytes {
+			t.Errorf("%s: detail (%d bytes) echoes the message: %.120q", name, len(se.Detail), se.Detail)
+		}
 	}
 }

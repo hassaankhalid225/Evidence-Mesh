@@ -544,3 +544,28 @@ func TestSAMLLoginLimits(t *testing.T) {
 		t.Fatalf("full: %d", rec.Code)
 	}
 }
+
+// A refused Response's detail reaches the server log bounded and without the message's element
+// names (security review, 2026-12-18).
+func TestSAMLLogDetailBounded(t *testing.T) {
+	s, logs, _ := samlServer(t, nil)
+	const marker = "ZqMARKER"
+	for _, doc := range []string{
+		`<` + marker + strings.Repeat("y", 200<<10) + `></` + marker + `>`,
+		`<` + marker + ` a="1" a="2"/>`,
+	} {
+		_, c := startSAML(t, s, "")
+		if rec := postACS(t, s, base64.StdEncoding.EncodeToString([]byte(doc)), c); rec.Code != http.StatusBadRequest {
+			t.Fatalf("status %d", rec.Code)
+		}
+	}
+	l := logs.String()
+	if strings.Contains(l, marker) || !strings.Contains(l, "sign-in failed") {
+		t.Fatalf("log: %.300s", l)
+	}
+	for _, line := range strings.Split(l, "\n") {
+		if len(line) > 1000 {
+			t.Fatalf("log line of %d bytes", len(line))
+		}
+	}
+}
