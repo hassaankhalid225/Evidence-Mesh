@@ -110,6 +110,35 @@ stores, middleware and list API (ADR-0021 "How to reverse"). To D — submit eac
 public log instead of signing locally; the leaf format is unchanged, so existing exports still
 verify. Stored entries stay readable either way.
 
+## Delegated decision — SAML 2.0 SSO library and profile (ADR-0025) · 2026-12-18
+
+**Summary:** PRD F-ADM-02 / FR-ADM-01 asks for SAML SSO next to OIDC. The usual Go SP library,
+`crewjam/saml`, has a known vulnerability in `ServiceProvider.ParseResponse` (GO-2026-6909) in the
+last version our Go 1.24 toolchain can build (v0.5.1); every fixed version needs Go ≥ 1.25.
+`gosaml2` is in the same position. Under the founder's delegation (ADR-0000) a small SP was
+written on the XML-DSig library `goxmldsig` (whose own advisories are fixed in the pinned v1.6.1).
+
+**Options**
+| Option | Pros | Cons |
+|---|---|---|
+| A. `crewjam/saml` v0.5.1 now | Most used Go SP | GO-2026-6909 (NameID spoofing, panic) in the function we would call; CI's govulncheck fails |
+| B. Move the module to Go 1.25 and use `crewjam/saml` ≥ v0.5.2 | Maintained library | A toolchain change for the whole product, decided elsewhere (precedent: ADR-0002 kept Go 1.24) |
+| C. Own SP (`internal/samlsp`) on `goxmldsig` v1.6.1 + `etree` v1.8.1, strict profile | Builds today; no known advisory; every rule tested; small surface (SP-initiated, signed assertion required, no encryption) | Our own XML-security code to maintain; fewer eyes than crewjam |
+| D. Defer SAML | Nothing to maintain | "Should" requirement unmet |
+
+**Decision taken:** **C**. SP-initiated only (IdP-initiated off, no switch), signed assertion always
+required, RSA ≥ 2048 with SHA-256 or better, audience / recipient / destination / time checks with
+2 min skew, InResponseTo bound to a single-use cookie, replay cache, roles file required, org
+binding as ADR-0018, audit entries with a reason category. Details: ADR-0025.
+
+**Founder should re-check:** before a customer relies on it, a sign-in against a real Entra ID,
+Okta or Google Workspace test tenant (the operator guide marks their behaviour UNVERIFIED), and an
+external review of `internal/samlsp` as part of the first penetration test.
+
+**How to reverse:** when the module moves to Go ≥ 1.25, swap `internal/samlsp` for `crewjam/saml`
+behind the same `internal/api` handlers (flags, routes, cookies, audit reasons unchanged); or
+remove SAML entirely (ADR-0025 "How to reverse").
+
 ## Delegated decision — Write API protections and permissions (ADR-0023) · 2026-12-18
 
 **Summary:** the first write endpoints (alert routes, auditor grants, fixture registration, a
@@ -130,8 +159,10 @@ Idempotency keys in memory for 24 h (draft-ietf-httpapi-idempotency-key-header-0
 mechanism of ADR-0021 is unchanged and still provisional.
 
 **Founder should re-check:** whether "Manage subscriptions" should also cover reading routes
-(chosen: yes); whether `https` webhooks to private addresses should be refused (THREAT_MODEL
-R24); durable idempotency keys before server-side pack generation.
+(chosen: yes); whether routes-file webhooks to an internal SIEM need an opt-in now that every
+non-public destination is refused (ADR-0023 §5a, THREAT_MODEL R26; today the operator's own
+`--webhook` is the way). Idempotency keys of pack-generation jobs are durable (ADR-0024, kept
+when the two ADRs were unified); every other write keeps them in memory for 24 h.
 
 **How to reverse:** remove a route from the route table, the OpenAPI document and ADR-0013 §7;
 the files keep working with `emctl` (ADR-0023 "How to reverse").

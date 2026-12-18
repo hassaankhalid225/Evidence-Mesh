@@ -37,6 +37,8 @@ export type PublishedHead = Schemas["PublishedHead"];
 export type Health = Schemas["Health"];
 /** GET /api/v1/me: a signed-in person, an API token, or {method: "none"} (no authentication). */
 export type Me = Schemas["Me"];
+export type AuthMethods = Schemas["AuthMethods"];
+export type AuthMethod = Schemas["AuthMethod"];
 /** One active External Auditor grant of the caller (ADR-0013 §4). */
 export type MeGrant = Schemas["MeGrant"];
 /** An organisation of a server with several organisations (ADR-0018). */
@@ -380,6 +382,7 @@ export const api = {
     rememberCsrf(me);
     return me;
   },
+  authMethods: (signal?: AbortSignal) => getJSON<AuthMethods>(apiUrl("/auth/methods"), signal),
   streams: (signal?: AbortSignal) => getJSON<StreamList>(apiUrl("/streams"), signal),
   runs: (q: RunsQuery, signal?: AbortSignal) => getJSON<RunList>(apiUrl("/runs", q), signal),
   run: (runId: string, signal?: AbortSignal) =>

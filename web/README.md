@@ -196,9 +196,12 @@ browser's origin is :5173); test sign-out against the embedded build.
    (`--auditor-grants`; `emctl grants new --token` grants the ledger's first run), further servers
    for the audit log and two organisations, a server over the same store that generates period
    packs (ADR-0024: `--pack-key` with the store's file key, `--api-tokens` with one token scoped
-   `read` + `pack:generate`), and an admin server (ADR-0023) with an API token holding `read` and
-   `alerts:admin`, an alert routes file, plain-http webhooks to loopback allowed, an audit log file
-   and a local webhook receiver that checks each delivery's HMAC signature; runs
+   `read` + `pack:generate`), one with SAML sign-in (ADR-0025) whose identity provider is
+   `emtestidp` (a test IdP built from `internal/samlsp/samltest/emtestidp`, never a release
+   binary) on `http://localhost`, while that `emserver` is on `http://127.0.0.1` (so the IdP's
+   POST to the ACS is cross-site), and an admin server (ADR-0023) with an API token holding `read`
+   and `alerts:admin`, an alert routes file, plain-http webhooks to loopback allowed, an audit log
+   file and a local webhook receiver that checks each delivery's HMAC signature; runs
    `npx playwright test --trace off` and always stops every server.
 
 Run timestamps come from the machine's clock (only the scheduler clock is fixed), so the tests read
@@ -222,6 +225,7 @@ server address the script sets (`EM_E2E_BASE_URL`).
 | `generate.spec.ts` | FR-WEB-04 (ADR-0012 slice 2, ADR-0024) | With a token holding `pack:generate`: preview a period, "Generate pack", the job finishes and the page shows the `Download bundle_….zip` link and the exact `emverify` command (axe); **the downloaded ZIP verifies with `emverify --key --tsa-root`**; a request with a stale `If-Match` answers 412. |
 | `auditor.spec.ts` | F-ADM-08, FR-ADM-05 (part) | A browser sending the grant token sees "Your auditor access" with the granted run and no main navigation (axe); the run page opens and the pack fetched with the token **verifies with `emverify`**; another run shows the 403 explanation; over the API the granted run's detail, report and pack answer 200, another run, the run list, the streams and the feed 403; without the token 401. The browser sends the token as a header (a real auditor browser uses a session cookie; OIDC is not exercised here). |
 | `admin.spec.ts` | F-WEB-05, F-WEB-06, FR-API-04 (part) | With an `alerts:admin` API token: the Administration area shows the Alert routes and Signing keys sections and hides Auditor grants and Roles, whose endpoints answer 403 to the token (axe); on the Alert routes page a webhook route is created from the form, test-sent after the confirmation dialog (the receiver gets a test alert whose HMAC signature verifies), edited (`If-Match`) and deleted after confirmation; the route's webhook URL is never shown in full; the server's audit log holds `alerts.route-create`, `-test`, `-update` and `-delete` for `alert-route:e2e-hook` by `token:e2e-admin` with before/after hashes and never the URL. Grants and the roles view need a signed-in Owner (no IdP here): covered by unit and Go tests. |
+| `saml.spec.ts` | F-ADM-02, FR-ADM-01 (SAML part) | A data page without a session goes to the sign-in page (no navigation, axe), "Sign in with SSO (SAML)" → the test IdP (which checked the signed AuthnRequest) → "Sign in as alice@example.com" → back on the requested page, signed in as Owner; `/me` shows the `saml:` subject, email and name from the assertion's attributes; the session cookie is `__Host-`, HttpOnly, Secure, SameSite=Lax and the single-use SAML cookie is gone; Settings shows the SP metadata URL and ACS read only; sign-out ends the session. An unsigned assertion is refused (400 "Sign-in failed", no session cookie), and the audit log holds the refusal with reason `unsigned` and the later successful sign-in. API calls go through the page's fetch: Chromium sends `Secure` cookies to `http://127.0.0.1` (a potentially trustworthy origin), Playwright's request API does not. |
 | `shell.spec.ts` | FR-WEB-07 (part) | Command palette (Ctrl+K, part of a run ID, Enter opens the run, focus on the heading, Escape returns focus); `?` shortcuts and `g d`; the sidebar collapses and stays collapsed after a reload; on a 390 x 844 phone the navigation is a drawer (opened, page inert, Escape, focus back, a link closes it); Getting started and an inline help toggletip from the keyboard, axe in light and dark. |
 | `control.spec.ts` | | Runs: verdict filter, search, sort and two ticked runs survive a reload; Export CSV downloads exactly the rows on screen (header and run IDs checked against the API); Settings: dark theme, compact density and local time kept across a reload, local times show their offset, Reset to defaults; a saved view of the Drift page reopened from Settings. |
 | `a11y.spec.ts`, `keyboard.spec.ts` | FR-WEB-07 (part) | Dark theme chosen, kept across reload, axe in dark; system theme follows the browser; skip link; every main navigation link (Getting started and Settings included) reached with Tab in order, visible focus outline, Enter opens it and focus moves to the page heading; keyboard-only journeys UJ-1→UJ-2 (to the Change Event download), the main path Overview → Runs → run detail → drift issue (from "Drift recorded by this run") → raw provider JSON, UJ-3 (filter, open run, pack download), UJ-4 (type the period, preview). |
@@ -229,8 +233,9 @@ server address the script sets (`EM_E2E_BASE_URL`).
 Not covered by E2E, because the product does not have it yet: FR-WEB-02's "from an alert link"
 (alerts carry no link to the web app; the test starts from the Overview), the Auditor grants and
 Roles sections of FR-WEB-06 (they need a signed-in Owner or Admin; API tokens cannot hold
-`auditors:grant` or `users:admin`), FR-ADM-01 (login E2E with a
-test IdP and MFA: emserver's OIDC is not exercised here) and the UJ-5 keyboard journey. The 403 page is tested only for the no-sign-in server; a delivery list needs
+`auditors:grant` or `users:admin`), FR-ADM-01's OpenID Connect part (login E2E with a test IdP
+and MFA: emserver's OIDC is not exercised here; SAML is, in `saml.spec.ts`) and the UJ-5 keyboard
+journey. The 403 page is tested only for the no-sign-in server; a delivery list needs
 an `alerts:admin` caller (OIDC or API token), which these tests do not set up.
 
 ## Dependencies (exact versions, `package-lock.json` committed)

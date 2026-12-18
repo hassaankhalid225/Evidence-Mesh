@@ -43,7 +43,7 @@ belongs to (ADR-0018). Fields (`internal/auditlog/entry.go`, OpenAPI `AuditEntry
 | what | `action` (from the route table, e.g. `run.read`, `audit.export`, `auth.sign-in`; `request.unmatched` when no route matched), `method`, `route` (the route **template**, e.g. `/api/v1/runs/{runId}`), `resources` (only `runId` from the path; `(invalid)` when it is not of the run ID form) |
 | when | `time`, RFC 3339 UTC with milliseconds, the server's clock |
 | from where | `clientIp`: the TCP peer address only (no `X-Forwarded-For` / `Forwarded`: a client controls those); `userAgent`: printable ASCII, credential-like runs (`emt_…`, `ema_…`, `Bearer …`, `Basic …`, long base64-like runs) replaced by `[redacted]`, truncated to 200 characters |
-| result | `status` (HTTP), `outcome` (`ok`, `unauthenticated`, `denied`, `not-found`, `rate-limited`, `client-error`, `error`; `started` for a fail-closed pre-entry; `refused` / `failed` for sign-in) |
+| result | `status` (HTTP), `outcome` (`ok`, `unauthenticated`, `denied`, `not-found`, `rate-limited`, `client-error`, `error`; `started` for a fail-closed pre-entry; `refused` / `failed` for sign-in); `reason` (added 2026-12-18, ADR-0025: the category of a refused or failed SAML sign-in, `^[a-z][a-z0-9-]{0,31}$`, omitted when empty so earlier entries' canonical JSON and leaves are unchanged) |
 | correlation | `requestId` (the `X-Request-Id` the response carries) |
 
 **Never recorded: request bodies, query strings, cookies, tokens, other headers or secrets.**

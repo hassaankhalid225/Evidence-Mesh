@@ -217,6 +217,7 @@ func routeTargets(t *testing.T, s *Server, a, b *testOrg) []string {
 		"/api/v1/feed.rss":         {"x=1"},
 		"/api/v1/health":           {"x=1"},
 		"/api/v1/openapi.yaml":     {"x=1"},
+		"/api/v1/auth/methods":     {"x=1"},
 		"/api/v1/audit":            {"limit=1", "outcome=started&limit=2", "subject=" + a.owner, "subject=" + b.owner},
 		"/api/v1/audit/export":     {"x=1"},
 		// The write routes' GETs (ADR-0023); their writes are checked by TestOrgWritesIsolated.

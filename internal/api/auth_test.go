@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
+	"github.com/hassaankhalid225/evidence-mesh/internal/auditlog"
 	"github.com/hassaankhalid225/evidence-mesh/internal/oidc"
 	"github.com/hassaankhalid225/evidence-mesh/internal/oidc/oidctest"
 )
@@ -162,6 +164,7 @@ func TestAuthConfigErrors(t *testing.T) {
 		"email rule no local": {OIDC: func() *OIDCOptions { o := base(); o.AllowEmails = []string{"@example.com"}; return o }()},
 		"bad domain rule":     {OIDC: func() *OIDCOptions { o := base(); o.AllowDomains = []string{"@example.com"}; return o }()},
 		"empty subject rule":  {OIDC: func() *OIDCOptions { o := base(); o.AllowSubjects = []string{""}; return o }()},
+		"saml: subject rule":  {OIDC: func() *OIDCOptions { o := base(); o.AllowSubjects = []string{"saml:alice@example.com"}; return o }()},
 		"http issuer":         {OIDC: func() *OIDCOptions { o := base(); o.Issuer = "http://idp.example"; return o }()},
 		"no client secret":    {OIDC: func() *OIDCOptions { o := base(); o.ClientSecret = ""; return o }()},
 		"malformed tokens":    {APITokensFile: bad},
@@ -701,8 +704,10 @@ func TestPublicAndProtectedRoutes(t *testing.T) {
 func TestPendingLoginLimit(t *testing.T) {
 	logs := &syncBuffer{}
 	s, idp, clk := oidcServer(t, t.TempDir(), func(o *Options) { o.Logger = slog.New(slog.NewTextHandler(logs, nil)) })
+	// From many addresses (one address is stopped long before, see TestLoginStartLimits).
 	for i := 0; i < MaxPendingLogins; i++ {
-		if rec := get(t, s, PathLogin); rec.Code != http.StatusFound {
+		from := fmt.Sprintf("198.51.%d.%d:1234", i/LoginBurst/250, i/LoginBurst%250)
+		if rec := getFrom(t, s, PathLogin, from); rec.Code != http.StatusFound {
 			t.Fatalf("login %d: %d", i, rec.Code)
 		}
 	}
@@ -763,5 +768,33 @@ func TestNormOriginAndSanitize(t *testing.T) {
 	}
 	if got := sanitize("a\nb\u00e9" + strings.Repeat("x", 100)); got != "a?b?"+strings.Repeat("x", 59) {
 		t.Errorf("sanitize = %q", got)
+	}
+}
+
+// An OIDC subject that starts with "saml:" is refused, so it can never match a roles-file or
+// grant entry meant for a SAML NameID (security review, 2026-12-18; ADR-0025 §5). Bare OIDC
+// subjects are unchanged.
+func TestOIDCSubjectSAMLPrefixRefused(t *testing.T) {
+	logs := &syncBuffer{}
+	s, idp, _ := oidcServer(t, t.TempDir(), func(o *Options) {
+		o.OIDC.AllowDomains = []string{"example.com"}
+		o.RolesFile = writeRoles(t, `{"version":1,"people":[{"subject":"saml:alice@example.com","role":"Owner"}]}`)
+		o.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	})
+	idp.User = map[string]any{"sub": "saml:alice@example.com", "email": "mallory@example.com", "email_verified": true}
+	rec := signIn(t, s, idp, "")
+	if rec.Code != http.StatusForbidden || len(rec.Result().Cookies()) == 0 || rec.Result().Cookies()[0].Name != loginCookie {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if e := lastEntry(t, s.audit); e.Action != "auth.sign-in" || e.Outcome != auditlog.OutcomeRefused || e.Subject != "saml:alice@example.com" {
+		t.Fatalf("audit %+v", e)
+	}
+	if !strings.Contains(logs.String(), "names SAML sign-ins") {
+		t.Fatal("not logged")
+	}
+	// A bare subject still signs in.
+	idp.User = map[string]any{"sub": "user-1", "email": "alice@example.com", "email_verified": true}
+	if rec := signIn(t, s, idp, ""); rec.Code != http.StatusSeeOther {
+		t.Fatalf("bare subject: %d", rec.Code)
 	}
 }

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// Tests of the outbound destination policy (destination.go, ADR-0023 §5a, THREAT_MODEL R24).
+// Tests of the outbound destination policy (destination.go, ADR-0023 §5a, THREAT_MODEL R26).
 
 func TestCheckAddr(t *testing.T) {
 	refused := map[string]string{

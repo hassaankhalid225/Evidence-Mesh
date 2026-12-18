@@ -21,14 +21,14 @@ const ok = (url: URL) => {
 const unauth = { status: 401, body: fx.problem("unauthenticated", 401, "sign in first") };
 
 describe("authentication", () => {
-  it("sends the window to the server's login page once on 401", async () => {
+  it("sends the window to the sign-in page once on 401", async () => {
     mockApi((url) => (url.pathname === "/api/v1/health" ? ok(url) : unauth));
     renderApp("/");
     await waitFor(() => expect(nav.assign).toHaveBeenCalled());
     // streams and heads both answered 401: still exactly one navigation
     await screen.findAllByText(/sign-in required/i);
     expect(nav.assign).toHaveBeenCalledTimes(1);
-    expect(nav.assign).toHaveBeenCalledWith(`/auth/login?next=${encodeURIComponent("/")}`);
+    expect(nav.assign).toHaveBeenCalledWith(`/sign-in?next=${encodeURIComponent("/")}`);
   });
 
   it("does not loop: a second 401 right after a login redirect is shown, not redirected", () => {

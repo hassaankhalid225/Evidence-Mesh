@@ -46,12 +46,13 @@ A write (any method other than `GET`/`HEAD`) authenticated by the session cookie
 checks; otherwise the answer is `403` with problem type `csrf-refused`:
 1. **Token.** The request sends the session's CSRF token in `X-CSRF-Token`. The token is 32
    random bytes, made when the session starts (`startSession`, the one place every sign-in
-   method stores a session), stored with the server-side session and returned by
-   `GET /api/v1/me` as `csrfToken`. A session stored any other way gets its token on its first
-   request, so no sign-in method can leave a session without one. The comparison takes constant
-   time.
+   method, OIDC and SAML (ADR-0025), stores a session), stored with the server-side session
+   and returned by `GET /api/v1/me` as `csrfToken`. A session stored any other way gets its
+   token on its first request, so no sign-in method can leave a session without one. The
+   comparison takes constant time.
 2. **Origin.** The request comes from one of the server's own origins: the OIDC redirect URL's
-   origin and each `--allowed-host` entry as `https` (also `http` for loopback hosts). This is
+   origin, the SAML ACS URL's origin and each `--allowed-host` entry as `https` (also `http` for
+   loopback hosts). This is
    the same set `POST /auth/logout` uses:
    - `Origin` must name one of them;
    - when a browser sends no `Origin`, `Sec-Fetch-Site: same-origin` is required instead.
@@ -191,7 +192,7 @@ token (`TestWriteAuditAndSecrets`).
 
 ### 5a. Webhook destinations: public addresses only, checked when the connection is made
 
-*Added 2026-12-18; closes THREAT_MODEL R24, which was left open in the first version of this ADR.*
+*Added 2026-12-18; closes THREAT_MODEL R26, which was left open in the first version of this ADR.*
 
 The test-send makes the server `POST` at once to a URL that any `alerts:admin` caller wrote, and
 `emctl schedule` later delivers real alerts to the same routes. Without a check that is a
@@ -358,11 +359,12 @@ audit entry records the authenticated subject as the linker automatically.
   in the web app reaches a running scheduler only after it restarts (or on its next start). This
   is a known limit, recorded in API.md.
 - **Residual risks:**
-  - SSRF through webhook routes is closed by §5a (THREAT_MODEL R24, closed 2026-12-18). Left:
+  - SSRF through webhook routes is closed by §5a (THREAT_MODEL R26, closed 2026-12-18). Left:
     deliveries cannot go through an egress proxy; an attacker-controlled public receiver still
     learns that the server sent a test alert, and when (as any receiver does).
   - Idempotency keys are lost on restart (§3).
-  - The CSRF origin set comes from the OIDC redirect URL and `--allowed-host`. A deployment that
+  - The CSRF origin set comes from the OIDC redirect URL, the SAML ACS URL (ADR-0025) and
+    `--allowed-host`. A deployment that
     serves the web app from another origin must list that host there.
 
 ## Options considered

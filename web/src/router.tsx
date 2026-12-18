@@ -138,6 +138,7 @@ const AdministrationPage = lazyRouteComponent(() => import("./routes/Admin"), "A
 const AlertRoutesPage = lazyRouteComponent(() => import("./routes/Admin"), "AlertRoutesPage");
 const GrantsPage = lazyRouteComponent(() => import("./routes/Admin"), "GrantsPage");
 const HelpPage = lazyRouteComponent(() => import("./routes/Help"), "HelpPage");
+const SignInPage = lazyRouteComponent(() => import("./routes/SignIn"), "SignInPage");
 
 const rootRoute = createRootRoute({ component: Layout, notFoundComponent: NotFoundPage });
 
@@ -300,6 +301,18 @@ const alertRoutesRoute = createRoute({
 });
 const grantsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/admin/grants", component: GrantsPage });
 
+/** The sign-in page (ADR-0025): the page to return to and, with several organisations, the organisation. */
+export interface SignInSearch {
+  next?: string | undefined;
+  org?: string | undefined;
+}
+const signInRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sign-in",
+  validateSearch: (s: Record<string, unknown>): SignInSearch => ({ next: str(s["next"], 2048), org: str(s["org"], 64) }),
+  component: SignInPage,
+});
+
 const routeTree = rootRoute.addChildren([
   overviewRoute,
   runsRoute,
@@ -320,6 +333,7 @@ const routeTree = rootRoute.addChildren([
   alertRoutesRoute,
   grantsRoute,
   settingsRoute,
+  signInRoute,
 ]);
 
 export function createAppRouter(history?: RouterHistory) {

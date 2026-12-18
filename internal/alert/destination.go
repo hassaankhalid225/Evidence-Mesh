@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Outbound destinations of webhook and chat alerts (ADR-0023 §5a, THREAT_MODEL R24).
+// Outbound destinations of webhook and chat alerts (ADR-0023 §5a, THREAT_MODEL R26).
 //
 // A webhook route can be written through the API by anyone with alerts:admin, and the test-send
 // endpoint makes the server POST to it at once, so a route must not be a way to reach the

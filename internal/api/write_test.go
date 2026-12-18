@@ -237,11 +237,11 @@ func TestCSRFTokenForEverySession(t *testing.T) {
 	e := newWriteEnv(t, nil)
 	s := e.s
 	r := httptest.NewRequest(http.MethodGet, "/auth/callback", nil)
-	id, p := s.startSession(r, &session{org: s.orgs[0].id, subject: "owner", created: fixedNow, lastSeen: fixedNow})
-	if p != nil {
+	w := httptest.NewRecorder()
+	if p := s.startSession(w, r, &session{org: s.orgs[0].id, method: "saml", subject: "saml:owner"}); p != nil {
 		t.Fatal(p)
 	}
-	viaStart := s.lookupSession(id)
+	viaStart := s.lookupSession(cookieOf(t, w, SessionCookie).Value)
 	if viaStart == nil || len(viaStart.csrf) != 43 {
 		t.Fatalf("startSession: %+v", viaStart)
 	}
@@ -474,7 +474,7 @@ func TestAlertRouteTestSend(t *testing.T) {
 	}
 }
 
-// TestAlertRouteDestinations (ADR-0023 §5a, THREAT_MODEL R24): without
+// TestAlertRouteDestinations (ADR-0023 §5a, THREAT_MODEL R26): without
 // --alert-allow-loopback-webhooks a route cannot name a non-public address, and a name that
 // resolves to one is refused when the test-send connects; the answer names neither the address
 // nor the name.

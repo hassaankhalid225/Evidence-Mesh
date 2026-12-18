@@ -89,6 +89,10 @@ type Options struct {
 	WatchDir string
 	// OIDC, when set, enables sign-in for people (ADR-0010) and the /auth/* routes.
 	OIDC *OIDCOptions
+	// SAML, when set, enables SAML 2.0 single sign-on for people (ADR-0025) and the /auth/saml/*
+	// routes. Like OIDC it starts a server-side session; unlike OIDC it has no allow-list: a
+	// person may sign in only when a roles file names them, so it needs one.
+	SAML *SAMLOptions
 	// APITokensFile, when set, enables API tokens: the JSON Lines file of token hashes written by
 	// `emctl tokens` (internal/apitoken). It is re-read when it changes.
 	APITokensFile string
@@ -116,6 +120,10 @@ type Options struct {
 	AlertAllowLoopback bool
 	// alertLookup resolves webhook host names for test-sends (tests only; nil: the system resolver).
 	alertLookup func(ctx context.Context, host string) ([]netip.Addr, error)
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For is believed when counting
+	// sign-in starts per client (loginlimit.go). Only those limits use it: the audit log still
+	// records the TCP peer (ADR-0021). Empty: the peer is the client.
+	TrustedProxies []netip.Prefix
 	// SPA is the built web app (index.html and assets/), served without authentication for every
 	// path outside /api/ and /auth/. Nil = no web app (emserver built without the webui tag).
 	SPA fs.FS
@@ -187,8 +195,11 @@ func New(storeDir string, opts Options) (*Server, error) {
 	if storeDir == "" {
 		return nil, errors.New("api: store directory is required")
 	}
-	if opts.RolesFile != "" && opts.OIDC == nil {
-		return nil, errors.New("api: a roles file needs OIDC sign-in (roles are for people; API tokens have scopes)")
+	if opts.RolesFile != "" && opts.OIDC == nil && opts.SAML == nil {
+		return nil, errors.New("api: a roles file needs OIDC or SAML sign-in (roles are for people; API tokens have scopes)")
+	}
+	if opts.SAML != nil && opts.RolesFile == "" {
+		return nil, errors.New("api: SAML sign-in needs a roles file: a person may sign in only when it names them (ADR-0025)")
 	}
 	if opts.AuditLog == nil {
 		opts.AuditLog = memoryAuditLog(orgs.DefaultID)
@@ -247,7 +258,7 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 		credentials = credentials || o.APITokensFile != "" || o.AuditorGrantsFile != ""
 	}
 	var err error
-	if s.auth, err = newAuth(&opts, opts.OIDC != nil || credentials); err != nil {
+	if s.auth, err = newAuth(&opts, opts.OIDC != nil || opts.SAML != nil || credentials); err != nil {
 		return nil, err
 	}
 	verify := make(chan struct{}, opts.MaxConcurrentVerify)
@@ -275,7 +286,7 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 		s.byID[o.id] = o
 	}
 	if multi {
-		if err := checkOrgCredentials(s.orgs, opts.OIDC != nil); err != nil {
+		if err := checkOrgCredentials(s.orgs, opts.OIDC != nil || opts.SAML != nil); err != nil {
 			return nil, err
 		}
 	}
@@ -286,12 +297,20 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 			public = append(public, rt)
 		}
 	}
+	// The sign-in flows are not part of the JSON API contract (openapi.yaml); see API.md.
 	if s.auth != nil && s.auth.provider != nil {
-		// The sign-in flow is not part of the JSON API contract (openapi.yaml); see API.md.
 		public = append(public,
 			route{http.MethodGet, PathLogin, permPublic, s.handleLogin, "auth.login"},
-			route{http.MethodGet, PathCallback, permPublic, s.handleCallback, "auth.sign-in"},
-			route{http.MethodPost, PathLogout, permPublic, s.handleLogout, "auth.sign-out"})
+			route{http.MethodGet, PathCallback, permPublic, s.handleCallback, "auth.sign-in"})
+	}
+	if s.auth != nil && s.auth.saml != nil {
+		public = append(public,
+			route{http.MethodGet, PathSAMLMetadata, permPublic, s.handleSAMLMetadata, "auth.saml-metadata"},
+			route{http.MethodGet, PathSAMLLogin, permPublic, s.handleSAMLLogin, "auth.saml-login"},
+			route{http.MethodPost, PathSAMLACS, permPublic, s.handleSAMLACS, "auth.saml-sign-in"})
+	}
+	if s.auth.people() {
+		public = append(public, route{http.MethodPost, PathLogout, permPublic, s.handleLogout, "auth.sign-out"})
 	}
 	s.public = http.NewServeMux()
 	for _, rt := range public {
@@ -353,6 +372,8 @@ func (s *Server) routeTable(o *orgServer) []route {
 	return []route{
 		{http.MethodGet, "/api/v1/health", permPublic, s.handleHealth, "health.read"},
 		{http.MethodGet, "/api/v1/openapi.yaml", permPublic, s.handleOpenAPI, "openapi.read"},
+		// How people sign in (ADR-0025): for the web app's sign-in page and Settings. Public.
+		{http.MethodGet, PathAuthMethods, permPublic, s.handleAuthMethods, "auth.methods-read"},
 		{http.MethodGet, "/api/v1/me", permAuthenticated, o.handleMe, "me.read"},
 		{http.MethodGet, "/api/v1/streams", authz.Read, o.handleStreams, "streams.list"},
 		{http.MethodGet, "/api/v1/runs", authz.Read, o.handleRuns, "runs.list"},

@@ -24,10 +24,16 @@
 #    signs period packs it generates on request (ADR-0024) with the store's file key
 #    (`--pack-key`, the key `emctl schedule` created) and the store's development TSA; its API
 #    token file holds one token scoped read + pack:generate, which the generate test sends. A
-#    fifth emserver manages alert routes (ADR-0023, F-WEB-05): an API token with read and
-#    alerts:admin, a routes file, plain-http webhooks to loopback allowed, an audit log file, and
-#    a local webhook receiver that checks each delivery's HMAC signature. Runs the Playwright
-#    tests in web/e2e against them. The servers are always stopped (trap).
+#    fifth emserver over the same store has SAML 2.0 sign-in (ADR-0025) with a roles file: its
+#    identity provider is emtestidp, a test IdP built from internal/samlsp/samltest/emtestidp
+#    (never a release binary), on http://localhost while emserver is on http://127.0.0.1, so the
+#    IdP's form POST to the ACS is cross-site as in production; the SP key and certificate are made
+#    with openssl for this run only. A sixth emserver manages alert routes (ADR-0023, F-WEB-05):
+#    an API token with read and alerts:admin, a routes file, plain-http webhooks to loopback
+#    allowed (--alert-allow-loopback-webhooks, the one exception to the public-destinations
+#    rule), an audit log file, and a local webhook receiver that checks each delivery's HMAC
+#    signature. Runs the Playwright tests in web/e2e against them. The servers are always stopped
+#    (trap).
 #
 # Run timestamps are the wall clock of the machine (only the scheduler clock is fixed), so the
 # tests read dates and run IDs from the API instead of hard-coding them.
@@ -212,6 +218,31 @@ PIDS+=($!)
 GEN_URL=$(wait_for_line "$WORK/emserver-gen.log" 'addr=http://127\.0\.0\.1:[0-9]+' | cut -d= -f2)
 echo "pack generation emserver at $GEN_URL"
 
+echo "== SAML emserver (ADR-0025): test IdP on localhost, emserver on 127.0.0.1"
+mkdir -p "$WORK/saml"
+go build -trimpath -o "$WORK/bin/" ./internal/samlsp/samltest/emtestidp
+openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 -subj "/CN=EvidenceMesh E2E SP (test only)" \
+  -keyout "$WORK/saml/sp.key" -out "$WORK/saml/sp.crt" 2>/dev/null
+chmod 600 "$WORK/saml/sp.key"
+"$WORK/bin/emtestidp" --sp-cert "$WORK/saml/sp.crt" --metadata-out "$WORK/saml/idp.xml" --listen 127.0.0.1:0 --host localhost \
+  --name-id alice@example.com --email alice@example.com --display-name "Alice Example" >"$WORK/emtestidp.log" 2>&1 &
+PIDS+=($!)
+SAML_IDP_URL=$(wait_for_line "$WORK/emtestidp.log" 'http://localhost:[0-9]+')
+# emserver must know its own ACS URL before it listens: take a free loopback port first.
+SAML_PORT=$(node -e 'const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });')
+cat >"$WORK/saml/roles.json" <<JSON
+{"version": 1, "people": [{"subject": "saml:alice@example.com", "role": "Owner"}]}
+JSON
+"$WORK/bin/emserver" --store "$S" --watch-dir "$WATCH" --addr "127.0.0.1:$SAML_PORT" --roles "$WORK/saml/roles.json" \
+  --saml-idp-metadata "$WORK/saml/idp.xml" --saml-acs-url "http://127.0.0.1:$SAML_PORT/auth/saml/acs" \
+  --saml-sp-key "$WORK/saml/sp.key" --saml-sp-cert "$WORK/saml/sp.crt" \
+  --saml-email-attribute urn:oid:0.9.2342.19200300.100.1.3 --saml-name-attribute urn:oid:2.16.840.1.113730.3.1.241 \
+  >"$WORK/emserver-saml.log" 2>&1 &
+PIDS+=($!)
+SAML_URL=$(wait_for_line "$WORK/emserver-saml.log" 'addr=http://127\.0\.0\.1:[0-9]+' | cut -d= -f2)
+grep -q 'SAML sign-in enabled' "$WORK/emserver-saml.log" || { echo "emserver did not enable SAML" >&2; exit 1; }
+echo "SAML emserver at $SAML_URL, test IdP at $SAML_IDP_URL"
+
 echo "== admin emserver (ADR-0023): alert routes managed in the app, a signed test alert to a local receiver"
 ADMIN=$WORK/admin
 mkdir -p "$ADMIN"
@@ -258,6 +289,7 @@ echo "== Playwright tests"
     EM_E2E_AUDITOR_URL=$AUDITOR_URL EM_E2E_AUDITOR_TOKEN=$AUDITOR_TOKEN EM_E2E_AUDITOR_RUN=${E2E_RUNS[0]} \
     EM_E2E_AUDITOR_OTHER_RUN=${E2E_RUNS[1]} EM_E2E_AUDIT_TOKEN=$AUDIT_TOKEN EM_E2E_ORGS_URL=$ORGS_URL EM_E2E_ALPHA_TOKEN=$ALPHA_TOKEN \
     EM_E2E_BETA_TOKEN=$BETA_TOKEN EM_E2E_BETA_STORE=$BETA EM_E2E_GEN_URL=$GEN_URL EM_E2E_GEN_TOKEN=$GEN_TOKEN \
+    EM_E2E_SAML_URL=$SAML_URL EM_E2E_SAML_IDP_URL=$SAML_IDP_URL \
     EM_E2E_ADMIN_URL=$ADMIN_URL EM_E2E_ADMIN_TOKEN=$ADMIN_TOKEN \
     EM_E2E_RECEIVER_URL=http://127.0.0.1:$RECEIVER_PORT EM_E2E_ADMIN_AUDIT_LOG=$ADMIN/audit.jsonl \
     npx playwright test --trace off "${PW_ARGS[@]}"
