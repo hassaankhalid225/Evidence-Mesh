@@ -20,6 +20,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/limits"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
@@ -94,7 +95,8 @@ func NewWithSigner(t *testing.T, signer evidence.Signer) *Env {
 
 // Run performs one campaign at time at with the given provider profile, stores its pack in the
 // store and appends it to the store's ledger — exactly what `emctl demo --store` does, including
-// the drift preview sealed into the manifest (rule set rs-1.7.0).
+// the limitations registry reference and the drift preview sealed into the manifest (rule set
+// rs-1.7.0).
 func (e *Env) Run(t *testing.T, at time.Time, p sim.Profile) {
 	t.Helper()
 	e.Prepare(t, at, p).Record(t)
@@ -126,7 +128,12 @@ func (e *Env) Prepare(t *testing.T, at time.Time, p sim.Profile) *Pending {
 	}
 	srv.SetProfile(p)
 	tmp := filepath.Join(e.Store.Root, bundle.DirRuns, ".pending")
+	regHash, err := limits.Hash()
+	if err != nil {
+		t.Fatal(err)
+	}
 	out, err := campaign.Run(ctx, campaign.Config{
+		Registry: &evidence.RegistryRef{Version: limits.Version, Hash: regHash},
 		Provider: prov, GroundTruth: gt, Store: mem, Signer: e.Signer, TSA: e.TSA, TSARootPEM: e.TSA.RootPEM, KeyHistory: e.History,
 		PackDir: tmp, Now: e.Clock.Now, Limitations: e.Limitations, PathB: e.PathB,
 		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: e.Set.Metadata.EvidenceType, Method: "list",
