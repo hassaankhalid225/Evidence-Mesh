@@ -120,6 +120,7 @@ type pendingLogin struct {
 	nonce, verifier, next string
 	org                   string   // the organisation asked for with ?org= ("" when none)
 	binding               [32]byte // SHA-256 of the login cookie value
+	client                string   // loginClient of the start (per-client limit)
 	created               time.Time
 }
 
@@ -135,6 +136,7 @@ type authState struct {
 	mu       sync.Mutex
 	sessions map[[32]byte]*session // keyed by SHA-256 of the session ID
 	pending  map[string]*pendingLogin
+	buckets  map[string]*loginBucket // sign-in start rate per client (loginlimit.go)
 }
 
 type allowList struct {
@@ -223,7 +225,8 @@ func newAuth(opts *Options, enabled bool) (*authState, error) {
 	if !enabled {
 		return nil, nil
 	}
-	a := &authState{sessions: map[[32]byte]*session{}, pending: map[string]*pendingLogin{}, origins: map[string]bool{}}
+	a := &authState{sessions: map[[32]byte]*session{}, pending: map[string]*pendingLogin{}, origins: map[string]bool{},
+		buckets: map[string]*loginBucket{}}
 	if opts.SAML != nil {
 		var err error
 		if a.saml, err = newSAMLState(opts.SAML, opts.Now()); err != nil {
@@ -441,6 +444,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) *Problem {
 	if p != nil {
 		return p
 	}
+	// Per-client limits first, before discovery or any state (loginlimit.go).
+	client, p := s.admitLogin(w, r, s.opts.Now())
+	if p != nil {
+		return p
+	}
 	state, err1 := oidc.RandomString(32)
 	nonce, err2 := oidc.RandomString(32)
 	binding, err3 := oidc.RandomString(32)
@@ -470,7 +478,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) *Problem {
 		s.log.Warn("sign-in refused: too many sign-ins in progress", "limit", MaxPendingLogins)
 		return newProblem(http.StatusServiceUnavailable, ProblemBusy, "too many sign-ins in progress; try again in a few minutes")
 	}
-	a.pending[state] = &pendingLogin{nonce: nonce, verifier: verifier, next: next, org: org, binding: sha256.Sum256([]byte(binding)), created: now}
+	a.pending[state] = &pendingLogin{nonce: nonce, verifier: verifier, next: next, org: org, binding: sha256.Sum256([]byte(binding)), client: client, created: now}
 	a.mu.Unlock()
 	setCookie(w, loginCookie, binding, PendingLoginTTL)
 	w.Header().Set("Location", authURL)

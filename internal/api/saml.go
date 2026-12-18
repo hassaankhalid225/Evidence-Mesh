@@ -83,6 +83,7 @@ type samlState struct {
 
 type samlPending struct {
 	requestID, next, org string
+	client               string // loginClient of the start (per-client limit)
 	created              time.Time
 }
 
@@ -141,6 +142,11 @@ func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) *Proble
 		return p
 	}
 	a, st, now := s.auth, s.auth.saml, s.opts.Now()
+	// Per-client limits first, before the RSA signature or any state (loginlimit.go).
+	client, p := s.admitLogin(w, r, now)
+	if p != nil {
+		return p
+	}
 	target, reqID, err := st.sp.AuthnRequestURL(now)
 	if err != nil {
 		s.log.Error("saml sign-in: AuthnRequest", "err", err)
@@ -164,7 +170,7 @@ func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) *Proble
 		s.log.Warn("saml sign-in refused: too many sign-ins in progress", "limit", MaxPendingLogins)
 		return newProblem(http.StatusServiceUnavailable, ProblemBusy, "too many sign-ins in progress; try again in a few minutes")
 	}
-	st.pending[sha256.Sum256([]byte(binding))] = &samlPending{requestID: reqID, next: next, org: org, created: now}
+	st.pending[sha256.Sum256([]byte(binding))] = &samlPending{requestID: reqID, next: next, org: org, client: client, created: now}
 	a.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: samlCookie, Value: binding, Path: "/", MaxAge: int(PendingLoginTTL / time.Second),
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteNoneMode})

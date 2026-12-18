@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"path"
 	"strings"
 	"time"
@@ -106,6 +107,10 @@ type Options struct {
 	// (Authorization: Bearer ema_…) needs neither OIDC nor a roles file. Expiry is checked on
 	// every request against Now.
 	AuditorGrantsFile string
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For is believed when counting
+	// sign-in starts per client (loginlimit.go). Only those limits use it: the audit log still
+	// records the TCP peer (ADR-0021). Empty: the peer is the client.
+	TrustedProxies []netip.Prefix
 	// SPA is the built web app (index.html and assets/), served without authentication for every
 	// path outside /api/ and /auth/. Nil = no web app (emserver built without the webui tag).
 	SPA fs.FS

@@ -3,7 +3,7 @@
 // generation jobs (ADR-0024) under <store>/jobs and the audit log.
 //
 //	emserver (--store DIR | --orgs FILE) [--addr 127.0.0.1:8080] [--key root.pub.pem]... [--tsa-root root.pem]...
-//	         [--key-history history.jsonl] [--allowed-host host:port]... [--watch-dir DIR] [--public-url URL]
+//	         [--key-history history.jsonl] [--allowed-host host:port]... [--trusted-proxy ADDR|CIDR]... [--watch-dir DIR] [--public-url URL]
 //	         [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL
 //	          [--oidc-client-secret-env NAME] (--oidc-allow-email E | --oidc-allow-domain D | --oidc-allow-subject S)...]
 //	         [--saml-idp-metadata FILE|URL --saml-acs-url URL --saml-sp-key KEY.pem --saml-sp-cert CERT.pem
@@ -65,6 +65,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -161,11 +162,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	store := fs.String("store", "", "run store directory (<store>/ledger.jsonl, <store>/runs/, <store>/keys/)")
 	orgsFile := fs.String("orgs", "", "organisations file (JSON, ADR-0018): several organisations, each with its own store and credential files; replaces --store and the per-store flags")
 	addr := fs.String("addr", api.DefaultAddr, "listen address; keep it on loopback unless an authenticating proxy is in front")
-	var keys, roots, hosts multi
+	var keys, roots, hosts, proxies multi
 	fs.Var(&keys, "key", "independently obtained publisher root public key (PEM); repeatable. Default: <store>/keys/root-key.pub.pem")
 	fs.Var(&roots, "tsa-root", "trusted RFC 3161 TSA root certificate (PEM); repeatable. Default: <store>/keys/dev-tsa-root.pem if present")
 	keyHistory := fs.String("key-history", "", "independently obtained key history (history.jsonl). Default: <store>/keys/history.jsonl if present")
 	fs.Var(&hosts, "allowed-host", "Host header value to accept (host:port); repeatable. Default for a loopback --addr: localhost, 127.0.0.1 and [::1] with its port")
+	fs.Var(&proxies, "trusted-proxy", "address or CIDR of a reverse proxy in front of emserver whose X-Forwarded-For is believed when counting sign-in starts per client; repeatable. The audit log still records the TCP peer")
 	publicURL := fs.String("public-url", "", "the server's absolute public base URL (https://host[/prefix]); enables /api/v1/feed.rss and names the site in the JSON feed")
 	vendorFeed := fs.Bool("vendor-feed", false, "serve the vendor feed preview (F-FEED-03) at /api/v1/vendor-feed.json to callers with the permission feed:vendor; single store only")
 	watchDir := fs.String("watch-dir", "", "change watcher directory (emctl watch --dir); serves /api/v1/changes and adds provider changes to the drift feed")
@@ -199,7 +201,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	behindProxy := fs.Bool("no-auth-behind-proxy", false, "allow a non-loopback --addr with no authentication, because an authenticating reverse proxy is in front")
 	showVersion := fs.Bool("version", false, "print version and exit")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: emserver (--store DIR | --orgs FILE) [--addr 127.0.0.1:8080] [--key PUB.pem]... [--tsa-root ROOT.pem]... [--key-history FILE] [--allowed-host HOST:PORT]... [--watch-dir DIR] [--public-url URL]")
+		fmt.Fprintln(stderr, "usage: emserver (--store DIR | --orgs FILE) [--addr 127.0.0.1:8080] [--key PUB.pem]... [--tsa-root ROOT.pem]... [--key-history FILE] [--allowed-host HOST:PORT]... [--trusted-proxy ADDR|CIDR]... [--watch-dir DIR] [--public-url URL]")
 		fmt.Fprintln(stderr, "                [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL [--oidc-client-secret-env NAME] --oidc-allow-email|--oidc-allow-domain|--oidc-allow-subject ...]")
 		fmt.Fprintln(stderr, "                [--saml-idp-metadata FILE|URL --saml-acs-url URL --saml-sp-key KEY.pem --saml-sp-cert CERT.pem [--saml-entity-id ID] [--saml-email-attribute NAME] [--saml-name-attribute NAME]]")
 		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--roles FILE] [--auditor-grants FILE] [--no-auth-behind-proxy] [--no-web-app] [--vendor-feed]")
@@ -250,6 +252,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		return 2
 	}
 	opts.OIDC = oidcOpts
+	for _, v := range proxies {
+		p, perr := parseTrustedProxy(v)
+		if perr != nil {
+			fmt.Fprintln(stderr, "emserver: --trusted-proxy:", perr)
+			return 2
+		}
+		opts.TrustedProxies = append(opts.TrustedProxies, p)
+	}
 	if opts.SAML, err = saml.options(ctx, fs, logger); err != nil {
 		fmt.Fprintln(stderr, "emserver:", err)
 		return 2
@@ -427,4 +437,21 @@ func newMulti(list []orgs.Organisation, opts api.Options, readAll func([]string)
 		out = append(out, oo)
 	}
 	return api.NewMulti(out, opts)
+}
+
+// parseTrustedProxy reads a --trusted-proxy value: an IP address or a CIDR prefix.
+func parseTrustedProxy(v string) (netip.Prefix, error) {
+	if strings.Contains(v, "/") {
+		p, err := netip.ParsePrefix(v)
+		if err != nil {
+			return netip.Prefix{}, fmt.Errorf("%q is not an address or CIDR prefix", v)
+		}
+		return p.Masked(), nil
+	}
+	a, err := netip.ParseAddr(v)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("%q is not an address or CIDR prefix", v)
+	}
+	a = a.Unmap()
+	return netip.PrefixFrom(a, a.BitLen()), nil
 }

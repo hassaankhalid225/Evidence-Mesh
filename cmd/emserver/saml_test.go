@@ -141,3 +141,24 @@ func TestServeWithSAML(t *testing.T) {
 		}
 	}
 }
+
+func TestTrustedProxyFlag(t *testing.T) {
+	dir := t.TempDir()
+	for _, bad := range []string{"nonsense", "10.0.0.0/33", "10.0.0.1:80"} {
+		var stderr bytes.Buffer
+		if code := run(context.Background(), []string{"--store", dir, "--trusted-proxy", bad}, io.Discard, &stderr, nil); code != 2 ||
+			!strings.Contains(stderr.String(), "--trusted-proxy") {
+			t.Errorf("%s: exit %d: %s", bad, code, stderr.String())
+		}
+	}
+	for v, want := range map[string]string{"10.1.2.3": "10.1.2.3/32", "10.1.2.3/8": "10.0.0.0/8", "::ffff:10.0.0.1": "10.0.0.1/32", "fd00::/8": "fd00::/8"} {
+		p, err := parseTrustedProxy(v)
+		if err != nil || p.String() != want {
+			t.Errorf("%s: %v %v", v, p, err)
+		}
+	}
+	_, stop, _ := start(t, "--store", dir, "--addr", "127.0.0.1:0", "--trusted-proxy", "127.0.0.1", "--trusted-proxy", "10.0.0.0/8")
+	if code := stop(); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+}

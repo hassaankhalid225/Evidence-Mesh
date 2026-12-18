@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
@@ -701,8 +702,10 @@ func TestPublicAndProtectedRoutes(t *testing.T) {
 func TestPendingLoginLimit(t *testing.T) {
 	logs := &syncBuffer{}
 	s, idp, clk := oidcServer(t, t.TempDir(), func(o *Options) { o.Logger = slog.New(slog.NewTextHandler(logs, nil)) })
+	// From many addresses (one address is stopped long before, see TestLoginStartLimits).
 	for i := 0; i < MaxPendingLogins; i++ {
-		if rec := get(t, s, PathLogin); rec.Code != http.StatusFound {
+		from := fmt.Sprintf("198.51.%d.%d:1234", i/LoginBurst/250, i/LoginBurst%250)
+		if rec := getFrom(t, s, PathLogin, from); rec.Code != http.StatusFound {
 			t.Fatalf("login %d: %d", i, rec.Code)
 		}
 	}
