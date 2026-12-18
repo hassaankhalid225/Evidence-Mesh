@@ -834,7 +834,7 @@ export function keyHistory(state: S["KeyHistory"]["state"] = "verified"): S["Key
     state,
     detail:
       state === "verified"
-        ? "3 events verify against the root key and the TSA root."
+        ? "the chain, every signature and every RFC 3161 time-stamp check against the root key and TSA root read from the store's keys/ directory"
         : state === "not-configured"
           ? "no key history is configured"
           : state === "unverified"

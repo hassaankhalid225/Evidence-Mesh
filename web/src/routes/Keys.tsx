@@ -39,9 +39,9 @@ const sourceText: Record<KeyHistory["source"], string> = {
 };
 
 const trustText: Record<KeyHistory["trust"]["publisherKey"], string> = {
-  operator: "supplied by the operator",
-  store: "the store's keys/ directory",
-  pack: "none obtained independently",
+  operator: "supplied to the server by its operator (independent of the store)",
+  store: "the store's keys/ directory (same trust domain as the history)",
+  pack: "none",
 };
 
 const statusTone: Record<KeyHistory["keys"][number]["status"], "pass" | "neutral" | "fail"> = {
@@ -49,6 +49,16 @@ const statusTone: Record<KeyHistory["keys"][number]["status"], "pass" | "neutral
   retired: "neutral",
   revoked: "fail",
 };
+
+/** Where a trust input came from, with the same badge tones as the run page's trust list. */
+function TrustBadge({ src }: { src: KeyHistory["trust"]["publisherKey"] }) {
+  return (
+    <>
+      <Badge tone={src === "operator" ? "pass" : "warn"}>{src === "pack" ? "none" : src}</Badge>{" "}
+      <span className="text-muted">{trustText[src]}</span>
+    </>
+  );
+}
 
 const VERIFY_CMD =
   "emverify --key root.pub.pem --tsa-root tsa-root.pem --key-history history.jsonl <pack directory or ZIP>";
@@ -190,8 +200,12 @@ function KeysBody({ h }: { h: KeyHistory }) {
           </p>
           <Fields>
             <Field label="History">{sourceText[h.source]}</Field>
-            <Field label="Root key checked against">{trustText[h.trust.publisherKey]}</Field>
-            <Field label="TSA root">{trustText[h.trust.tsaRoot]}</Field>
+            <Field label="Root key checked against">
+              <TrustBadge src={h.trust.publisherKey} />
+            </Field>
+            <Field label="TSA root">
+              <TrustBadge src={h.trust.tsaRoot} />
+            </Field>
             {h.sha256 ? (
               <Field label="File SHA-256">
                 <Hash value={h.sha256} what="key history SHA-256" />
@@ -206,6 +220,13 @@ function KeysBody({ h }: { h: KeyHistory }) {
               </>
             ) : null}
           </Fields>
+          {h.state !== "not-configured" && (h.trust.publisherKey !== "operator" || h.trust.tsaRoot !== "operator") ? (
+            <p className="max-w-3xl text-sm text-muted">
+              Only operator-supplied trust is independent of the store: someone who can write the store can replace its
+              keys and its history together. For an independent check, download the history and run{" "}
+              <code className="font-mono">emverify</code> with a root key and TSA root you obtained yourself.
+            </p>
+          ) : null}
         </div>
       </Section>
       {h.state === "not-configured" || h.state === "unverified" ? (

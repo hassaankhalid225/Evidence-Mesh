@@ -489,9 +489,12 @@ ADR-0007; handler `internal/api/keyhistory.go`).
   checks (`EvaluateKeyHistory`, behind `emverify` V17 and P02) and also returns the event list:
   hash chain (`seq`, `prevHash`), canonical payloads, each event's Ed25519 signature by a key
   added earlier, each RFC 3161 time-stamp against the TSA root, time order, and the root key
-  against the publisher key this server obtained independently (`--key` or the store's
-  `keys/root-key.pub.pem`). `verified`: all of that. `integrity-only`: the history checks but
-  there is no independent root key (the root is taken as the history states it) or no TSA root
+  against the publisher key this server uses (`--key`, else the store's `keys/root-key.pub.pem`).
+  `verified`: all of that. `trust` and `detail` say where the root key and TSA root came from:
+  only operator-supplied trust (`--key`, `--tsa-root`) is independent of the store; trust read
+  from the store's `keys/` is in the same trust domain as the history (someone who can write the
+  store can replace both), and the detail and the web page say so. `integrity-only`: the history
+  checks but there is no root key (the root is taken as the history states it) or no TSA root
   (certificate chains not checked); `detail` says which. `unverified`: it does not verify; no key
   or event is shown, and `detail` gives the verifier's reason (store paths removed).
 - **Content.** `keys` in the order they were added: key ID, base64 public key, root flag, added at

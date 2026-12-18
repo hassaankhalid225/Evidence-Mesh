@@ -458,9 +458,10 @@ export interface paths {
          *     `emserver --key-history`, else the store's `keys/history.jsonl`. It is checked on every
          *     request with the verifier's own code (the checks behind `emverify` V17 / P02): hash
          *     chain, each event's Ed25519 signature by a key valid at that time, each RFC 3161
-         *     time-stamp against the TSA root, and the root key against the independently obtained
-         *     publisher key. `state` is `verified` (all of that), `integrity-only` (no independent root
-         *     key or no TSA root: `detail` says which), `unverified` (nothing of the history is shown;
+         *     time-stamp against the TSA root, and the root key against the publisher key this server
+         *     uses (`--key`, else the store's `keys/root-key.pub.pem`; `trust` says which: only
+         *     `operator` is independent of the store). `state` is `verified` (all of that),
+         *     `integrity-only` (no root key or no TSA root: `detail` says which), `unverified` (nothing of the history is shown;
          *     `detail` says why) or `not-configured` (no history: each pack is checked against the copy
          *     it ships). Key status is as of the history's last event (no server clock). The raw file
          *     is `GET /api/v1/keys/history.jsonl`.

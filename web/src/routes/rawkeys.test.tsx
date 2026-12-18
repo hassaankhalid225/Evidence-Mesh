@@ -162,6 +162,9 @@ describe("Signing keys", () => {
     mockApi(withKeys(fx.keyHistory()));
     const { container } = renderApp("/keys");
     expect(await screen.findByText("Verified by the server")).toBeInTheDocument();
+    // Store trust is marked as not independent of the store.
+    expect(screen.getAllByText("store", { selector: "span" }).length).toBe(2);
+    expect(screen.getByText(/Only operator-supplied trust is independent of the store/)).toBeInTheDocument();
     const keys = screen.getByRole("table", { name: /every key the history added/i });
     expect(within(keys).getAllByRole("row")).toHaveLength(3);
     expect(within(keys).getByText("retired")).toBeInTheDocument();

@@ -60,10 +60,30 @@ func TestKeyHistory(t *testing.T) {
 		t.Fatalf("download %d %v", rec.Code, rec.Header())
 	}
 
+	// Trust read from the store is named as the same trust domain as the history, never as independent.
+	if !strings.Contains(kh.Detail, "same trust domain") || strings.Contains(kh.Detail, "independent of the store") {
+		t.Errorf("store trust detail: %q", kh.Detail)
+	}
+
 	// Supplied by the operator: that history, named as such.
 	op := newServer(t, ts.root, Options{KeyHistory: file})
 	if kh := decode[KeyHistoryResponse](t, get(t, op, "/api/v1/keys/history")); kh.Source != "operator" || kh.State != keyHistVerified {
 		t.Fatalf("operator history %+v", kh)
+	}
+	// Operator-supplied root key and TSA root: the detail says they are independent of the store.
+	keys := filepath.Join(ts.root, DirStoreKeys)
+	rootPEM, err := os.ReadFile(filepath.Join(keys, FileStoreRootKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsaPEM, err := os.ReadFile(filepath.Join(keys, FileStoreTSARoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ind := newServer(t, ts.root, Options{TrustedKeysPEM: [][]byte{rootPEM}, TSARootsPEM: [][]byte{tsaPEM}})
+	if kh := decode[KeyHistoryResponse](t, get(t, ind, "/api/v1/keys/history")); kh.State != keyHistVerified ||
+		kh.Trust.PublisherKey != "operator" || kh.Trust.TSARoot != "operator" || !strings.Contains(kh.Detail, "independent of the store") {
+		t.Fatalf("operator trust %+v", kh)
 	}
 }
 
