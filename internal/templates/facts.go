@@ -144,7 +144,7 @@ func warnings(cs []evidence.Check) []string {
 	return out
 }
 
-// RunFromPack verifies a run evidence pack (evidence.Verify, checks V01–V20) and returns its
+// RunFromPack verifies a run evidence pack (evidence.Verify, checks V01–V22) and returns its
 // facts. A pack that does not verify is refused.
 func RunFromPack(dir string, opts evidence.VerifyOptions) (RunFacts, error) {
 	rep := evidence.Verify(dir, opts)
@@ -201,7 +201,7 @@ func sortedKeys(m map[string]bool) []string {
 	return out
 }
 
-// PeriodFromPack verifies a period pack (bundle.Verify, checks P01–P09, which include every run
+// PeriodFromPack verifies a period pack (bundle.Verify, checks P01–P09 and P13, which include every run
 // pack in it) and returns its facts and its verified index. A pack that does not verify is refused.
 func PeriodFromPack(dir string, opts evidence.VerifyOptions) (PeriodFacts, *bundle.Index, error) {
 	rep := bundle.Verify(dir, opts)
