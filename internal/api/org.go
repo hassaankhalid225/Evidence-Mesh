@@ -152,8 +152,8 @@ func newOrgServer(oo OrgOptions, opts Options, multi, authOn bool, verify chan s
 		}
 	}
 	if oo.RolesFile != "" {
-		if opts.OIDC == nil {
-			return nil, errors.New(at + "a roles file needs OIDC sign-in (roles are for people; API tokens have scopes)")
+		if opts.OIDC == nil && opts.SAML == nil {
+			return nil, errors.New(at + "a roles file needs OIDC or SAML sign-in (roles are for people; API tokens have scopes)")
 		}
 		if o.creds.roles, err = authz.OpenRoles(oo.RolesFile); err != nil {
 			return nil, fmt.Errorf("%sroles: %w", at, err)
@@ -180,12 +180,12 @@ func checkOrgs(list []OrgOptions, opts Options) error {
 			return fmt.Errorf("api: organisation %q: its ID or name is used twice", o.ID)
 		}
 		ids[o.ID], names[o.Name] = true, o.Name != ""
-		credentials = credentials || o.APITokensFile != "" || o.AuditorGrantsFile != "" || (o.RolesFile != "" && opts.OIDC != nil)
+		credentials = credentials || o.APITokensFile != "" || o.AuditorGrantsFile != "" || (o.RolesFile != "" && (opts.OIDC != nil || opts.SAML != nil))
 		paths = append(paths, orgs.Organisation{ID: o.ID, Store: filepath.Clean(o.Store), WatchDir: cleanOrEmpty(o.WatchDir),
 			APITokens: cleanOrEmpty(o.APITokensFile), Roles: cleanOrEmpty(o.RolesFile), AuditorGrants: cleanOrEmpty(o.AuditorGrantsFile)})
 	}
 	if !credentials {
-		return errors.New("api: several organisations need authentication (OIDC with roles files, API tokens or auditor grants): the organisation is taken from the credential")
+		return errors.New("api: several organisations need authentication (OIDC or SAML with roles files, API tokens or auditor grants): the organisation is taken from the credential")
 	}
 	// The same lexical and on-disk distinctness the organisations file gets (orgs.Parse, orgs.Check).
 	owner := map[string]string{}
@@ -214,21 +214,22 @@ func cleanOrEmpty(p string) string {
 	return filepath.Clean(p)
 }
 
-// checkOrgCredentials refuses an organisation nobody can reach. (A token or grant token hash held
-// by two organisations is refused earlier, by orgs.CheckCredentials in checkOrgs.)
-func checkOrgCredentials(list []*orgServer, oidc bool) error {
-	if oidc {
+// checkOrgCredentials refuses an organisation nobody can reach. people is whether people can sign
+// in (OIDC or SAML). (A token or grant token hash held by two organisations is refused earlier, by
+// orgs.CheckCredentials in checkOrgs.)
+func checkOrgCredentials(list []*orgServer, people bool) error {
+	if people {
 		roles := false
 		for _, o := range list {
 			roles = roles || o.creds.roles != nil
 		}
 		if !roles {
-			return errors.New("api: OIDC sign-in with several organisations needs a roles file in at least one: a session belongs to an organisation whose roles file names the person")
+			return errors.New("api: sign-in for people (OIDC or SAML) with several organisations needs a roles file in at least one: a session belongs to an organisation whose roles file names the person")
 		}
 	}
 	for _, o := range list {
-		if o.creds.tokens == nil && o.creds.grants == nil && (o.creds.roles == nil || !oidc) {
-			return fmt.Errorf("api: organisation %q has no API tokens, no auditor grants and no roles file with OIDC: nobody could reach it", o.id)
+		if o.creds.tokens == nil && o.creds.grants == nil && (o.creds.roles == nil || !people) {
+			return fmt.Errorf("api: organisation %q has no API tokens, no auditor grants and no roles file with OIDC or SAML sign-in: nobody could reach it", o.id)
 		}
 	}
 	return nil

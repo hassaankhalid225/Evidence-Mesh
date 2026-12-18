@@ -3,9 +3,11 @@
 // generation jobs (ADR-0024) under <store>/jobs and the audit log.
 //
 //	emserver (--store DIR | --orgs FILE) [--addr 127.0.0.1:8080] [--key root.pub.pem]... [--tsa-root root.pem]...
-//	         [--key-history history.jsonl] [--allowed-host host:port]... [--watch-dir DIR] [--public-url URL]
+//	         [--key-history history.jsonl] [--allowed-host host:port]... [--trusted-proxy ADDR|CIDR]... [--watch-dir DIR] [--public-url URL]
 //	         [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL
 //	          [--oidc-client-secret-env NAME] (--oidc-allow-email E | --oidc-allow-domain D | --oidc-allow-subject S)...]
+//	         [--saml-idp-metadata FILE|URL --saml-acs-url URL --saml-sp-key KEY.pem --saml-sp-cert CERT.pem
+//	          [--saml-entity-id ID] [--saml-email-attribute NAME] [--saml-name-attribute NAME]]
 //	         [--api-tokens FILE] [--roles FILE] [--auditor-grants FILE] [--no-auth-behind-proxy] [--no-web-app]
 //	         [--audit-log FILE | --audit-dsn-env NAME] [--audit-key KEY.pem | --audit-kms-key KEY]
 //	         [--vendor-feed] [--pack-key KEY.pem | --kms-key KEY] [--pack-tsa-url URL]
@@ -17,6 +19,12 @@
 // non-loopback --addr with no authentication method, emserver refuses to start unless
 // --no-auth-behind-proxy says an authenticating reverse proxy is in front. Loopback with no
 // authentication is allowed, as before.
+// SAML 2.0 sign-in (ADR-0025) is the other way for people: SP-initiated only, a signed assertion
+// required, the same server-side session as OIDC. The identity provider's metadata comes from a
+// file or an https URL (fetched once at start); the SP key and certificate from PEM files (the
+// key is never logged). It has no allow-list: a person may sign in only when a roles file names
+// them, so it needs --roles (or roles files with --orgs). The SP metadata is served at
+// /auth/saml/metadata.
 // Authorisation (ADR-0013): every route needs a permission. API tokens have the scopes recorded
 // with them (`emctl tokens new --scope`); signed-in people have the role --roles gives them (a
 // strict JSON file, re-read when it changes; an invalid file stops the start). Without --roles,
@@ -57,6 +65,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -126,6 +135,9 @@ func authMethodNames(o api.Options, list []orgs.Organisation) string {
 	if o.OIDC != nil {
 		m = append(m, "oidc")
 	}
+	if o.SAML != nil {
+		m = append(m, "saml")
+	}
 	if tokens {
 		m = append(m, "tokens")
 	}
@@ -150,11 +162,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	store := fs.String("store", "", "run store directory (<store>/ledger.jsonl, <store>/runs/, <store>/keys/)")
 	orgsFile := fs.String("orgs", "", "organisations file (JSON, ADR-0018): several organisations, each with its own store and credential files; replaces --store and the per-store flags")
 	addr := fs.String("addr", api.DefaultAddr, "listen address; keep it on loopback unless an authenticating proxy is in front")
-	var keys, roots, hosts multi
+	var keys, roots, hosts, proxies multi
 	fs.Var(&keys, "key", "independently obtained publisher root public key (PEM); repeatable. Default: <store>/keys/root-key.pub.pem")
 	fs.Var(&roots, "tsa-root", "trusted RFC 3161 TSA root certificate (PEM); repeatable. Default: <store>/keys/dev-tsa-root.pem if present")
 	keyHistory := fs.String("key-history", "", "independently obtained key history (history.jsonl). Default: <store>/keys/history.jsonl if present")
 	fs.Var(&hosts, "allowed-host", "Host header value to accept (host:port); repeatable. Default for a loopback --addr: localhost, 127.0.0.1 and [::1] with its port")
+	fs.Var(&proxies, "trusted-proxy", "address or CIDR of a reverse proxy in front of emserver whose X-Forwarded-For is believed when counting sign-in starts per client; repeatable. The audit log still records the TCP peer")
 	publicURL := fs.String("public-url", "", "the server's absolute public base URL (https://host[/prefix]); enables /api/v1/feed.rss and names the site in the JSON feed")
 	vendorFeed := fs.Bool("vendor-feed", false, "serve the vendor feed preview (F-FEED-03) at /api/v1/vendor-feed.json to callers with the permission feed:vendor; single store only")
 	watchDir := fs.String("watch-dir", "", "change watcher directory (emctl watch --dir); serves /api/v1/changes and adds provider changes to the drift feed")
@@ -166,8 +179,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	fs.Var(&allowEmails, "oidc-allow-email", "allow this email address to sign in (exact, case-insensitive; needs email_verified); repeatable")
 	fs.Var(&allowDomains, "oidc-allow-domain", "allow emails in this domain to sign in (exact domain; needs email_verified); repeatable")
 	fs.Var(&allowSubjects, "oidc-allow-subject", "allow this subject (the ID token's sub claim) to sign in; repeatable")
+	var saml samlFlags
+	saml.register(fs)
 	tokensFile := fs.String("api-tokens", "", "API token file (JSON Lines of SHA-256 hashes, written by emctl tokens); enables Bearer tokens")
-	rolesFile := fs.String("roles", "", "roles file (JSON: which signed-in person has which role, ADR-0013); needs --oidc-issuer. Without it every allowed person can read")
+	rolesFile := fs.String("roles", "", "roles file (JSON: which signed-in person has which role, ADR-0013); needs --oidc-issuer or --saml-idp-metadata. Without it every OIDC-allowed person can read")
 	grantsFile := fs.String("auditor-grants", "", "External Auditor grants file (JSON Lines, written by emctl grants, ADR-0013 §4): named runs, read-only, until an expiry; enables Bearer ema_ grant tokens")
 	var audit auditConfig
 	fs.StringVar(&audit.logFile, "audit-log", "", "audit log file (JSON Lines, append-only, ADR-0021); with --orgs the server's own log (each organisation's is its auditLog file). Default: in memory")
@@ -186,8 +201,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	behindProxy := fs.Bool("no-auth-behind-proxy", false, "allow a non-loopback --addr with no authentication, because an authenticating reverse proxy is in front")
 	showVersion := fs.Bool("version", false, "print version and exit")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: emserver (--store DIR | --orgs FILE) [--addr 127.0.0.1:8080] [--key PUB.pem]... [--tsa-root ROOT.pem]... [--key-history FILE] [--allowed-host HOST:PORT]... [--watch-dir DIR] [--public-url URL]")
+		fmt.Fprintln(stderr, "usage: emserver (--store DIR | --orgs FILE) [--addr 127.0.0.1:8080] [--key PUB.pem]... [--tsa-root ROOT.pem]... [--key-history FILE] [--allowed-host HOST:PORT]... [--trusted-proxy ADDR|CIDR]... [--watch-dir DIR] [--public-url URL]")
 		fmt.Fprintln(stderr, "                [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL [--oidc-client-secret-env NAME] --oidc-allow-email|--oidc-allow-domain|--oidc-allow-subject ...]")
+		fmt.Fprintln(stderr, "                [--saml-idp-metadata FILE|URL --saml-acs-url URL --saml-sp-key KEY.pem --saml-sp-cert CERT.pem [--saml-entity-id ID] [--saml-email-attribute NAME] [--saml-name-attribute NAME]]")
 		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--roles FILE] [--auditor-grants FILE] [--no-auth-behind-proxy] [--no-web-app] [--vendor-feed]")
 		fmt.Fprintln(stderr, "                [--audit-log FILE | --audit-dsn-env NAME] [--audit-key KEY.pem | --audit-kms-key KEY]")
 		fmt.Fprintln(stderr, "                [--pack-key KEY.pem | --kms-key KEY] [--pack-tsa-url URL] [--pack-workers N] [--pack-max-jobs N]")
@@ -236,18 +252,34 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		return 2
 	}
 	opts.OIDC = oidcOpts
-	if opts.RolesFile != "" && opts.OIDC == nil {
-		fmt.Fprintln(stderr, "emserver: --roles needs --oidc-issuer (roles are for signed-in people; API tokens have scopes)")
+	for _, v := range proxies {
+		p, perr := parseTrustedProxy(v)
+		if perr != nil {
+			fmt.Fprintln(stderr, "emserver: --trusted-proxy:", perr)
+			return 2
+		}
+		opts.TrustedProxies = append(opts.TrustedProxies, p)
+	}
+	if opts.SAML, err = saml.options(ctx, fs, logger); err != nil {
+		fmt.Fprintln(stderr, "emserver:", err)
+		return 2
+	}
+	if opts.RolesFile != "" && opts.OIDC == nil && opts.SAML == nil {
+		fmt.Fprintln(stderr, "emserver: --roles needs --oidc-issuer or --saml-idp-metadata (roles are for signed-in people; API tokens have scopes)")
+		return 2
+	}
+	if opts.SAML != nil && orgList == nil && opts.RolesFile == "" {
+		fmt.Fprintln(stderr, "emserver: --saml-idp-metadata needs --roles: SAML has no allow-list, a person may sign in only when the roles file names them (ADR-0025)")
 		return 2
 	}
 	authMethods := authMethodNames(opts, orgList)
 	if orgList != nil && authMethods == "none" {
-		fmt.Fprintln(stderr, "emserver: --orgs needs authentication (--oidc-issuer with roles files, or organisations with apiTokens or auditorGrants): the organisation is taken from the credential")
+		fmt.Fprintln(stderr, "emserver: --orgs needs authentication (--oidc-issuer or --saml-idp-metadata with roles files, or organisations with apiTokens or auditorGrants): the organisation is taken from the credential")
 		return 2
 	}
 	switch {
 	case *behindProxy && authMethods != "none":
-		fmt.Fprintln(stderr, "emserver: --no-auth-behind-proxy cannot be combined with --oidc-issuer, --api-tokens or --auditor-grants")
+		fmt.Fprintln(stderr, "emserver: --no-auth-behind-proxy cannot be combined with --oidc-issuer, --saml-idp-metadata, --api-tokens or --auditor-grants")
 		return 2
 	case authMethods == "none" && api.LoopbackHosts(*addr) == nil && !*behindProxy:
 		fmt.Fprintf(stderr, "emserver: refusing to listen on non-loopback address %s with no authentication.\n"+
@@ -332,6 +364,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	} else if opts.OIDC == nil {
 		roles = "n/a"
 	}
+	if entity, mdURL := srv.SAMLEntityID(); entity != "" {
+		logger.Info("SAML sign-in enabled", "entityId", entity, "spMetadata", mdURL, "acs", opts.SAML.ACSURL,
+			"spKeyBits", opts.SAML.Key.N.BitLen())
+	}
 	grants := "none"
 	if opts.AuditorGrantsFile != "" {
 		grants = opts.AuditorGrantsFile
@@ -401,4 +437,21 @@ func newMulti(list []orgs.Organisation, opts api.Options, readAll func([]string)
 		out = append(out, oo)
 	}
 	return api.NewMulti(out, opts)
+}
+
+// parseTrustedProxy reads a --trusted-proxy value: an IP address or a CIDR prefix.
+func parseTrustedProxy(v string) (netip.Prefix, error) {
+	if strings.Contains(v, "/") {
+		p, err := netip.ParsePrefix(v)
+		if err != nil {
+			return netip.Prefix{}, fmt.Errorf("%q is not an address or CIDR prefix", v)
+		}
+		return p.Masked(), nil
+	}
+	a, err := netip.ParseAddr(v)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("%q is not an address or CIDR prefix", v)
+	}
+	a = a.Unmap()
+	return netip.PrefixFrom(a, a.BitLen()), nil
 }

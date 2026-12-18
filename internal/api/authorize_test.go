@@ -55,7 +55,9 @@ func TestRoutesDeclarePermissions(t *testing.T) {
 		}
 		want := authz.Read
 		switch r.Pattern {
-		case "/api/v1/health", "/api/v1/openapi.yaml":
+		case "/api/v1/health", "/api/v1/openapi.yaml", "/api/v1/auth/methods":
+			// The sign-in methods (ADR-0025) are public: the sign-in page needs them before anyone
+			// has signed in, and they say only what the /auth routes themselves show.
 			want = permPublic
 		case "/api/v1/me":
 			want = permAuthenticated
@@ -85,7 +87,7 @@ func TestRoutesDeclarePermissions(t *testing.T) {
 			t.Errorf("%s %s: permission %q, want %q", r.Method, r.Pattern, r.Perm, want)
 		}
 	}
-	if len(s.routes) != 35 {
+	if len(s.routes) != 36 {
 		t.Errorf("%d routes; update this test and the route → permission table in ADR-0013 and API.md", len(s.routes))
 	}
 	h := func(http.ResponseWriter, *http.Request) *Problem { return nil }

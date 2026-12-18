@@ -68,6 +68,37 @@ versioning: [SemVer](https://semver.org/).
 - **`emctl keys retire-file-key --kms-key`** retires the store's file key with an ADR-0007
   `retire` event signed by the KMS key, then moves the key files to `keys/retired/`. Packs the
   file key signed before stay verifiable; anything it signs afterwards fails `emverify`.
+- **SAML 2.0 single sign-on** (ADR-0025; PRD F-ADM-02 / FR-ADM-01). SP-initiated Web Browser SSO
+  next to OIDC, on the same server-side sessions (ADR-0010), roles file (ADR-0013) and
+  organisation binding (ADR-0018).
+  - **`internal/samlsp`:** a small service provider on `github.com/russellhaering/goxmldsig`
+    v1.6.1 and `github.com/beevik/etree` v1.8.1 (new dependencies; `crewjam/saml` was not usable:
+    its last Go-1.24 version has GO-2026-6909). Signed AuthnRequests (HTTP-Redirect, RSA-SHA256);
+    the assertion must be signed (always), RSA ≥ 2048 and SHA-256 or better; one assertion only and
+    signatures only where SAML puts them (signature wrapping refused); comments, DOCTYPE and
+    processing instructions refused; issuer, audience, recipient, destination, InResponseTo and
+    time checks with 2 minutes' skew; replay cache. No IdP-initiated sign-in, no encrypted
+    assertions, no Single Logout.
+  - **`emserver` flags:** `--saml-idp-metadata FILE|URL`, `--saml-acs-url`, `--saml-entity-id`,
+    `--saml-sp-key`, `--saml-sp-cert`, `--saml-email-attribute`, `--saml-name-attribute`. SAML
+    needs `--roles`: only people a roles file names can sign in (subject `saml:<NameID>`, or the
+    email attribute).
+  - **Routes:** `GET /auth/saml/metadata`, `GET /auth/saml/login`, `POST /auth/saml/acs` (browser
+    flow), and the public `GET /api/v1/auth/methods` (OpenAPI and `web/src/api/schema.d.ts`
+    updated; route count 36 with the pack routes). The binding cookie `__Host-em_saml` is single use and lasts 10
+    minutes.
+  - **Audit log:** sign-ins recorded as `auth.saml-sign-in` (`ok`, `refused`, `failed`) with a new
+    optional `reason` field (a category such as `unsigned`, `audience`, `replay`), never assertion
+    content. Entries without a reason keep their canonical JSON.
+  - **Web app:** a `/sign-in` page lists the server's sign-in methods ("Sign in with SSO (SAML)",
+    "Sign in with OpenID Connect"); a 401 and organisation switching now go there. Settings shows
+    the SP entity ID, metadata URL and ACS URL read only.
+  - **Tests:** wrapping, spoofing, unsigned, wrong-key, audience, recipient, expiry, replay and
+    InResponseTo cases in Go; `web/e2e/saml.spec.ts` signs in through `emtestidp`, a test IdP
+    under `internal/` that release builds never include.
+  - **Docs:** ADR-0025, GATE-LOG, `docs/user-guide/ACCESS.md` "Sign-in with SAML 2.0" (Entra ID,
+    Okta, Google Workspace; vendor behaviour **UNVERIFIED**, no live tenant used), API.md,
+    ADR-0013 route table, ADR-0021 `reason`, THREAT_MODEL §3.8b-SAML and R24.
 - **Plan before seed and plan versioning** (ADR-0026; PRD FR-EVD-02; rule set `rs-1.8.0`, check
   V23). The test plan is now pre-registered **before the first seed request**:
   `preregistration.json` (signed, DSSE payload type `…pre-registration+json; version=1`, and RFC
@@ -1148,6 +1179,22 @@ versioning: [SemVer](https://semver.org/).
   `capture.FS`); `evidence.Verify(dir)` and `bundle.Verify(dir)` are unchanged wrappers.
 
 ### Security
+- **Sign-in start limits** (security review of the SAML change, ADR-0025 §9; ADR-0010 note).
+  `GET /auth/login` and `GET /auth/saml/login` could be called without credentials until the
+  1000 pending sign-ins were taken, locking everyone out for 10 minutes. Both now share a
+  per-client limit: 20 starts at once then one every 3 s, and at most 50 sign-ins in progress per
+  client; beyond that `429 rate-limited` with `Retry-After`, audited as `rate-limited`. Clients are
+  told apart by TCP peer (IPv6 by /64); new `emserver --trusted-proxy ADDR|CIDR` (repeatable) uses
+  the rightmost untrusted `X-Forwarded-For` entry behind a named proxy, for these limits only.
+- SAML: a failed sign-in's server-log detail is at most 200 printable ASCII bytes and no longer
+  repeats element or attribute names, parser messages or XML-signature library errors taken from
+  the posted response.
+- OIDC sign-ins whose subject starts with `saml:` are refused (and `--oidc-allow-subject saml:…`
+  is a start-up error), so an OIDC subject can never match a roles-file entry meant for a SAML
+  user. Bare OIDC subjects are unchanged.
+- SAML: an assertion of more than 900 elements is refused as `malformed` with that limit named
+  (goxmldsig's namespace traversal stops at 1000 nodes); an attribute may have at most 800
+  values (was 1000, which could not be reached).
 - The M365, Slack and Gmail HTTP clients never follow redirects, so credentials go only to the
   origin they were checked against.
 - CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.

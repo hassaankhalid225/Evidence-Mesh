@@ -15,14 +15,17 @@ info:
     from OpenID Connect sign-in (the browser holds only the opaque `__Host-em_session` cookie;
     the sign-in flow is `GET /auth/login?next=/path`, `GET /auth/callback` and
     `POST /auth/logout`, which are browser routes outside this contract), and API tokens for
-    automation (`Authorization: Bearer emt_…`). When either is configured, every operation that
-    lists `security` answers `401` with problem type `unauthenticated` and
-    `WWW-Authenticate: Bearer` unless the request carries a valid session or token. `health`
-    and `openapi.yaml` are always public. With no method configured the server either listens
+    automation (`Authorization: Bearer emt_…`). SAML 2.0 single sign-on (ADR-0025) starts the
+    same session (`GET /auth/saml/login`, `POST /auth/saml/acs`, SP metadata at
+    `GET /auth/saml/metadata`; browser routes outside this contract). When any is configured,
+    every operation that lists `security` answers `401` with problem type `unauthenticated` and
+    `WWW-Authenticate: Bearer` unless the request carries a valid session or token. `health`,
+    `openapi.yaml` and `auth/methods` are always public. With no method configured the server either listens
     on loopback only or has been told that an authenticating reverse proxy is in front
     (`--no-auth-behind-proxy`); `security` then does not apply and `GET /api/v1/me` answers
     `{"method":"none","permissions":["read","feed:read"]}`. A web client that gets `401` from `/api/v1/*`
-    should navigate to `/auth/login?next=<current path>`.
+    should send the browser to a sign-in method from `GET /api/v1/auth/methods`
+    (`<loginPath>?next=<current path>`).
 
     **Authorisation (ADR-0013).** Every operation needs a permission. All operations here except
     `health`, `openapi.yaml`, `me`, the drift feeds, the vendor feed, the alert delivery history,
@@ -154,6 +157,31 @@ paths:
           content:
             application/yaml:
               schema: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/auth/methods:
+    get:
+      operationId: getAuthMethods
+      tags: [meta]
+      security: []
+      summary: How people can sign in
+      description: |
+        The sign-in methods for people this server offers (ADR-0010 OpenID Connect, ADR-0025
+        SAML 2.0), in that order, for the web app's sign-in page: send the browser to
+        `loginPath?next=<path>` (and `&org=<id>` on a server with several organisations). Empty
+        when people cannot sign in (no authentication, or API tokens only). For SAML it also gives
+        what the identity provider's administrator needs, all of it public in the SP metadata at
+        `metadataUrl`: the SP entity ID and the assertion consumer service URL. Public, like the
+        sign-in routes themselves; it names no person and no organisation.
+      responses:
+        "200":
+          description: The sign-in methods.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthMethods"}
+              example: {methods: [{method: oidc, loginPath: /auth/login}, {method: saml, loginPath: /auth/saml/login, entityId: "https://em.example/auth/saml/metadata", metadataUrl: "https://em.example/auth/saml/metadata", acsUrl: "https://em.example/auth/saml/acs"}]}
         "400": {$ref: "#/components/responses/BadRequest"}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/me:
@@ -1919,6 +1947,13 @@ components:
         userAgent: {type: string, maxLength: 200}
         status: {type: integer, description: "HTTP status; 0 for a started entry."}
         outcome: {$ref: "#/components/schemas/AuditOutcome"}
+        reason:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{0,31}$"
+          description: |
+            A refused or failed SAML sign-in's reason category (ADR-0025), e.g. `signature`,
+            `audience`, `expired`, `replay`, `in-response-to`, `no-request`, `not-allowed`. Never
+            anything quoted from the request or the assertion. Absent on every other entry.
         requestId: {type: string, pattern: "^[0-9a-f]{32}$"}
     AuditPage:
       type: object
@@ -2002,6 +2037,7 @@ components:
             - https://evidencemesh.io/problems/precondition-failed
             - https://evidencemesh.io/problems/unsupported-media-type
             - https://evidencemesh.io/problems/jobs-unavailable
+            - https://evidencemesh.io/problems/rate-limited
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
@@ -2081,6 +2117,24 @@ components:
             candidateBecause:
               type: array
               items: {type: string}
+    AuthMethods:
+      type: object
+      additionalProperties: false
+      required: [methods]
+      properties:
+        methods:
+          type: array
+          items: {$ref: "#/components/schemas/AuthMethod"}
+    AuthMethod:
+      type: object
+      additionalProperties: false
+      required: [method, loginPath]
+      properties:
+        method: {type: string, enum: [oidc, saml]}
+        loginPath: {type: string, enum: [/auth/login, /auth/saml/login]}
+        entityId: {type: string, description: "SAML only: this server's SP entity ID (the Audience of every assertion)."}
+        metadataUrl: {type: string, description: "SAML only: the SP metadata URL (GET /auth/saml/metadata)."}
+        acsUrl: {type: string, description: "SAML only: the assertion consumer service URL (POST /auth/saml/acs)."}
     Health:
       type: object
       additionalProperties: false
