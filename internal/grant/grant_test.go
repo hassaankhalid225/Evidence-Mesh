@@ -297,3 +297,26 @@ func TestAuditLogGrant(t *testing.T) {
 		}
 	}
 }
+
+// Concurrent writers (emctl grants and the HTTP API, ADR-0023) never lose a grant: each
+// read-modify-write runs under <file>.lock.
+func TestAddConcurrent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "grants.jsonl")
+	const n = 12
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func(i int) {
+			_, _, err := Add(path, Request{Name: "g" + string(rune('a'+i)), Token: true, Runs: []string{runA}, Now: t0, Expires: t0.Add(time.Hour)})
+			errs <- err
+		}(i)
+	}
+	for i := 0; i < n; i++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	gs, err := ReadFile(path)
+	if err != nil || len(gs) != n {
+		t.Fatalf("%d grants, %v", len(gs), err)
+	}
+}
