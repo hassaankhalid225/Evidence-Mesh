@@ -532,9 +532,23 @@ func recordRun(l ledgerAppender, dir string, o *campaign.Outcome, rep *evidence.
 		return nil, err
 	}
 	m := o.Manifest
+	var change *drift.PlanChange
+	if pv := m.PlanVersion; pv != nil {
+		prev, err := latestPlan(l, pv.Stream)
+		if err != nil {
+			return nil, err
+		}
+		if prev != nil {
+			change = drift.ChangeOf(prev, pv)
+		}
+	}
 	e, err := l.Append(bundle.Observation(m, mb, rep.ManifestTime, o.Result))
 	if err != nil {
 		return nil, err
+	}
+	if change != nil {
+		fmt.Fprintf(stdout, "plan     %-18s test plan changed: %s -> %s; drift states restart and runs are not compared across the change (ADR-0026)\n",
+			m.Fixture.Name, planOrNone(change.From), planOrNone(change.To))
 	}
 	for _, ev := range e.Events {
 		note := ""
