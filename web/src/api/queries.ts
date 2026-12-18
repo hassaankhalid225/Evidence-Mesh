@@ -13,6 +13,7 @@ import {
   type GapsQuery,
   type PackPreviewQuery,
   type PageFilters,
+  type RawItemQuery,
   type RunsQuery,
   type WeeklyQuery,
 } from "./client";
@@ -25,9 +26,12 @@ export const keys = {
   run: (id: string) => ["ledger", "run", id] as const,
   driftIssues: (q: PageFilters<DriftIssuesQuery>) => ["ledger", "drift", "issues", q] as const,
   driftIssue: (q: DriftIssueQuery) => ["ledger", "drift", "issue", q] as const,
+  rawItem: (q: RawItemQuery) => ["ledger", "drift", "raw", q] as const,
   driftEvents: (q: PageFilters<DriftEventsQuery>) => ["ledger", "drift", "events", q] as const,
   gaps: (q: PageFilters<GapsQuery>) => ["ledger", "gaps", q] as const,
   heads: ["ledger", "heads"] as const,
+  // Not computed from the drift ledger: the publisher key history is trust material.
+  keyHistory: ["keys", "history"] as const,
   changes: (q: ChangesQuery) => ["changes", q] as const,
   weekly: (q: WeeklyQuery) => ["ledger", "weekly", q] as const,
   packPreview: (q: PackPreviewQuery) => ["ledger", "packs", "preview", q] as const,
@@ -74,6 +78,11 @@ export const gapsQuery = (q: PageFilters<GapsQuery>) =>
   });
 export const driftIssueQuery = (q: DriftIssueQuery) =>
   queryOptions({ queryKey: keys.driftIssue(q), queryFn: ({ signal }) => api.driftIssue(q, signal) });
+/** Raw provider JSON of one affected item, one side; loaded only when the reader asks for it. */
+export const rawItemQuery = (q: RawItemQuery) =>
+  queryOptions({ queryKey: keys.rawItem(q), queryFn: ({ signal }) => api.rawItem(q, signal) });
+export const keyHistoryQuery = () =>
+  queryOptions({ queryKey: keys.keyHistory, queryFn: ({ signal }) => api.keyHistory(signal) });
 export const headsQuery = () => queryOptions({ queryKey: keys.heads, queryFn: ({ signal }) => api.heads(signal) });
 export const changesQuery = (q: ChangesQuery) =>
   queryOptions({ queryKey: keys.changes(q), queryFn: ({ signal }) => api.changes(q, signal) });

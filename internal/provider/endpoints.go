@@ -3,6 +3,7 @@ package provider
 import (
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 )
 
@@ -137,6 +138,45 @@ func (a AllowList) CheckURL(role Role, origin, method, rawURL, basePath string) 
 		return &EndpointError{Provider: a.Provider, Role: role, Origin: origin, Method: method, Path: p}
 	}
 	return a.Check(role, origin, method, rel)
+}
+
+// Template returns the allow-list entry of role a recorded request was checked against: endpoint is the
+// request's path and query as a collector records it (RequestRecord.Endpoint, the request URI,
+// so it includes the origin's own base path such as "/v1.0"). For each origin, in sorted order,
+// the origin's default base path is removed when present, and the first entry (in allow-list
+// order) with that origin and method whose template matches the path is returned. ok is false
+// when no entry matches (for example a contract fake configured with another base path).
+func (a AllowList) Template(role Role, method, endpoint string) (Endpoint, bool) {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return Endpoint{}, false
+	}
+	p := u.EscapedPath()
+	origins := make([]string, 0, len(a.Origins))
+	for o := range a.Origins {
+		origins = append(origins, o)
+	}
+	sort.Strings(origins)
+	for _, o := range origins {
+		rel := p
+		if b, err := url.Parse(a.Origins[o]); err == nil {
+			if base := strings.TrimRight(b.EscapedPath(), "/"); base != "" {
+				if r, found := strings.CutPrefix(p, base); found && strings.HasPrefix(r, "/") {
+					rel = r
+				}
+			}
+		}
+		segs, ok := splitPath(rel)
+		if !ok {
+			continue
+		}
+		for _, e := range a.Endpoints {
+			if e.Role == role && e.Origin == o && strings.EqualFold(e.Method, method) && matchSegments(splitTemplate(e.Path), segs) {
+				return e, true
+			}
+		}
+	}
+	return Endpoint{}, false
 }
 
 // Matches reports whether some entry for origin (any role and method) matches a path template

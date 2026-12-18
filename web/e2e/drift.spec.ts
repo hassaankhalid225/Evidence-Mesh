@@ -33,6 +33,29 @@ test.describe("Drift (FR-WEB-02)", () => {
     expect(JSON.stringify(ce.status)).toContain("suspected");
   });
 
+  test("from the Overview to the raw provider JSON in 3 clicks (FR-WEB-02)", async ({ page }) => {
+    await page.goto("/");
+    await pageReady(page, "Overview");
+    // Click 1: the open drift issue of the mail cell.
+    await page.getByRole("link", { name: "1 open drift issue for sim / mail" }).click();
+    await pageReady(page, "Drift");
+    // Click 2: the issue.
+    await page.getByRole("region", { name: "Drift issues (table)" }).getByRole("link", { name: /^COMP-/ }).click();
+    await pageReady(page, "Drift issue");
+    // Click 3: the raw JSON of the first affected item.
+    await page.getByRole("button", { name: "Show raw provider JSON" }).first().click();
+    const req = page.getByRole("region", { name: /^Raw requests of item .* \(table\)$/ }).first();
+    await expect(req).toBeVisible();
+    // The request metadata row: method and allow-list path template, status, time.
+    await expect(req.getByText(/GET \/api\/containers\/\{containerId\}\/items/).first()).toBeVisible();
+    // The baseline run's raw item: the provider's bytes, as text.
+    const raw = page.getByRole("region", { name: /^Raw JSON (before|after) of item / }).first();
+    const diff = page.getByRole("region", { name: /^Raw JSON before and after of item / }).first();
+    await expect(raw.or(diff)).toBeVisible();
+    await expect(raw.or(diff)).toContainText('"id"');
+    await expectNoSeriousA11yViolations(page, "drift issue with raw JSON");
+  });
+
   test("a confirmed and resolved issue: what changed, before / after, configuration, linked change, history", async ({
     page,
   }, testInfo) => {

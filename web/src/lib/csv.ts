@@ -24,9 +24,10 @@ export function csvFileName(name: string, now = new Date()): string {
 }
 
 /** Saves text as a file through a temporary link (no server round trip). */
-export function downloadText(fileName: string, text: string, type = "text/csv;charset=utf-8"): void {
-  // A byte order mark so spreadsheet programs read UTF-8.
-  const blob = new Blob(["\uFEFF", text], { type });
+export function downloadText(fileName: string, text: string, type = "text/csv;charset=utf-8", bom = true): void {
+  // A byte order mark so spreadsheet programs read UTF-8; left out for files whose exact bytes
+  // matter (raw provider JSON, whose SHA-256 the page shows).
+  const blob = new Blob(bom ? ["\uFEFF", text] : [text], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

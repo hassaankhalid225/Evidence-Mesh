@@ -105,6 +105,40 @@ versioning: [SemVer](https://semver.org/).
   ADR-0013 §7c records the decision. Open legal questions 28 (Google Discovery excerpts) and 29
   (vendor feed to a third party).
 
+- **Raw provider JSON on drift issues** (PRD F-WEB-02, FR-WEB-02). New read-only
+  `GET /api/v1/drift/issues/raw?stream&signature&side=before|after[&providerId]` returns the exact
+  bytes of one affected item, cut from the page the collector captured (found by its provider ID:
+  the first object whose `id` equals it, or for a Slack message the `ts`; `internal/rawjson`, RFC
+  6901 pointer), as a JSON string (never markup), with the capture's SHA-256 and the request
+  metadata row: method, allow-list path template (`AllowList.Template`, new
+  `internal/provider/allowlists`), status, page, SHA-256 of the page token when the request carried
+  one (`cursor`, `pageToken`, `$skiptoken`, `$deltatoken`; the token itself is never returned),
+  start time. The run's pack is verified on the request and the capture re-hashed; limits 16 MiB
+  per page, 1 MiB per item; states say why a side is not shown. Read permission, organisation
+  scoped; `providerId` must be named by the issue's findings. The drift issue page shows it behind
+  "Show raw provider JSON": request rows, the before / after JSON as a line diff, exact-byte
+  downloads. Graph's `$skiptoken` / `$deltatoken` as page-token parameters are UNVERIFIED (no
+  live Graph collector yet).
+- **Run detail lists its drift** (`RunDetail.drift`): every finding signature the run's own ledger
+  entry observed or changed, with the status change recorded, linked to the drift issue in the
+  web app ("Drift recorded by this run").
+- **Publisher key history page** (PRD F-EVD-10, ADR-0007). `GET /api/v1/keys/history` shows the
+  history the server verifies packs with, checked on each request with the verifier's code
+  (`evidence.EvaluateKeyHistoryLog`, new): keys with status as of the last event, every add /
+  retire / revoke event with signer, RFC 3161 time, payload SHA-256 and whether it counted, and the
+  state `verified`, `integrity-only`, `unverified` or `not-configured`.
+  `GET /api/v1/keys/history.jsonl` serves the exact file (503 when it does not verify). New web app
+  page "Signing keys" (`/keys`) with the download and the `emverify --key-history` command.
+  `emctl public --key-history --key --tsa-root` also writes a static `keys.html` and the history
+  next to it, only for a history that verifies against that root key and TSA root (ADR-0016
+  addendum).
+- **Windowed tables** (PRD F-WEB-07, FR-WEB-07). `DataTable` draws only the visible rows (plus 12)
+  of lists over 200 rows, keeps `aria-rowcount` / `aria-rowindex`, Tab / Shift+Tab through rows
+  beyond the window, print of all rows, and search, sort and CSV export over all rows. No new
+  dependency (`web/src/lib/virtual.ts`).
+- **E2E**: Overview → raw provider JSON in 3 clicks; keyboard-only Overview → Runs → run detail →
+  drift issue → raw JSON; a 10,000-row table (windowed, responsive, CSV of all rows, no CSP
+  report); the Signing keys page; the public `keys.html`.
 - **Windows file locks** (ADR-0014 addendum). `internal/filelock` now locks with `LockFileEx` /
   `UnlockFileEx` on Windows (exclusive; `Acquire` waits, `TryAcquire` uses
   `LOCKFILE_FAIL_IMMEDIATELY`), so `emctl schedule` (scheduler and `--worker` processes),

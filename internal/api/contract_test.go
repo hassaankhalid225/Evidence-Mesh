@@ -754,6 +754,46 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{good, "/api/v1/drift/issues?status=all&cursor=" + foreign(listIssues, "", "all"), 409},
 			{good, "/api/v1/drift/issues?status=x", 400}, {bad, "/api/v1/drift/issues", 503}},
 	}
+	// The key history (F-EVD-10): verified (the standard store), integrity only (no root key
+	// in the store), not configured (no history), and a history that does not verify.
+	noRootKey := copyStore(t, ts.root)
+	if err := os.Remove(filepath.Join(noRootKey, DirStoreKeys, FileStoreRootKey)); err != nil {
+		t.Fatal(err)
+	}
+	integrityOnly := newServer(t, noRootKey, Options{})
+	noHistRoot := copyStore(t, ts.root)
+	if err := os.Remove(filepath.Join(noHistRoot, DirStoreKeys, FileStoreHistory)); err != nil {
+		t.Fatal(err)
+	}
+	noHistory := newServer(t, noHistRoot, Options{})
+	badHistRoot := copyStore(t, ts.root)
+	flipByte(t, filepath.Join(badHistRoot, DirStoreKeys, FileStoreHistory), `"payload":"`)
+	badHistory := newServer(t, badHistRoot, Options{})
+	samples["GET /api/v1/keys/history"] = []sample{{good, "/api/v1/keys/history", 200}, {integrityOnly, "/api/v1/keys/history", 200},
+		{noHistory, "/api/v1/keys/history", 200}, {badHistory, "/api/v1/keys/history", 200},
+		{good, "/api/v1/keys/history?x=1", 400}, {noTrust, "/api/v1/keys/history", 503}}
+	samples["GET /api/v1/keys/history.jsonl"] = []sample{{good, "/api/v1/keys/history.jsonl", 200},
+		{integrityOnly, "/api/v1/keys/history.jsonl", 200}, {noHistory, "/api/v1/keys/history.jsonl", 404},
+		{badHistory, "/api/v1/keys/history.jsonl", 503}, {good, "/api/v1/keys/history.jsonl?x=1", 400},
+		{noTrust, "/api/v1/keys/history.jsonl", 503}}
+	withHeaders["GET /api/v1/keys/history"] = []hsample{{sample{good, "/api/v1/keys/history", 304}, etagOfGet(good, "/api/v1/keys/history")},
+		{sample{authed, "/api/v1/keys/history", 200}, bearer}, {sample{withRoles, "/api/v1/keys/history", 200}, reviewer},
+		{sample{withGrants, "/api/v1/keys/history", 403}, grantBearer}}
+	withHeaders["GET /api/v1/keys/history.jsonl"] = []hsample{{sample{good, "/api/v1/keys/history.jsonl", 304}, etagOfGet(good, "/api/v1/keys/history.jsonl")},
+		{sample{badHistory, "/api/v1/keys/history.jsonl", 503}, []string{"If-None-Match", "*"}}}
+	// Raw provider JSON (F-WEB-02): both sides of an issue; the baseline's pack tampered; the
+	// parameters refused.
+	rawBefore, rawAfter := rawURL(firstIssue.Stream, firstIssue.Signature, "before"), rawURL(firstIssue.Stream, firstIssue.Signature, "after")
+	samples["GET /api/v1/drift/issues/raw"] = []sample{{good, rawBefore, 200}, {good, rawAfter, 200}, {gapped, rawAfter, 200},
+		{tampered, rawBefore, 200}, {tamperedIssue, rawAfter, 200},
+		{good, rawAfter + "&providerId=x", 400}, {good, rawURL(firstIssue.Stream, firstIssue.Signature, "middle"), 400},
+		{good, "/api/v1/drift/issues/raw?side=after", 400}, {good, rawAfter + "&x=1", 400},
+		{good, rawURL(firstIssue.Stream, "MEAN-001|x|y||z", "after"), 404}, {good, rawURL("x", firstIssue.Signature, "after"), 404},
+		{bad, rawAfter, 503}, {noTrust, rawAfter, 503}}
+	withHeaders["GET /api/v1/drift/issues/raw"] = []hsample{{sample{good, rawAfter, 304}, etagOfGet(good, rawAfter)},
+		{sample{bad, rawAfter, 503}, []string{"If-None-Match", "*"}},
+		{sample{authed, rawBefore, 200}, bearer}, {sample{withRoles, rawAfter, 200}, reviewer},
+		{sample{withGrants, rawAfter, 403}, grantBearer}}
 	ops := sp.operations()
 	for key := range ops {
 		if len(samples[key]) == 0 {

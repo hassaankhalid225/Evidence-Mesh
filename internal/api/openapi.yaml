@@ -105,6 +105,7 @@ tags:
   - name: watch
   - name: alerts
   - name: fixtures
+  - name: trust
 paths:
   /api/v1/health:
     get:
@@ -557,6 +558,78 @@ paths:
               schema: {$ref: "#/components/schemas/Problem"}
         "503": {$ref: "#/components/responses/Unavailable"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/drift/issues/raw:
+    get:
+      operationId: getDriftIssueRawItem
+      tags: [drift]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Raw provider JSON of an affected item, before or after (with its request row)
+      description: |
+        The raw provider JSON of one item the drift issue detail compares (PRD F-WEB-02,
+        FR-WEB-02): in the baseline run (`side=before`, the stream's last PASS run before the
+        issue first appeared) or in the first run that saw the issue (`side=after`). The item is
+        the one the detail shows: the collected item matching the signature's fixture key, or,
+        for a signature with no fixture key, the collected item `providerId` names (it must be
+        one the first run's findings name; such an item has no "before").
+
+        The run's pack is verified on this request; `collection.json` is read pinned to the
+        verified manifest; the captured page (`captures/<sha256>`) its record came from is
+        re-hashed against its name. The item is found in the page by its provider ID with a fixed
+        rule (the first object, in document order, whose member `id` is that string; for a
+        `<container>/<ts>` ID with no `id` match, member `ts`), and `raw` is the exact bytes of
+        that object, unchanged, as a JSON string: show it as text, never as markup. `location`
+        gives its RFC 6901 JSON Pointer in the page. The request metadata row gives method, the
+        allow-listed path template, status, page, the SHA-256 of the page token (never the
+        token) and the start time.
+
+        Anything not available is a `state` with a `detail`, not an error: `no-run`,
+        `pack-unusable`, `no-item`, `no-capture`, `capture-unreadable`, `capture-not-json`,
+        `not-located`, `too-large` (the page over `limits.pageBytes` or the item over
+        `limits.itemBytes`), `not-utf8`. Every capture is also in the run's evidence pack.
+      parameters:
+        - name: stream
+          in: query
+          required: true
+          description: The issue's stream (exact match).
+          schema: {type: string, maxLength: 512}
+        - name: signature
+          in: query
+          required: true
+          description: The issue's signature, `rule|container|key|childKey|field` (exact match).
+          schema: {type: string, maxLength: 512}
+        - name: side
+          in: query
+          required: true
+          description: "`before`: the baseline run. `after`: the first run that saw the issue."
+          schema: {type: string, enum: [before, after]}
+        - name: providerId
+          in: query
+          required: false
+          description: Only for a signature with no fixture key; the collected item's provider ID, as the detail lists it.
+          schema: {type: string, minLength: 1, maxLength: 512}
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: The item's raw JSON, or the state that says why it is not shown.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RawItem"}
+        "304": {$ref: "#/components/responses/NotModified"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: The ledger has no such stream or issue, or the issue's findings name no item with this providerId.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        default: {$ref: "#/components/responses/Error"}
   /api/v1/drift/issues/change-event:
     get:
       operationId: getChangeEvent
@@ -752,6 +825,74 @@ paths:
                 detail: "unknown query parameter \"exclude\" (allowed: from, to, streams). There is no parameter that excludes a run: every recorded run of the period and streams is in the pack (FR-EVD-07). Narrow the period (from, to) or the streams instead; the narrowing is recorded in the pack."
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/keys/history:
+    get:
+      operationId: getKeyHistory
+      tags: [trust]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: The publisher key history this server verifies packs with, checked on this request
+      description: |
+        The signed publisher key history (PRD F-EVD-10, FR-EVD-11, ADR-0007) this server uses:
+        `emserver --key-history`, else the store's `keys/history.jsonl`. It is checked on every
+        request with the verifier's own code (the checks behind `emverify` V17 / P02): hash
+        chain, each event's Ed25519 signature by a key valid at that time, each RFC 3161
+        time-stamp against the TSA root, and the root key against the publisher key this server
+        uses (`--key`, else the store's `keys/root-key.pub.pem`; `trust` says which: only
+        `operator` is independent of the store). `state` is `verified` (all of that),
+        `integrity-only` (no root key or no TSA root: `detail` says which), `unverified` (nothing of the history is shown;
+        `detail` says why) or `not-configured` (no history: each pack is checked against the copy
+        it ships). Key status is as of the history's last event (no server clock). The raw file
+        is `GET /api/v1/keys/history.jsonl`.
+      parameters:
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: The history and the outcome of checking it.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/KeyHistory"}
+        "304": {$ref: "#/components/responses/NotModified"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/keys/history.jsonl:
+    get:
+      operationId: getKeyHistoryFile
+      tags: [trust]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: The raw signed key history file, for offline checking
+      description: |
+        The exact bytes of the key history `GET /api/v1/keys/history` shows, as an attachment
+        named `history.jsonl` (`application/octet-stream`), with a strong `ETag` and an RFC 9530
+        `Repr-Digest`. Served only when it verifies at least for integrity; otherwise `503
+        trust-unavailable`. Check it offline with `emverify --key root.pub.pem --tsa-root
+        tsa-root.pem --key-history history.jsonl <pack>`, with the root key and TSA root obtained
+        independently.
+      parameters:
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: The history file.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            ETag: {$ref: "#/components/headers/ETag"}
+            Repr-Digest: {$ref: "#/components/headers/ReprDigest"}
+            Content-Disposition: {$ref: "#/components/headers/ContentDisposition"}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "304": {$ref: "#/components/responses/NotModified"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
         "503": {$ref: "#/components/responses/Unavailable"}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/heads:
@@ -2019,10 +2160,14 @@ components:
     RunDetail:
       type: object
       additionalProperties: false
-      required: [ledger, run, pack, manifest, verification, trust]
+      required: [ledger, run, pack, manifest, verification, trust, drift]
       properties:
         ledger: {$ref: "#/components/schemas/LedgerState"}
         run: {$ref: "#/components/schemas/RunSummary"}
+        drift:
+          description: What this run's own ledger entry recorded about drift (signatures observed, transitions made), sorted by signature. Nothing from other runs.
+          type: array
+          items: {$ref: "#/components/schemas/RunDrift"}
         pack: {$ref: "#/components/schemas/PackState"}
         manifest:
           oneOf:
@@ -2037,6 +2182,182 @@ components:
             publisherKey: {$ref: "#/components/schemas/TrustSource"}
             tsaRoot: {$ref: "#/components/schemas/TrustSource"}
             keyHistory: {$ref: "#/components/schemas/TrustSource"}
+    RawItem:
+      description: Raw provider JSON of one affected item in one run (GET /api/v1/drift/issues/raw).
+      type: object
+      additionalProperties: false
+      required: [ledger, stream, signature, side, state, detail, run, key, providerId, matches, request, capture, location, raw, rawBytes, rawSha256, limits]
+      properties:
+        ledger: {$ref: "#/components/schemas/LedgerState"}
+        stream: {type: string}
+        signature: {type: string}
+        side: {type: string, enum: [before, after]}
+        state:
+          type: string
+          enum: [located, no-run, pack-unusable, no-item, no-capture, capture-unreadable, capture-not-json, not-located, too-large, not-utf8]
+        detail: {type: string}
+        run:
+          oneOf:
+            - {$ref: "#/components/schemas/RawRun"}
+            - {type: "null"}
+        key: {type: string, description: "Fixture key of the item; empty when the signature names none."}
+        providerId: {type: string}
+        matches: {type: integer, minimum: 0, description: "Collected items that matched (more than 1 is a duplicate; the first is shown)."}
+        request:
+          oneOf:
+            - {$ref: "#/components/schemas/RawRequest"}
+            - {type: "null"}
+        capture:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [sha256, bytes]
+              properties:
+                sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+                bytes: {type: integer, minimum: 0}
+            - {type: "null"}
+        location:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [pointer, matchedBy, matches]
+              properties:
+                pointer: {type: string, description: "RFC 6901 JSON Pointer of the item in the captured page (empty: the whole page)."}
+                matchedBy: {type: string, enum: [id, ts]}
+                matches: {type: integer, minimum: 1}
+            - {type: "null"}
+        raw:
+          description: The exact bytes of the item's JSON object, as text. Null unless state is located. Never render it as markup.
+          oneOf:
+            - {type: string}
+            - {type: "null"}
+        rawBytes: {type: integer, minimum: 0}
+        rawSha256: {type: string, description: "SHA-256 of the item's bytes (empty until located)."}
+        limits:
+          type: object
+          additionalProperties: false
+          required: [pageBytes, itemBytes]
+          properties:
+            pageBytes: {type: integer}
+            itemBytes: {type: integer}
+    RawRun:
+      type: object
+      additionalProperties: false
+      required: [runId, seq, at, verdict, pack]
+      properties:
+        runId: {$ref: "#/components/schemas/RunId"}
+        seq: {type: integer, minimum: 0}
+        at: {type: string, format: date-time}
+        verdict: {$ref: "#/components/schemas/Verdict"}
+        pack: {$ref: "#/components/schemas/IssuePack"}
+    RawRequest:
+      description: The request metadata row of the recorded request whose response is the captured page. The page token itself is never returned.
+      type: object
+      additionalProperties: false
+      required: [seq, method, pathTemplate, origin, status, page, pageTokenParam, pageTokenSha256, startedAt, durationMillis, retry]
+      properties:
+        seq: {type: integer}
+        method: {type: string}
+        pathTemplate:
+          description: The provider allow-list entry the request matches (null when none of this build's entries does).
+          oneOf:
+            - {type: string}
+            - {type: "null"}
+        origin:
+          oneOf:
+            - {type: string}
+            - {type: "null"}
+        status: {type: integer}
+        page: {type: integer}
+        pageTokenParam:
+          oneOf:
+            - {type: string, enum: [cursor, pageToken, $skiptoken, $deltatoken]}
+            - {type: "null"}
+        pageTokenSha256:
+          oneOf:
+            - {type: string, pattern: "^[0-9a-f]{64}$"}
+            - {type: "null"}
+        startedAt: {type: string}
+        durationMillis: {type: integer}
+        retry: {type: boolean}
+    KeyHistory:
+      description: The publisher key history and the outcome of checking it (GET /api/v1/keys/history).
+      type: object
+      additionalProperties: false
+      required: [state, detail, source, trust, sha256, bytes, root, head, events, keys, log]
+      properties:
+        state: {type: string, enum: [verified, integrity-only, unverified, not-configured]}
+        detail: {type: string}
+        source: {type: string, enum: [operator, store, none]}
+        trust:
+          type: object
+          additionalProperties: false
+          required: [publisherKey, tsaRoot]
+          properties:
+            publisherKey: {$ref: "#/components/schemas/TrustSource"}
+            tsaRoot: {$ref: "#/components/schemas/TrustSource"}
+        sha256: {type: string, description: "SHA-256 of the history file (empty when none)."}
+        bytes: {type: integer, minimum: 0}
+        root: {type: string, description: "Key ID of the root (first) key."}
+        head: {type: string, description: "SHA-256 of the last event's signed payload."}
+        events: {type: integer, minimum: 0}
+        keys:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [keyId, publicKey, root, status, addedAt, addedBy, retiredAt, compromisedSince]
+            properties:
+              keyId: {type: string}
+              publicKey: {type: string, description: "Base64 raw Ed25519 public key."}
+              root: {type: boolean}
+              status: {type: string, enum: [active, retired, revoked], description: "As of the history's last event."}
+              addedAt: {type: string, format: date-time}
+              addedBy: {type: string}
+              retiredAt:
+                oneOf:
+                  - {type: string, format: date-time}
+                  - {type: "null"}
+              compromisedSince:
+                oneOf:
+                  - {type: string, format: date-time}
+                  - {type: "null"}
+        log:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [seq, type, keyId, signer, at, reason, compromisedSince, payloadSha256, counted]
+            properties:
+              seq: {type: integer, minimum: 0}
+              type: {type: string, enum: [add, retire, revoke]}
+              keyId: {type: string}
+              signer: {type: string}
+              at: {type: string, format: date-time, description: "RFC 3161 time of the event's signature."}
+              reason: {type: string}
+              compromisedSince:
+                oneOf:
+                  - {type: string}
+                  - {type: "null"}
+              payloadSha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+              counted: {type: boolean, description: "false: the signer was not valid at that time, so the event changes nothing."}
+    RunDrift:
+      type: object
+      additionalProperties: false
+      required: [signature, rule, seen, transition]
+      properties:
+        signature: {type: string}
+        rule: {type: string}
+        seen: {type: boolean, description: "The run's findings have this signature (false for an issue the run resolved)."}
+        transition:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [from, to]
+              properties:
+                from: {type: string, description: "Empty: the signature was not tracked before."}
+                to: {$ref: "#/components/schemas/DriftStatus"}
+            - {type: "null"}
     DriftStatus:
       type: string
       enum: [suspected, confirmed, resolved, flaky]

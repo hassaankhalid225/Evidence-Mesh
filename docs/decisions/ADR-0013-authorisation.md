@@ -336,10 +336,12 @@ server's operator to give you one".
 | `GET /api/v1/drift/events` | `read` |
 | `GET /api/v1/drift/issues` | `read` |
 | `GET /api/v1/drift/issues/detail` | `read` |
+| `GET /api/v1/drift/issues/raw` | `read` (added 2026-12-18: the raw JSON of an item the detail already compares) |
 | `GET /api/v1/drift/issues/change-event` | `read` (§7a) |
 | `GET /api/v1/gaps` | `read` |
 | `GET /api/v1/packs/preview` | `read` |
 | `GET /api/v1/heads` | `read` |
+| `GET /api/v1/keys/history`, `keys/history.jsonl` | `read` (added 2026-12-18: the publisher key history is trust material meant to be public; not opened by an auditor grant, like every route outside §4) |
 | `GET /api/v1/fixtures` | `read` (§7b) |
 | `GET /api/v1/changes` | `read` |
 | `GET /api/v1/feed.atom`, `feed.json`, `feed.rss` | `feed:read`, implied by `read` (§7c; `read` until 2026-12-18) |
