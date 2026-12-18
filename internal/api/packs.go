@@ -340,7 +340,7 @@ func (s *orgServer) packPreview(snap *snapshot, sel *bundle.Selection, allStream
 		out.Configurations[i].Runs = append(out.Configurations[i].Runs, o.RunID)
 		for _, ev := range e.Events {
 			out.DriftEvents = append(out.DriftEvents, DriftEvent{Seq: e.Seq, Stream: ev.Stream, Signature: ev.Signature, Rule: ev.Rule,
-				From: string(ev.From), To: string(ev.To), RunID: ev.RunID, At: ev.At, ConfigChanged: nonNilStrings(ev.ConfigChanged)})
+				From: string(ev.From), To: string(ev.To), RunID: ev.RunID, At: ev.At, ConfigChanged: nonNilStrings(ev.ConfigChanged), PlanChanged: apiPlanChange(ev.PlanChanged)})
 		}
 		out.Runs = append(out.Runs, run)
 	}

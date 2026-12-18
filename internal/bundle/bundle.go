@@ -287,24 +287,13 @@ func derive(l *drift.Ledger, from, to time.Time, streams []string) (*derived, er
 // planChanges lists the selected runs whose test plan differs from that of their stream's
 // previous run in the ledger (ADR-0026). A stream's first run is no change.
 func planChanges(l *drift.Ledger, selected []drift.Entry) []PlanChangeRef {
-	sel := map[int]bool{}
-	for _, e := range selected {
-		sel[e.Seq] = true
-	}
-	last := map[string]*evidence.PlanVersion{}
-	seen := map[string]bool{}
+	all := l.PlanChanges()
 	var out []PlanChangeRef
-	for _, e := range l.Entries {
-		o := e.Observation
-		if o.Gap != nil {
-			continue
+	for _, e := range selected {
+		if c := all[e.Seq]; c != nil {
+			o := e.Observation
+			out = append(out, PlanChangeRef{Stream: o.Stream, RunID: o.RunID, At: o.At, PlanChange: *c})
 		}
-		if seen[o.Stream] && sel[e.Seq] {
-			if c := drift.ChangeOf(last[o.Stream], o.Plan); c != nil {
-				out = append(out, PlanChangeRef{Stream: o.Stream, RunID: o.RunID, At: o.At, PlanChange: *c})
-			}
-		}
-		seen[o.Stream], last[o.Stream] = true, o.Plan
 	}
 	return out
 }

@@ -241,7 +241,7 @@ func appendEvents(snap *snapshot, e drift.Entry) {
 	for i, ev := range e.Events {
 		snap.eventIndex = append(snap.eventIndex, i)
 		snap.events = append(snap.events, DriftEvent{Seq: e.Seq, Stream: ev.Stream, Signature: ev.Signature, Rule: ev.Rule,
-			From: string(ev.From), To: string(ev.To), RunID: ev.RunID, At: ev.At, ConfigChanged: nonNilStrings(ev.ConfigChanged)})
+			From: string(ev.From), To: string(ev.To), RunID: ev.RunID, At: ev.At, ConfigChanged: nonNilStrings(ev.ConfigChanged), PlanChanged: apiPlanChange(ev.PlanChanged)})
 	}
 }
 

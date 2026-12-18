@@ -151,6 +151,29 @@ func (l *Ledger) LatestPlan(stream string) *evidence.PlanVersion {
 	return nil
 }
 
+// PlanChanges returns, by sequence number, the runs whose plan version differs from that of the
+// previous run of the same stream (gaps skipped; ADR-0026), including a change to or from a run
+// with no plan version. A stream's first run is no change. This is what a period pack lists
+// (bundle.Index.PlanChanges) and what the API shows on a run.
+func (l *Ledger) PlanChanges() map[int]*PlanChange {
+	out := map[int]*PlanChange{}
+	last := map[string]*evidence.PlanVersion{}
+	seen := map[string]bool{}
+	for _, e := range l.Entries {
+		o := e.Observation
+		if o.Gap != nil {
+			continue
+		}
+		if seen[o.Stream] {
+			if c := ChangeOf(last[o.Stream], o.Plan); c != nil {
+				out[e.Seq] = c
+			}
+		}
+		seen[o.Stream], last[o.Stream] = true, o.Plan
+	}
+	return out
+}
+
 // Gaps returns the gaps recorded for a stream, in ledger order.
 func (l *Ledger) Gaps(stream string) []Gap {
 	var out []Gap
