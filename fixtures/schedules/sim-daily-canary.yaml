@@ -1,0 +1,41 @@
+# Sample schedule with canaries (PRD F-DRF-06): the three simulated fixture sets once a day, and
+# two small canary sets every hour. When a canary run suspects drift, the scheduler re-runs the
+# canary to confirm it (as for any stream) and also runs the full streams it guards early,
+# confirmDelay later, instead of waiting for their next daily slot. A canary never decides the
+# drift status or verdict of a full stream. See docs/architecture/SCHEDULER.md §4.1.
+# Run it with:  emctl schedule --spec fixtures/schedules/sim-daily-canary.yaml --store .em/store --once
+apiVersion: evidencemesh.io/v1
+kind: Schedule
+metadata:
+  name: sim-daily-canary
+  description: Daily full runs of the simulated fixture sets plus hourly canaries (offline, no credentials).
+spec:
+  confirmDelay: 10m
+  streams:
+    - name: sim-chat-core
+      fixture: ../sim/sim-chat-core.yaml
+      provider: sim
+      interval: 24h
+      lockKey: sim-tenant
+    - name: sim-files-core
+      fixture: ../sim/sim-files-core.yaml
+      provider: sim
+      interval: 24h
+      lockKey: sim-tenant
+    - name: sim-mail-core
+      fixture: ../sim/sim-mail-core.yaml
+      provider: sim
+      interval: 24h
+      lockKey: sim-tenant
+    - name: sim-chat-canary
+      fixture: ../canary/sim-chat-canary.yaml
+      provider: sim
+      interval: 1h
+      lockKey: sim-tenant
+      canaryFor: [sim-chat-core]
+    - name: sim-mail-canary
+      fixture: ../canary/sim-mail-canary.yaml
+      provider: sim
+      interval: 1h
+      lockKey: sim-tenant
+      canaryFor: [sim-mail-core]

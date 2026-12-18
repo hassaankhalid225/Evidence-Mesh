@@ -12,6 +12,11 @@
 //     is rejected as a duplicate by the queue.
 //   - At most one active confirmation job per stream. Confirmation runs never trigger further
 //     confirmations, which bounds the load on a tenant whose behaviour flaps.
+//   - A canary stream (StreamSpec.CanaryFor, PRD F-DRF-06) whose regular run raises a suspected
+//     drift also gets each stream it guards run early, ConfirmDelay later: at most one unfinished
+//     early run per guarded stream, none while it has an unfinished run or confirmation. An early
+//     run is an ordinary run of the full stream; it is not a scheduled slot (no gap when it fails)
+//     and does not move the stream's schedule. A canary never decides a drift status or verdict.
 //   - Runs of streams that share a lock key (one tenant) never overlap (queue lock keys).
 //   - Missed slots (the scheduler was down) are never replayed in a burst: the latest due slot
 //     runs, and the earlier ones are recorded as a gap (FR-DRF-07, NFR-REL-01). A slot skipped
@@ -39,6 +44,9 @@ const (
 	KindRun = "run"
 	// KindConfirm is a confirmation re-collection after a suspected drift.
 	KindConfirm = "confirm"
+	// KindEarly is an extra run of a full stream, brought forward because a canary guarding it
+	// raised a suspected drift (PRD F-DRF-06).
+	KindEarly = "early"
 	// DefaultLeaseTTL bounds how long one run may hold its tenant lock before it is presumed dead.
 	DefaultLeaseTTL = 30 * time.Minute
 	// DefaultWorker is the worker ID used when Config.Worker is empty.
@@ -100,12 +108,16 @@ type StreamState struct {
 	// jobs (empty once the job is done or failed permanently).
 	ActiveRun     string `json:"activeRun,omitempty"`
 	ActiveConfirm string `json:"activeConfirm,omitempty"`
+	// ActiveEarly is the ID of the stream's unfinished early run (a canary asked for it).
+	ActiveEarly string `json:"activeEarly,omitempty"`
 	// Runs and Confirmations count completed jobs; Coalesced counts slots merged into a run that
 	// was still pending; Failures counts failed attempts.
 	Runs          int `json:"runs"`
 	Confirmations int `json:"confirmations"`
 	Coalesced     int `json:"coalesced"`
 	Failures      int `json:"failures"`
+	// EarlyRuns counts completed early runs (KindEarly).
+	EarlyRuns int `json:"earlyRuns,omitempty"`
 	// LastRunID and LastVerdict describe the latest completed run.
 	LastRunID   string    `json:"lastRunId,omitempty"`
 	LastVerdict string    `json:"lastVerdict,omitempty"`
@@ -122,13 +134,16 @@ type Result struct {
 	Err error
 	// Confirm is the confirmation job enqueued because of this run, if any.
 	Confirm *queue.Job
+	// Early are the early runs of guarded streams enqueued because this canary run raised a
+	// suspected drift.
+	Early []queue.Job
 }
 
 // payload is the JSON payload of scheduler jobs.
 type payload struct {
 	Stream  string    `json:"stream"`
 	Slot    time.Time `json:"slot"`
-	Trigger string    `json:"trigger,omitempty"` // run ID that raised the suspicion (confirm jobs)
+	Trigger string    `json:"trigger,omitempty"` // run ID that raised the suspicion (confirm and early jobs)
 }
 
 // Scheduler enqueues and runs scheduled jobs. It is safe for concurrent use.
@@ -321,7 +336,7 @@ func (s *Scheduler) RunNext(ctx context.Context, clock Clock) (r Result, ok bool
 		s.logf("lease    %-8s %-18s job %s: lease lost while running; the queue will run it again", j.Kind, spec.Name, j.ID)
 	}
 	s.logf("done     %-8s %-18s run %s verdict %s, %d drift event(s)", j.Kind, spec.Name, r.Outcome.RunID, r.Outcome.Verdict, len(r.Outcome.Events))
-	r.Confirm, err = s.recordSuccess(ctx, spec, j, r.Outcome, done, completed)
+	r.Confirm, r.Early, err = s.recordSuccess(ctx, spec, j, r.Outcome, done, completed)
 	return r, true, err
 }
 
@@ -332,6 +347,9 @@ func (st *StreamState) release(jobID string) {
 	}
 	if st.ActiveConfirm == jobID {
 		st.ActiveConfirm = ""
+	}
+	if st.ActiveEarly == jobID {
+		st.ActiveEarly = ""
 	}
 }
 
@@ -382,24 +400,42 @@ func (s *Scheduler) recordFailure(stream string, cause error) {
 	st.LastError = cause.Error()
 }
 
-// recordSuccess updates the stream state and enqueues a confirmation when a regular run raised a
-// suspected drift and the stream has no active confirmation.
-func (s *Scheduler) recordSuccess(ctx context.Context, spec StreamSpec, j queue.Job, o RunOutcome, done time.Time, completed bool) (*queue.Job, error) {
+// recordSuccess updates the stream state and enqueues a confirmation when a regular or early run
+// raised a suspected drift and the stream has no active confirmation. When the stream is a
+// canary and a regular run raised the suspicion, it also enqueues an early run of every stream
+// the canary guards (enqueueEarly).
+func (s *Scheduler) recordSuccess(ctx context.Context, spec StreamSpec, j queue.Job, o RunOutcome, done time.Time, completed bool) (*queue.Job, []queue.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.streams[spec.Name]
 	if completed {
 		st.release(j.ID)
 	}
-	if j.Kind == KindConfirm {
+	switch j.Kind {
+	case KindConfirm:
 		st.Confirmations++
-	} else {
+	case KindEarly:
+		st.EarlyRuns++
+	default:
 		st.Runs++
 	}
 	st.LastRunID, st.LastVerdict, st.LastDone, st.LastError = o.RunID, o.Verdict, done.UTC(), ""
-	if j.Kind != KindRun || !o.Suspected() {
-		return nil, nil
+	// An early run is a full run of its stream, so its suspicion is confirmed like a regular
+	// run's. Confirmation runs never trigger anything (bounded load).
+	if (j.Kind != KindRun && j.Kind != KindEarly) || !o.Suspected() {
+		return nil, nil, nil
 	}
+	confirm, err := s.enqueueConfirm(ctx, spec, st, o, done)
+	if err != nil || j.Kind != KindRun || !spec.Canary() {
+		return confirm, nil, err
+	}
+	early, err := s.enqueueEarly(ctx, spec, o, done)
+	return confirm, early, err
+}
+
+// enqueueConfirm enqueues the stream's confirmation run ConfirmDelay after done, unless one is
+// already pending. Called with s.mu held.
+func (s *Scheduler) enqueueConfirm(ctx context.Context, spec StreamSpec, st *StreamState, o RunOutcome, done time.Time) (*queue.Job, error) {
 	busy, err := s.active(ctx, st.ActiveConfirm)
 	if err != nil {
 		return nil, err
@@ -410,15 +446,58 @@ func (s *Scheduler) recordSuccess(ctx context.Context, spec StreamSpec, j queue.
 	}
 	at := done.UTC().Add(s.cfg.Spec.ConfirmDelay)
 	c, err := s.enqueue(ctx, KindConfirm, spec, at, at, o.RunID)
-	if err != nil && !errors.Is(err, queue.ErrDuplicate) {
+	dup := errors.Is(err, queue.ErrDuplicate) // enqueued before a restart: already pending
+	if err != nil && !dup {
 		return nil, err
 	}
 	st.ActiveConfirm = jobID(KindConfirm, spec.Name, at)
-	if err != nil {
+	if dup {
 		return nil, nil
 	}
 	s.logf("enqueue  %-8s %-18s at %s: drift suspected in run %s, re-collect to confirm", KindConfirm, spec.Name, stamp(at), o.RunID)
 	return &c, nil
+}
+
+// enqueueEarly enqueues, ConfirmDelay after done, an early run of every stream the canary spec
+// guards that has no unfinished run, confirmation or early run (any of them tests the stream
+// soon enough). Called with s.mu held.
+func (s *Scheduler) enqueueEarly(ctx context.Context, canary StreamSpec, o RunOutcome, done time.Time) ([]queue.Job, error) {
+	var out []queue.Job
+	at := done.UTC().Add(s.cfg.Spec.ConfirmDelay)
+	for _, name := range canary.CanaryFor { // sorted: stable order
+		full, ok := s.cfg.Spec.Stream(name)
+		if !ok {
+			continue // checked by ParseSpec; a spec built by hand may still name nothing
+		}
+		gst := s.streams[name]
+		pending := ""
+		for _, id := range []string{gst.ActiveEarly, gst.ActiveRun, gst.ActiveConfirm} {
+			busy, err := s.active(ctx, id)
+			if err != nil {
+				return out, err
+			}
+			if busy {
+				pending = id
+				break
+			}
+		}
+		if pending != "" {
+			s.logf("skip     %-8s %-18s canary %s suspects drift; job %s is already pending", KindEarly, name, canary.Name, pending)
+			continue
+		}
+		e, err := s.enqueue(ctx, KindEarly, full, at, at, o.RunID)
+		dup := errors.Is(err, queue.ErrDuplicate)
+		if err != nil && !dup {
+			return out, err
+		}
+		gst.ActiveEarly = jobID(KindEarly, name, at)
+		if dup {
+			continue
+		}
+		s.logf("enqueue  %-8s %-18s at %s: canary %s suspects drift in run %s, run the full stream early", KindEarly, name, stamp(at), canary.Name, o.RunID)
+		out = append(out, e)
+	}
+	return out, nil
 }
 
 // Drain runs due jobs until none is leasable at clock.Now(). after, when not nil, is called after
