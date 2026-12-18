@@ -457,3 +457,31 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 		t.Fatal("non-canonical entry decoded")
 	}
 }
+
+// TestReason: a sign-in's reason category (ADR-0025) round-trips, an entry without one encodes
+// exactly as before the field existed, and anything but a lowercase category word is refused.
+func TestReason(t *testing.T) {
+	e := audittest.Entry(1)
+	e.Org = "acme"
+	plain, err := auditlog.Encode(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain), "reason") {
+		t.Fatalf("an entry without a reason mentions one: %s", plain)
+	}
+	e.Reason = "in-response-to"
+	b, err := auditlog.Encode(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back, err := auditlog.Decode(b); err != nil || back.Reason != "in-response-to" {
+		t.Fatalf("decode: %v %+v", err, back)
+	}
+	for _, bad := range []string{"Signature", "has space", "x<y>", strings.Repeat("a", 33), "-x"} {
+		e.Reason = bad
+		if _, err := auditlog.Encode(e); err == nil {
+			t.Errorf("reason %q accepted", bad)
+		}
+	}
+}

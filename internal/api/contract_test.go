@@ -559,6 +559,8 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	}
 	preview := "/api/v1/packs/preview?from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z"
 	chatStream := url.QueryEscape(decode[StreamsResponse](t, get(t, good, "/api/v1/streams")).Streams[0].Stream)
+	// The sign-in methods (ADR-0025): none, OIDC only, and OIDC with SAML.
+	withSAML, _, _ := samlServer(t, func(o *Options) { o.OIDC = testOIDC(nil) })
 	withHeaders := map[string][]hsample{
 		"GET /api/v1/packs/preview": {{sample{good, preview, 304}, etagOfGet(good, preview)},
 			{sample{bad, preview, 503}, []string{"If-None-Match", "*"}}},
@@ -735,8 +737,10 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		// Without authentication a caller never has feed:vendor (an entitlement, never implied).
 		"GET /api/v1/vendor-feed.json": {{good, "/api/v1/vendor-feed.json", 403}},
 		"GET /api/v1/health":           {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
-		"GET /api/v1/openapi.yaml":     {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},
-		"GET /api/v1/streams":          {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}, {seeded, "/api/v1/streams", 200}},
+		"GET /api/v1/auth/methods": {{good, PathAuthMethods, 200}, {withOIDC, PathAuthMethods, 200},
+			{withSAML, PathAuthMethods, 200}, {withSAML, PathAuthMethods + "?x=1", 400}},
+		"GET /api/v1/openapi.yaml": {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},
+		"GET /api/v1/streams":      {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}, {seeded, "/api/v1/streams", 200}},
 		"GET /api/v1/runs": {{good, "/api/v1/runs", 200}, {good, "/api/v1/runs?limit=2", 200}, {good, "/api/v1/runs?verdict=FAIL&limit=1", 200},
 			{seeded, "/api/v1/runs?verdict=SEED_INCOMPLETE", 200}, {good, "/api/v1/runs?q=CHAT+run_&limit=1", 200},
 			{good, "/api/v1/runs?q=no-such-run", 200}, {good, "/api/v1/runs?q=" + strings.Repeat("a", 201), 400},
