@@ -15,7 +15,8 @@
 //	emctl watch    poll|list|suggest|link|feed [...]
 //	emctl weekly   [--store DIR | --ledger FILE] [--week YYYY-Www] [--watch-dir DIR] [--out DIR]
 //	emctl tokens   new --name NAME --file FILE | list --file FILE | revoke --name NAME --file FILE
-//	emctl grants   new --name NAME --file FILE --run ID... (--subject S | --email E | --token) [--expires 30d] [--store DIR] | list --file FILE | revoke --name NAME --file FILE
+//	emctl grants   new --name NAME --file FILE [--run ID]... [--audit-log] (--subject S | --email E | --token) [--expires 30d] [--store DIR] | list --file FILE | revoke --name NAME --file FILE
+//	emctl audit    head|export (--log FILE | --dsn-env NAME) [--org ID] (--key FILE | --kms-key KEY) [--out FILE] | verify --key PUB.pem [--previous F] FILE | consistency --key PUB.pem OLD NEW
 //	emctl orgs     check --config FILE
 //	emctl drift    [--ledger FILE]
 //	emctl profiles
@@ -65,6 +66,7 @@ func commands() []command {
 		{"weekly", "write the Weekly Drift Report (HTML, JSON and PDF) for an ISO week from a verified ledger and change log", cmdWeekly},
 		{"tokens", "create, list or revoke API tokens for emserver --api-tokens (the file holds hashes; a token is shown once)", cmdTokens},
 		{"grants", "create, list or revoke External Auditor grants for emserver --auditor-grants: named runs, read-only, until an expiry", cmdGrants},
+		{"audit", "emserver's tamper-evident audit log (ADR-0021): sign a tree head or export now, verify an export, prove one export extends another", cmdAudit},
 		{"orgs", "check an organisations file for emserver --orgs: separate stores and credential files, no token in two organisations", cmdOrgs},
 		{"drift", "verify a drift ledger and list open drift issues (--ledger FILE)", cmdDrift},
 		{"report", "render an HTML validation report from a verified run pack (--pack) or period pack (--period); --pdf also writes it as PDF; --format json writes a period report as JSON", cmdReport},
