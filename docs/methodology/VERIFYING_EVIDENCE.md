@@ -58,7 +58,7 @@ mitigations are a public methodology, independent time-stamping and the raw seed
 ## Procedure
 
 Run every check. Do not stop at the first failure, and report each check's outcome. The check IDs
-match `emverify` output (V01–V20).
+match `emverify` output (V01–V21).
 
 **V01 Publisher key.** Each file `keys/<id>.pub.pem` must be a PEM `PUBLIC KEY` (PKIX) holding
 an Ed25519 key, and `<id>` must equal the lowercase hex SHA-256 of the raw 32-byte public key. If
@@ -137,6 +137,13 @@ Check that:
   read-back, stability re-read or nested `pathB`, and every finding's `path` is `A` or `B`, or empty
   for an XPATH finding (and only for it). Under a rule set without `DeletedNotObservable` (before
   `rs-1.6.0`) neither `results.seedCheck` nor `results.stabilityCheck` has a `notObservable` list.
+  Under a rule set without the run record (before `rs-1.7.0`) there is no
+  `plan.limitationsRegistry`, `manifest.versions.limitationsRegistry`, `manifest.seedSettle`,
+  `manifest.countsByContainer` (top level or in `manifest.pathB`) or `manifest.drift`, and no recipe
+  (`plan.recipe`, `plan.pathB`, `manifest.recipe`) has an `endpoint`, `idType`, `query`,
+  `dateRange` or `settleMillis`. A request row's `pageTokenHash` or `apiVersion`, and a
+  limitation's `apiPath` or `firstObserved`, are allowed under any rule set: they are collector
+  telemetry and registry metadata and change no result.
 
 | Rule set | Catalogue hash (`plan.ruleCatalogueHash`) | Verdicts | Semantics |
 |---|---|---|---|
@@ -147,10 +154,11 @@ Check that:
 | `rs-1.4.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.3.0` plus documented listing caps (PRD FR-ENG-04): a plan limitation with `beyondListingPosition` N classes as `expected` the COMP-001 finding of an item the cap documents as not returned (V14 below), so it does not fail the run; an item missing before the cap still does. |
 | `rs-1.5.0` | `72b00a14ef93b72e5e97d33c61a9569c41dd43676019461abd9b0df0cd75f7a1` | as `rs-1.1.0` | `rs-1.4.0` plus dual official-path reconciliation (PRD F-REC-04, FR-REC-05; ADR-0017): when the plan pre-registers a second path (`plan.pathB`), both collections are reconciled against the same ground truth by the same rules (findings tagged `path` `A` or `B`), then compared with each other by the new rules XPATH-001 (presence) and XPATH-002 (values). The verdict is the worst, in the order FAIL, INCONCLUSIVE, WARN, PASS, of path A's, path B's and the cross-path verdict; SEED_INCOMPLETE still takes precedence. A single-path run is computed exactly as under `rs-1.4.0`. |
 | `rs-1.6.0` | same as `rs-1.5.0` | as `rs-1.1.0` | `rs-1.5.0` plus seed verification of providers that do not show deleted items: a seeded item that is deleted and of a kind whose catalogue entry (in `ground-truth.json` → `catalogue`) declares deleted items not visible (`observability.deletedVisible: false`) is not required by the seed check or the stability check; it is listed in `notObservable` instead of `missing`. Every other item is checked exactly as under `rs-1.5.0`. |
+| `rs-1.7.0` | same as `rs-1.5.0` | as `rs-1.1.0` | `rs-1.6.0` plus the run record (PRD FR-EVD-01 #7, #8, #10, #17; FR-REC-01; FR-ENG-05): the known-limitations registry version, the recipe's declared endpoint, ID type and settle window, the seed settle record and counts per container in the manifest, and the run's drift transitions, checked by V21. Findings, verdicts and `resultHash` are computed exactly as under `rs-1.6.0`. |
 
 The catalogue (the list in `docs/architecture/RULES.md`, generated from
 `internal/reconcile/rules.go`) is the same 20 rules for the first five; `rs-1.5.0` adds XPATH-001
-and XPATH-002 (22 rules), so its catalogue hash differs; `rs-1.6.0` keeps the `rs-1.5.0` catalogue.
+and XPATH-002 (22 rules), so its catalogue hash differs; `rs-1.6.0` and `rs-1.7.0` keep the `rs-1.5.0` catalogue.
 
 **V11 Ground truth.** `ground-truth.json` must be canonical JSON. Its SHA-256 must equal
 `manifest.groundTruthSha256`. The RFC 6962 root over `items` (leaf = canonical JSON of each item,
@@ -332,6 +340,50 @@ customer requirement profile) is described in `docs/architecture/EVIDENCE_PACK_S
 need not repeat the derivation, because the criteria themselves are pre-registered in the signed
 plan.
 
+**V21 Run record** (rule set `rs-1.7.0` and later; PRD FR-EVD-01 #7, #8, #10, #17, FR-REC-01,
+FR-REC-03, FR-ENG-05). Under an earlier rule set, V21 passes as "run record not applicable" (V10
+already failed if the pack carries any of it), but still checks the form of the page-token hashes
+(step 4). Otherwise:
+1. **Registry version.** If `plan.limitationsRegistry` is present it is `{version, hash}` with
+   `version` of the form `lr-x.y.z` and `hash` `sha256:` plus 64 lowercase hex characters, and
+   `manifest.versions.limitationsRegistry` equals its `version`; if absent, so is the manifest's.
+   Every `plan.limitations[].firstObserved` that is present is a date `YYYY-MM-DD` or the text
+   `not-observed`. (The registry itself is published as `docs/methodology/LIMITATIONS.md`; the
+   pack does not ship it, so V21 cannot recompute the hash.)
+2. **Settle window.** `manifest.seedSettle` must equal `collection.json` → `seedReadBack.settle`
+   (both absent, or deep-equal), and when present its `window` must equal `plan.seedSettle`. A
+   recipe's `settleMillis` (`plan.recipe`, `plan.pathB`), when present, must equal
+   `plan.seedSettle.windowMillis`.
+3. **Counts per container.** Recompute, for every container key in `ground-truth.json` →
+   `containerIds` that is in the recipe's scope (`collection.json` → `recipe.containers`, all when
+   absent) and every container that `collection.json` → `items` names: `expected`, the number of
+   ground-truth `items` in that container that are not deleted, or deleted where the kind's
+   catalogue entry has `observability.deletedVisible` and the recipe has `includeDeleted`;
+   `retrieved`, the number of collected `items` in that container; `kind`, from
+   `ground-truth.json` → `containerKinds` (omitted when absent). Sort by container key. The
+   canonical JSON must equal `manifest.countsByContainer` (omitted when there are none); in a
+   dual-path run, the same for path B's collection and `manifest.pathB.countsByContainer`.
+4. **Page tokens.** Every `pageTokenHash` of a request row (`collection.json` →
+   `telemetry.requests`, and `pathB.telemetry.requests`) is 64 lowercase hex characters: the
+   SHA-256 of the opaque page token or cursor that request sent, never the token itself. You can
+   check a hash against the previous page's raw response (in `captures/`): the token is in it
+   (Graph: the whole `@odata.nextLink`; Gmail: `nextPageToken`; Slack:
+   `response_metadata.next_cursor`; simulator: `nextCursor`).
+5. **Drift transitions.** If `manifest.drift` is present: `stream` must equal
+   `provider/evidenceType/fixture.name/recipe.name` of the manifest; `policy` must have
+   `confirmations` ≥ 1, `flakyWindow` ≥ 2 and 2 ≤ `flakyFlips` < `flakyWindow`; `previousRun`, if
+   present, is `run_` plus 32 hex characters, not this run's ID, and `ledgerEntries` ≥ 1;
+   `transitions` is present (an empty list when nothing changed), sorted by `signature` with no
+   repeats; each `from` is `""`, `suspected`, `confirmed`, `resolved` or `flaky`, each `to` one of
+   the last four, and `from` ≠ `to`. Compute this run's drift signatures from the recomputed
+   results: the signature of every finding whose `class` is neither `expected` nor `transport`
+   (`rule|container|key|childKey|field`, plus `|A` or `|B` for a finding with a `path`), each with
+   its rule. A transition to `suspected` or `confirmed` must name one of them with that rule; a
+   transition to `resolved` must name a signature the run does not show. With no `previousRun`,
+   every `from` must be `""`. An `INCONCLUSIVE` or `SEED_INCOMPLETE` run has no transitions.
+   Whether the transitions follow from the ledger's history cannot be checked from one run pack:
+   a period pack checks it against the ledger (P12).
+
 The pack **verifies** if and only if no check failed. Warnings (V01, V04, V17, V19) must be shown to
 the reader.
 
@@ -386,11 +438,25 @@ either side of a gap still count as consecutive.
 **P07 Order.** The index time-stamp is not earlier than the last run in the period.
 
 **P08 Run packs.** Every run listed in the index is present in `runs/<runId>/` and passes
-V01–V20 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
+V01–V21 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
 manifest time equals the ledger time, and its run ID and verdict equal the ledger's.
 
 **P09 Nothing unlisted.** No file or run directory exists in the pack beyond those the format
 defines and the index lists.
+
+**P12 Drift transitions match the ledger** (run packs of rule set `rs-1.7.0` and later). A run
+records in its signed manifest the drift transitions it causes (`manifest.drift`, V21), computed
+against the ledger before the manifest was sealed. For every run pack that P08 verified and that
+has `manifest.drift`, find the run's ledger entry (by run ID) and check: `drift.stream` is the
+entry's stream; `drift.policy` is the entry's policy; `drift.ledgerEntries` is not more than the
+number of entries before it; `drift.previousRun`, when present, is a run of the same stream
+recorded before the entry. Then find the stream's run recorded right before the entry (gap entries
+are not runs). If it is `drift.previousRun` (or both are none), `drift.transitions` must equal the
+entry's `events` exactly (signature, rule, from, to, in order); otherwise another run of the
+stream was recorded between the preview and this run's entry, and P12 passes **with a warning**
+naming the run: its manifest describes the state it was previewed against, and the ledger's events
+are the ones that count. Run packs without a drift record are not checked; if none has one, P12
+passes as not applicable.
 
 **P10 Continuity (optional, `--previous`).** Given an earlier period pack from the same
 publisher, which must itself verify with the same key and TSA root, every entry of its ledger
@@ -424,7 +490,10 @@ ledger recorded in the period is included and independently verifiable, and that
 drift history are recomputed from that ledger rather than written by hand.
 
 On its own it does **not** prove that the ledger was never rebuilt. A key holder could rebuild the
-whole ledger without an awkward run and sign a new pack that passes P01–P09. Keep every period
+whole ledger without an awkward run and sign a new pack that passes P01–P09. (With run packs of
+rule set `rs-1.7.0`, P12 fails such a pack when a later run of the same stream recorded the removed
+run as its previous run in its signed manifest; a key holder who also removes every later run of
+that stream escapes P12, so it narrows the attack rather than closing it.) Keep every period
 pack you receive and verify each new one with `--previous`: P10 then fails if any run recorded in
 an earlier pack has disappeared or changed. Runs recorded only *after* your last pack, and never
 shown to anyone, cannot be checked this way; published ledger heads (P11, below) narrow that window
