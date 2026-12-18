@@ -502,3 +502,34 @@ func TestFractionalPeriodRefused(t *testing.T) {
 		}
 	}
 }
+
+// A caller-chosen bundle ID (emserver derives one per generation job, ADR-0024) is the pack's
+// bundleId; a malformed one and a cancelled context are refused.
+func TestBuildBundleID(t *testing.T) {
+	e := bundletest.Standard(t)
+	in := bundle.BuildInput{Store: e.Store, Signer: e.Signer, TSA: e.TSA, Now: bundletest.T0.Add(5 * time.Hour),
+		From: bundletest.T0.Add(-time.Hour), To: bundletest.T0.Add(4 * time.Hour), BundleID: "bundle_" + strings.Repeat("ab", 16)}
+	in.OutDir = filepath.Join(t.TempDir(), "out")
+	idx, err := bundle.Build(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idx.BundleID != in.BundleID {
+		t.Fatalf("bundleId %s, want %s", idx.BundleID, in.BundleID)
+	}
+	if rep := bundle.Verify(in.OutDir, e.Strict()); !rep.OK {
+		t.Fatalf("verification failed:\n%s", rep.Text())
+	}
+	for _, bad := range []string{"bundle_XYZ", "bundle_" + strings.Repeat("AB", 16), "run_" + strings.Repeat("ab", 16)} {
+		in.BundleID, in.OutDir = bad, filepath.Join(t.TempDir(), "out")
+		if _, err := bundle.Build(context.Background(), in); err == nil {
+			t.Errorf("bundle ID %q accepted", bad)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	in.BundleID, in.OutDir = "", filepath.Join(t.TempDir(), "out")
+	if _, err := bundle.Build(ctx, in); err == nil {
+		t.Error("Build ignored a cancelled context")
+	}
+}

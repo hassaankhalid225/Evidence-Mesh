@@ -122,7 +122,14 @@ type BuildInput struct {
 	TSARootPEM []byte
 	KeyHistory []byte // publisher key history to ship (keys/history.jsonl), optional
 	Now        time.Time
+	// BundleID, when set, is the pack's bundleId ("bundle_" and 32 lowercase hex digits); empty
+	// means a random one. emserver derives it from the generation job's ID (ADR-0024), so the same
+	// job always names the same pack and a rebuild with the same inputs gives the same index.
+	BundleID string
 }
+
+// BundleIDRE is the form of a bundle ID.
+var BundleIDRE = regexp.MustCompile(`^bundle_[0-9a-f]{32}$`)
 
 func inPeriod(at string, from, to time.Time) (bool, error) {
 	t, err := time.Parse(time.RFC3339Nano, at)
@@ -314,6 +321,13 @@ func Build(ctx context.Context, in BuildInput) (*Index, error) {
 	if !in.To.After(in.From) {
 		return nil, errPeriod
 	}
+	bundleID := in.BundleID
+	switch {
+	case bundleID == "":
+		bundleID = evidence.NewID("bundle_")
+	case !BundleIDRE.MatchString(bundleID):
+		return nil, fmt.Errorf("bundle: bundle ID %q is not \"bundle_\" and 32 lowercase hex digits", bundleID)
+	}
 	if _, err := os.Stat(in.OutDir); err == nil {
 		return nil, fmt.Errorf("bundle: %s already exists", in.OutDir)
 	}
@@ -336,6 +350,10 @@ func Build(ctx context.Context, in BuildInput) (*Index, error) {
 		return nil, err
 	}
 	for _, r := range runs {
+		// A cancelled context (a cancelled server-side job, ADR-0024) stops the copy between runs.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !runIDRE.MatchString(r.RunID) {
 			return nil, fmt.Errorf("bundle: unexpected run id %q", r.RunID)
 		}
@@ -352,7 +370,7 @@ func Build(ctx context.Context, in BuildInput) (*Index, error) {
 	}
 	sum := sha256.Sum256([]byte(lb.String()))
 	idx := &Index{
-		Schema: Schema, BundleID: evidence.NewID("bundle_"), CreatedAt: in.Now.UTC().Format(time.RFC3339),
+		Schema: Schema, BundleID: bundleID, CreatedAt: in.Now.UTC().Format(time.RFC3339),
 		PeriodFrom: in.From.UTC().Format(time.RFC3339), PeriodTo: in.To.UTC().Format(time.RFC3339), Streams: streams,
 		Ledger: LedgerRef{Entries: len(l.Entries), HeadHash: l.Entries[len(l.Entries)-1].Hash, SHA256: hex.EncodeToString(sum[:])},
 		Runs:   runs, Summary: summary, DriftEvents: events, OpenIssues: open, Gaps: d.Gaps, Wording: Wording,
