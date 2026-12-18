@@ -62,6 +62,10 @@ type Config struct {
 	// dependency versions). Nil: this process's own build (evidence.CurrentBuild). Tests set a
 	// fixed one to compare builds.
 	Build *evidence.BuildRecord
+	// PreviousPlan is the stream's latest plan version, as the drift ledger records it (ADR-0026):
+	// PreRegister gives the same version when the plan's definition is unchanged, and the next
+	// one, superseding it, when it changed. Nil: the stream's first plan (1.0.0).
+	PreviousPlan *evidence.PlanVersion
 }
 
 func (c *Config) build() *evidence.BuildRecord {
@@ -139,9 +143,11 @@ func (c *Config) writer() *evidence.Writer {
 	return &evidence.Writer{Dir: c.PackDir, Signer: c.Signer, TSA: c.TSA, TSARootPEM: c.TSARootPEM, KeyHistory: c.KeyHistory}
 }
 
-// CommitPlan builds the plan from the ground truth, the recipe (and second path), the
-// limitations and the requirement profile, signs and time-stamps it and writes it into
-// c.PackDir. Nothing is collected yet.
+// CommitPlan builds the plan from ground truth seeded without a pre-registration, the recipe (and
+// second path), the limitations and the requirement profile, signs and time-stamps it and writes
+// it into c.PackDir. Nothing is collected yet. Such a plan is made after seeding, so it is sealed
+// under the rule set before plan-before-seed (reconcile.SealingRuleSet(false)); a run that
+// pre-registers its plan before seeding uses PreRegister instead (ADR-0026).
 func CommitPlan(ctx context.Context, c Config) (*Planned, error) {
 	c.defaults()
 	w := c.writer()
@@ -160,24 +166,34 @@ func CommitPlan(ctx context.Context, c Config) (*Planned, error) {
 	if err := plan.RegisterCriteria(c.GroundTruth, c.RequirementProfile); err != nil {
 		return nil, fmt.Errorf("campaign: acceptance criteria: %w", err)
 	}
-	if _, verifies := c.Provider.(provider.SeedVerifier); verifies {
-		plan.SeedVerification = provider.SeedVerificationReadBack
-		plan.StabilityReRead = provider.StabilityReReadByID
-		if st, ok := c.Provider.(provider.SeedSettler); ok {
-			if w := st.SeedSettleWindow(); w != nil {
-				if err := w.Validate(); err != nil {
-					return nil, fmt.Errorf("campaign: %w", err)
-				}
-				cp := *w
-				plan.SeedSettle = &cp
-			}
-		}
+	if plan.SeedVerification, plan.SeedSettle, plan.StabilityReRead, err = seedMethods(c.Provider); err != nil {
+		return nil, err
 	}
 	planHash, err := w.CommitPlan(ctx, plan)
 	if err != nil {
 		return nil, fmt.Errorf("campaign: commit plan: %w", err)
 	}
 	return &Planned{c: c, w: w, plan: plan, planHash: planHash}, nil
+}
+
+// seedMethods returns the seed verification, settle window and stability re-read a plan
+// registers for provider p: all three when p implements provider.SeedVerifier (the settle window
+// when it also declares one), none otherwise.
+func seedMethods(p provider.Provider) (string, *provider.SeedSettle, string, error) {
+	if _, verifies := p.(provider.SeedVerifier); !verifies {
+		return "", nil, "", nil
+	}
+	var settle *provider.SeedSettle
+	if st, ok := p.(provider.SeedSettler); ok {
+		if w := st.SeedSettleWindow(); w != nil {
+			if err := w.Validate(); err != nil {
+				return "", nil, "", fmt.Errorf("campaign: %w", err)
+			}
+			cp := *w
+			settle = &cp
+		}
+	}
+	return provider.SeedVerificationReadBack, settle, provider.StabilityReReadByID, nil
 }
 
 // ResumePlan reopens the plan an earlier CommitPlan wrote into c.PackDir (possibly in another
@@ -253,7 +269,13 @@ func (p *Planned) Finish(ctx context.Context, cd *Collected) (*Outcome, error) {
 	if opts.CurrentSchema != nil {
 		opts.CurrentSchemaSources = sources
 	}
-	res := reconcile.Reconcile(c.GroundTruth, col, opts)
+	// Results are computed under the rule set the plan names: the current one for a pre-registered
+	// plan, the one before plan-before-seed for a plan built after seeding (SealingRuleSet).
+	rs, err := reconcile.LookupRuleSet(plan.RuleSet)
+	if err != nil {
+		return nil, fmt.Errorf("campaign: %w", err)
+	}
+	res := reconcile.ReconcileUnder(rs, c.GroundTruth, col, opts)
 	// Stability re-read (PRD FR-SEED-05): read every item the collection missed back again by its
 	// recorded provider ID, so an item the tenant lost is not confirmed as provider drift. The
 	// keys come from the deterministic result, so the verifier derives the same set.
@@ -262,7 +284,7 @@ func (p *Planned) Finish(ctx context.Context, cd *Collected) (*Outcome, error) {
 		if col.StabilityReadBack, err = sv.VerifySeed(ctx, subGroundTruth(c.GroundTruth, keys), c.Store); err != nil {
 			return nil, fmt.Errorf("campaign: stability re-read: %w", err)
 		}
-		res = reconcile.Reconcile(c.GroundTruth, col, opts)
+		res = reconcile.ReconcileUnder(rs, c.GroundTruth, col, opts)
 	}
 	// Scope manifest (PRD FR-SEED-04): record the declared least-privilege scopes and the scopes
 	// the identities were granted; SCOPE_EXCESS is a configuration warning, never a finding.

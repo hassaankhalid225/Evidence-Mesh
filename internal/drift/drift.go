@@ -83,6 +83,12 @@ type Observation struct {
 	// (FR-DRF-07, NFR-REL-01). A gap has no run ID, verdict, manifest or signatures, and changes
 	// no drift state; it is kept so that missing days are visible and cannot be removed later.
 	Gap *Gap `json:"gap,omitempty"`
+	// Plan is the version of the stream's test plan the run followed (manifest.planVersion,
+	// ADR-0026); absent for runs whose plan was not pre-registered before seeding. When it differs
+	// from the plan of the stream's previous run, the run is a plan change: the ledger checks the
+	// supersedes chain (evidence.CheckPlanSuccession), and the tracker never compares across it
+	// silently (Tracker.Observe).
+	Plan *evidence.PlanVersion `json:"plan,omitempty"`
 }
 
 // Gap reasons.
@@ -113,7 +119,7 @@ func GapObservation(stream, at string, g Gap) Observation {
 // validGap checks a gap observation's own fields.
 func validGap(o Observation) error {
 	g := o.Gap
-	if o.RunID != "" || o.Verdict != "" || o.ManifestSHA256 != "" || len(o.Signatures) > 0 || len(o.Rules) > 0 || o.Config != nil ||
+	if o.RunID != "" || o.Verdict != "" || o.ManifestSHA256 != "" || len(o.Signatures) > 0 || len(o.Rules) > 0 || o.Config != nil || o.Plan != nil ||
 		len(o.SeedIncomplete) > 0 || len(o.TenantInstability) > 0 || len(o.StabilityVerified) > 0 {
 		return fmt.Errorf("drift: a gap entry carries run data")
 	}
@@ -187,6 +193,46 @@ type Event struct {
 	// collection, was checked before the transition. Unset when no re-read covered the item
 	// (for example a provider without seed verification, or a ledger entry from before it).
 	StabilityVerified bool `json:"stabilityVerified,omitempty"`
+	// PlanChanged is set on every transition of the first conclusive run after the stream's test
+	// plan changed (ADR-0026): the run is compared with runs of another plan version, so the
+	// transition may come from the plan change and not from the provider. Unset otherwise.
+	PlanChanged *PlanChange `json:"planChanged,omitempty"`
+}
+
+// PlanChange names the plan versions on either side of a plan change ("" for a run whose plan was
+// not pre-registered, ADR-0026) and the definition the new plan supersedes, if it names one.
+type PlanChange struct {
+	From       string `json:"from"`
+	To         string `json:"to"`
+	Supersedes string `json:"supersedes,omitempty"`
+}
+
+// planKey identifies a plan for change detection: its definition hash, "" for none.
+func planKey(p *evidence.PlanVersion) string {
+	if p == nil {
+		return ""
+	}
+	return p.DefinitionSHA256
+}
+
+func planVersionOf(p *evidence.PlanVersion) string {
+	if p == nil {
+		return ""
+	}
+	return p.Version
+}
+
+// ChangeOf returns the plan change from prev to next, or nil when both name the same plan (or
+// neither names one).
+func ChangeOf(prev, next *evidence.PlanVersion) *PlanChange {
+	if planKey(prev) == planKey(next) {
+		return nil
+	}
+	c := &PlanChange{From: planVersionOf(prev), To: planVersionOf(next)}
+	if next != nil {
+		c.Supersedes = next.Supersedes
+	}
+	return c
 }
 
 // Issue is the tracked state of one signature in one stream.
@@ -220,6 +266,9 @@ type Tracker struct {
 	Runs   map[string]int               `json:"runs"`   // conclusive runs per stream
 	// LastConfig is the configuration fingerprint of each stream's previous conclusive run.
 	LastConfig map[string]map[string]string `json:"lastConfig"`
+	// LastPlan is the plan version of each stream's previous conclusive run (nil entry: a run
+	// without one; absent: no conclusive run yet). ADR-0026.
+	LastPlan map[string]*evidence.PlanVersion `json:"lastPlan,omitempty"`
 }
 
 // NewTracker returns an empty tracker.
@@ -227,13 +276,23 @@ func NewTracker(p Policy) (*Tracker, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
-	return &Tracker{Policy: p, Issues: map[string]map[string]*Issue{}, Runs: map[string]int{}, LastConfig: map[string]map[string]string{}}, nil
+	return &Tracker{Policy: p, Issues: map[string]map[string]*Issue{}, Runs: map[string]int{}, LastConfig: map[string]map[string]string{},
+		LastPlan: map[string]*evidence.PlanVersion{}}, nil
 }
 
 // Clone returns a deep copy of the tracker: observing on the copy never changes t.
 func (t *Tracker) Clone() *Tracker {
 	c := &Tracker{Policy: t.Policy, Issues: make(map[string]map[string]*Issue, len(t.Issues)),
-		Runs: make(map[string]int, len(t.Runs)), LastConfig: make(map[string]map[string]string, len(t.LastConfig))}
+		Runs: make(map[string]int, len(t.Runs)), LastConfig: make(map[string]map[string]string, len(t.LastConfig)),
+		LastPlan: make(map[string]*evidence.PlanVersion, len(t.LastPlan))}
+	for stream, p := range t.LastPlan {
+		var cp *evidence.PlanVersion
+		if p != nil {
+			v := *p
+			cp = &v
+		}
+		c.LastPlan[stream] = cp
+	}
 	for stream, iss := range t.Issues {
 		m := make(map[string]*Issue, len(iss))
 		for s, i := range iss {
@@ -276,10 +335,27 @@ func (t *Tracker) Observe(o Observation) []Event {
 	if o.Config != nil {
 		t.LastConfig[o.Stream] = o.Config
 	}
+	// A plan change (ADR-0026) is a comparison boundary: runs of different plan versions are not
+	// compared silently. Every issue's consecutive count and flaky window restart, a confirmed
+	// issue seen again goes back to suspected (it must be confirmed again under the new plan), one
+	// not seen is resolved, and every transition of this run is flagged with the change.
+	var planChange *PlanChange
+	if t.LastPlan == nil {
+		t.LastPlan = map[string]*evidence.PlanVersion{}
+	}
+	if prev, ok := t.LastPlan[o.Stream]; ok {
+		planChange = ChangeOf(prev, o.Plan)
+	}
+	t.LastPlan[o.Stream] = o.Plan
 	iss := t.Issues[o.Stream]
 	if iss == nil {
 		iss = map[string]*Issue{}
 		t.Issues[o.Stream] = iss
+	}
+	if planChange != nil {
+		for _, i := range iss {
+			i.Consecutive, i.Window = 0, nil
+		}
 	}
 	present := map[string]bool{}
 	for _, s := range o.Signatures {
@@ -295,7 +371,7 @@ func (t *Tracker) Observe(o Observation) []Event {
 			return
 		}
 		events = append(events, Event{Stream: o.Stream, Signature: i.Signature, Rule: i.Rule, From: i.Status, To: to, RunID: o.RunID, At: o.At, ConfigChanged: changed,
-			StabilityVerified: present[i.Signature] && i.Rule == "COMP-001" && stable[signatureKey(i.Signature)]})
+			StabilityVerified: present[i.Signature] && i.Rule == "COMP-001" && stable[signatureKey(i.Signature)], PlanChanged: planChange})
 		i.Status = to
 		if to == Confirmed && i.ConfirmedIn == "" {
 			i.ConfirmedIn = o.RunID
@@ -331,7 +407,7 @@ func (t *Tracker) Observe(o Observation) []Event {
 		switch {
 		case here && i.Consecutive >= t.Policy.Confirmations:
 			emit(i, Confirmed)
-		case here && (i.Status == None || i.Status == Resolved || i.Status == Flaky):
+		case here && (i.Status == None || i.Status == Resolved || i.Status == Flaky || (planChange != nil && i.Status == Confirmed)):
 			emit(i, Suspected)
 		case !here && i.Status != Resolved:
 			emit(i, Resolved)

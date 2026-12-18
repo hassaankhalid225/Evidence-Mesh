@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/canon"
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 )
 
 // Entry is one append-only ledger record. Entries are hash-chained: Hash = SHA-256 of the
@@ -87,6 +88,17 @@ func (l *Ledger) Append(o Observation) (Entry, error) {
 		}
 		break
 	}
+	if o.Gap == nil && o.Plan != nil {
+		// The plan version chain (ADR-0026): a run's plan is its stream's previous plan, or the
+		// next version that supersedes it. Replaying a ledger checks every link again, so a
+		// supersedes link edited, dropped or pointing elsewhere is rejected.
+		if o.Plan.Stream != o.Stream {
+			return Entry{}, fmt.Errorf("drift: run %s: plan version names stream %q, the run is in %q", o.RunID, o.Plan.Stream, o.Stream)
+		}
+		if err := evidence.CheckPlanSuccession(l.lastPlan(o.Stream), o.Plan); err != nil {
+			return Entry{}, fmt.Errorf("drift: run %s: %w", o.RunID, err)
+		}
+	}
 	if o.Gap != nil {
 		// A slot is recorded as missing at most once. Gaps need not arrive in slot order (a run
 		// can fail for good after the next slot was already skipped), so check them all.
@@ -115,6 +127,28 @@ func (l *Ledger) Append(o Observation) (Entry, error) {
 	}
 	l.Entries = append(l.Entries, e)
 	return e, nil
+}
+
+// lastPlan returns the plan version of the stream's latest run that records one, nil when none
+// does.
+func (l *Ledger) lastPlan(stream string) *evidence.PlanVersion {
+	for k := len(l.Entries) - 1; k >= 0; k-- {
+		o := l.Entries[k].Observation
+		if o.Stream == stream && o.Gap == nil && o.Plan != nil {
+			return o.Plan
+		}
+	}
+	return nil
+}
+
+// LatestPlan returns the plan version of the stream's latest run that records one (ADR-0026),
+// nil when none does: the previous plan a new run's pre-registration versions against.
+func (l *Ledger) LatestPlan(stream string) *evidence.PlanVersion {
+	if p := l.lastPlan(stream); p != nil {
+		cp := *p
+		return &cp
+	}
+	return nil
 }
 
 // Gaps returns the gaps recorded for a stream, in ledger order.

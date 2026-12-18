@@ -74,6 +74,12 @@ type Plan struct {
 	// too, reconciles both paths against the ground truth and compares them with each other.
 	// Absent in single-path plans. Set it with SetPathB, before CommitPlan.
 	PathB *provider.Recipe `json:"pathB,omitempty"`
+	// SeedRecord makes this plan the signed seed record of a pre-registered run (ADR-0026; rule
+	// sets with PlanBeforeSeed, from rs-1.8.0): it names the pre-registration signed before
+	// seeding (preregistration.json) and its plan version, and records when seeding ran. The plan
+	// still pins the seeded ground truth (groundTruthSha256), so it binds the provider IDs to the
+	// pre-registration. Absent in packs under earlier rule sets.
+	SeedRecord *SeedRecord `json:"seedRecord,omitempty"`
 }
 
 // DefaultAcceptance is the verdict policy recorded in every plan (docs/architecture/RULES.md).
@@ -182,6 +188,11 @@ type Manifest struct {
 	// PathB records the second path of a dual-path run (rule set rs-1.5.0; checked by V09 and
 	// V12, fingerprint component "pathB"). Absent in single-path runs.
 	PathB *PathBRecord `json:"pathB,omitempty"`
+	// PlanVersion is the version of the stream's test plan this run followed, as pre-registered
+	// (ADR-0026; rule sets with PlanBeforeSeed): the drift ledger records it, so a plan change is
+	// flagged and runs of different plan versions are never silently compared. Checked by V23.
+	// Absent in packs under earlier rule sets.
+	PlanVersion *PlanVersion `json:"planVersion,omitempty"`
 }
 
 // VerificationText is embedded in every manifest.

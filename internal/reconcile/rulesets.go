@@ -63,6 +63,19 @@ type RuleSet struct {
 	// only count as missing, so every run of such a provider with a deleted fixture item would be
 	// SEED_INCOMPLETE. Since rs-1.6.0.
 	DeletedNotObservable bool
+	// PlanBeforeSeed: the test plan is pre-registered before seeding (ADR-0026). The pack carries
+	// a pre-registration (preregistration.json, signed and RFC 3161 time-stamped before the first
+	// seed request) that commits to the fixture, the deterministic seed plan, the expected ground
+	// truth, the recipe, the rule set, the limitations and the settle window, with a plan version
+	// and a supersedes link; plan.json becomes the signed seed record that binds the provider IDs
+	// to it (plan.seedRecord), and the manifest names the plan version (manifest.planVersion).
+	// Check V23 proves the order and the binding. It changes no rule and no verdict: results
+	// recompute exactly as under the rule set before it. Since rs-1.8.0.
+	//
+	// Kept as its own switch, read only through this field (never by comparing rule-set IDs), so
+	// the rule set that introduces it can be renumbered at merge without touching the code paths
+	// (ADR-0026, "Rule set").
+	PlanBeforeSeed bool
 	// Summary says, in one sentence, what the rule set is or what it changed.
 	Summary string
 
@@ -171,6 +184,38 @@ var released = []RuleSet{
 			"kind the provider's catalogue declares deleted items not visible for is not required to read back " +
 			"(seedCheck.notObservable) instead of counting as missing. Same 22 rules and catalogue hash as rs-1.5.0.",
 	},
+	// rs-1.8.0 (ADR-0026) follows rs-1.6.0 directly on this branch: rs-1.7.0 (run-record check
+	// V22) is being added on a parallel branch. At merge, rs-1.8.0 is rs-1.7.0 plus
+	// PlanBeforeSeed; only this entry's switches and summary change.
+	{
+		ID: "rs-1.8.0", CatalogueSHA256: catalogueRS15SHA256, catalogue: rules,
+		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}, SeedCheck: true, SettleWindow: true, StabilityReRead: true,
+		FindingTrace: true, ListingCaps: true, DualPath: true, DeletedNotObservable: true, PlanBeforeSeed: true,
+		Summary: "rs-1.6.0 plus a test plan pre-registered before seeding (ADR-0026): a pre-registration signed and " +
+			"RFC 3161 time-stamped before the first seed request commits to the fixture, seed plan, expected ground truth, " +
+			"recipe, rule set, limitations and settle window, with a plan version and supersedes link; plan.json is the " +
+			"seed record that binds the provider IDs to it, and check V23 proves the order. No rule or verdict changes; " +
+			"same 22 rules and catalogue hash as rs-1.5.0.",
+	},
+}
+
+// SealingRuleSet returns the rule set a new pack is sealed under. A run whose test plan was
+// pre-registered before seeding (ADR-0026) is sealed under the current rule set. A run whose
+// ground truth was seeded without a pre-registration (campaign.Run, CommitPlan) cannot show
+// plan-before-seed, so it is sealed under the newest released rule set without PlanBeforeSeed
+// (rs-1.6.0 today): such a pack never claims an order it cannot prove, and verifies under the
+// semantics it was produced with.
+func SealingRuleSet(preRegistered bool) RuleSet {
+	cur := CurrentRuleSet()
+	if preRegistered || !cur.PlanBeforeSeed {
+		return cur
+	}
+	for i := len(released) - 1; i >= 0; i-- {
+		if !released[i].PlanBeforeSeed {
+			return released[i]
+		}
+	}
+	return cur // unreachable: rs-1.0.0 has no PlanBeforeSeed
 }
 
 // ReleasedRuleSets returns every released rule set, oldest first.

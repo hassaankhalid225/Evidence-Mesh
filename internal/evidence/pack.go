@@ -45,7 +45,9 @@ func NewID(prefix string) string {
 	return prefix + hex.EncodeToString(b[:])
 }
 
-// BuildPlan prepares the pre-registered plan for a run against existing ground truth.
+// BuildPlan prepares the plan for a run against ground truth seeded without a pre-registration
+// (legacy order: seed, then plan; sealed under reconcile.SealingRuleSet(false)). A run whose plan
+// is pre-registered before seeding builds its plan with BuildSeededPlan (ADR-0026).
 func BuildPlan(gt *provider.GroundTruth, r provider.Recipe, lims []reconcile.Limitation, engineVersion string, now time.Time) (*Plan, error) {
 	root, err := ItemsRoot(gt.Items)
 	if err != nil {
@@ -55,10 +57,9 @@ func BuildPlan(gt *provider.GroundTruth, r provider.Recipe, lims []reconcile.Lim
 	if err != nil {
 		return nil, err
 	}
-	rch, err := RuleCatalogueHash()
-	if err != nil {
-		return nil, err
-	}
+	// Ground truth seeded without a pre-registration cannot show plan-before-seed (ADR-0026):
+	// the plan names the newest rule set that does not claim it.
+	rs := reconcile.SealingRuleSet(false)
 	if lims == nil {
 		lims = []reconcile.Limitation{}
 	}
@@ -67,7 +68,7 @@ func BuildPlan(gt *provider.GroundTruth, r provider.Recipe, lims []reconcile.Lim
 		Provider: gt.Provider, EvidenceType: gt.FixtureSet.EvidenceType, Tenant: gt.Tenant,
 		Fixture:         FixtureRef{gt.FixtureSet.Name, gt.FixtureSet.Version, gt.SourceHash, gt.ExpectedHash},
 		GroundTruthRoot: root, GroundTruthItems: len(gt.Items), GroundTruthSHA256: gtHash,
-		Recipe: r, RuleSet: reconcile.RuleSetVersion, RuleCatalogueHash: rch, Limitations: lims,
+		Recipe: r, RuleSet: rs.ID, RuleCatalogueHash: rs.CatalogueSHA256, Limitations: lims,
 		EngineVersion: engineVersion, Acceptance: DefaultAcceptance,
 	}
 	if err := p.RegisterCriteria(gt, nil); err != nil {
@@ -87,19 +88,11 @@ func (p *Plan) SetPathB(r provider.Recipe) error {
 	if err != nil {
 		return err
 	}
-	if !rs.DualPath {
-		return fmt.Errorf("evidence: rule set %s has no dual-path reconciliation (from rs-1.5.0)", rs.ID)
-	}
 	if p.PathB != nil {
 		return fmt.Errorf("evidence: the plan already registers a second path (%s)", p.PathB.Name)
 	}
-	if err := provider.CheckPathPair(p.Recipe, r); err != nil {
-		return fmt.Errorf("evidence: %w", err)
-	}
-	for _, l := range p.Limitations {
-		if l.ListingCap() {
-			return fmt.Errorf("evidence: a dual-path plan cannot carry the listing cap %s: a limitation names no collection method (ADR-0017)", l.ID)
-		}
+	if err := checkPathB(rs, p.Recipe, r, p.Limitations); err != nil {
+		return err
 	}
 	cp := r
 	p.PathB = &cp
@@ -367,6 +360,10 @@ func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
 		Evidence: EvidenceRoots{CollectionRoot: colRoot, CollectionItems: len(in.Collection.Items), CollectionSHA256: colHash,
 			CapturesRoot: capRoot, CaptureCount: len(digests)},
 		Results: *in.Result, ResultHash: rh, TSA: w.TSA.Name(), Verification: VerificationText, Wording: WordingText,
+	}
+	if rec := in.Plan.SeedRecord; rec != nil {
+		pv := rec.PlanVersion
+		m.PlanVersion = &pv
 	}
 	if b := in.Collection.PathB; b != nil {
 		root, err := ItemsRoot(b.Items)

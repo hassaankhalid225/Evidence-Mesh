@@ -103,18 +103,24 @@ func (e *Env) Run(t *testing.T, at time.Time, p sim.Profile) {
 	prov := &sim.Provider{BaseURL: hs.URL, Client: hs.Client(), Tenant: "tenant-b", MaxRetries: 3}
 	mem := capture.NewMemory()
 	ctx := context.Background()
-	_, gt, err := campaign.Seed(ctx, prov, e.Set, mem, e.Clock.Now)
+	// As `emctl demo --store`: the test plan is pre-registered before seeding and versioned
+	// against the stream's latest plan in the store's ledger (ADR-0026).
+	l, err := drift.LoadFile(e.Store.LedgerPath(), drift.DefaultPolicy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.SetProfile(p)
+	recipe := provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: e.Set.Metadata.EvidenceType, Method: "list",
+		PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true}
+	exp, err := campaign.Expand(prov, e.Set)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tmp := filepath.Join(e.Store.Root, bundle.DirRuns, ".pending")
-	out, err := campaign.Run(ctx, campaign.Config{
-		Provider: prov, GroundTruth: gt, Store: mem, Signer: e.Signer, TSA: e.TSA, TSARootPEM: e.TSA.RootPEM, KeyHistory: e.History,
-		PackDir: tmp, Now: e.Clock.Now, Limitations: e.Limitations, PathB: e.PathB,
-		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: e.Set.Metadata.EvidenceType, Method: "list",
-			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
-	})
+	out, err := campaign.RunPreRegistered(ctx, campaign.Config{
+		Provider: prov, Store: mem, Signer: e.Signer, TSA: e.TSA, TSARootPEM: e.TSA.RootPEM, KeyHistory: e.History,
+		PackDir: tmp, Now: e.Clock.Now, Limitations: e.Limitations, PathB: e.PathB, Recipe: recipe,
+		PreviousPlan: l.LatestPlan(bundle.StreamID("sim", e.Set.Metadata.EvidenceType, e.Set.Metadata.Name, recipe.Name)),
+	}, exp, func(*provider.GroundTruth) { srv.SetProfile(p) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,10 +133,6 @@ func (e *Env) Run(t *testing.T, at time.Time, p sim.Profile) {
 		t.Fatalf("run pack does not verify:\n%s", rep.Text())
 	}
 	mb, err := os.ReadFile(filepath.Join(dir, evidence.FileManifest))
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, err := drift.LoadFile(e.Store.LedgerPath(), drift.DefaultPolicy)
 	if err != nil {
 		t.Fatal(err)
 	}

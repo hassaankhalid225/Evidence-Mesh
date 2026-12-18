@@ -34,6 +34,9 @@ type Signature struct {
 const (
 	PayloadTypeManifest = "application/vnd.evidencemesh.run-manifest+json; version=1"
 	PayloadTypePlan     = "application/vnd.evidencemesh.test-plan+json; version=1"
+	// PayloadTypePreRegistration is the payload type of the pre-registration signed before
+	// seeding (ADR-0026, rule sets with PlanBeforeSeed).
+	PayloadTypePreRegistration = "application/vnd.evidencemesh.pre-registration+json; version=1"
 	// PayloadTypeDigestStatement is the payload type of a digest statement (ADR-0008).
 	PayloadTypeDigestStatement = "application/vnd.evidencemesh.digest-statement+json; version=1"
 )

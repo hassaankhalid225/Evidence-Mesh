@@ -146,9 +146,15 @@ func VerifyFS(fsys fs.FS, opts evidence.VerifyOptions) *Report {
 		reflect.DeepEqual(d.Runs, idx.Runs) && reflect.DeepEqual(d.Streams, idx.Streams) && reflect.DeepEqual(d.Gaps, idx.Gaps),
 		fmt.Sprintf("ledger has %d runs and %d gap(s) (%d slot(s) without a run) for %d stream(s) in the period; index lists %d runs and %d gap(s)",
 			len(d.Runs), len(d.Gaps), gapSlots, len(d.Streams), len(idx.Runs), len(idx.Gaps)))
+	p06 := fmt.Sprintf("%d drift events, %d open issues at period end", len(d.Events), len(d.Open))
+	if len(d.PlanChanges) > 0 || len(idx.PlanChanges) > 0 {
+		// Test plan changes (ADR-0026): runs of different plan versions are flagged, never
+		// compared silently.
+		p06 += fmt.Sprintf(", %d test plan change(s) (ledger), %d (index)", len(d.PlanChanges), len(idx.PlanChanges))
+	}
 	rep.add("P06", "Summary, drift events and open issues recomputed from the ledger",
-		reflect.DeepEqual(d.Summary, idx.Summary) && reflect.DeepEqual(d.Events, idx.DriftEvents) && reflect.DeepEqual(d.Open, idx.OpenIssues),
-		fmt.Sprintf("%d drift events, %d open issues at period end", len(d.Events), len(d.Open)))
+		reflect.DeepEqual(d.Summary, idx.Summary) && reflect.DeepEqual(d.Events, idx.DriftEvents) && reflect.DeepEqual(d.Open, idx.OpenIssues) &&
+			reflect.DeepEqual(d.PlanChanges, idx.PlanChanges), p06)
 	var last time.Time
 	for _, r := range idx.Runs {
 		if t, err := time.Parse(time.RFC3339Nano, r.At); err == nil && t.After(last) {
@@ -176,7 +182,8 @@ func VerifyFS(fsys fs.FS, opts evidence.VerifyOptions) *Report {
 		ms := sha256.Sum256(mb)
 		at, perr := time.Parse(time.RFC3339Nano, r.At)
 		if err != nil || hex.EncodeToString(ms[:]) != r.ManifestSHA256 || perr != nil || !at.Equal(vr.ManifestTime) ||
-			vr.Manifest == nil || vr.Manifest.RunID != r.RunID || vr.Manifest.Results.Verdict != r.Verdict {
+			vr.Manifest == nil || vr.Manifest.RunID != r.RunID || vr.Manifest.Results.Verdict != r.Verdict ||
+			!reflect.DeepEqual(vr.Manifest.PlanVersion, r.Plan) {
 			ok = false
 		}
 		if !ok {

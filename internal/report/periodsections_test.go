@@ -295,8 +295,20 @@ func TestPeriodSectionsNonEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The sixth run's findings are classed expected (documented limitation), so the signature is absent there.
-	if len(d.Flaky) != 3 || d.Flaky[0].Pattern != "-X-X--" || d.Flaky[0].Flips != 4 || len(d.Flaky[0].FlaggedAt) != 1 || d.Flaky[0].Window != "X-X--" {
+	// The limitation is a new test plan (1.0.0 → 1.1.0, ADR-0026): at that plan change the flaky
+	// window restarts and the absent signatures resolve with the change flagged, so no flaky issue is
+	// open at the period end (Window empty).
+	if len(d.Flaky) != 3 || d.Flaky[0].Pattern != "-X-X--" || d.Flaky[0].Flips != 4 || len(d.Flaky[0].FlaggedAt) != 1 || d.Flaky[0].Window != "" {
 		t.Fatalf("flaky = %+v", d.Flaky)
+	}
+	resolvedAtChange := 0
+	for _, ev := range d.Index.DriftEvents {
+		if ev.To == drift.Resolved && ev.PlanChanged != nil && ev.PlanChanged.From == "1.0.0" && ev.PlanChanged.To == "1.1.0" {
+			resolvedAtChange++
+		}
+	}
+	if resolvedAtChange != 3 || len(d.Index.PlanChanges) != 1 || d.Index.PlanChanges[0].To != "1.1.0" {
+		t.Fatalf("plan change: %d resolutions flagged, index plan changes %+v", resolvedAtChange, d.Index.PlanChanges)
 	}
 	if len(d.Applied) != 1 || d.Applied[0].ID != lim.ID || d.Applied[0].Runs != 1 || len(d.Observed) != 3 || d.Observed[0].Runs != 1 || d.Observed[0].StreamRuns != 6 {
 		t.Fatalf("limitations: applied %+v, observed %+v", d.Applied, d.Observed)

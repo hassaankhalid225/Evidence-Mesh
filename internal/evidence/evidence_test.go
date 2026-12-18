@@ -79,13 +79,6 @@ func buildPackAfterSeed(t *testing.T, p sim.Profile, after *sim.Profile, baselin
 	prov := &sim.Provider{BaseURL: hs.URL, Client: hs.Client(), Tenant: "tenant-ev", MaxRetries: 3}
 	store := capture.NewMemory()
 	now := clock()
-	_, gt, err := campaign.Seed(context.Background(), prov, set, store, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after != nil {
-		srv.SetProfile(*after)
-	}
 	tsa := setup.tsa
 	if tsa == nil {
 		if tsa, err = evidence.NewLocalTSA(now); err != nil {
@@ -102,13 +95,35 @@ func buildPackAfterSeed(t *testing.T, p sim.Profile, after *sim.Profile, baselin
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.out, err = campaign.Run(context.Background(), campaign.Config{
-		Provider: prov, GroundTruth: gt, Store: store, Signer: b.signer, TSA: tsa, TSARootPEM: tsa.RootPEM, KeyHistory: history,
-		PackDir: b.dir, Now: now, BaselineSchema: baseline, Build: setup.build, PathB: setup.pathB,
+	cfg := campaign.Config{
+		Provider: prov, Store: store, Signer: b.signer, TSA: tsa, TSARootPEM: tsa.RootPEM, KeyHistory: history,
+		PackDir: b.dir, Now: now, BaselineSchema: baseline, Build: setup.build, PathB: setup.pathB, PreviousPlan: setup.previousPlan,
 		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: "sim-chat-core", Method: "list",
 			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
-	})
+	}
+	switchAfterSeed := func(*provider.GroundTruth) {
+		if after != nil {
+			srv.SetProfile(*after)
+		}
+	}
+	if setup.legacyOrder {
+		// Seed first, then plan (rule sets before plan-before-seed, ADR-0026).
+		_, gt, err := campaign.Seed(context.Background(), prov, set, store, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switchAfterSeed(gt)
+		cfg.GroundTruth = gt
+		if b.out, err = campaign.Run(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	exp, err := campaign.Expand(prov, set)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if b.out, err = campaign.RunPreRegistered(context.Background(), cfg, exp, switchAfterSeed); err != nil {
 		t.Fatal(err)
 	}
 	return b
@@ -119,6 +134,11 @@ type packSetup struct {
 	tsa   *evidence.LocalTSA    // nil: a new development TSA
 	build *evidence.BuildRecord // nil: the test binary's own build (evidence.CurrentBuild)
 	pathB *provider.Recipe      // a second official path (dual-path run, ADR-0017); nil: none
+	// legacyOrder seeds before the plan, as before plan-before-seed (ADR-0026): the pack is sealed
+	// under the rule set before it. Default: the plan is pre-registered before seeding.
+	legacyOrder bool
+	// previousPlan is the stream's previous plan version (ADR-0026); nil: none.
+	previousPlan *evidence.PlanVersion
 }
 
 type packOption func(*packSetup)
@@ -126,6 +146,10 @@ type packOption func(*packSetup)
 func withTSA(tsa *evidence.LocalTSA) packOption    { return func(s *packSetup) { s.tsa = tsa } }
 func withBuild(b *evidence.BuildRecord) packOption { return func(s *packSetup) { s.build = b } }
 func withPathB(r provider.Recipe) packOption       { return func(s *packSetup) { s.pathB = &r } }
+func withLegacyOrder() packOption                  { return func(s *packSetup) { s.legacyOrder = true } }
+func withPreviousPlan(p evidence.PlanVersion) packOption {
+	return func(s *packSetup) { s.previousPlan = &p }
+}
 
 func (b built) strict() evidence.VerifyOptions {
 	pool, err := evidence.PoolFromPEM(b.tsa.RootPEM)
