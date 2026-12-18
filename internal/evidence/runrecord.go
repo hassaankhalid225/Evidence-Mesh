@@ -142,6 +142,9 @@ func checkRunRecord(rep *Report, rs reconcile.RuleSet, plan *Plan, man *Manifest
 	if d := man.Drift; d != nil {
 		probs = append(probs, checkDriftRecord(d, man)...)
 		notes = append(notes, fmt.Sprintf("%d drift transition(s) against %d ledger entries", len(d.Transitions), d.LedgerEntries))
+		if c := d.PlanChanged; c != nil {
+			notes = append(notes, fmt.Sprintf("first run compared across the plan change %q -> %q", c.From, c.To))
+		}
 	} else {
 		notes = append(notes, "no drift transitions recorded (run not sealed with a ledger)")
 	}
