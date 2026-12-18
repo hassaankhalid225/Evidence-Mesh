@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -286,13 +287,21 @@ func (o *orgServer) checkWebhookURL(u string) *Problem {
 	if err != nil || pu.Host == "" || pu.User != nil || pu.Fragment != "" {
 		return badRequest("webhook.url must be an absolute https URL without user information or fragment")
 	}
-	if pu.Scheme == "https" {
-		return nil
+	if pu.Scheme != "https" && (pu.Scheme != "http" || !o.opts.AlertAllowLoopback || !isLoopbackHost(pu.Hostname())) {
+		return badRequest("webhook.url must be https (plain http only to loopback, and only with emserver --alert-allow-loopback-webhooks)")
 	}
-	if pu.Scheme == "http" && o.opts.AlertAllowLoopback && isLoopbackHost(pu.Hostname()) {
-		return nil
+	// A host written as an address that alerts may not reach is refused now, so the caller learns
+	// it at once (ADR-0023 §5a). A name is checked when a delivery resolves it (alert.Destinations).
+	host := pu.Hostname()
+	if strings.EqualFold(host, "localhost") && !o.opts.AlertAllowLoopback {
+		return badRequest("webhook.url must not name this server (localhost); alerts go to public addresses only")
 	}
-	return badRequest("webhook.url must be https (plain http only to loopback, and only with emserver --alert-allow-loopback-webhooks)")
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if err := alert.CheckAddr(ip, o.opts.AlertAllowLoopback); err != nil {
+			return badRequest("webhook.url names a non-public address; alerts go to public addresses only (" + strings.TrimPrefix(err.Error(), "alert: ") + ")")
+		}
+	}
+	return nil
 }
 
 func isLoopbackHost(h string) bool {
@@ -486,6 +495,13 @@ func (o *orgServer) handleTestAlertRoute(w http.ResponseWriter, r *http.Request)
 	return writeJSON(w, res)
 }
 
+// alertClient is the HTTP client of a test-send: public addresses only, checked when it connects
+// (DNS rebinding included), no proxy, no redirect; loopback only for a URL written as loopback and
+// only with --alert-allow-loopback-webhooks (alert.Destinations, ADR-0023 §5a).
+func (o *orgServer) alertClient() *http.Client {
+	return alert.Destinations{AllowLoopback: o.opts.AlertAllowLoopback, Lookup: o.opts.alertLookup}.Client()
+}
+
 // routeSink builds a route's destination from the server's environment, or says why it cannot.
 // Email needs an SMTP server, which emserver is not configured with: email routes are tested with
 // `emctl alerts --test --routes FILE`.
@@ -500,7 +516,7 @@ func (o *orgServer) routeSink(rt alert.Route) (alert.Sink, string) {
 		if secret == "" {
 			return nil, "the webhook's shared secret is not set on the server (environment variable " + env + ")"
 		}
-		wh, err := alert.NewWebhook(rt.Webhook.URL, []byte(secret), nil, nil)
+		wh, err := alert.NewWebhook(rt.Webhook.URL, []byte(secret), o.alertClient(), nil)
 		if err != nil {
 			return nil, sanitizeRouteErr(err, rt)
 		}
@@ -510,7 +526,7 @@ func (o *orgServer) routeSink(rt alert.Route) (alert.Sink, string) {
 		if u == "" {
 			return nil, "the chat webhook URL is not set on the server (environment variable " + rt.Chat.URLEnv + ")"
 		}
-		ch, err := alert.NewChat(rt.Chat.Format, u, nil)
+		ch, err := alert.NewChat(rt.Chat.Format, u, o.alertClient())
 		if err != nil {
 			return nil, alert.Redact(strings.ReplaceAll(err.Error(), u, "[url]"))
 		}

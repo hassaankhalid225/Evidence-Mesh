@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -179,7 +180,7 @@ func newAlerter(store string, c alertConfig, out io.Writer) (*alerter, error) {
 		if secret == "" {
 			return nil, fmt.Errorf("the webhook needs a shared secret in the environment variable %s", *c.secretEnv)
 		}
-		wh, err := alert.NewWebhook(*c.webhook, []byte(secret), nil, nil)
+		wh, err := alert.NewWebhook(*c.webhook, []byte(secret), operatorClient(), nil)
 		if err != nil {
 			return nil, err
 		}
@@ -190,7 +191,7 @@ func newAlerter(store string, c alertConfig, out io.Writer) (*alerter, error) {
 		if u == "" {
 			return nil, fmt.Errorf("the %s chat sink needs its webhook URL in the environment variable %s", *c.chat, *c.chatURLEnv)
 		}
-		ch, err := alert.NewChat(*c.chat, u, nil)
+		ch, err := alert.NewChat(*c.chat, u, operatorClient())
 		if err != nil {
 			return nil, err
 		}
@@ -224,6 +225,17 @@ func newAlerter(store string, c alertConfig, out io.Writer) (*alerter, error) {
 	return a, nil
 }
 
+// routesClient is the HTTP client of every route in a routes file. The file can be written through
+// the API by any alerts:admin caller (ADR-0023), so its destinations are untrusted: public
+// addresses only, checked when the connection is made (DNS rebinding included), no proxy, no
+// redirect; loopback only for a URL that names a loopback address or localhost itself (a hand-written
+// local receiver; the API refuses those unless emserver runs with --alert-allow-loopback-webhooks).
+func routesClient() *http.Client { return alert.Destinations{AllowLoopback: true}.Client() }
+
+// operatorClient is the HTTP client of the --webhook and --chat destinations, which only the
+// operator on this host can name: any https address, an internal SIEM included; no redirect.
+func operatorClient() *http.Client { return &http.Client{Timeout: 10 * time.Second} }
+
 // routeSink builds the destination of one route. Credentials come from the environment
 // variables the routes file names, never from the file itself.
 func routeSink(rt alert.Route, c alertConfig) (alert.Sink, error) {
@@ -237,13 +249,13 @@ func routeSink(rt alert.Route, c alertConfig) (alert.Sink, error) {
 		if secret == "" {
 			return nil, fmt.Errorf("the webhook needs a shared secret in the environment variable %s", env)
 		}
-		return alert.NewWebhook(rt.Webhook.URL, []byte(secret), nil, nil)
+		return alert.NewWebhook(rt.Webhook.URL, []byte(secret), routesClient(), nil)
 	case rt.Chat != nil:
 		u := os.Getenv(rt.Chat.URLEnv)
 		if u == "" {
 			return nil, fmt.Errorf("the %s chat needs its webhook URL in the environment variable %s", rt.Chat.Format, rt.Chat.URLEnv)
 		}
-		return alert.NewChat(rt.Chat.Format, u, nil)
+		return alert.NewChat(rt.Chat.Format, u, routesClient())
 	default:
 		return c.smtp.email(strings.Join(rt.Email.To, ","))
 	}

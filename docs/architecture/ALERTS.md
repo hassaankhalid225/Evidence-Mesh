@@ -104,6 +104,7 @@ What is retried is a fixed mapping (`alert.Classify`; the class is recorded):
 | SMTP 4xx reply | `smtp-transient` | yes |
 | SMTP 5xx reply (unknown recipient, authentication refused) | `smtp-permanent` | no |
 | message cannot be sent as it is (over the Teams size limit, no STARTTLS) | `rejected` | no |
+| the webhook or chat host resolves to a non-public address (private, loopback, link-local, CGNAT, unique-local, …; checked at connect time, §5) | `destination-refused` | no |
 | anything else | `other` | yes |
 
 The jitter source and the clock are injected (`Dispatcher.Rand`, `Dispatcher.Clock`), so tests
@@ -263,6 +264,14 @@ per organisation), the Settings → Alert routes page and `/api/v1/alerts/routes
 delete and test-send routes in the same file. The server writes it atomically under
 `<file>.lock`. It applies rules stricter than the file's own:
 - webhooks are `https` only (plain `http` to loopback only with `--alert-allow-loopback-webhooks`);
+- **public addresses only** (ADR-0023 §5a): a URL whose host is written as a non-public address or
+  `localhost` is refused when saved; every route in a routes file, and every test-send, connects
+  only to globally reachable addresses, checked on the resolved address at connect time (DNS
+  rebinding included), without a proxy and without following redirects. A refused delivery is
+  `destination-refused` and is not retried. A loopback receiver is allowed only when the URL is
+  written as loopback (and, through the API, only with `--alert-allow-loopback-webhooks`).
+  `--webhook` / `--chat` on the command line are the operator's own and are not restricted this
+  way: use them for an internal SIEM;
 - named environment variables must start with `EVIDENCEMESH_ALERT_`;
 - webhook URLs are write-only (the API shows a fingerprint and the last four characters).
 

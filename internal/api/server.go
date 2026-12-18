@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"path"
 	"strings"
 	"time"
@@ -106,11 +107,15 @@ type Options struct {
 	// `emctl schedule --routes` read) that GET/POST/PUT/DELETE /api/v1/alerts/routes manage
 	// (ADR-0023). Unset: those routes answer 404 not-configured.
 	AlertRoutesFile string
-	// AlertAllowLoopback lets a route written through the API name an http:// webhook on a
-	// loopback address (tests and local demos). Off: webhooks written through the API must be
-	// https, so that an alerts:admin caller cannot make the server post to a local plain-HTTP
-	// service (ADR-0023 §5).
+	// AlertAllowLoopback lets a route written through the API name a webhook on a loopback address
+	// or localhost, over http or https, and lets the test-send connect to loopback for a URL
+	// written that way (tests and local demos). It is the only exception to the destination rule
+	// (ADR-0023 §5a): otherwise a route must be https, may not name a non-public address, and a
+	// test-send connects only to public addresses, checked on the resolved address when it
+	// connects (alert.Destinations).
 	AlertAllowLoopback bool
+	// alertLookup resolves webhook host names for test-sends (tests only; nil: the system resolver).
+	alertLookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	// SPA is the built web app (index.html and assets/), served without authentication for every
 	// path outside /api/ and /auth/. Nil = no web app (emserver built without the webui tag).
 	SPA fs.FS

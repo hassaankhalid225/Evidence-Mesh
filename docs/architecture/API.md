@@ -396,6 +396,14 @@ the pack jobs (`POST`/`DELETE /api/v1/packs/jobs…`, "Pack generation jobs"). A
 - **keep secrets write-only.** Webhook URLs are never returned. Grant tokens are returned once.
   Through the API, a route may name only `EVIDENCEMESH_ALERT_*` environment variables.
 
+Webhook routes reach **public addresses only** (ADR-0023 §5a): a URL whose host is written as a
+non-public address or `localhost` is `400`; a test-send (and `emctl`'s deliveries of the routes
+file) connects only to globally reachable addresses, checked on the address it resolves and
+connects to, without a proxy and without following redirects. A refused test-send answers
+`outcome: failed`, `errorClass: destination-refused`, naming the kind of address only.
+`--alert-allow-loopback-webhooks` (tests) is the one exception: loopback, for a URL written as
+loopback.
+
 Alert routes stay in the YAML file `emctl alerts --routes` and `emctl schedule --alert-routes` read,
 written atomically under `<file>.lock` (`emserver --alert-routes FILE`, or `alertRoutes` per
 organisation; `--alert-allow-loopback-webhooks` allows plain-http webhooks to loopback, for

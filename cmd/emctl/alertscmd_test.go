@@ -383,6 +383,43 @@ func TestAlertsDeliveryTest(t *testing.T) {
 	}
 }
 
+// TestAlertsRoutesFileDestinations: the routes file can be written through the API (ADR-0023), so
+// its webhooks reach public addresses only (ADR-0023 §5a): a route to the cloud metadata address
+// or a private address is refused at connect time, not retried, and the output names no URL path,
+// query or token (each line names the route's host, as every delivery line does). A local
+// receiver written as loopback still works; --webhook, which only the operator can give, is not
+// restricted this way.
+func TestAlertsRoutesFileDestinations(t *testing.T) {
+	var hits atomic.Int32
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits.Add(1) }))
+	defer hook.Close()
+	t.Setenv(defaultSecretEnv, testSecret)
+	dir := t.TempDir()
+	store := filepath.Join(dir, "store")
+	routes := filepath.Join(dir, "routes.yaml")
+	body := "version: 1\nroutes:\n" +
+		"  - name: metadata\n    webhook: {url: 'https://169.254.169.254/latest/meta-data/iam'}\n" +
+		"  - name: private\n    webhook: {url: 'https://10.11.12.13/hook?token=SECRETTOKEN'}\n" +
+		"  - name: local\n    webhook: {url: '" + hook.URL + "/hook'}\n"
+	if err := os.WriteFile(routes, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, e := runCLI("alerts", "--store", store, "--test", "--routes", routes, "--retries", "3", "--retry-base", "1ms")
+	if code != 1 || !strings.Contains(out, "2 failed") || hits.Load() != 1 {
+		t.Fatalf("%d %q %q (local hits %d)", code, out, e, hits.Load())
+	}
+	for _, want := range []string{"route metadata", "route private", "destination refused"} {
+		if !strings.Contains(out+e, want) {
+			t.Errorf("output lacks %q: %q %q", want, out, e)
+		}
+	}
+	for _, leak := range []string{"SECRETTOKEN", "meta-data", "/hook"} {
+		if strings.Contains(out+e, leak) {
+			t.Errorf("output names %q: %q %q", leak, out, e)
+		}
+	}
+}
+
 // A receiver that refuses (4xx) is not retried: the delivery fails for good, shows as an ops
 // alert and in `emctl alerts history`, and `emctl alerts redeliver` sends it again once the
 // receiver is fixed. Neither the output nor the history holds the URL's token or the secret.

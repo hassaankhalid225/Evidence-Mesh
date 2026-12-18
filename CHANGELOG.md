@@ -1158,6 +1158,19 @@ versioning: [SemVer](https://semver.org/).
   `capture.FS`); `evidence.Verify(dir)` and `bundle.Verify(dir)` are unchanged wrappers.
 
 ### Security
+- **Alert webhooks reach public addresses only** (ADR-0023 §5a; closes THREAT_MODEL R24, SSRF).
+  The test-send (`POST /api/v1/alerts/routes/{name}/test`) and every `emctl` delivery to a route
+  of a routes file connect only to globally reachable addresses: loopback, RFC 1918, link-local
+  (the cloud metadata address included), CGNAT, unique-local, NAT64/6to4/Teredo, documentation,
+  reserved and multicast addresses are refused (IANA special-purpose registries). The check is
+  made by the dialer on the address it resolves and connects to, and again in
+  `net.Dialer.Control`, so DNS rebinding cannot pass; these deliveries use no proxy and follow no
+  redirect. A refused delivery is the new error class `destination-refused` (not retried), naming
+  the kind of address only. The API also refuses a route whose host is written as a non-public
+  address or `localhost` (`400`). `emserver --alert-allow-loopback-webhooks` (tests) is the one
+  exception: loopback, for a URL written as loopback. **Breaking:** a routes-file webhook to an
+  internal SIEM is now refused; give it with `--webhook` / `--alert-webhook` (the operator's own,
+  not restricted). Routes-file deliveries no longer use `HTTPS_PROXY`.
 - The M365, Slack and Gmail HTTP clients never follow redirects, so credentials go only to the
   origin they were checked against.
 - CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.

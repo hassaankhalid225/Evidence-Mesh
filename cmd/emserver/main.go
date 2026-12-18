@@ -176,7 +176,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	rolesFile := fs.String("roles", "", "roles file (JSON: which signed-in person has which role, ADR-0013); needs --oidc-issuer. Without it every allowed person can read")
 	grantsFile := fs.String("auditor-grants", "", "External Auditor grants file (JSON Lines, written by emctl grants, ADR-0013 §4): named runs, read-only, until an expiry; enables Bearer ema_ grant tokens")
 	alertRoutes := fs.String("alert-routes", "", "alert routes file (YAML, the one emctl alerts --routes reads) managed through /api/v1/alerts/routes (ADR-0023); created on the first change")
-	alertLoopback := fs.Bool("alert-allow-loopback-webhooks", false, "let webhooks written through the API be http:// to a loopback address (tests and local demos only)")
+	alertLoopback := fs.Bool("alert-allow-loopback-webhooks", false, "let webhooks written through the API name a loopback address or localhost (http or https), and their test alerts reach it (tests and local demos only; every other non-public address stays refused)")
 	var audit auditConfig
 	fs.StringVar(&audit.logFile, "audit-log", "", "audit log file (JSON Lines, append-only, ADR-0021); with --orgs the server's own log (each organisation's is its auditLog file). Default: in memory")
 	fs.StringVar(&audit.dsnEnv, "audit-dsn-env", "", "keep every audit log in PostgreSQL instead: name of the environment variable holding the connection string (never a flag, never printed)")

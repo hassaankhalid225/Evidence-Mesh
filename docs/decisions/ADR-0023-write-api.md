@@ -104,7 +104,7 @@ paraphrased; **UNVERIFIED** against the exact draft text):
 
 | Draft | What it says | What we do |
 |---|---|---|
-| §2.1 | The value is a Structured Field String (RFC 9651). | Parse it as one RFC 9651 §3.3.3 sf-string (https://www.rfc-editor.org/rfc/rfc9651, accessed 2026-12-18): double quotes, printable ASCII, `\"` and `\\` the only escapes, 1–255 characters after unescaping. An unquoted, empty, repeated or longer value is `400`. (Until 2026-12-18 an unquoted value was accepted as a leniency; ADR-0024's stricter parser replaced it when the two were merged.) |
+| §2.1 | The value is a Structured Field String (RFC 9651). | Parse it as one RFC 9651 §3.3.3 sf-string (https://www.rfc-editor.org/rfc/rfc9651, accessed 2026-12-18 by ADR-0024): double quotes, printable ASCII, `\"` and `\\` the only escapes, 1–255 characters after unescaping. An unquoted, empty, repeated or longer value is `400`. (Until 2026-12-18 an unquoted value was accepted as a leniency; ADR-0024's stricter parser replaced it when the two were merged.) |
 | §2.2 | Keys are opaque to the server; UUIDs are suggested. | Treat keys as opaque. |
 | §2.3 | No expiry is mandated; the resource should publish its policy. | Keep keys for 24 hours (published here, in `openapi.yaml` and in API.md). |
 | §2.4 | The server may fingerprint the request payload. | Fingerprint = SHA-256 of the method, the path and the exact body bytes. |
@@ -189,6 +189,58 @@ client secret, the database DSN) and have it sent as a webhook URL or used as a 
 **What never appears** in a response, a log line or an audit entry: a body, a URL, a secret or a
 token (`TestWriteAuditAndSecrets`).
 
+### 5a. Webhook destinations: public addresses only, checked when the connection is made
+
+*Added 2026-12-18; closes THREAT_MODEL R24, which was left open in the first version of this ADR.*
+
+The test-send makes the server `POST` at once to a URL that any `alerts:admin` caller wrote, and
+`emctl schedule` later delivers real alerts to the same routes. Without a check that is a
+server-side request forgery (SSRF) path into the server's own network: the cloud instance
+metadata service (169.254.169.254), private services, the host itself.
+
+- **What is refused.** Every address that is not globally reachable unicast: loopback,
+  RFC 1918 private ranges, link-local (169.254.0.0/16, metadata included; fe80::/10), shared
+  address space / CGNAT (100.64.0.0/10), unique-local (fc00::/7), multicast, unspecified and
+  broadcast, the documentation, benchmarking, reserved and "this network" blocks, and the IPv6
+  blocks that embed an IPv4 address (NAT64 64:ff9b::/96 and 64:ff9b:1::/48, 6to4 2002::/16, the
+  IETF protocol block 2001::/23 with Teredo). An IPv4-mapped IPv6 address is checked as its IPv4
+  address. The list follows the IANA IPv4 and IPv6 Special-Purpose Address Registries
+  (https://www.iana.org/assignments/iana-ipv4-special-registry/, accessed 2026-12-18, last
+  updated 2026-12-08; https://www.iana.org/assignments/iana-ipv6-special-registry/, accessed
+  2026-12-18, last updated 2025-10-09): every block marked not globally reachable, plus the
+  translation and tunnelling blocks above (some marked globally reachable or N/A) because they can
+  carry a private IPv4 address. `internal/alert/destination.go`, `alert.CheckAddr`.
+- **Where it is checked: at dial time, on the address connected to.** `alert.Destinations`
+  builds the HTTP client of every webhook and chat delivery made by the test-send and by `emctl`
+  for the routes file. Its dialer resolves the name, checks every address, and connects to a
+  checked address; the `net.Dialer` `Control` hook checks the address once more just before the
+  socket connects. A check made only when the route is saved, or a separate lookup before the
+  request, would leave DNS rebinding open (a name that resolves to a public address at the check
+  and to 10.0.0.1 at the connection). Here no connection is ever made to an address that was not
+  checked.
+- **Also at write time,** for early feedback only: a route whose URL host is written as a
+  non-public address, or `localhost`, is refused with `400`. A name is accepted and checked when
+  a delivery resolves it.
+- **Redirects** are never followed (they never were): the 3xx is the delivery's answer
+  (`http-other`), so a public receiver cannot bounce a signed alert to a private address. Even a
+  followed redirect would go through the same dialer.
+- **No proxy** for these deliveries: an HTTP(S) proxy resolves the name itself, and the check would
+  see only the proxy's address. A deployment that must send through an egress proxy cannot use
+  routes-file webhooks until a proxy-aware policy exists (not built).
+- **The one opt-out** is `emserver --alert-allow-loopback-webhooks`, for tests and local demos: a
+  URL written as a loopback address or `localhost` may then be saved and reached, and only
+  loopback. A name that resolves to loopback is still refused. `emctl` applies the same
+  loopback rule to the routes file (a hand-written local receiver keeps working; a route saved
+  through the API can only name loopback when emserver had the flag).
+- **Not restricted:** `emctl alerts --webhook` / `--chat` and `emctl schedule --alert-webhook` /
+  `--alert-chat`, which only the operator on the host can give: an internal SIEM stays reachable
+  there. A routes-file webhook to an internal SIEM is now refused (`destination-refused`, not
+  retried); move it to `--webhook`.
+- **What a caller learns.** A refused delivery is `errorClass: destination-refused` with the kind
+  of address ("a private (RFC 1918) address"), never the URL, the resolved address or the name,
+  so the test-send cannot be used to map the server's network. Email routes are unchanged (SMTP
+  goes to the operator's configured server, not to a route's host).
+
 ### 6. Every write is audited with what it changed
 
 Every write goes through ADR-0021's fail-closed path: a `started` entry before the handler runs,
@@ -251,6 +303,7 @@ enforces it on every route regardless (`TestWritePermissions`).
 - the API is stricter than the file:
   - webhooks must be `https`; plain `http` only to a loopback address, and only with
     `--alert-allow-loopback-webhooks`;
+  - a host written as a non-public address or `localhost` is refused (§5a);
   - the variable-name rule of §5;
   - at most 20 recipients and 50 values per filter;
   - at most 200 routes.
@@ -305,9 +358,9 @@ audit entry records the authenticated subject as the linker automatically.
   in the web app reaches a running scheduler only after it restarts (or on its next start). This
   is a known limit, recorded in API.md.
 - **Residual risks:**
-  - An `https` webhook to a private address (SSRF towards internal services) is not refused:
-    `alerts:admin` is trusted with destinations, as it already was through the file. Refusing
-    private address ranges needs a resolver-level check (DNS rebinding); THREAT_MODEL R24.
+  - SSRF through webhook routes is closed by §5a (THREAT_MODEL R24, closed 2026-12-18). Left:
+    deliveries cannot go through an egress proxy; an attacker-controlled public receiver still
+    learns that the server sent a test alert, and when (as any receiver does).
   - Idempotency keys are lost on restart (§3).
   - The CSRF origin set comes from the OIDC redirect URL and `--allowed-host`. A deployment that
     serves the web app from another origin must list that host there.
@@ -341,6 +394,11 @@ audit entry records the authenticated subject as the linker automatically.
   work in progress; quoted clauses summarised, **UNVERIFIED** against the exact text.
 - RFC 6585 §3, 428 Precondition Required, https://www.rfc-editor.org/rfc/rfc6585.html
 - RFC 9110 §13.1.1 If-Match and §15.5.13 412, https://www.rfc-editor.org/rfc/rfc9110.html
-- RFC 9651, Structured Field Values for HTTP (the draft's value type; not fetched here, cited by
-  the draft).
+- RFC 9651 §3.3.3, Structured Field Values for HTTP, sf-string, https://www.rfc-editor.org/rfc/rfc9651
+  (the parser and its citation come from ADR-0024 §6, accessed 2026-12-18; not fetched again
+  here).
+- IANA IPv4 Special-Purpose Address Registry, https://www.iana.org/assignments/iana-ipv4-special-registry/
+  (last updated 2026-12-08) and IANA IPv6 Special-Purpose Address Registry,
+  https://www.iana.org/assignments/iana-ipv6-special-registry/ (last updated 2025-10-09): the
+  blocks §5a refuses.
 - RFC 8785, JSON Canonicalization Scheme (ADR-0005).

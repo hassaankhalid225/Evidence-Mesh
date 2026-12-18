@@ -1014,8 +1014,12 @@ export interface paths {
          *     `EVIDENCEMESH_ALERT_SECRET`). The answer is `200` whether or not the destination accepted
          *     it: `outcome` says which, and `error` (redacted: no URL, no secret) why not. Email routes
          *     cannot be tested from the server (it has no SMTP settings): `outcome: failed`,
-         *     `errorClass: not-configured`; use `emctl alerts --test`. Needs `alerts:admin`. Audited as
-         *     `alerts.route-test` (before = after: nothing is changed).
+         *     `errorClass: not-configured`; use `emctl alerts --test`. The server connects only to public
+         *     addresses, checked on the address it resolves and connects to (no proxy, no redirect,
+         *     ADR-0023 §5a); a destination that resolves to a private, loopback, link-local or other
+         *     non-public address is `outcome: failed`, `errorClass: destination-refused`, naming only the
+         *     kind of address. Needs `alerts:admin`. Audited as `alerts.route-test` (before = after:
+         *     nothing is changed).
          */
         post: operations["testAlertRoute"];
         delete?: never;
@@ -1306,7 +1310,7 @@ export interface components {
             name?: string;
             match?: components["schemas"]["AlertRouteMatch"];
             webhook?: {
-                /** @description https URL (write-only). On PUT, leave it out to keep the stored URL. */
+                /** @description https URL (write-only) of a public receiver: a host written as a non-public address or localhost is 400 (ADR-0023 §5a). On PUT, leave it out to keep the stored URL. */
                 url?: string;
                 secretEnv?: string;
             };
@@ -2340,7 +2344,7 @@ export interface components {
             /** @description The receiver's HTTP status, when it answered. */
             httpStatus?: number;
             /** @enum {string} */
-            errorClass?: "network" | "timeout" | "http-408" | "rate-limited" | "http-5xx" | "http-4xx" | "http-other" | "smtp-transient" | "smtp-permanent" | "rejected" | "other";
+            errorClass?: "network" | "timeout" | "http-408" | "rate-limited" | "http-5xx" | "http-4xx" | "http-other" | "smtp-transient" | "smtp-permanent" | "rejected" | "destination-refused" | "other";
             /** @description Redacted error text. */
             error?: string;
             retryInMs?: number;

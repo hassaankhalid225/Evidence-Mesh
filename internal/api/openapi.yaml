@@ -1889,8 +1889,12 @@ paths:
         `EVIDENCEMESH_ALERT_SECRET`). The answer is `200` whether or not the destination accepted
         it: `outcome` says which, and `error` (redacted: no URL, no secret) why not. Email routes
         cannot be tested from the server (it has no SMTP settings): `outcome: failed`,
-        `errorClass: not-configured`; use `emctl alerts --test`. Needs `alerts:admin`. Audited as
-        `alerts.route-test` (before = after: nothing is changed).
+        `errorClass: not-configured`; use `emctl alerts --test`. The server connects only to public
+        addresses, checked on the address it resolves and connects to (no proxy, no redirect,
+        ADR-0023 §5a); a destination that resolves to a private, loopback, link-local or other
+        non-public address is `outcome: failed`, `errorClass: destination-refused`, naming only the
+        kind of address. Needs `alerts:admin`. Audited as `alerts.route-test` (before = after:
+        nothing is changed).
       parameters:
         - $ref: "#/components/parameters/RouteName"
         - $ref: "#/components/parameters/XCSRFToken"
@@ -2632,7 +2636,7 @@ components:
           type: object
           additionalProperties: false
           properties:
-            url: {type: string, maxLength: 2048, description: "https URL (write-only). On PUT, leave it out to keep the stored URL."}
+            url: {type: string, maxLength: 2048, description: "https URL (write-only) of a public receiver: a host written as a non-public address or localhost is 400 (ADR-0023 §5a). On PUT, leave it out to keep the stored URL."}
             secretEnv: {type: string, pattern: "^EVIDENCEMESH_ALERT_[A-Z0-9_]{1,100}$"}
         chat:
           type: object
@@ -3943,7 +3947,7 @@ components:
         httpStatus: {type: integer, description: "The receiver's HTTP status, when it answered."}
         errorClass:
           type: string
-          enum: [network, timeout, http-408, rate-limited, http-5xx, http-4xx, http-other, smtp-transient, smtp-permanent, rejected, other]
+          enum: [network, timeout, http-408, rate-limited, http-5xx, http-4xx, http-other, smtp-transient, smtp-permanent, rejected, destination-refused, other]
         error: {type: string, maxLength: 303, description: "Redacted error text."}
         retryInMs: {type: integer, minimum: 1}
         notBefore: {type: string, format: date-time, description: "From the receiver's Retry-After."}

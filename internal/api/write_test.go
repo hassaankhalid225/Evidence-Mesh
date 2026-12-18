@@ -3,10 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -468,6 +471,62 @@ func TestAlertRouteTestSend(t *testing.T) {
 	res = decodeStatus[AlertTestResult](t, send(t, s, http.MethodPost, "/api/v1/alerts/routes/mail/test", "", h...), http.StatusOK)
 	if res.Outcome != alert.OutcomeFailed || !strings.Contains(res.Error, "emctl alerts --test") {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// TestAlertRouteDestinations (ADR-0023 §5a, THREAT_MODEL R24): without
+// --alert-allow-loopback-webhooks a route cannot name a non-public address, and a name that
+// resolves to one is refused when the test-send connects; the answer names neither the address
+// nor the name.
+func TestAlertRouteDestinations(t *testing.T) {
+	t.Setenv("EVIDENCEMESH_ALERT_TEST_SECRET", "a-webhook-secret-of-at-least-32-bytes-long!")
+	e := newWriteEnv(t, nil)
+	var lookups []string
+	var mu sync.Mutex
+	s := newServer(t, e.ts.root, Options{APITokensFile: filepath.Join(filepath.Dir(e.routes), "tokens.jsonl"),
+		AlertRoutesFile: filepath.Join(t.TempDir(), "routes.yaml"),
+		alertLookup: func(_ context.Context, host string) ([]netip.Addr, error) {
+			mu.Lock()
+			lookups = append(lookups, host)
+			mu.Unlock()
+			switch host {
+			case "internal.example":
+				return []netip.Addr{netip.MustParseAddr("10.0.0.7")}, nil
+			case "metadata.example":
+				return []netip.Addr{netip.MustParseAddr("169.254.169.254")}, nil
+			}
+			return nil, errors.New("no such host")
+		}})
+	h := bearerHdr(e.adminTok)
+	route := func(name, u string) string {
+		return `{"name":"` + name + `","webhook":{"url":"` + u + `","secretEnv":"EVIDENCEMESH_ALERT_TEST_SECRET"}}`
+	}
+	for i, u := range []string{"https://169.254.169.254/latest/meta-data/", "https://10.0.0.1/hook", "https://172.16.5.4/hook",
+		"https://192.168.0.10/hook", "https://100.64.0.1/hook", "https://[::1]/hook", "https://[fd00::1]/hook", "https://[fe80::1]/hook",
+		"https://127.0.0.1/hook", "https://localhost/hook", "https://[::ffff:10.0.0.1]/hook", "http://127.0.0.1:8080/hook"} {
+		pr := problem(t, send(t, s, http.MethodPost, "/api/v1/alerts/routes", route(fmt.Sprintf("r%d", i), u), h...), http.StatusBadRequest, ProblemBadRequest)
+		if strings.Contains(pr.Detail, strings.TrimPrefix(u, "https://")) {
+			t.Errorf("%s: the detail repeats the URL: %q", u, pr.Detail)
+		}
+	}
+	// Names are checked when the delivery resolves them.
+	for _, n := range []string{"internal", "metadata"} {
+		decodeStatus[AlertRoute](t, send(t, s, http.MethodPost, "/api/v1/alerts/routes", route(n, "https://"+n+".example/hook"), h...), http.StatusCreated)
+		rec := send(t, s, http.MethodPost, "/api/v1/alerts/routes/"+n+"/test", "", h...)
+		res := decodeStatus[AlertTestResult](t, rec, http.StatusOK)
+		if res.Outcome != alert.OutcomeFailed || res.ErrorClass != alert.ClassDestinationRefused || res.HTTPStatus != 0 {
+			t.Fatalf("%s: %+v", n, res)
+		}
+		for _, leak := range []string{"10.0.0.7", "169.254.169.254", "/hook"} {
+			if strings.Contains(rec.Body.String(), leak) {
+				t.Errorf("%s: the answer names %q: %s", n, leak, rec.Body.String())
+			}
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(lookups, ",") != "internal.example,metadata.example" {
+		t.Errorf("lookups %v (each test-send resolves its name once, when it connects)", lookups)
 	}
 }
 
