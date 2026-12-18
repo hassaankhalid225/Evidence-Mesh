@@ -167,7 +167,7 @@ func parseAndCheck(r *Report, data []byte, trust Trust) (*Verified, bool) {
 		Schema string `json:"schema"`
 	}
 	if err := json.Unmarshal(data, &probe); err != nil {
-		r.add("A01", a01, fmt.Errorf("not JSON: %v", err), "")
+		r.add("A01", a01, fmt.Errorf("not JSON: %w", err), "")
 		return nil, false
 	}
 	v := &Verified{}
@@ -178,7 +178,7 @@ func parseAndCheck(r *Report, data []byte, trust Trust) (*Verified, bool) {
 	case SchemaExport:
 		var x rawExport
 		if err := strictDecode(data, &x); err != nil {
-			r.add("A01", a01, fmt.Errorf("export: %v", err), "")
+			r.add("A01", a01, fmt.Errorf("export: %w", err), "")
 			return nil, false
 		}
 		if x.Entries == nil {
@@ -189,7 +189,7 @@ func parseAndCheck(r *Report, data []byte, trust Trust) (*Verified, bool) {
 	case SchemaHead:
 		var h Head
 		if err := strictDecode(data, &h); err != nil {
-			r.add("A01", a01, fmt.Errorf("head: %v", err), "")
+			r.add("A01", a01, fmt.Errorf("head: %w", err), "")
 			return nil, false
 		}
 		v.Kind, env, org, keyID = "head", h.TreeHead, h.Organisation, h.KeyID
@@ -266,7 +266,7 @@ func parseAndCheck(r *Report, data []byte, trust Trust) (*Verified, bool) {
 			err = merkle.VerifyInclusion(v.Hashes[i], i, len(v.Hashes), p, root)
 		}
 		if err != nil {
-			ierr = fmt.Errorf("entry %d: %v", i, err)
+			ierr = fmt.Errorf("entry %d: %w", i, err)
 			break
 		}
 	}
@@ -282,12 +282,12 @@ func checkEntries(r *Report, v *Verified, org string, raws []json.RawMessage) bo
 	for i, raw := range raws {
 		var c []byte
 		if c, err = canon.Canonicalize(raw); err != nil {
-			err = fmt.Errorf("entry %d: %v", i, err)
+			err = fmt.Errorf("entry %d: %w", i, err)
 			break
 		}
 		var e Entry
 		if e, err = Decode(c); err != nil {
-			err = fmt.Errorf("entry %d: %v", i, err)
+			err = fmt.Errorf("entry %d: %w", i, err)
 			break
 		}
 		if e.Seq != int64(i) {
@@ -310,7 +310,7 @@ func parseTreeHead(payload []byte, th *TreeHead) error {
 		return errors.New("the tree head is not RFC 8785 canonical JSON")
 	}
 	if err := strictDecode(payload, th); err != nil {
-		return fmt.Errorf("tree head: %v", err)
+		return fmt.Errorf("tree head: %w", err)
 	}
 	t, err := time.Parse(time.RFC3339, th.IssuedAt)
 	switch {

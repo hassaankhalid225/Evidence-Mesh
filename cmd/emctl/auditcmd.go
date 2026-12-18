@@ -271,7 +271,7 @@ func auditConsistency(args []string, stdout, stderr io.Writer) error {
 	}
 	cp, err := auditlog.Consistency(vs[0], vs[1])
 	if err != nil {
-		return fmt.Errorf("%w: %v", errVerifyFailed, err)
+		return fmt.Errorf("%w: %w", errVerifyFailed, err)
 	}
 	b, err := json.MarshalIndent(cp, "", "  ")
 	if err != nil {

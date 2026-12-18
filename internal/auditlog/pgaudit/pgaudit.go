@@ -183,7 +183,7 @@ func (s *Store) Entries(ctx context.Context, from int64, limit int) ([]auditlog.
 		}
 		e, err := auditlog.Decode([]byte(text))
 		if err != nil {
-			return nil, fmt.Errorf("%w: organisation %q seq %d: %v", auditlog.ErrCorrupt, s.org, seq, err)
+			return nil, fmt.Errorf("%w: organisation %q seq %d: %w", auditlog.ErrCorrupt, s.org, seq, err)
 		}
 		if seq != want || e.Seq != seq || e.Org != s.org {
 			return nil, fmt.Errorf("%w: organisation %q: row seq %d holds entry seq %d of %q, want seq %d", auditlog.ErrCorrupt, s.org, seq, e.Seq, e.Org, want)

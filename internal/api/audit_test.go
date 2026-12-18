@@ -278,7 +278,7 @@ func FuzzAuditNoSecrets(f *testing.F) {
 			req.Header.Set("Authorization", "Bearer "+tok)
 		}
 		if hname != "" && !strings.EqualFold(hname, "Host") && !strings.EqualFold(hname, "User-Agent") &&
-			!(withToken && strings.EqualFold(hname, "Authorization")) {
+			(!withToken || !strings.EqualFold(hname, "Authorization")) {
 			req.Header.Set(hname, marker)
 		}
 		req.Header.Set("User-Agent", "fuzz/1")

@@ -107,7 +107,8 @@ func (f Filter) Match(e Entry) bool {
 	if f.Subject != "" && e.Subject != f.Subject {
 		return false
 	}
-	if f.Action != "" && e.Action != f.Action && !(strings.HasSuffix(f.Action, ".") && strings.HasPrefix(e.Action, f.Action)) {
+	// Action matches exactly, or as a prefix when it ends in "." ("run." matches "run.read").
+	if f.Action != "" && e.Action != f.Action && (!strings.HasSuffix(f.Action, ".") || !strings.HasPrefix(e.Action, f.Action)) {
 		return false
 	}
 	if f.Outcome != "" && e.Outcome != f.Outcome {
@@ -192,7 +193,7 @@ func LeafHashes(entries []Entry, org string) ([]merkle.Hash, error) {
 		}
 		b, err := Encode(e)
 		if err != nil {
-			return nil, fmt.Errorf("%w: entry %d: %v", ErrCorrupt, i, err)
+			return nil, fmt.Errorf("%w: entry %d: %w", ErrCorrupt, i, err)
 		}
 		out[i] = merkle.LeafHash(b)
 	}

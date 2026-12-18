@@ -123,7 +123,7 @@ func (f *File) refresh(whole bool) error {
 		n := int64(len(f.entries) + len(added))
 		e, err := Decode(line)
 		if err != nil {
-			return fmt.Errorf("%w: %s line %d: %v", ErrCorrupt, f.path, n+1, err)
+			return fmt.Errorf("%w: %s line %d: %w", ErrCorrupt, f.path, n+1, err)
 		}
 		if e.Seq != n || e.Org != f.org {
 			return fmt.Errorf("%w: %s line %d has seq %d and org %q, want seq %d and org %q", ErrCorrupt, f.path, n+1, e.Seq, e.Org, n, f.org)

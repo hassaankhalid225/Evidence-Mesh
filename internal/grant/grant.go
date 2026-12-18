@@ -215,7 +215,7 @@ func (g Grant) check() error {
 		return errors.New("sha256 must be 64 lowercase hex characters")
 	}
 	norm, err := NormalizeRuns(g.Runs)
-	if err != nil && !(g.AuditLog && len(g.Runs) == 0) {
+	if err != nil && (!g.AuditLog || len(g.Runs) > 0) { // an audit-log grant may name no run
 		return errors.New(strings.TrimPrefix(err.Error(), "grant: "))
 	}
 	if g.Runs == nil {
@@ -336,7 +336,7 @@ type Request struct {
 // again. The file is rewritten atomically.
 func Add(path string, req Request) (Grant, string, error) {
 	runs, err := NormalizeRuns(req.Runs)
-	if err != nil && !(req.AuditLog && len(req.Runs) == 0) {
+	if err != nil && (!req.AuditLog || len(req.Runs) > 0) { // an audit-log grant may name no run
 		return Grant{}, "", err
 	}
 	if runs == nil {

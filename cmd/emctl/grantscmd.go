@@ -74,7 +74,8 @@ func cmdGrants(_ context.Context, args []string, stdout, stderr io.Writer) error
 			return usage(errors.New("give exactly one of --subject, --email and --token"))
 		}
 		norm, err := grant.NormalizeRuns(runs)
-		if err != nil && !(*auditLog && len(runs) == 0) {
+		// A grant with --audit-log may name no run; any other run list must normalise.
+		if err != nil && (!*auditLog || len(runs) > 0) {
 			return usage(err)
 		}
 		d, err := parseLifetime(*expires)
