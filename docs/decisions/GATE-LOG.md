@@ -110,3 +110,28 @@ stores, middleware and list API (ADR-0021 "How to reverse"). To D — submit eac
 public log instead of signing locally; the leaf format is unchanged, so existing exports still
 verify. Stored entries stay readable either way.
 
+## Delegated decision — Write API protections and permissions (ADR-0023) · 2026-12-18
+
+**Summary:** the first write endpoints (alert routes, auditor grants, fixture registration, a
+read-only roles view) for the web app's Settings and Administration (F-WEB-05, F-WEB-06,
+F-ADM-08, FR-FIX-04), with CSRF protection, idempotency keys (FR-API-03) and fail-closed audit
+entries carrying before/after hashes.
+
+**Options**
+| Option | Pros | Cons |
+|---|---|---|
+| A. Synchronizer CSRF token in `/me` + Origin check; reuse the PRD matrix's permissions | No PRD change; server-side sessions already exist; two CSRF layers (OWASP) | One extra header for the web client |
+| B. Signed double-submit cookie | Stateless | We are not stateless; another cookie and key |
+| C. New fine-grained permissions (`alerts:write`, …) | Finer control | Splits PRD matrix rows; needs a PRD change first |
+
+**Decision taken:** **A**. `alerts:admin` for routes, `auditors:grant` for grants,
+`scenarios:request` for fixture registration (ADR-0013 §7b), `users:admin` for the roles view.
+Idempotency keys in memory for 24 h (draft-ietf-httpapi-idempotency-key-header-09). The audit
+mechanism of ADR-0021 is unchanged and still provisional.
+
+**Founder should re-check:** whether "Manage subscriptions" should also cover reading routes
+(chosen: yes); whether `https` webhooks to private addresses should be refused (THREAT_MODEL
+R24); durable idempotency keys before server-side pack generation.
+
+**How to reverse:** remove a route from the route table, the OpenAPI document and ADR-0013 §7;
+the files keep working with `emctl` (ADR-0023 "How to reverse").
