@@ -63,6 +63,7 @@ type auditRecord struct {
 	route     string     // the matched route template ("" when none matched)
 	action    string
 	resources map[string]string
+	change    *auditlog.Change // set by a write handler (ADR-0023 §6)
 
 	// Set by the /auth handlers for sign-in and sign-out entries.
 	subject, email string
@@ -99,7 +100,28 @@ func (rec *auditRecord) matched(r *http.Request, pattern, action string) {
 		}
 		rec.resources = map[string]string{"runId": v}
 	}
+	// The names the write routes take (ADR-0023): an alert route, a grant, a fixture set and its
+	// version. A value is kept only in its expected form and when nothing in it looks like a
+	// credential; anything else is "(invalid)".
+	for _, k := range []string{"name", "version"} {
+		if !strings.Contains(pattern, "{"+k+"}") {
+			continue
+		}
+		v := r.PathValue(k)
+		if !auditNameRE.MatchString(v) || auditlog.SanitizeUserAgent(v) != v || tokenLikeRE.MatchString(v) {
+			v = "(invalid)"
+		}
+		if rec.resources == nil {
+			rec.resources = map[string]string{}
+		}
+		rec.resources[k] = v
+	}
 }
+
+var (
+	auditNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	tokenLikeRE = regexp.MustCompile(`(?i)^em[ta]_`)
+)
 
 // auditUnauthenticated records, for a request refused before it reached an organisation (no or a
 // bad credential), the route it would have matched: every organisation has the same route table,
@@ -152,6 +174,10 @@ func (rec *auditRecord) entry(status int) auditlog.Entry {
 	}
 	if rec.outcome != "" {
 		e.Outcome = rec.outcome
+	}
+	if rec.change != nil && status != 0 {
+		c := *rec.change
+		e.Change = &c
 	}
 	return e
 }

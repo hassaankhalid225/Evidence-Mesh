@@ -351,8 +351,14 @@ func TestContractSpecSelfConsistent(t *testing.T) {
 			t.Errorf("%s: missing or duplicate operationId %q", k, id)
 		}
 		ids[id] = true
-		if _, ok := op["responses"].(map[string]any)["200"]; !ok {
-			t.Errorf("%s: no 200 response", k)
+		// A success response: 200 for a read; a write may answer 201 Created or 204 No Content
+		// instead (ADR-0023).
+		resps := op["responses"].(map[string]any)
+		_, ok200 := resps["200"]
+		_, ok201 := resps["201"]
+		_, ok204 := resps["204"]
+		if method, _, _ := strings.Cut(k, " "); !ok200 && (method == http.MethodGet || (!ok201 && !ok204)) {
+			t.Errorf("%s: no success response", k)
 		}
 		// security is declared on every operation and matches what the server enforces: public
 		// operations have security: [] and no 401; the others list both schemes and declare 401.
@@ -844,15 +850,16 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		{sample{bad, rawAfter, 503}, []string{"If-None-Match", "*"}},
 		{sample{authed, rawBefore, 200}, bearer}, {sample{withRoles, rawAfter, 200}, reviewer},
 		{sample{withGrants, rawAfter, 403}, grantBearer}}
+	writes := writeSamples(t, ts, authed, alertsTok, withRoles, reviewer)
 	ops := sp.operations()
 	for key := range ops {
-		if len(samples[key]) == 0 {
+		if len(samples[key]) == 0 && !writes.has(key) {
 			t.Errorf("no contract samples for %s", key)
 		}
 		// Every protected operation answers 401 without credentials, on both kinds of server; a
 		// public one answers without them.
 		_, p, _ := strings.Cut(key, " ")
-		p = strings.ReplaceAll(p, "{runId}", ts.chat[1])
+		p = strings.NewReplacer("{runId}", ts.chat[1], "{name}", "x", "{version}", "1.0.0").Replace(p)
 		if isPublic(p) {
 			samples[key] = append(samples[key], sample{authed, p, 200}, sample{withOIDC, p, 200}, sample{withRoles, p, 200})
 		} else {
@@ -887,11 +894,14 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		etag := resp.Header.Get(headerETag)
 		headers, _ := sp.resolve(t, r.(map[string]any))["headers"].(map[string]any)
 		if decl, ok := headers[headerETag].(map[string]any); ok {
+			// A ResourceVersion tag (ADR-0023 §4) names the resource's state for If-Match; it is
+			// not a digest of the body.
+			version := decl["$ref"] == "#/components/headers/ResourceVersion"
 			schema := sp.resolve(t, decl)["schema"].(map[string]any)
 			for _, e := range sp.validate(t, schema, etag, label+" ETag") {
 				t.Error(e)
 			}
-			if resp.StatusCode == http.StatusOK && etag != etagOf(body) {
+			if resp.StatusCode == http.StatusOK && !version && etag != etagOf(body) {
 				t.Errorf("%s: ETag %s is not the SHA-256 of the body", label, etag)
 			}
 		} else if etag != "" {
@@ -906,9 +916,9 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		} else {
 			t.Errorf("%s %d: X-Request-Id is not declared for this response", label, resp.StatusCode)
 		}
-		if resp.StatusCode == http.StatusNotModified {
+		if resp.StatusCode == http.StatusNotModified || resp.StatusCode == http.StatusNoContent {
 			if len(body) != 0 || resp.Header.Get("Content-Type") != "" {
-				t.Errorf("%s: 304 with a body or a Content-Type", label)
+				t.Errorf("%s: %d with a body or a Content-Type", label, resp.StatusCode)
 			}
 			return
 		}
@@ -958,8 +968,9 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			t.Errorf("samples for %s, which is not in the spec", op)
 			continue
 		}
+		method, _, _ := strings.Cut(op, " ")
 		for _, smp := range list {
-			rec := do(t, smp.server, http.MethodGet, smp.path, smp.hdr...)
+			rec := do(t, smp.server, method, smp.path, smp.hdr...)
 			check(op, "("+smp.path+")", rec, smp.status)
 			if smp.status == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") != "Bearer" {
 				t.Errorf("%s (%s): 401 without WWW-Authenticate: Bearer", op, smp.path)
@@ -977,6 +988,20 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 					t.Errorf("%s (%s): 403 WWW-Authenticate %q, want %q (%s)", op, smp.path, got, wantAuth, p.Detail)
 				}
 			}
+		}
+	}
+	// The write and administration operations (ADR-0023), in order: each step may depend on
+	// the ones before it.
+	for _, st := range writes {
+		if ops[st.op] == nil {
+			t.Errorf("write samples for %s, which is not in the spec", st.op)
+			continue
+		}
+		method, _, _ := strings.Cut(st.op, " ")
+		rec := send(t, st.server, method, st.path, st.body, st.hdr...)
+		check(st.op, "("+st.label+")", rec, st.status)
+		if st.problem != "" && rec.Code == st.status {
+			problem(t, rec, st.status, st.problem)
 		}
 	}
 	// Errors outside the per-operation lists must match the operation's default response.
@@ -1096,4 +1121,105 @@ func etagOfGetH(t *testing.T, srv *Server, target string, hdr []string) []string
 		t.Fatalf("%s: no ETag", target)
 	}
 	return []string{"If-None-Match", tag}
+}
+
+// wstep is one request of the write contract samples: a method from op, a body and headers.
+type wstep struct {
+	op, label string
+	server    *Server
+	path      string
+	body      string
+	hdr       []string
+	status    int
+	problem   string // the problem type, when the step checks one
+}
+
+type wsteps []wstep
+
+func (ws wsteps) has(op string) bool {
+	for _, w := range ws {
+		if w.op == op {
+			return true
+		}
+	}
+	return false
+}
+
+// writeSamples are the contract samples of the write and administration operations (ADR-0023):
+// every success and the errors each one declares, on a copy of the store.
+func writeSamples(t *testing.T, ts *testStore, authed *Server, alertsTok string, withRoles *Server, reviewer []string) wsteps {
+	t.Helper()
+	e := newWriteEnv(t, &testStore{env: ts.env, root: copyStore(t, ts.root), chat: ts.chat, mail: ts.mail})
+	s := e.s
+	tok := bearerHdr(e.adminTok)
+	owner := writeSession(t, s, "owner")
+	analyst := writeSession(t, s, "analyst")
+	with := func(h []string, kv ...string) []string { return append(append([]string{}, h...), kv...) }
+	routes, ops, ops2 := "/api/v1/alerts/routes", "/api/v1/alerts/routes/ops", "/api/v1/alerts/routes/ops2"
+	route2 := strings.Replace(routeBody, `"name":"ops"`, `"name":"ops2"`, 1)
+	chatRoute := `{"name":"chat","chat":{"format":"slack","urlEnv":"EVIDENCEMESH_ALERT_NOT_SET"}}`
+	fixture := func(h string) string {
+		return `{"name":"sim-contract","version":"1.0.0","provider":"sim","evidenceType":"chat","sourceHash":"` + strings.Repeat(h, 64) +
+			`","expectedHash":"` + strings.Repeat("b", 64) + `"}`
+	}
+	grantBody := `{"name":"contract-grant","token":true,"runs":["` + ts.chat[1] + `"],"expiresInDays":7}`
+	const (
+		lr, cr, gr, ur, dr = "GET /api/v1/alerts/routes", "POST /api/v1/alerts/routes", "GET /api/v1/alerts/routes/{name}",
+			"PUT /api/v1/alerts/routes/{name}", "DELETE /api/v1/alerts/routes/{name}"
+		tr, lg, cg, rg, ro = "POST /api/v1/alerts/routes/{name}/test", "GET /api/v1/grants", "POST /api/v1/grants",
+			"POST /api/v1/grants/{name}/revoke", "GET /api/v1/admin/roles"
+		rf, gf = "POST /api/v1/fixtures", "GET /api/v1/fixtures/{name}/{version}"
+	)
+	return wsteps{
+		{op: lr, label: "empty", server: s, path: routes, hdr: tok, status: 200},
+		{op: lr, label: "not configured", server: authed, path: routes, hdr: bearerHdr(alertsTok), status: 404, problem: ProblemNotConfigured},
+		{op: lr, label: "query", server: s, path: routes + "?x=1", hdr: tok, status: 400},
+		{op: cr, label: "create", server: s, path: routes, body: routeBody, hdr: tok, status: 201},
+		{op: cr, label: "create chat", server: s, path: routes, body: chatRoute, hdr: tok, status: 201},
+		{op: cr, label: "taken", server: s, path: routes, body: routeBody, hdr: tok, status: 409, problem: ProblemConflict},
+		{op: cr, label: "invalid", server: s, path: routes, body: `{"name":"x"}`, hdr: tok, status: 400},
+		{op: cr, label: "unknown field", server: s, path: routes, body: `{"name":"x","url":"https://a.example"}`, hdr: tok, status: 400},
+		{op: cr, label: "media type", server: s, path: routes, body: routeBody, hdr: with(tok, "Content-Type", "text/plain"), status: 415,
+			problem: ProblemUnsupportedMediaType},
+		{op: cr, label: "session", server: s, path: routes, body: route2, hdr: with(owner, headerIdempotencyKey, `"k-1"`), status: 201},
+		{op: cr, label: "replay", server: s, path: routes, body: route2, hdr: with(owner, headerIdempotencyKey, `"k-1"`), status: 201},
+		{op: cr, label: "key reused", server: s, path: routes, body: chatRoute, hdr: with(owner, headerIdempotencyKey, `"k-1"`), status: 422,
+			problem: ProblemIdempotencyKeyReused},
+		{op: cr, label: "no CSRF token", server: s, path: routes, body: route2, hdr: owner[:2], status: 403, problem: ProblemCSRF},
+		{op: cr, label: "no routes file", server: authed, path: routes, body: routeBody, hdr: bearerHdr(alertsTok), status: 404},
+		{op: gr, label: "read", server: s, path: ops, hdr: tok, status: 200},
+		{op: gr, label: "unknown", server: s, path: routes + "/nope", hdr: tok, status: 404},
+		{op: ur, label: "no If-Match", server: s, path: ops, body: `{"match":{},"webhook":{}}`, hdr: tok, status: 428,
+			problem: ProblemPreconditionRequired},
+		{op: ur, label: "stale", server: s, path: ops, body: `{"match":{},"webhook":{}}`, hdr: with(tok, "If-Match", `"`+strings.Repeat("0", 64)+`"`),
+			status: 412, problem: ProblemPreconditionFailed},
+		{op: ur, label: "update", server: s, path: ops, body: `{"match":{"kinds":["drift"]},"webhook":{}}`, hdr: with(tok, "If-Match", "*"), status: 200},
+		{op: ur, label: "rename", server: s, path: ops, body: `{"name":"other","webhook":{}}`, hdr: with(tok, "If-Match", "*"), status: 400},
+		{op: ur, label: "unknown", server: s, path: routes + "/nope", body: `{"webhook":{}}`, hdr: with(tok, "If-Match", "*"), status: 404},
+		{op: tr, label: "no secret", server: s, path: ops + "/test", hdr: tok, status: 200},
+		{op: tr, label: "chat", server: s, path: routes + "/chat/test", hdr: tok, status: 200},
+		{op: tr, label: "unknown", server: s, path: routes + "/nope/test", hdr: tok, status: 404},
+		{op: dr, label: "no If-Match", server: s, path: ops2, hdr: tok, status: 428},
+		{op: dr, label: "delete", server: s, path: ops2, hdr: with(tok, "If-Match", "*"), status: 204},
+		{op: dr, label: "gone", server: s, path: ops2, hdr: with(tok, "If-Match", "*"), status: 404},
+		{op: lg, label: "list", server: s, path: "/api/v1/grants", hdr: owner, status: 200},
+		{op: lg, label: "not configured", server: withRoles, path: "/api/v1/grants", hdr: reviewer, status: 404, problem: ProblemNotConfigured},
+		{op: cg, label: "token", server: s, path: "/api/v1/grants", body: grantBody, hdr: with(owner, headerIdempotencyKey, "g-1"), status: 201},
+		{op: cg, label: "replay", server: s, path: "/api/v1/grants", body: grantBody, hdr: with(owner, headerIdempotencyKey, "g-1"), status: 201},
+		{op: cg, label: "taken", server: s, path: "/api/v1/grants", body: grantBody, hdr: owner, status: 409, problem: ProblemConflict},
+		{op: cg, label: "unknown run", server: s, path: "/api/v1/grants", body: `{"name":"g2","token":true,"runs":["run_` + strings.Repeat("0", 32) + `"]}`,
+			hdr: owner, status: 400},
+		{op: rg, label: "revoke", server: s, path: "/api/v1/grants/existing/revoke", hdr: owner, status: 200},
+		{op: rg, label: "again", server: s, path: "/api/v1/grants/existing/revoke", hdr: owner, status: 409, problem: ProblemConflict},
+		{op: rg, label: "unknown", server: s, path: "/api/v1/grants/nope/revoke", hdr: owner, status: 404},
+		{op: ro, label: "owner", server: s, path: "/api/v1/admin/roles", hdr: owner, status: 200},
+		{op: ro, label: "query", server: s, path: "/api/v1/admin/roles?x=1", hdr: owner, status: 400},
+		{op: rf, label: "register", server: s, path: "/api/v1/fixtures", body: fixture("a"), hdr: analyst, status: 201},
+		{op: rf, label: "unchanged", server: s, path: "/api/v1/fixtures", body: fixture("a"), hdr: analyst, status: 200},
+		{op: rf, label: "immutable", server: s, path: "/api/v1/fixtures", body: fixture("c"), hdr: analyst, status: 409, problem: ProblemImmutable},
+		{op: rf, label: "invalid", server: s, path: "/api/v1/fixtures", body: `{"name":"x"}`, hdr: analyst, status: 400},
+		{op: gf, label: "read", server: s, path: "/api/v1/fixtures/sim-contract/1.0.0", hdr: tok, status: 200},
+		{op: gf, label: "unknown", server: s, path: "/api/v1/fixtures/sim-contract/9.9.9", hdr: tok, status: 404},
+		{op: gf, label: "query", server: s, path: "/api/v1/fixtures/sim-contract/1.0.0?x=1", hdr: tok, status: 400},
+	}
 }

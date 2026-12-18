@@ -78,6 +78,8 @@ type identity struct {
 	name          string
 	tokenName     string
 	expiresAt     time.Time
+	// csrf is a session's CSRF token (ADR-0023 §1), shown by /me and required on every write.
+	csrf string
 	// Authorisation (ADR-0013), filled in by resolvePermissions.
 	scopes  []authz.Permission // token: its scopes
 	role    authz.Role         // session: the role from the roles file ("" when none)
@@ -100,6 +102,9 @@ type session struct {
 	subject, email, name string
 	emailVerified        bool // for email entries of the roles file
 	created, lastSeen    time.Time
+	// csrf is the session's CSRF token (synchronizer token pattern, ADR-0023 §1): random, made at
+	// sign-in, given to the web app by GET /api/v1/me and required in X-CSRF-Token on every write.
+	csrf string
 }
 
 func (s *session) expiry() time.Time {
@@ -377,7 +382,8 @@ func (s *Server) lookupSession(cookieValue string) *identity {
 		return nil
 	}
 	ss.lastSeen = now
-	return &identity{org: ss.org, method: "session", subject: ss.subject, email: ss.email, emailVerified: ss.emailVerified, name: ss.name, expiresAt: ss.expiry()}
+	return &identity{org: ss.org, method: "session", subject: ss.subject, email: ss.email, emailVerified: ss.emailVerified, name: ss.name,
+		expiresAt: ss.expiry(), csrf: ss.csrf}
 }
 
 func setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) {
@@ -579,6 +585,11 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 		s.log.Error("sign-in: random", "err", err)
 		return internalError()
 	}
+	csrf, err := oidc.RandomString(32)
+	if err != nil {
+		s.log.Error("sign-in: random", "err", err)
+		return internalError()
+	}
 	key, _ := sessionKey(id)
 	a := s.auth
 	a.mu.Lock()
@@ -600,7 +611,8 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 		s.log.Error("sign-in refused: session limit reached", "limit", MaxSessions)
 		return newProblem(http.StatusServiceUnavailable, ProblemBusy, "too many active sessions")
 	}
-	a.sessions[key] = &session{org: org, subject: claims.Subject, email: claims.Email, emailVerified: claims.EmailVerified, name: claims.Name, created: now, lastSeen: now}
+	a.sessions[key] = &session{org: org, subject: claims.Subject, email: claims.Email, emailVerified: claims.EmailVerified, name: claims.Name,
+		created: now, lastSeen: now, csrf: csrf}
 	a.mu.Unlock()
 	s.log.Info("sign-in succeeded", "subject", claims.Subject, "email", claims.Email, "rule", rule, "org", org)
 	if rec != nil {
@@ -655,6 +667,9 @@ func (s *orgServer) handleMe(w http.ResponseWriter, r *http.Request) *Problem {
 		Role: string(id.role), Permissions: authz.Sorted(id.perms)}
 	if id.method == "token" {
 		out.Scopes = authz.Sorted(id.scopes)
+	}
+	if id.method == "session" {
+		out.CSRFToken = id.csrf
 	}
 	if id.method == "grant" || (id.role == authz.ExternalAuditor && s.creds.grants != nil) {
 		// Only the caller's own active grants: what it may read, and until when.
