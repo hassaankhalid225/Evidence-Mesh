@@ -173,6 +173,9 @@ func newAllowList(o *OIDCOptions) (allowList, error) {
 		if s == "" {
 			return a, errors.New("api: allowed subject must not be empty")
 		}
+		if strings.HasPrefix(s, samlSubjectPrefix) {
+			return a, fmt.Errorf("api: allowed OIDC subject %q starts with %q, which names SAML sign-ins (ADR-0025)", s, samlSubjectPrefix)
+		}
 		a.subjects[s] = true
 	}
 	if len(a.emails)+len(a.domains)+len(a.subjects) == 0 {
@@ -569,6 +572,18 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 	if rec != nil {
 		// Who tried to sign in, for the entries below (refused or succeeded).
 		rec.authMethod, rec.subject, rec.email = auditlog.AuthNone, claims.Subject, claims.Email
+	}
+	// Subjects starting with "saml:" are SAML sign-ins (ADR-0025 §5): an OIDC sub of that form
+	// could otherwise match a roles-file or grant entry meant for a SAML NameID. Bare OIDC subs
+	// stay as they are, so existing roles files keep working.
+	if strings.HasPrefix(claims.Subject, samlSubjectPrefix) {
+		if rec != nil {
+			rec.outcome = auditlog.OutcomeRefused
+		}
+		s.log.Warn("sign-in refused", "reason", "the OIDC subject starts with \"saml:\", which names SAML sign-ins", "subject", claims.Subject)
+		clearCookie(w, loginCookie)
+		writePage(w, http.StatusForbidden, "Not allowed", "This account is not allowed to use this EvidenceMesh server. Ask its operator for access.", false)
+		return nil
 	}
 	rule, refusal := s.auth.allow.match(claims)
 	if rule == "" {
