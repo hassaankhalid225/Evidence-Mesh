@@ -72,7 +72,7 @@ func TestRoutesDeclarePermissions(t *testing.T) {
 			t.Errorf("%s %s: permission %q, want %q", r.Method, r.Pattern, r.Perm, want)
 		}
 	}
-	if len(s.routes) != 25 {
+	if len(s.routes) != 28 {
 		t.Errorf("%d routes; update this test and the route → permission table in ADR-0013 and API.md", len(s.routes))
 	}
 	h := func(http.ResponseWriter, *http.Request) *Problem { return nil }

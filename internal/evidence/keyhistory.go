@@ -128,6 +128,8 @@ type record struct {
 	at     time.Time
 	ev     KeyEvent
 	since  time.Time // parsed CompromisedSince
+	// payloadSHA256 is the SHA-256 of the signed payload (what the next event's prevHash names).
+	payloadSHA256 string
 }
 
 // EvaluateKeyHistory verifies a history file and computes each key's validity.
@@ -149,6 +151,43 @@ func EvaluateKeyHistory(data []byte, anchors map[string]ed25519.PublicKey, roots
 	h := evaluate(recs)
 	h.Root, h.Events, h.Head = root, len(recs), head
 	return h, nil
+}
+
+// KeyLogEntry is one event of a verified key history, as the publisher recorded it: its position
+// in the chain, the event, the key that signed it, its RFC 3161 time and the SHA-256 of its signed
+// payload (the chain link the next event names). Ignored is true when the event does not count
+// because its signer was not valid at that time (KeyHistory.Ignored).
+type KeyLogEntry struct {
+	Seq           int       `json:"seq"`
+	Event         KeyEvent  `json:"event"`
+	Signer        string    `json:"signer"`
+	At            time.Time `json:"at"`
+	PayloadSHA256 string    `json:"payloadSha256"`
+	Ignored       bool      `json:"ignored"`
+}
+
+// EvaluateKeyHistoryLog is EvaluateKeyHistory that also returns every event in chain order, for
+// a reader who wants to see the history rather than only its outcome (the key history page, PRD
+// F-EVD-10). The checks and the outcome are exactly EvaluateKeyHistory's: it calls the same
+// functions on the same bytes.
+func EvaluateKeyHistoryLog(data []byte, anchors map[string]ed25519.PublicKey, roots *x509.CertPool) (*KeyHistory, []KeyLogEntry, error) {
+	h, err := EvaluateKeyHistory(data, anchors, roots)
+	if err != nil {
+		return nil, nil, err
+	}
+	recs, _, err := checkKeyChain(data, roots)
+	if err != nil { // cannot happen: EvaluateKeyHistory ran the same check on the same bytes
+		return nil, nil, err
+	}
+	ignored := map[int]bool{}
+	for _, n := range h.Ignored {
+		ignored[n] = true
+	}
+	log := make([]KeyLogEntry, 0, len(recs))
+	for _, r := range recs {
+		log = append(log, KeyLogEntry{Seq: r.seq, Event: r.ev, Signer: r.signer, At: r.at, PayloadSHA256: r.payloadSHA256, Ignored: ignored[r.seq]})
+	}
+	return h, log, nil
 }
 
 // checkKeyChain parses the history and checks structure, chain links, signatures (each by a key
@@ -235,6 +274,7 @@ func checkKeyChain(data []byte, roots *x509.CertPool) ([]record, string, error) 
 		}
 		sum := sha256.Sum256(raw)
 		prev = hex.EncodeToString(sum[:])
+		r.payloadSHA256 = prev
 		recs = append(recs, r)
 		// A key added by this event can sign from the next event on.
 		if ev.Type == KeyAdd {
