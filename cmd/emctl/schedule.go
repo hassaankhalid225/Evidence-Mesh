@@ -147,6 +147,9 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		if al, err = newAlerter(*storeDir, alertCfg, stdout); err != nil {
 			return err
 		}
+		if wp != nil {
+			al.watchDir = wp.w.Dir // the watcher's failing sources are alerted too (FR-WAT-01)
+		}
 	}
 	persist := func() error {
 		if *workerOnly {
@@ -162,8 +165,11 @@ func cmdSchedule(ctx context.Context, args []string, stdout, stderr io.Writer) e
 				fmt.Fprintf(stdout, "alerts   not delivered (will retry): %v\n", err)
 			}
 		}
-		if wp != nil {
-			wp.maybePoll(ctx, clock.Now()) // best effort, like alerts: never stops collection
+		if wp != nil && wp.maybePoll(ctx, clock.Now()) && al != nil { // best effort, like alerts: never stops collection
+			// A source that started failing or recovered in this poll is an ops alert (FR-WAT-01).
+			if _, err := al.dispatchWatch(ctx); err != nil {
+				fmt.Fprintf(stdout, "alerts   watcher alerts not delivered (will retry): %v\n", err)
+			}
 		}
 		if *weeklyOut != "" {
 			maybeWeekly(ctx, *storeDir, *watchDir, *weeklyOut, clock.Now(), weeklyMail, stdout) // best effort too

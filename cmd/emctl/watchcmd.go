@@ -67,6 +67,10 @@ func cmdWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 			}
 		}
 		if failed > 0 {
+			// The start of each failure episode is in the source-event log once; `emctl alerts`
+			// (or `emctl schedule --alerts --watch-sources`) sends it as an ops alert (FR-WAT-01).
+			fmt.Fprintf(stdout, "failure episodes are recorded in %s; emctl alerts --watch-dir %s sends them as ops alerts\n",
+				watch.SourceEventLogPath(*dir), *dir)
 			return fmt.Errorf("%d source(s) could not be polled; the others were recorded", failed)
 		}
 		return nil
