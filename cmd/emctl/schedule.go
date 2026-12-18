@@ -398,6 +398,25 @@ func loadStreamSets(spec *scheduler.Spec) (map[string]*fixture.Set, error) {
 		owner[s.Metadata.Name] = st.Name
 		sets[st.Name] = s
 	}
+	// Canaries (PRD F-DRF-06) are small sets of the evidence type of the streams they guard.
+	for _, st := range spec.Streams {
+		if !st.Canary() {
+			continue
+		}
+		x, err := expandFor(sets[st.Name])
+		if err != nil {
+			return nil, fmt.Errorf("stream %s: %w", st.Name, err)
+		}
+		if len(x.Items) > scheduler.MaxCanaryItems {
+			return nil, fmt.Errorf("stream %s is a canary, but fixture set %s has %d items (at most %d: a canary is small so it can run often)",
+				st.Name, sets[st.Name].Metadata.Name, len(x.Items), scheduler.MaxCanaryItems)
+		}
+		for _, g := range st.CanaryFor {
+			if a, b := sets[st.Name].Metadata.EvidenceType, sets[g].Metadata.EvidenceType; a != b {
+				return nil, fmt.Errorf("stream %s is a canary for %s, but tests evidence type %s, not %s", st.Name, g, a, b)
+			}
+		}
+	}
 	return sets, nil
 }
 

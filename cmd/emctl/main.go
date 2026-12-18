@@ -3,8 +3,13 @@
 //	emctl version
 //	emctl keygen   --out DIR [--tsa-url URL]
 //	emctl keys     show|init|rotate|revoke|add-kms --dir DIR [...]
-//	emctl fixtures validate [--tenant-domain D] [--allow-number N] PATH... | schema
+//	emctl fixtures validate [--tenant-domain D] [--allow-number N] PATH... | expand [--out FILE] PATH | schema
 //	emctl fixtures register (--store DIR | --registry-dsn-env NAME) PATH... | list (--store DIR | --registry-dsn-env NAME) [--json]
+//	emctl seed     [--fixtures PATH] [--out DIR] [--drift PROFILE] [--tenant DIR] [--namespace NS | --rotate run|day|week|month] [--keep-namespaces N] [demo's signing, --store, --ledger, --path-b, --requirement-profile flags]
+//	emctl collect  [--out DIR]
+//	emctl reconcile [--out DIR]
+//	emctl run      (the flags of seed)
+//	emctl tenant   list|reset --tenant DIR [...]
 //	emctl demo     [--fixtures DIR] [--out DIR] [--drift PROFILE] [--key FILE | --kms-key KEY] [--tsa-url URL] [--ledger FILE | --store DIR]
 //	emctl defects  [--fixtures DIR] [--out DIR] [--trials N] [--min-rate 0.95]
 //	emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339]
@@ -57,6 +62,11 @@ func commands() []command {
 		{"fixtures", "validate, register or list fixture sets: emctl fixtures validate|register|list|schema", cmdFixtures},
 		{"profiles", "list simulated provider behaviour profiles (for demo --drift)", cmdProfiles},
 		{"demo", "offline end-to-end run: seed -> plan -> collect -> reconcile -> signed pack", cmdDemo},
+		{"seed", "step 1 of a run: seed fixture sets into the simulated tenant and sign each plan, into a run directory (--out)", cmdSeed},
+		{"collect", "step 2 of a run: read the seed back and collect every set of a seeded run directory (--out)", cmdCollect},
+		{"reconcile", "step 3 of a run: reconcile, seal and verify the signed packs of a collected run directory (--out)", cmdReconcile},
+		{"run", "seed, collect and reconcile (sign) in one go, through a run directory (--out); same flags as seed", cmdRun},
+		{"tenant", "list or reset the seed namespaces of a simulated tenant directory: emctl tenant list|reset", cmdTenant},
 		{"defects", "run the seeded defect suite and report detection metrics", cmdDefects},
 		{"schedule", "run test streams on a cadence into a run store, with confirmation re-collection", cmdSchedule},
 		{"bundle", "build a signed period Validation Evidence Pack from a run store (every run in the period)", cmdBundle},

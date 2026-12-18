@@ -19,8 +19,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BIN=${BIN:-bin}
-if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  archive '; then
-  make build >/dev/null # missing, or built before the archive command existed
+if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  archive ' || ! "$BIN/emctl" help 2>&1 | grep -q '^  tenant '; then
+  make build >/dev/null # missing, or built before the archive or tenant command existed
 fi
 WORK=$(mktemp -d)
 LOOPSERVE_PID=
@@ -40,11 +40,22 @@ keep() {
 
 step "1. Validate fixtures"
 "$BIN/emctl" fixtures validate fixtures/sim fixtures/m365 fixtures/slack fixtures/gmail \
-  fixtures/probes/sim fixtures/probes/m365 fixtures/probes/slack fixtures/probes/gmail
+  fixtures/probes/sim fixtures/probes/m365 fixtures/probes/slack fixtures/probes/gmail fixtures/canary
 
 step "2. Clean run (provider behaves as at seeding time)"
 "$BIN/emctl" demo --out "$WORK/clean"
 [[ "$(verdict_of "$WORK/clean")" == PASS ]] || fail "clean run did not PASS"
+
+step "2b. The same test one step at a time (F-CLI-01): seed -> collect -> reconcile, sharing a run directory"
+STEPS="$WORK/steps"
+"$BIN/emctl" seed --fixtures fixtures/sim/sim-mail-core.yaml --out "$STEPS" --drift page-off-by-one
+[[ -f "$STEPS/sim-mail-core/plan.dsse.json" && ! -f "$STEPS/sim-mail-core/manifest.json" ]] || fail "seed did not stop after the signed plan"
+if "$BIN/emctl" reconcile --out "$STEPS" 2>/dev/null; then fail "reconcile ran before collect"; fi
+"$BIN/emctl" collect --out "$STEPS"
+"$BIN/emctl" reconcile --out "$STEPS"
+[[ "$(verdict_of "$STEPS")" == FAIL ]] || fail "step-by-step run did not detect the page boundary loss"
+if "$BIN/emctl" collect --out "$STEPS" 2>/dev/null; then fail "a second collect of the same run was accepted"; fi
+"$BIN/emverify" --key "$STEPS/keys/signing-key.pub.pem" --tsa-root "$STEPS/dev-tsa-root.pem" "$STEPS/sim-mail-core" | tail -1
 
 step "3. Verify offline with independently supplied key and TSA root"
 KEY="$WORK/clean/keys/signing-key.pub.pem"

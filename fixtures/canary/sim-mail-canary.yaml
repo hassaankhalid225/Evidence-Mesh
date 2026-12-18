@@ -1,0 +1,53 @@
+# Canary for sim-mail-core (PRD F-DRF-06): a few items covering the behaviours most likely to
+# drift, small enough to run every hour. It does not replace the full set: see
+# docs/architecture/SCHEDULER.md §4.1 for how a canary relates to drift confirmation.
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: sim-mail-canary
+  version: 1.0.0
+  provider: sim
+  evidenceType: mail
+  description: Canary for sim-mail-core - attachment, deletion, move, DST timestamp and one full listing page.
+spec:
+  seed: 20261218
+  containers:
+    - { key: inbox, kind: mail.folder, name: Inbox }
+    - { key: archive, kind: mail.folder, name: Archive }
+  items:
+    - key: c-attachment
+      kind: mail.message
+      container: inbox
+      fields:
+        subject: Canary figures
+        body: "Canary body with an attachment.\r\nRegards"
+        from: alice@example.test
+        to: [bob@example.test]
+        sentAt: "2026-03-29T00:59:59.250Z"
+      children:
+        - key: c-att
+          kind: mail.attachment
+          fields: { name: canary.csv, contentType: text/csv, content: "q,rev\n1,100\n" }
+    - key: c-deleted
+      kind: mail.message
+      container: inbox
+      fields: { subject: Canary delete, body: Deleted after delivery., from: eve@example.test, to: [bob@example.test], sentAt: "2026-06-01T12:00:00Z" }
+      lifecycle:
+        - op: delete
+    - key: c-moved
+      kind: mail.message
+      container: inbox
+      fields: { subject: Canary move, body: Moved to Archive., from: frank@example.test, to: [bob@example.test], sentAt: "2026-06-02T08:00:00Z" }
+      lifecycle:
+        - op: move
+          to: archive
+  generators:
+    # One container holding exactly one full page (10 items at page size 10): a loss at the page
+    # boundary shows up here as it does in the full set.
+    - key: pe
+      kind: mail.message
+      containerKind: mail.folder
+      pageEdges: { pageSize: 10, offsets: [0] }
+      baseTime: "2026-05-01T09:00:00Z"
+      stepSeconds: 61
+      template: { subject: "Canary page {{index}}", body: "{{sentence}}", from: pager@example.test, sentAt: "{{time}}" }
