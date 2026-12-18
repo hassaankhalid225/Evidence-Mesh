@@ -66,6 +66,23 @@ audit as of `979dfd4` and are not re-counted; these rows moved:
   `POST` / `409 immutable` until the audit log exists); FR-FEED-02 not run through an external
   validator.
 
+- **Built (2026-12-18, Wave 1):** F-ADM-05 / FR-ADM-03 tamper-evident audit log (ADR-0021,
+  **provisional** until the patent-attorney review, OPEN_QUESTIONS 31); with it F-ADM-08 audit
+  entries per view and FR-API-04's audit entry; F-EVD-13 long-term archive re-timestamping
+  (ADR-0022, V21/P12); F-CLI-01 separate seed/collect/reconcile/run steps, canary and tenant reset;
+  F-WEB-02 raw JSON evidence and F-WEB-07 key history page; F-WAT-02 / FR-ALR-02 alert deep links;
+  F-FEED-03 vendor feed preview; F-REC-02 / FR-REC-01 recipe files (query and date range declared
+  but refused); FR-REC-03 page-token hashes; FR-ENG-05 registry fields (`lr-1.2.0`); FR-ENG-06
+  was already built (`rs-1.3.0`, V18), now tested across every behaviour profile.
+  **Partly built:** F-EVD-01 / FR-EVD-01 (`rs-1.7.0`: settle window, counts per container,
+  registry version, drift transitions; retention #16 needs live tenants, personnel #18 is a
+  founder decision); FR-EVD-06 clause tags for every plan and manifest field (not yet shown per
+  field in reports or written into packs).
+- **In progress (2026-12-18, Wave 2):** write endpoints and admin UI (F-WEB-05, F-WEB-06,
+  FR-API-03, FR-FIX-04 `409 immutable`, ADR-0023); server-side pack generation with a file or KMS
+  key (F-WEB-04, FR-WEB-04, ADR-0024); SAML SSO (F-ADM-02, ADR-0025); plan signed before seeding
+  and plan versioning (F-EVD-03, ADR-0026).
+
 ## 2. Feature rows (§8) that are not fully built
 
 | ID | What is missing | Buildable now? | Size |

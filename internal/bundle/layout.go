@@ -22,6 +22,9 @@ func PathAllowed(rel string) bool {
 	switch {
 	case len(parts) == 2 && parts[0] == evidence.DirKeys:
 		return strings.HasSuffix(parts[1], ".pub.pem")
+	case len(parts) == 2 && parts[0] == evidence.DirArchiveTimestamps:
+		// Archive timestamps added after sealing (ADR-0022); P12 checks numbering and pairing.
+		return evidence.IsArchiveTimestampPath(rel)
 	case len(parts) == 3 && parts[0] == DirRuns:
 		return runIDRE.MatchString(parts[1]) && evidence.PackPathAllowed(parts[2])
 	}

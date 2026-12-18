@@ -11,10 +11,13 @@
 #    - a mail drift that is still open (FAIL run on 12-16, suspected),
 #    and a change watcher directory polled from a local feed (two provider changes, one a drift
 #    candidate, linked to the chat drift issue).
-#    It also writes the public methodology and limitations pages (`emctl public`), opened from disk.
+#    It also writes the public methodology, limitations and key history pages (`emctl public`),
+#    opened from disk.
 # 3. Starts emserver on a free loopback port (no authentication: read permission only), and a
 #    second emserver over the same store with an External Auditor grants file only (ADR-0013 §4):
-#    `emctl grants new --token` grants one run, and the auditor test sends that token. A third
+#    `emctl grants new --token` grants one run, and the auditor test sends that token; a second
+#    grant token includes the audit log (`--audit-log`), which this server keeps in a file and
+#    signs exports of with the store's signing key (ADR-0021), and the audit log test sends it. A third
 #    emserver serves two organisations (`--orgs`, ADR-0018): "alpha" over the same store and watch
 #    directory, "beta" over a second, smaller store, each with its own API token file; the
 #    organisations test sends each organisation's token. Runs the Playwright tests in web/e2e
@@ -66,9 +69,6 @@ mkdir -p "$WORK/bin"
 CGO_ENABLED=0 go build -trimpath -tags webui -o "$WORK/bin/" ./cmd/emctl ./cmd/emserver ./cmd/emverify
 EMCTL=$WORK/bin/emctl
 
-echo "== public methodology and known-limitations pages (static files, F-WEB-08, ADR-0016)"
-"$EMCTL" public --out "$WORK/public" >/dev/null
-
 echo "== simulated store: daily runs 2026-12-09..16, a missed day, a resolved and an open drift"
 spec() { # $1 = file, $2 = chat profile, $3 = mail profile
   cat >"$1" <<YAML
@@ -101,6 +101,12 @@ sched "$WORK/mail-drift.yaml" 2026-12-16T09:20:00Z # mail FAIL, drift suspected 
 for want in '"to":"confirmed"' '"to":"resolved"' '"to":"suspected"' '"reason":"missed"'; do
   grep -q "$want" "$S/ledger.jsonl" || { echo "the e2e store has no $want entry" >&2; exit 1; }
 done
+
+echo "== public methodology, known-limitations and key history pages (static files, F-WEB-08, F-EVD-10, ADR-0016)"
+# The key history page shows the store's publisher history, checked against its root key and
+# development TSA root (emctl created all three with the store's first run).
+"$EMCTL" public --out "$WORK/public" --key-history "$S/keys/history.jsonl" --key "$S/keys/root-key.pub.pem" \
+  --tsa-root "$S/keys/dev-tsa-root.pem" >/dev/null
 
 echo "== change watcher: poll a local feed, link a change to the chat drift issue"
 mkdir -p "$WORK/feed"
@@ -156,7 +162,9 @@ echo "== auditor emserver: a grant token for one run (External Auditor grants, F
 mapfile -t E2E_RUNS < <(grep -o '"runId":"run_[0-9a-f]*"' "$S/ledger.jsonl" | cut -d'"' -f4 | awk '!seen[$0]++' | head -n 2)
 [[ ${#E2E_RUNS[@]} -eq 2 ]] || { echo "the e2e store has fewer than two runs" >&2; exit 1; }
 AUDITOR_TOKEN=$("$EMCTL" grants new --name e2e-auditor --file "$WORK/grants.jsonl" --token --run "${E2E_RUNS[0]}" --store "$S" 2>/dev/null)
-"$WORK/bin/emserver" --store "$S" --auditor-grants "$WORK/grants.jsonl" --addr 127.0.0.1:0 >"$WORK/emserver-auditor.log" 2>&1 &
+AUDIT_TOKEN=$("$EMCTL" grants new --name e2e-audit --file "$WORK/grants.jsonl" --token --audit-log 2>/dev/null)
+"$WORK/bin/emserver" --store "$S" --auditor-grants "$WORK/grants.jsonl" --audit-log "$WORK/audit/audit.jsonl" \
+  --audit-key "$S/keys/signing-key.pem" --addr 127.0.0.1:0 >"$WORK/emserver-auditor.log" 2>&1 &
 PIDS+=($!)
 AUDITOR_URL=$(wait_for_line "$WORK/emserver-auditor.log" 'addr=http://127\.0\.0\.1:[0-9]+' | cut -d= -f2)
 echo "auditor emserver at $AUDITOR_URL (grant for ${E2E_RUNS[0]})"
@@ -194,7 +202,7 @@ echo "== Playwright tests"
   cd web
   EM_E2E_BASE_URL=$BASE_URL EM_E2E_STORE=$S EM_E2E_EMVERIFY=$WORK/bin/emverify EM_E2E_PUBLIC_DIR=$WORK/public \
     EM_E2E_AUDITOR_URL=$AUDITOR_URL EM_E2E_AUDITOR_TOKEN=$AUDITOR_TOKEN EM_E2E_AUDITOR_RUN=${E2E_RUNS[0]} \
-    EM_E2E_AUDITOR_OTHER_RUN=${E2E_RUNS[1]} EM_E2E_ORGS_URL=$ORGS_URL EM_E2E_ALPHA_TOKEN=$ALPHA_TOKEN \
+    EM_E2E_AUDITOR_OTHER_RUN=${E2E_RUNS[1]} EM_E2E_AUDIT_TOKEN=$AUDIT_TOKEN EM_E2E_ORGS_URL=$ORGS_URL EM_E2E_ALPHA_TOKEN=$ALPHA_TOKEN \
     EM_E2E_BETA_TOKEN=$BETA_TOKEN EM_E2E_BETA_STORE=$BETA npx playwright test --trace off "${PW_ARGS[@]}"
 )
 echo "E2E OK"

@@ -85,11 +85,11 @@ func TestRepositoryPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pages, err := Build(mdoc, ldoc, reg)
+	pages, err := Build(mdoc, ldoc, reg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := Build(mdoc, ldoc, reg)
+	again, err := Build(mdoc, ldoc, reg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,8 @@ var (
 )
 
 // checkHTML applies the structural checks every public page must pass: language, one h1, unique
-// ids, in-page links that resolve, external links only https with rel=noopener noreferrer, no
+// ids, in-page links that resolve, links to the other public files (pages and the published key
+// history) by name, external links only https with rel=noopener noreferrer, no
 // script, a CSP whose style hash matches the page's only style element, column headers with
 // scope, a skip link to main.
 func checkHTML(t *testing.T, name, doc string) {
@@ -188,7 +189,7 @@ func checkHTML(t *testing.T, name, doc string) {
 			if !ids[href[1:]] {
 				bad("in-page link %q has no target", href)
 			}
-		case href == MethodologyFile || href == LimitationsFile:
+		case href == MethodologyFile || href == LimitationsFile || href == KeysFile || href == KeyHistoryFile:
 		case strings.HasPrefix(href, "https://"):
 			if !strings.Contains(m[2], `rel="noopener noreferrer"`) {
 				bad("external link %q without rel", href)

@@ -3,8 +3,13 @@
 //	emctl version
 //	emctl keygen   --out DIR [--tsa-url URL]
 //	emctl keys     show|init|rotate|revoke|add-kms --dir DIR [...]
-//	emctl fixtures validate [--tenant-domain D] [--allow-number N] PATH... | schema
+//	emctl fixtures validate [--tenant-domain D] [--allow-number N] PATH... | expand [--out FILE] PATH | schema
 //	emctl fixtures register (--store DIR | --registry-dsn-env NAME) PATH... | list (--store DIR | --registry-dsn-env NAME) [--json]
+//	emctl seed     [--fixtures PATH] [--out DIR] [--drift PROFILE] [--tenant DIR] [--namespace NS | --rotate run|day|week|month] [--keep-namespaces N] [demo's signing, --store, --ledger, --path-b, --requirement-profile flags]
+//	emctl collect  [--out DIR]
+//	emctl reconcile [--out DIR]
+//	emctl run      (the flags of seed)
+//	emctl tenant   list|reset --tenant DIR [...]
 //	emctl demo     [--fixtures DIR] [--out DIR] [--drift PROFILE] [--key FILE | --kms-key KEY] [--tsa-url URL] [--ledger FILE | --store DIR]
 //	emctl defects  [--fixtures DIR] [--out DIR] [--trials N] [--min-rate 0.95]
 //	emctl schedule --spec FILE --store DIR [--once | --until DURATION] [--now RFC3339]
@@ -15,17 +20,19 @@
 //	emctl watch    poll|list|suggest|link|feed [...]
 //	emctl weekly   [--store DIR | --ledger FILE] [--week YYYY-Www] [--watch-dir DIR] [--out DIR]
 //	emctl tokens   new --name NAME --file FILE | list --file FILE | revoke --name NAME --file FILE
-//	emctl grants   new --name NAME --file FILE --run ID... (--subject S | --email E | --token) [--expires 30d] [--store DIR] | list --file FILE | revoke --name NAME --file FILE
+//	emctl grants   new --name NAME --file FILE [--run ID]... [--audit-log] (--subject S | --email E | --token) [--expires 30d] [--store DIR] | list --file FILE | revoke --name NAME --file FILE
+//	emctl audit    head|export (--log FILE | --dsn-env NAME) [--org ID] (--key FILE | --kms-key KEY) [--out FILE] | verify --key PUB.pem [--previous F] FILE | consistency --key PUB.pem OLD NEW
 //	emctl orgs     check --config FILE
 //	emctl drift    [--ledger FILE]
 //	emctl profiles
 //	emctl report   --pack DIR | --period DIR [--previous DIR] [--heads FILE] [--format html|json] [--out FILE] [--pdf] [--key PUB.pem] [--tsa-root ROOT.pem] [--key-history FILE] [--as-of RFC3339]
 //	emctl proof    --pack DIR|ZIP (--item KEY | --provider-id ID | --index N)... [--tree collection|ground-truth] [--out FILE] [--key PUB.pem] [--tsa-root ROOT.pem] [--key-history FILE]
+//	emctl archive  renew PACK (--tsa-url URL | --dev-tsa DIR) [--key PUB.pem] [--tsa-root ROOT.pem]... | status PACK [--tsa-root ROOT.pem]... [--json]
 //	emctl rules    [--write docs/architecture/RULES.md]
 //	emctl limitations [--json | --write docs/methodology/LIMITATIONS.md]
 //	emctl probe    caps [--coverage] [--provider sim] [--drift PROFILE] [--root DIR] [--json]
 //	emctl changelog [--store DIR | --ledger FILE] [--watch-dir DIR] [--out DIR] [--delay 168h] [--as-of RFC3339] [--site-url URL]
-//	emctl public   [--docs DIR] [--out DIR]
+//	emctl public   [--docs DIR] [--out DIR] [--key-history FILE --key ROOT.pub.pem --tsa-root PEM]
 //	emctl templates --out DIR [--pack DIR]... [--period DIR] [--stream S --signature SIG [--store DIR | --ledger FILE]] [--watch-dir DIR [--change-id ID]...]
 //	emctl changeevent (--store DIR | --ledger FILE) --stream S --signature SIG [--watch-dir DIR] [--out DIR]
 //
@@ -56,6 +63,11 @@ func commands() []command {
 		{"fixtures", "validate, register or list fixture sets: emctl fixtures validate|register|list|schema", cmdFixtures},
 		{"profiles", "list simulated provider behaviour profiles (for demo --drift)", cmdProfiles},
 		{"demo", "offline end-to-end run: seed -> plan -> collect -> reconcile -> signed pack", cmdDemo},
+		{"seed", "step 1 of a run: seed fixture sets into the simulated tenant and sign each plan, into a run directory (--out)", cmdSeed},
+		{"collect", "step 2 of a run: read the seed back and collect every set of a seeded run directory (--out)", cmdCollect},
+		{"reconcile", "step 3 of a run: reconcile, seal and verify the signed packs of a collected run directory (--out)", cmdReconcile},
+		{"run", "seed, collect and reconcile (sign) in one go, through a run directory (--out); same flags as seed", cmdRun},
+		{"tenant", "list or reset the seed namespaces of a simulated tenant directory: emctl tenant list|reset", cmdTenant},
 		{"defects", "run the seeded defect suite and report detection metrics", cmdDefects},
 		{"schedule", "run test streams on a cadence into a run store, with confirmation re-collection", cmdSchedule},
 		{"bundle", "build a signed period Validation Evidence Pack from a run store (every run in the period)", cmdBundle},
@@ -65,15 +77,18 @@ func commands() []command {
 		{"weekly", "write the Weekly Drift Report (HTML, JSON and PDF) for an ISO week from a verified ledger and change log", cmdWeekly},
 		{"tokens", "create, list or revoke API tokens for emserver --api-tokens (the file holds hashes; a token is shown once)", cmdTokens},
 		{"grants", "create, list or revoke External Auditor grants for emserver --auditor-grants: named runs, read-only, until an expiry", cmdGrants},
+		{"audit", "emserver's tamper-evident audit log (ADR-0021): sign a tree head or export now, verify an export, prove one export extends another", cmdAudit},
 		{"orgs", "check an organisations file for emserver --orgs: separate stores and credential files, no token in two organisations", cmdOrgs},
 		{"drift", "verify a drift ledger and list open drift issues (--ledger FILE)", cmdDrift},
 		{"report", "render an HTML validation report from a verified run pack (--pack) or period pack (--period); --pdf also writes it as PDF; --format json writes a period report as JSON", cmdReport},
+		{"archive", "long-term archive: add an RFC 3161 archive timestamp over a pack and its earlier timestamps (renew), or check the chain and when renewal is due (status)", cmdArchive},
 		{"proof", "export the inclusion proof of one item of a verified run pack, for `emverify --proof` (the other items are not disclosed)", cmdProof},
 		{"rules", "print the reconciliation rule catalogue (--write FILE updates RULES.md)", cmdRules},
+		{"recipes", "list, show or validate collection recipe documents (recipe/v1), or print their JSON Schema", cmdRecipes},
 		{"limitations", "print the known-limitations registry (--json, or --write FILE updates LIMITATIONS.md)", cmdLimitations},
 		{"probe", "silent-cap probes: run the simulator's (probe caps), or check that every registry cap has a probe (probe caps --coverage)", cmdProbe},
 		{"changelog", "write the public provider changelog (HTML, JSON and its JSON Feed / RSS feeds): confirmed, person-attributed drift after a publication delay", cmdChangelog},
-		{"public", "write the public methodology and known-limitations pages (static HTML, F-WEB-08); publishing them is the founder's decision", cmdPublic},
+		{"public", "write the public methodology and known-limitations pages, and optionally the publisher key history page (static HTML, F-WEB-08, F-EVD-10); publishing them is the founder's decision", cmdPublic},
 		{"templates", "write the customer templates (DOCX + Markdown), pre-filled with facts from verified packs, to be completed and signed by the customer", cmdTemplates},
 		{"changeevent", "write the Change Event of one drift issue (JSON + HTML) from a verified ledger and run packs, for the customer's impact assessment", cmdChangeEvent},
 	}

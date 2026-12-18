@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 	"github.com/hassaankhalid225/evidence-mesh/internal/report"
@@ -356,7 +357,7 @@ func (s *orgServer) handleRun(w http.ResponseWriter, r *http.Request) *Problem {
 	}
 	defer release()
 	dir := s.store.RunDir(run.RunID)
-	out := RunDetail{Ledger: snap.state, Run: run, Pack: s.packState(dir, run), Trust: src}
+	out := RunDetail{Ledger: snap.state, Run: run, Pack: s.packState(dir, run), Trust: src, Drift: runDrift(snap.ledger, run.Seq)}
 	// The verifier's outcome is data: a pack that fails verification is a 200 response whose
 	// verification.ok is false and whose checks say what failed.
 	rep := evidence.Verify(dir, opts)
@@ -372,6 +373,35 @@ func (s *orgServer) handleRun(w http.ResponseWriter, r *http.Request) *Problem {
 		out.Manifest = manifestSummary(m)
 	}
 	return writeJSON(w, out)
+}
+
+// runDrift lists the signatures of the ledger entry with this sequence number: those its run
+// observed and those its events changed, sorted by signature.
+func runDrift(l *drift.Ledger, seq int) []RunDrift {
+	out := []RunDrift{}
+	for _, e := range l.Entries {
+		if e.Seq != seq {
+			continue
+		}
+		by := map[string]*RunDrift{}
+		for _, sig := range e.Observation.Signatures {
+			by[sig] = &RunDrift{Signature: sig, Rule: e.Observation.Rules[sig], Seen: true}
+		}
+		for _, ev := range e.Events {
+			d := by[ev.Signature]
+			if d == nil {
+				d = &RunDrift{Signature: ev.Signature, Rule: ev.Rule}
+				by[ev.Signature] = d
+			}
+			d.Transition = &RunTransition{From: string(ev.From), To: string(ev.To)}
+		}
+		for _, d := range by {
+			out = append(out, *d)
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Signature < out[j].Signature })
+		break
+	}
+	return out
 }
 
 func manifestSummary(m *evidence.Manifest) *ManifestSummary {

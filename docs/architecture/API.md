@@ -87,7 +87,16 @@ after authentication and before the handler. `api.New` refuses a route without a
 | `GET /api/v1/health`, `GET /api/v1/openapi.yaml`, `/auth/*`, web app files | public |
 | `GET /api/v1/me` | any authenticated caller |
 | `GET /api/v1/alerts/deliveries` | `alerts:admin` |
+| `GET /api/v1/audit`, `GET /api/v1/audit/export` | `audit:read` |
+| `GET /api/v1/feed.atom`, `/feed.json`, `/feed.rss` | `feed:read` (implied by `read`) |
+| `GET /api/v1/vendor-feed.json` | `feed:vendor` (and `emserver --vendor-feed`) |
 | every other route in the table below | `read` |
+
+The drift feeds need `feed:read`, which `read` implies (`authz.Expand`): every caller that reads
+drift reads the feeds, and a token with only `feed:read` reads the feeds and nothing else (the
+token for a feed reader). The vendor feed preview needs `feed:vendor`, never implied and never
+held by an unauthenticated caller; `docs/architecture/FEEDS.md` lists every field of the public,
+authenticated and vendor feeds.
 
 `GET /api/v1/drift/issues/change-event` needs `read`, not `pack:generate`, although the PRD
 matrix row is "Generate packs / export Change Events": the export renders data a reader already
@@ -100,21 +109,24 @@ without authentication (callers have `read` only) answers it with 403; use
 `emctl alerts history` there.
 
 The permissions are fixed, one per row of the PRD's RBAC matrix (§9.11):
-- `read` and `alerts:admin` are in use;
-- `pack:generate`, `scenarios:request`, `auditors:grant`, `users:admin`, `audit:read` and
-  `billing:admin` are reserved for the write endpoints to come.
+- `read`, `alerts:admin`, `audit:read`, `feed:read` and `feed:vendor` are in use;
+- `pack:generate`, `scenarios:request`, `auditors:grant`, `users:admin` and `billing:admin` are
+  reserved for the write endpoints to come.
 
 Who has what:
-- **API token:** its scopes, a subset of `read`, `pack:generate` and `alerts:admin`, set with
-  `emctl tokens new --scope` (repeatable). A token without `--scope`, and every token line written
-  before scopes existed, has exactly `read`.
+- **API token:** its scopes, a subset of `read`, `pack:generate`, `alerts:admin`, `feed:read` and
+  `feed:vendor`, set with `emctl tokens new --scope` (repeatable), plus what they imply (`read`
+  implies `feed:read`). A token without `--scope`, and every token line written before scopes
+  existed, has `read` (and so `feed:read`).
+- **No authentication configured (loopback):** `read` and `feed:read`.
 - **Signed-in person with `--roles`:** the permissions of their role (Owner, Admin, Quality
   Reviewer, Analyst, Viewer, External Auditor; the table is in ADR-0013 §2).
   - A person the roles file does not name has none.
   - So does every person while the file is unreadable or invalid (fail closed).
   - `External Auditor` has none; an active grant opens the runs it names (below).
 - **Signed-in person without `--roles`:** `read`, as before.
-- **Grant token (`ema_…`):** none; the runs its grant names (below).
+- **Grant token (`ema_…`):** none; the runs its grant names (below), and `audit:read` when the
+  grant was made with `--audit-log`.
 - **No authentication configured:** `read` only. Write permissions are never granted to an
   unauthenticated caller.
 
@@ -134,12 +146,14 @@ A grant lets one auditor read only the runs it names, until it expires. It gives
 |---|---|
 | `GET /api/v1/runs/{runId}`, `/report`, `/report.pdf`, `/pack` | yes, for a `runId` an active grant names |
 | `GET /api/v1/me` | yes (lists the caller's active grants) |
+| `GET /api/v1/audit`, `GET /api/v1/audit/export` | only with an active grant made with `emctl grants new --audit-log` (it gives `audit:read`) |
 | every other route | no: `403` |
 
 - **Holder:** a signed-in person whose role is `External Auditor` (matched by subject, or by a
   verified email address), or a grant token sent as `Authorization: Bearer ema_…`.
 - **Written on the server host** with `emctl grants new|list|revoke` (no HTTP route; write
-  endpoints wait for CSRF protection, idempotency keys and the audit log).
+  endpoints wait for CSRF protection and idempotency keys). `--audit-log` adds the
+  organisation's audit log to a grant; a grant may name no run when it has `--audit-log`.
 - **Expiry:**
   - every grant expires: 30 days by default, at most 365;
   - expiry and revocation are checked on every request;
@@ -148,8 +162,8 @@ A grant lets one auditor read only the runs it names, until it expires. It gives
 - **Token storage:** the file holds token hashes only, compared in constant time; token values
   are never logged.
 - **Logging:** each request a grant opens is logged as `auditor grant used` (grant, subject,
-  run, path). This is not the tamper-evident audit entry per view that FR-ADM-05 asks for: that
-  needs the audit log (FR-ADM-03) and is not built.
+  run, path), and every request of a grant holder, opened or refused, is an entry in the
+  organisation's tamper-evident audit log (see "Audit log" below; FR-ADM-05).
 - **Not grantable:** period packs, since the server stores none (ADR-0012 slice 2), and the pack
   preview lists every stream of the ledger.
 - **What else a holder sees:** the run detail's `ledger` block (entry count and head hash of
@@ -210,26 +224,97 @@ or giving `--orgs` with no authentication or with `--no-auth-behind-proxy`, is a
   and sign-in limits, the verification slots, the log stream and the operating-system user.
   Use one `emserver` per organisation where that is not acceptable (THREAT_MODEL §3.8d).
 
+## Audit log (ADR-0021, FR-ADM-03, F-ADM-05)
+
+Every request is recorded as one entry in an append-only, tamper-evident audit log per
+organisation (`internal/auditlog`, wired in `internal/api/audit.go`). ADR-0021 records the
+mechanism and that it is **provisional, pending the founder's patent-attorney review before
+public launch**.
+
+- **What an entry says** (`AuditEntry` in `openapi.yaml`): its sequence number and time, the
+  organisation, who (`authMethod` session/token/grant/none, `subject`, `email`, `role`), what
+  (`action` such as `run.read`, `audit.export`, `auth.sign-in`; `method`; the route template;
+  `resources`, the run ID in the path), from where (the peer address the server saw, and a
+  truncated, sanitised User-Agent), the result (`status`, `outcome`) and the request ID.
+- **Never recorded:** request bodies, query strings, headers other than the sanitised
+  User-Agent, cookies, tokens, codes or secrets. A filter in a query string is therefore not in
+  the entry; the route and the outcome are.
+- **What is recorded:** every API request, refused ones included (401 with the route and run
+  ID, 403, 400, 404/405 as `not-found`, 429, the Host check's 403 as `request.host-refused`),
+  sign-in (`auth.sign-in`: `ok`, `refused` by the allow-list or roles, `failed`), the start of a
+  sign-in (`auth.login`) and sign-out. Not recorded: `GET /api/v1/health` and the web app's
+  static files.
+- **Outcomes:** `ok`, `unauthenticated`, `denied`, `not-found`, `rate-limited`,
+  `client-error`, `error`, `started`, `refused`, `failed`.
+- **Which log:** the organisation the credential belongs to (ADR-0018). A request refused
+  before an organisation is known goes to the server's log: on a single-store server that is the
+  organisation's log; with `--orgs` it is a separate log (organisation `_server`) that no API
+  route serves (`emctl audit --org _server`).
+- **Fail closed:** a request with a method other than `GET`/`HEAD`, and every audit log
+  request, first writes an entry with outcome `started`; when that write fails the request is
+  refused with `503 audit-unavailable` and the handler never runs. Sign-out is never refused. A
+  read's entry is written after the response; when that write fails the read was already
+  served and the failure is logged as an error (a gap the log itself cannot show).
+- **The tree:** each entry's RFC 8785 canonical JSON is a leaf of an RFC 6962 Merkle tree
+  (`internal/merkle`). A tree head (organisation, size, root, time, key ID) is signed in a DSSE
+  envelope **on demand only**: on export, `emctl audit head|export`. There are no
+  fixed-interval commitments, no chain of heads and no blockchain.
+
+| Method and path | What it returns |
+|---|---|
+| `GET /api/v1/audit?subject=&action=&outcome=&from=&to=&limit=&cursor=` | The organisation's entries, newest first: `{organisation, treeSize, entries, nextCursor?, signing}`. `subject` exact; `action` exact or a prefix ending in `.` (`run.`); `outcome` one of the outcomes above; `from`/`to` RFC 3339 times; `limit` 1–500, default 100; `cursor` is the `nextCursor` of the previous page. `signing` says whether this server can sign an export. |
+| `GET /api/v1/audit/export` | The whole log (`audit-export/v1`): every entry with a tree head signed now over exactly those entries. Attachment `audit-<org>-<entries>.json`. The export's own `started` entry is in it. `503 audit-unavailable` without an audit signing key. |
+
+Both need `audit:read`: Owner, Admin and Quality Reviewer (ADR-0013 §2), and an External
+Auditor grant made with `--audit-log`. API tokens cannot have it.
+
+**emserver flags:**
+- `--audit-log FILE` keeps the log in an append-only JSON Lines file (fsync per entry; appends
+  take an exclusive file lock, so `emctl audit` and several processes can share the file). With `--orgs` it is the server's own log, and each organisation
+  names its log in the organisations file (`"auditLog": "acme/audit.jsonl"`).
+- `--audit-dsn-env NAME` keeps every log in PostgreSQL instead (the connection string is read
+  from the environment variable; the table refuses UPDATE, DELETE and TRUNCATE by trigger).
+- Without either the log is in memory (at most 100 000 entries; lost on restart; a warning at
+  start).
+- `--audit-key KEY.pem` (Ed25519) or `--audit-kms-key KEY` (AWS KMS) signs tree heads; without
+  one, exports answer 503.
+
+**Checking it offline:**
+- `emverify audit --key PUB.pem [--key-history FILE] [--previous EARLIER] [--json] FILE`
+  verifies an export or a head: A01 format, A02 entries well formed and in order, A03 tree head
+  signature, A04 key valid at the issue time, A05 entries hash to the signed root, A06 every
+  entry's inclusion proof, A07 (with `--previous`) the RFC 6962 consistency proof from the
+  earlier head. An edited, deleted, reordered or truncated entry, or a head signed by another
+  key, fails. Exit 0 pass, 1 fail, 2 usage.
+- `emctl audit head|export|verify|consistency` is the operator side (sign a head now, export,
+  verify, prove that a later export extends an earlier one).
+- **What it does not prove:** an operator who controls the log and the key can rewrite the
+  whole log and sign a new head; only a head published earlier, kept elsewhere and checked with
+  `--previous`, shows that. The head's time is the signer's clock (no RFC 3161 token).
+
 ## Endpoints
 
 | Method and path | What it returns |
 |---|---|
 | `GET /api/v1/health` | `{status, version, api}`. Does not read the store. |
 | `GET /api/v1/openapi.yaml` | The OpenAPI document (`application/yaml`). |
-| `GET /api/v1/me` | The caller: `{method: "session", subject, email?, name?, expiresAt, role?, permissions, grants?}` for a signed-in person (`role` from the roles file; `grants` for an External Auditor on a server with a grants file), `{method: "token", subject: "token:<name>", tokenName, scopes, permissions}` for an API token, `{method: "grant", subject: "grant:<name>", grantName, expiresAt, grants, permissions: []}` for an External Auditor grant token, `{method: "none", permissions: ["read"]}` when the server has no authentication configured. Each `grants` entry is `{name, runs, expiresAt}`. Needs no permission, so a caller refused elsewhere can see why. |
+| `GET /api/v1/me` | The caller: `{method: "session", subject, email?, name?, expiresAt, role?, permissions, grants?}` for a signed-in person (`role` from the roles file; `grants` for an External Auditor on a server with a grants file), `{method: "token", subject: "token:<name>", tokenName, scopes, permissions}` for an API token, `{method: "grant", subject: "grant:<name>", grantName, expiresAt, grants, permissions: []}` for an External Auditor grant token, `{method: "none", permissions: ["read", "feed:read"]}` when the server has no authentication configured. Each `grants` entry is `{name, runs, expiresAt}`. Needs no permission, so a caller refused elsewhere can see why. |
 | `GET /api/v1/streams` | Per stream: run count, PASS/WARN/FAIL/INCONCLUSIVE counts (SEED_INCOMPLETE runs are counted as inconclusive), first run time, last run (ID, time, verdict), last PASS run (`lastPass`, null when the stream never passed), open drift issues, gap slots. Sorted by stream. |
 | `GET /api/v1/runs?stream=&verdict=&from=&to=&q=&limit=&cursor=` | Runs from the ledger, newest first; `verdict` is one of PASS, WARN, FAIL, INCONCLUSIVE, SEED_INCOMPLETE (manifest time, then run ID, descending). `q` searches every run in the ledger, not one page: a run matches when each whitespace-separated word of `q` is a substring of its run ID or its stream, ignoring case (the web app's table search rule); at most 200 bytes, blank = no search; it combines with the other filters and with the cursor and leaves the order unchanged. The handler already scans the verified ledger's runs for the other filters, so the search needs no index. `limit` 1–200, default 50. Opaque cursor (base64url of the last run's time and ID); a page starts strictly after it, so runs recorded later never shift a page. |
-| `GET /api/v1/runs/{runId}` | The ledger record, the pack on disk compared with the ledger's manifest hash, a summary of the signed manifest (including `seedCheck`: seeded items read back, verified, and the keys of those missing or mismatched; null when no seed verification was performed; `criteriaAssessment`: the outcome, counts and IDs of the per-assertion acceptance criteria not met, null when the plan pre-registers none; `build`: the sealing binary's module, Go version, build settings, executable SHA-256 and dependency modules; `tsaIdentity`: the TSA signing certificate and policy seen in `plan.tsr`, both null for packs sealed before they were recorded; `dualPath`: for a dual official-path run (ADR-0017, rule set `rs-1.5.0`), each path's recipe, method, verdict, counts, findings by rule and drift signatures outside documented limitations, and the cross-path comparison (items in both, only in A, only in B, values compared, disagreements, verdict, XPATH signatures), null for a single-path run; and `configurationComponents`: every configuration fingerprint component (PRD FR-EVD-04) with its SHA-256 and, when `described` is true, the readable value it hashes (`detail`, shown only when its canonical JSON hashes to the recorded component hash; a component this server does not know is listed by name and hash with `described: false`), in the engine's order and then by name), and the verifier's full check list (same checks as `emverify`), computed on this request. The web app compares two runs from these (`/runs/compare`). |
+| `GET /api/v1/runs/{runId}` | The ledger record, the pack on disk compared with the ledger's manifest hash, a summary of the signed manifest (including `seedCheck`: seeded items read back, verified, and the keys of those missing or mismatched; null when no seed verification was performed; `criteriaAssessment`: the outcome, counts and IDs of the per-assertion acceptance criteria not met, null when the plan pre-registers none; `build`: the sealing binary's module, Go version, build settings, executable SHA-256 and dependency modules; `tsaIdentity`: the TSA signing certificate and policy seen in `plan.tsr`, both null for packs sealed before they were recorded; `dualPath`: for a dual official-path run (ADR-0017, rule set `rs-1.5.0`), each path's recipe, method, verdict, counts, findings by rule and drift signatures outside documented limitations, and the cross-path comparison (items in both, only in A, only in B, values compared, disagreements, verdict, XPATH signatures), null for a single-path run; and `configurationComponents`: every configuration fingerprint component (PRD FR-EVD-04) with its SHA-256 and, when `described` is true, the readable value it hashes (`detail`, shown only when its canonical JSON hashes to the recorded component hash; a component this server does not know is listed by name and hash with `described: false`), in the engine's order and then by name), and the verifier's full check list (same checks as `emverify`), computed on this request; and `drift`: what this run's own ledger entry recorded about drift, by signature (sorted): the rule, whether the run's findings have the signature (`seen`), and the transition the entry made (`from`/`to`, null when none). Only this run's entry is read, so an External Auditor grant for the run sees nothing of other runs. The web app compares two runs from these (`/runs/compare`) and links each signature to its drift issue. |
 | `GET /api/v1/runs/{runId}/report` | The HTML Validation Evidence Report (`report.Build` + `RenderHTML`, as `emctl report --pack`). |
 | `GET /api/v1/runs/{runId}/report.pdf` | The same report as PDF (`report.RenderPDF`, ADR-0011), same data and same gate. Attachment. See "Downloads" below. |
 | `GET /api/v1/runs/{runId}/pack` | The run's sealed evidence pack as a deterministic ZIP, only when it matches the ledger and verifies on this request. Attachment. See "Downloads" below. |
 | `GET /api/v1/drift/events?stream=&limit=&cursor=` | Drift status transitions in ledger order, each with its ledger entry number. Paginated (see below). |
 | `GET /api/v1/drift/issues?status=&stream=&limit=&cursor=` | Tracked issues, by stream then signature; `status` is `open` (default: suspected, confirmed or flaky), `all`, `suspected`, `confirmed`, `flaky` or `resolved`. Paginated (see below). |
 | `GET /api/v1/drift/issues/detail?stream=&signature=` | One drift issue in detail (PRD F-WEB-02, UJ-2): the issue as listed, its status transitions, open since / resolved at, the rule's description from the rule catalogue, the findings of its signature in the first and last runs that saw it, the affected item's canonical record before (last PASS run before the issue first appeared) and after (first run that saw it), and the configuration fingerprints of those two runs. Query parameters, because signatures contain `|` and streams `/`. See "Drift issue detail" below. |
+| `GET /api/v1/drift/issues/raw?stream=&signature=&side=before\|after&providerId=` | The raw provider JSON of one affected item (PRD F-WEB-02, FR-WEB-02) in the baseline run (`before`) or the first run that saw the issue (`after`): the exact bytes of the item's object inside the captured page, as a JSON string, with its JSON Pointer, the capture's SHA-256 and the request metadata row (method, allow-listed path template, status, page, page-token SHA-256, start time). `providerId` only for a signature without a fixture key. See "Raw provider JSON" below. |
 | `GET /api/v1/drift/issues/change-event?stream=&signature=&format=json\|html` | The Change Event of one drift issue (PRD FR-DRF-08), as the canonical `change-event/v1` JSON or the same data as an HTML page, for the customer's own impact assessment. Attachment. Built only from verified input: `409 pack-not-verified` when a pack of a run that recorded a transition does not verify, `503 watch-log-unverified` when the change watcher's logs do not. The same bytes as `emctl changeevent --store`. See "Change Event export" below. |
 | `GET /api/v1/gaps?stream=&limit=&cursor=` | Ledger gap entries (scheduled slots with no run: `missed`, `skipped`, `failed`), in ledger order. Gaps are never listed as runs. Paginated (see below). |
 | `GET /api/v1/packs/preview?from=&to=&streams=` | What `emctl bundle` would put into a period pack for this period and these streams, from the verified ledger: the runs (every verdict, flaky marked), per-stream counts, gaps, drift events, issues open at the period end, plan versions, configuration fingerprints, the limitations registry, blockers, and the exact `emctl bundle` and `emverify` commands. Builds, signs and stores nothing. No parameter excludes a run (ADR-0012). See "Period pack preview" below. |
 | `GET /api/v1/heads` | Published ledger heads (ADR-0009) from `<store>/heads.jsonl`, each verified (signature, RFC 3161 time, key valid at that time). Trust is the operator's keys and TSA roots, else the store's `keys/` files; without both, 503 `trust-unavailable`. For each head, `inLedger` says whether the served ledger contains it. `consistent: false` means the ledger was rebuilt or truncated after a head was published. |
+| `GET /api/v1/keys/history` | The publisher key history this server verifies packs with (PRD F-EVD-10, ADR-0007), checked on this request with the verifier's own code: keys (status as of the last event), every add / retire / revoke event with its signer, RFC 3161 time and payload hash, and `state` `verified`, `integrity-only`, `unverified` or `not-configured`. See "Publisher key history" below. |
+| `GET /api/v1/keys/history.jsonl` | The same history file's exact bytes (attachment `history.jsonl`, `application/octet-stream`, `ETag`, `Repr-Digest`) for offline checking with `emverify --key-history`. 404 without a history; 503 `trust-unavailable` when it does not verify. |
 | `GET /api/v1/fixtures` | The store's fixture registry (`<store>/fixtures.jsonl`, PRD FR-FIX-04; `docs/architecture/FIXTURE_LANGUAGE.md` §7): every registered fixture set version with its `sourceHash` (canonical content) and `expectedHash` (expanded expected state), sorted by name and then numeric version; an empty list when no set was registered. Does not use the ledger. A registry file that does not read as valid, unique entries gives 503 `fixture-registry-unverified`. Read only: sets are registered by `emctl` (`fixtures register`, and every `demo --store` and `schedule` run). |
 | `GET /api/v1/changes?source=&candidates=&limit=&before=` | The change watcher's log (`emserver --watch-dir`; `docs/architecture/CHANGE_WATCHER.md`), newest first. `candidates=true` lists drift candidates only. `limit` 1–200, default 50; `nextBefore` pages to older entries. The hash chain is verified on every request. Without `--watch-dir` the answer is 404. |
 | `GET /api/v1/weekly?week=` | The Weekly Drift Report (`docs/architecture/WEEKLY_REPORT.md`) for an ISO week such as `2026-W50` (default: the last complete week, UTC), computed on this request from the verified ledger and, with `--watch-dir`, the verified change log. Same content as `emctl weekly`. |
@@ -238,7 +323,10 @@ or giving `--orgs` with no authentication or with `--no-auth-behind-proxy`, is a
 | `GET /api/v1/feed.rss` | The same drift feed items as RSS 2.0 (`application/rss+xml`), with `atom:link rel="self"`. Only with `--public-url` (RSS needs an absolute channel link); 404 otherwise. Deterministic. |
 | `GET /api/v1/feed.json` | The same drift feed items as JSON Feed 1.1 (`application/feed+json`, https://www.jsonfeed.org/version/1.1/), with an `_evidencemesh` extension object per item (kind, stream, signature, rule, state, linked changes); `home_page_url` and `feed_url` when `--public-url` is set. Deterministic. |
 | `GET /api/v1/alerts/deliveries?state=&deliveryId=&limit=` | The alert delivery history (PRD FR-ALR-03; `<store>/alerts.deliveries.jsonl`, written by `emctl alerts` and `emctl schedule`, `docs/architecture/ALERTS.md` §2): one entry per delivery (alert × destination), newest last attempt first, with its state (`delivered`, `pending`, `failed`), attempt count, first and last attempt times and the last attempt (outcome, HTTP status, error class, redacted error, retry wait or `notBefore`), plus totals by state. `state` filters; `deliveryId` returns one delivery with every attempt in `attempts` (404 if unknown); `limit` 1–500, default 100 (`truncated` when more match). Destinations are named by host only; no URL path or query, secret or payload is recorded. Needs `alerts:admin`. |
-| `GET /api/v1/feed.atom` | The Atom drift feed (`application/atom+xml`): confirmed, flaky and resolved drift events from the verified ledger, with recorded links, plus provider drift candidates when `--watch-dir` is set. Deterministic: the same bytes for the same inputs. |
+| `GET /api/v1/audit?…` | The organisation's audit log, newest first, filtered and paged. Needs `audit:read`. See "Audit log". |
+| `GET /api/v1/audit/export` | The whole audit log with a tree head signed now; `emverify audit` checks it offline. Needs `audit:read`. See "Audit log". |
+| `GET /api/v1/feed.atom` | The Atom drift feed (`application/atom+xml`): confirmed, flaky and resolved drift events from the verified ledger, with recorded links, plus provider drift candidates when `--watch-dir` is set. With `--public-url` and the web app served, each drift item links to its issue page (FR-ALR-02). Deterministic: the same bytes for the same inputs. Needs `feed:read`. |
+| `GET /api/v1/vendor-feed.json?provider=&suspected=&limit=` | The vendor feed **product preview** (F-FEED-03): per drift issue, the signature and rule, transitions, runs and findings, affected items before/after, configuration comparison, change links, reproduction fixture and the signed manifests (DSSE) of the baseline, first-seen and last-seen runs. Only with `--vendor-feed` (404 otherwise; single store only); needs `feed:vendor`. Suspected issues only with `suspected=true`; `limit` 1–50, default 10. `docs/architecture/FEEDS.md` §4. |
 
 Sign-in routes (browser flow, not part of the JSON contract in `openapi.yaml`; only with
 `--oidc-issuer`):
@@ -410,10 +498,8 @@ signature is `404`). It carries an `ETag` like the lists, and a ledger that does
 
 What the data does **not** support yet, so the response leaves it out rather than guess:
 
-- **Raw before/after JSON.** A pack keeps raw responses as content-addressed captures of whole
-  pages (`captures/<sha256>`), not per item. The response gives the item's canonical record and
-  the capture hash (`record.rawRef`) and its request metadata, not the raw body.
-- **Page-token positions.** Request records keep the page number, not the provider's page token.
+- **Raw before/after JSON** is not in this response (it would make every detail request read and
+  walk whole pages): it is `GET /api/v1/drift/issues/raw`, below, one item and one side at a time.
 - **Ground truth "expected" record.** Not returned as a record; each finding carries the expected
   and observed values the rule compared.
 - **Recommended action and Change Event export** are not part of this response: they are in the
@@ -422,6 +508,93 @@ What the data does **not** support yet, so the response leaves it out rather tha
   assigned at seed time (for example `postedAt` in the simulator) differ between the before and
   after records. Only the findings are test results; a difference in the records is not one by
   itself.
+
+## Raw provider JSON
+
+`GET /api/v1/drift/issues/raw?stream=<stream>&signature=<signature>&side=before|after[&providerId=<id>]`
+(PRD F-WEB-02, FR-WEB-02; handler `internal/api/rawitem.go`, locator `internal/rawjson`).
+`stream` and `signature` as for the detail; `side` is required. Strong `ETag`; a ledger that does
+not verify is `503` whatever `If-None-Match` says.
+
+- **Which item.** The one the detail compares: with a fixture key in the signature, the collected
+  item matched to it the way the engine matches (provider ID recorded at seed time, else the
+  marker; the first match in collection order, `matches` counts them); without one, the collected
+  item `providerId` names, which must be named by the first run's findings for this signature
+  (otherwise `404`, so the route cannot be used to read arbitrary items). Such an item matches no
+  fixture item and has no "before" (`no-item`). `providerId` with a keyed signature is `400`.
+- **Which run.** `before`: the stream's last PASS run before the issue first appeared (`no-run`
+  when there is none). `after`: the first run that saw it. For a finding of path B of a dual-path
+  run (signature ending in `|B`), path B's collection.
+- **Verified input only.** The run's pack is verified on this request (the same checks and trust as
+  the run detail, sharing the verification slots); `collection.json` is read pinned to the
+  verified manifest's hash; the capture `captures/<d[:2]>/<d>` named by the record's `rawRef` is
+  read once, must be a regular file and must hash to its name. A pack that cannot be used is
+  `pack-unusable` (with `run.pack` as in the detail), a capture that does not hash to its name is
+  `capture-unreadable`.
+- **Finding the item in the page** (`internal/rawjson.Locate`, a fixed rule): the page must be one
+  valid JSON value (`capture-not-json` otherwise, also for a page nested deeper than 64 levels);
+  the first object in document order (pre-order) with a member `"id"` whose value is the string
+  equal to the provider ID; only if none, and the ID has the form `<container>/<ts>` (the Slack
+  connector's message IDs), the first object with `"ts"` equal to the part after the last `/`.
+  `location.pointer` is its RFC 6901 JSON Pointer in the page (RFC 6901 §3 escaping), `matchedBy`
+  the member, `matches` how many objects satisfy the rule (more than one is shown, not hidden).
+  No match is `not-located`.
+- **The bytes.** `raw` is the exact, contiguous bytes of that object as they are in the capture,
+  never re-encoded (numbers, key order, escapes and spacing unchanged), carried as a JSON string;
+  `rawSha256` and `rawBytes` describe them. Bytes that are not valid UTF-8 are not put in a JSON
+  string (that would change them; RFC 8259 §8.1): `not-utf8`. The web app shows `raw` as text in a
+  `<pre>` (React escapes it) and never as markup; the JSON security headers (`nosniff`, the
+  `sandbox` CSP) apply as to every API response.
+- **Size limits.** A page over 16 MiB is not read (`too-large`, with the capture's size); an item
+  over 1 MiB is not returned inline (`too-large`, with its location, size and hash). Both are in
+  `limits`. Every capture is in the run's evidence pack (`GET /api/v1/runs/{runId}/pack`).
+- **Request metadata row** (`request`, from the pinned collection's request records): the first
+  recorded request whose capture is the page: `seq`, `method`, `pathTemplate` and `origin` (the
+  entry of the provider's allow-list, PRD FR-REC-02, that the recorded request URI matches for the
+  collect role, after removing the origin's default base path such as `/v1.0`; `null` when no
+  entry matches, for example a contract fake with another base path), `status`, `page`,
+  `startedAt`, `durationMillis`, `retry`, and `pageTokenParam` / `pageTokenSha256`: when the
+  request's query has one of `cursor` (simulator, Slack), `pageToken` (Gmail), `$skiptoken` or
+  `$deltatoken` (Microsoft Graph), the parameter's name and the SHA-256 of its URL-decoded value.
+  The token itself is never returned. For Microsoft Graph the collector follows
+  `@odata.nextLink` verbatim and never parses it; that Graph puts its token in `$skiptoken` is
+  UNVERIFIED for this build (no live tenant), and a token in any other parameter gives no hash.
+- **Permission:** `read`; not opened by an External Auditor grant (ADR-0013 §4).
+
+## Publisher key history
+
+`GET /api/v1/keys/history` and `GET /api/v1/keys/history.jsonl` (PRD F-EVD-10, FR-EVD-11,
+ADR-0007; handler `internal/api/keyhistory.go`).
+
+- **Which history.** The one this server verifies packs with: `emserver --key-history`, else
+  `<store>/keys/history.jsonl` (`source`: `operator` or `store`). Without either, `state` is
+  `not-configured` and the file route is `404`: each pack is then checked against the copy it
+  ships, which shows integrity, not authorship.
+- **Checked on every request** with `evidence.EvaluateKeyHistoryLog`, which runs the verifier's own
+  checks (`EvaluateKeyHistory`, behind `emverify` V17 and P02) and also returns the event list:
+  hash chain (`seq`, `prevHash`), canonical payloads, each event's Ed25519 signature by a key
+  added earlier, each RFC 3161 time-stamp against the TSA root, time order, and the root key
+  against the publisher key this server uses (`--key`, else the store's `keys/root-key.pub.pem`).
+  `verified`: all of that. `trust` and `detail` say where the root key and TSA root came from:
+  only operator-supplied trust (`--key`, `--tsa-root`) is independent of the store; trust read
+  from the store's `keys/` is in the same trust domain as the history (someone who can write the
+  store can replace both), and the detail and the web page say so. `integrity-only`: the history
+  checks but there is no root key (the root is taken as the history states it) or no TSA root
+  (certificate chains not checked); `detail` says which. `unverified`: it does not verify; no key
+  or event is shown, and `detail` gives the verifier's reason (store paths removed).
+- **Content.** `keys` in the order they were added: key ID, base64 public key, root flag, added at
+  (TSA time) and by, retired at, compromised since, and `status` (`active`, `retired`, `revoked`)
+  **as of the history's last event**: no server clock, so the same file always reads the same.
+  `log`: every event in chain order with type, key, signer, TSA time, reason, compromised since,
+  the SHA-256 of its signed payload (the next event's `prevHash`; the last one is `head`) and
+  `counted: false` for an event whose signer was not valid at its time. The file's SHA-256 and
+  size. Strong `ETag`.
+- **The raw file** (`history.jsonl`): the exact bytes, served only when they verify at least for
+  integrity (otherwise `503 trust-unavailable`, as for any invalid store trust file),
+  `application/octet-stream` attachment with `ETag` and `Repr-Digest`. Offline: `emverify --key
+  root.pub.pem --tsa-root tsa-root.pem --key-history history.jsonl <pack>` (check V17), with the
+  root key and TSA root obtained independently.
+- **Permission:** `read`; not opened by an External Auditor grant (ADR-0013 §4).
 
 ## Change Event export
 
@@ -629,7 +802,9 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
   - **Fail closed:** a non-loopback `--addr` with no authentication is refused unless
     `--no-auth-behind-proxy` acknowledges an authenticating proxy. Loopback without
     authentication is allowed, for local use, tests and the demo.
-  - **Audit log** (slog, info/warn): sign-in succeeded/refused/failed, signed out, session
+  - **Tamper-evident audit log (ADR-0021):** every request, refused ones included, sign-in and
+    sign-out, as signed, offline-verifiable entries per organisation (see "Audit log" above).
+  - **Server log** (slog, info/warn, not tamper-evident): sign-in succeeded/refused/failed, signed out, session
     expired, API token used (name only) or rejected. Tokens, cookies, codes, state, nonce, the
     client secret and ID tokens are never logged.
 - **DNS-rebinding protection.** For a loopback address, only `localhost`, `127.0.0.1` and
@@ -812,13 +987,14 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
 
 1. **Beyond roles and scopes** (authentication, ADR-0010, and authorisation, ADR-0013, are
    built):
-   - the audit entry for every External Auditor view (FR-ADM-05; grants themselves are built,
-     ADR-0013 §4), granting from the app, and grants of server-side period packs;
+   - granting from the app, and grants of server-side period packs (grants and an audit entry
+     for every External Auditor view are built, ADR-0013 §4, ADR-0021);
    - identity-provider group claims (ADR-0013 §5, `UNVERIFIED`);
    - managing roles and tokens from the web app (UJ-6);
    - sessions in Postgres, so a restart does not sign everyone out and several instances can
      run;
-   - a tamper-evident audit log (FR-ADM-03);
+   - retention and erasure rules for the audit log, and RFC 3161 time stamps on its tree heads
+     (the log itself is built, ADR-0021);
    - per-tenant authorisation once the store is multi-tenant (ADR-0002; several organisations
      on one server, each with its own store, are built: ADR-0018);
    - per-organisation OIDC issuers and allow-lists, and organisation administration over HTTP
@@ -828,10 +1004,12 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
    answering `409 immutable` for a registered version with other content, PRD FR-FIX-04; the
    registry logic it would call is built and tested, ADR-0013 §7b). Each declares its permission
    (`pack:generate`, `alerts:admin`, `scenarios:request`, …; ADR-0013) and still needs CSRF
-   protection for browser sessions and an audit log first.
+   protection for browser sessions first (the audit log they need is built, ADR-0021, and
+   records them fail-closed).
 3. Period packs and their report over the API (the read-only preview is built:
    `GET /api/v1/packs/preview`) (`bundle.Verify`, `report.BuildPeriod`), including
-   a period-pack ZIP download like the run pack's, and the key history. (Published ledger heads: built, `GET /api/v1/heads`.)
+   a period-pack ZIP download like the run pack's. (Published ledger heads: built, `GET /api/v1/heads`;
+   the key history: built, `GET /api/v1/keys/history`.)
 4. Rate limiting; streaming of large ledgers; caching of per-pack verification keyed on pack
    content. (Pagination of drift events, issues and gaps, and `ETag` / `If-None-Match`: built,
    see above.)

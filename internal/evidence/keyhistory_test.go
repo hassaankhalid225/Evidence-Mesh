@@ -243,3 +243,53 @@ func TestAppendKeyEventRules(t *testing.T) {
 		t.Fatalf("refused events were written: %d events", hist.Events)
 	}
 }
+
+// EvaluateKeyHistoryLog returns every event in chain order with its signer, TSA time, payload
+// hash (the next event's prevHash) and whether it counts; the outcome equals EvaluateKeyHistory's.
+func TestKeyHistoryLog(t *testing.T) {
+	e := newKHEnv(t)
+	e.must(h(1), "k1", e.add("k1"))
+	e.must(h(2), "k1", e.add("k2"))
+	e.must(h(5), "k2", e.add("k3")) // voided by the revocation below
+	e.must(h(6), "k1", KeyEvent{Type: KeyRevoke, KeyID: e.id("k2"), CompromisedSince: kh0.Add(h(4)).Format(time.RFC3339), Reason: "leaked"})
+	data, err := os.ReadFile(e.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchors := map[string]ed25519.PublicKey{e.id("k1"): e.pub("k1")}
+	hist, log, err := EvaluateKeyHistoryLog(data, anchors, e.roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := e.eval()
+	if hist.Head != want.Head || hist.Events != want.Events || len(hist.Keys) != len(want.Keys) {
+		t.Fatalf("outcome differs from EvaluateKeyHistory: %+v vs %+v", hist, want)
+	}
+	if len(log) != 4 {
+		t.Fatalf("log has %d entries, want 4", len(log))
+	}
+	signers := []string{"k1", "k1", "k2", "k1"}
+	for i, l := range log {
+		if l.Seq != i || l.Signer != e.id(signers[i]) || l.Ignored != (i == 2) || len(l.PayloadSHA256) != 64 {
+			t.Errorf("entry %d = %+v", i, l)
+		}
+		if !l.At.Equal(kh0.Add(h([]int{1, 2, 5, 6}[i]))) {
+			t.Errorf("entry %d time %s", i, l.At)
+		}
+	}
+	if log[3].PayloadSHA256 != hist.Head || log[3].Event.Type != KeyRevoke || log[3].Event.Reason != "leaked" {
+		t.Errorf("last entry %+v, head %s", log[3], hist.Head)
+	}
+	// Status as of the last event: k2 revoked; k1 active; k3 was never validly added.
+	if hist.Keys[e.id("k1")].Status() != KeyStatusActive || hist.Keys[e.id("k2")].Status() != KeyStatusRevoked || hist.Keys[e.id("k3")] != nil {
+		t.Errorf("statuses: %+v", hist.Keys)
+	}
+	retired := &KeyStatus{RetiredAt: &kh0}
+	if retired.Status() != KeyStatusRetired {
+		t.Errorf("retired key: %s", retired.Status())
+	}
+	// A history that does not verify gives no log.
+	if _, l, err := EvaluateKeyHistoryLog(data, map[string]ed25519.PublicKey{e.id("k2"): e.pub("k2")}, e.roots); err == nil || l != nil {
+		t.Fatalf("history with a foreign anchor accepted: %v", err)
+	}
+}

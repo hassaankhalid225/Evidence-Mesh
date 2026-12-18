@@ -1,0 +1,192 @@
+{
+  "kind": "discovery#restDescription",
+  "discoveryVersion": "v1",
+  "id": "admin:reports_v1",
+  "name": "admin",
+  "version": "reports_v1",
+  "revision": "20261215",
+  "title": "Admin SDK API",
+  "description": "Admin SDK lets administrators of enterprise domains to view and manage resources like user, groups etc. It also provides audit and usage reports of domain.",
+  "documentationLink": "https://developers.google.com/workspace/admin/",
+  "protocol": "rest",
+  "rootUrl": "https://admin.googleapis.com/",
+  "servicePath": "",
+  "basePath": "",
+  "baseUrl": "https://admin.googleapis.com/",
+  "batchPath": "batch",
+  "resources": {
+    "activities": {
+      "methods": {
+        "list": {
+          "scopes": [
+            "https://www.googleapis.com/auth/admin.reports.audit.readonly"
+          ],
+          "response": {
+            "$ref": "Activities"
+          },
+          "flatPath": "admin/reports/v1/activity/users/{userKey}/applications/{applicationName}",
+          "description": "Retrieves a list of activities for a specific customer's account and application such as the Admin console application or the Google Drive application. For more information, see the guides for administrator and Google Drive activity reports. For more information about the activity report's parameters, see the activity parameters reference guides. ",
+          "id": "reports.activities.list",
+          "httpMethod": "GET",
+          "parameterOrder": [
+            "userKey",
+            "applicationName"
+          ],
+          "path": "admin/reports/v1/activity/users/{userKey}/applications/{applicationName}",
+          "parameters": {
+            "applicationName": {
+              "location": "path",
+              "description": "Application name for which the events are to be retrieved.",
+              "type": "string",
+              "pattern": "(access_evaluation)|(access_transparency)|(admin)|(admin_data_action)|(assignments)|(calendar)|(chat)|(chrome)|(classroom)|(cloud_search)|(contacts)|(context_aware_access)|(data_studio)|(data_migration)|(directory_sync)|(drive)|(gcp)|(gmail)|(gplus)|(graduation)|(groups)|(groups_enterprise)|(jamboard)|(keep)|(ldap)|(login)|(meet)|(meet_hardware)|(mobile)|(profile)|(rules)|(saml)|(token)|(user_accounts)|(vault)|(gemini_in_workspace_apps)|(tasks)|(takeout)|(voice)|(chrome_sync)|(workspace_studio)|(gemini_notebook)",
+              "required": true,
+              "enumDescriptions": [
+                "The Google Workspace Access Transparency activity reports return information about different types of Access Transparency activity events.",
+                "The Admin console application's activity reports return account information about different types of administrator activity events.",
+                "The Google Calendar application's activity reports return information about various Calendar activity events.",
+                "The Chat activity reports return information about various Chat activity events.",
+                "The Google Drive application's activity reports return information about various Google Drive activity events. The Drive activity report is only available for Google Workspace Business and Enterprise customers.",
+                "The Google Cloud Platform application's activity reports return information about various GCP activity events.",
+                "The Gmail application's activity reports return information about various [Gmail activity events](/admin-sdk/reports/v1/appendix/activity/gmail).",
+                "The Google+ application's activity reports return information about various Google+ activity events.",
+                "The Google Groups application's activity reports return information about various Groups activity events.",
+                "The Enterprise Groups activity reports return information about various Enterprise group activity events.",
+                "The Jamboard activity reports return information about various Jamboard activity events.",
+                "The Login application's activity reports return account information about different types of Login activity events.",
+                "The Meet Audit activity report returns information about different types of Meet Audit activity events.",
+                "The Device Audit activity report returns information about different types of Device Audit activity events.",
+                "The Rules activity report returns information about different types of Rules activity events.",
+                "The SAML activity report returns information about different types of SAML activity events.",
+                "The Token application's activity reports return account information about different types of Token activity events.",
+                "The User Accounts application's activity reports return account information about different types of User Accounts activity events.",
+                "The Context-aware access activity reports return information about users' access denied events due to Context-aware access rules.",
+                "The Chrome activity reports return information about Chrome browser and Chrome OS events.",
+                "The Data Studio activity reports return information about various types of Data Studio activity events.",
+                "The Keep application's activity reports return information about various Google Keep activity events. The Keep activity report is only available for Google Workspace Business and Enterprise customers.",
+                "The Vault activity reports return information about various types of Vault activity events.",
+                "The Gemini for Workspace activity reports return information about various types of Gemini activity events performed by users within a Workspace application.",
+                "The Classroom activity reports return information about different types of [Classroom activity events](https://developers.google.com/workspace/admin/reports/v1/appendix/activity/classroom).",
+                "The assignments application's activity reports return information about various types of assignments activity events.",
+                "The Cloud Search application's activity reports return information about various types of cloud_search activity events.",
+                "The Tasks application's activity reports return information about various types of Tasks activity events.",
+                "The Data Migration application's activity reports return information about various types of [Data Migration activity events](https://developers.google.com/workspace/admin/reports/v1/appendix/activity/data-migration).",
+                "The Meet Hardware application's activity reports return information about various types of Meet Hardware activity events.",
+                "The Directory Sync application's activity reports return information about various types of Directory Sync activity events.",
+                "The ldap application's activity reports return information about various types of ldap activity events.",
+                "The Profile application's activity reports return information about various types of Profile activity events.",
+                "The Access Evaluation activity reports return information about various types of Access Evaluation activity events.",
+                "The Admin Data Action application's activity reports return information about various types of Admin Data Action activity events.",
+                "The Contacts application's activity reports return information about various types of Contacts activity events.",
+                "The Takeout application's activity reports return information about various types of Takeout activity events.",
+                "The Graduation application's activity reports return information about various types of Graduation activity events.",
+                "The Voice application's activity reports return information about various types of Voice activity events.",
+                "The Chrome Sync application's activity reports return information about various types of Chrome Sync activity events.",
+                "The Workspace Studio application's activity reports return information about various types of Workspace Studio activity events.",
+                "The Gemini Notebook application's activity reports return information about various types of Gemini Notebook activity events."
+              ],
+              "enum": [
+                "access_transparency",
+                "admin",
+                "calendar",
+                "chat",
+                "drive",
+                "gcp",
+                "gmail",
+                "gplus",
+                "groups",
+                "groups_enterprise",
+                "jamboard",
+                "login",
+                "meet",
+                "mobile",
+                "rules",
+                "saml",
+                "token",
+                "user_accounts",
+                "context_aware_access",
+                "chrome",
+                "data_studio",
+                "keep",
+                "vault",
+                "gemini_in_workspace_apps",
+                "classroom",
+                "assignments",
+                "cloud_search",
+                "tasks",
+                "data_migration",
+                "meet_hardware",
+                "directory_sync",
+                "ldap",
+                "profile",
+                "access_evaluation",
+                "admin_data_action",
+                "contacts",
+                "takeout",
+                "graduation",
+                "voice",
+                "chrome_sync",
+                "workspace_studio",
+                "gemini_notebook"
+              ]
+            },
+            "maxResults": {
+              "location": "query",
+              "default": "1000",
+              "maximum": "1000",
+              "description": "Determines how many activity records are shown on each response page. For example, if the request sets `maxResults=1` and the report has two activities, the report has two pages. The response's `nextPageToken` property has the token to the second page. The `maxResults` query string is optional in the request. The default value is 1000.",
+              "format": "int32",
+              "type": "integer",
+              "minimum": "1"
+            },
+            "pageToken": {
+              "description": "The token to specify next page. A report with multiple pages has a `nextPageToken` property in the response. In your follow-on request getting the next page of the report, enter the `nextPageToken` value in the `pageToken` query string.",
+              "location": "query",
+              "type": "string"
+            },
+            "startTime": {
+              "description": "Sets the beginning of the range of time shown in the report. The date is in the RFC 3339 format, for example 2010-10-28T10:26:35.000Z. The report returns all activities from `startTime` until `endTime`. The `startTime` must be before the `endTime` (if specified) and the current time when the request is made, or the API returns an error. For Gmail requests, `startTime` and `endTime` must be provided and the difference must not be greater than 30 days.",
+              "location": "query",
+              "type": "string",
+              "pattern": "(\\d\\d\\d\\d)-(\\d\\d)-(\\d\\d)T(\\d\\d):(\\d\\d):(\\d\\d)(?:\\.(\\d+))?(?:(Z)|([-+])(\\d\\d):(\\d\\d))"
+            },
+            "userKey": {
+              "location": "path",
+              "required": true,
+              "description": "Represents the profile ID or the user email for which the data should be filtered. Can be `all` for all information, or `userKey` for a user's unique Google Workspace profile ID or their primary email address. Must not be a deleted user. For a deleted user, call `users.list` in Directory API with `showDeleted=true`, then use the returned `ID` as the `userKey`.",
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "Activities": {
+      "description": "JSON template for a collection of activities.",
+      "id": "Activities",
+      "type": "object",
+      "properties": {
+        "etag": {
+          "type": "string",
+          "description": "ETag of the resource."
+        },
+        "items": {
+          "items": {
+            "$ref": "Activity"
+          },
+          "description": "Each activity record in the response.",
+          "type": "array"
+        },
+        "nextPageToken": {
+          "description": "Token for retrieving the follow-on next page of the report. The `nextPageToken` value is used in the request's `pageToken` query string.",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "description": "The type of API resource. For an activity report, the value is `reports#activities`.",
+          "default": "admin#reports#activities"
+        }
+      }
+    }
+  }
+}

@@ -13,14 +13,16 @@ import (
 // wrapper in New calls authorize before the route's handler, so there is exactly one check.
 //
 // Deny by default:
-//   - an API token may do what its scopes say (a token record without scopes: "read");
+//   - an API token may do what its scopes say (a token record without scopes: "read"), with what
+//     they imply (authz.Expand: "read" includes "feed:read");
 //   - a signed-in person may do what their role grants, when a roles file is configured; a person
 //     the file does not name has no permission at all, and a roles file that cannot be read
 //     refuses everyone;
-//   - without a roles file, every person the sign-in allow-list admits has "read" only (the
-//     behaviour before ADR-0013);
+//   - without a roles file, every person the sign-in allow-list admits has "read" (and the
+//     "feed:read" it implies) only (the behaviour before ADR-0013);
 //   - with no authentication configured (loopback, or --no-auth-behind-proxy), callers have
-//     "read" only: no future write permission is ever granted to an unauthenticated caller;
+//     "read" and "feed:read" only: no write permission and no entitlement (feed:vendor) is ever
+//     granted to an unauthenticated caller;
 //   - an External Auditor grant (a grant token, or a signed-in External Auditor named by an
 //     active grant) gives no permission. It lets the caller read only the runs the grant names,
 //     on the routes in grantRoutes, until the grant expires or is revoked (ADR-0013 §4).
@@ -46,10 +48,10 @@ var grantRoutes = map[string]bool{
 }
 
 // unauthenticatedPermissions are what a caller has when the server has no authentication method.
-var unauthenticatedPermissions = []authz.Permission{authz.Read}
+var unauthenticatedPermissions = authz.Expand([]authz.Permission{authz.Read})
 
 // sessionDefaultPermissions are what an allowed person has when no roles file is configured.
-var sessionDefaultPermissions = []authz.Permission{authz.Read}
+var sessionDefaultPermissions = authz.Expand([]authz.Permission{authz.Read})
 
 // checkRoutePerm refuses a route that declares no permission, an unknown one, or a public one on
 // a path that authentication does not treat as public (and the reverse).
@@ -57,6 +59,8 @@ func checkRoutePerm(rt route) error {
 	switch {
 	case rt.Perm == "":
 		return fmt.Errorf("api: route %s %s declares no permission", rt.Method, rt.Pattern)
+	case !actionRE.MatchString(rt.Action):
+		return fmt.Errorf("api: route %s %s declares no audit action (ADR-0021)", rt.Method, rt.Pattern)
 	case rt.Perm != permPublic && rt.Perm != permAuthenticated && !authz.Known(rt.Perm):
 		return fmt.Errorf("api: route %s %s declares the unknown permission %q", rt.Method, rt.Pattern, rt.Perm)
 	case (rt.Perm == permPublic) != isPublic(rt.Pattern):
@@ -77,9 +81,11 @@ func forbidden(detail string) *Problem {
 func (s *orgServer) resolvePermissions(id *identity) {
 	switch id.method {
 	case "token":
-		id.perms = id.scopes
+		id.perms = authz.Expand(id.scopes)
 	case "grant":
-		id.perms = nil // a grant gives no permission; authorize checks its runs
+		// A grant gives no permission (authorize checks its runs), except audit:read when it
+		// includes the audit log (ADR-0021).
+		id.perms = auditPermissions(nil, id)
 	case "session":
 		if s.creds.roles == nil {
 			// A single store without a roles file: every allowed person reads (ADR-0013 §6). With
@@ -101,6 +107,8 @@ func (s *orgServer) resolvePermissions(id *identity) {
 		// another role, and a person the roles file does not name gets nothing from a grant.
 		if id.role == authz.ExternalAuditor && s.creds.grants != nil {
 			id.grants, id.grantErr = s.creds.grants.ForPerson(id.subject, id.email, id.emailVerified, s.opts.Now())
+			// A grant that includes the audit log adds audit:read (ADR-0021), and nothing else.
+			id.perms = auditPermissions(id.perms, id)
 		}
 	}
 }
@@ -176,8 +184,7 @@ func (s *orgServer) authorizeGrant(w http.ResponseWriter, r *http.Request, id *i
 	if runScoped && perm == authz.Read && id.grantErr == nil {
 		for _, g := range id.grants {
 			if g.Covers(run) {
-				// Recorded in the server log only: the tamper-evident audit entry for each view
-				// (FR-ADM-05) waits for the audit log (FR-ADM-03).
+				// Each view is also an audit entry (ADR-0021), written by the server for every request.
 				s.log.Info("auditor grant used", "grant", g.Name, "subject", id.subject, "run", run, "method", r.Method, "path", r.URL.Path)
 				return nil
 			}

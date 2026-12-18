@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
+	"github.com/hassaankhalid225/evidence-mesh/internal/auditlog"
 	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle/bundletest"
 	"github.com/hassaankhalid225/evidence-mesh/internal/grant"
@@ -188,6 +189,9 @@ func routeTargets(t *testing.T, s *Server, a, b *testOrg) []string {
 		"/api/v1/drift/issues":              {"status=all"},
 		"/api/v1/drift/issues/detail":       issues,
 		"/api/v1/drift/issues/change-event": append(issues, issues[0]+"&format=html", issues[len(issues)-1]+"&format=html"),
+		"/api/v1/drift/issues/raw":          rawSides(issues),
+		"/api/v1/keys/history":              {"x=1"},
+		"/api/v1/keys/history.jsonl":        {"x=1"},
 		"/api/v1/packs/preview":             {period},
 		"/api/v1/weekly":                    {"week=2026-W49"},
 		"/api/v1/weekly/report":             {"week=2026-W49"},
@@ -206,9 +210,14 @@ func routeTargets(t *testing.T, s *Server, a, b *testOrg) []string {
 		"/api/v1/me":                        {"x=1"},
 		"/api/v1/feed.atom":                 {"x=1"},
 		"/api/v1/feed.json":                 {"x=1"},
-		"/api/v1/feed.rss":                  {"x=1"},
-		"/api/v1/health":                    {"x=1"},
-		"/api/v1/openapi.yaml":              {"x=1"},
+		// A multi-organisation server never serves the vendor feed (NewMulti refuses VendorFeed):
+		// both sides answer 404 (or 400 for a parameter), and nothing of the other organisation.
+		"/api/v1/vendor-feed.json": {"provider=sim", "suspected=true"},
+		"/api/v1/feed.rss":         {"x=1"},
+		"/api/v1/health":           {"x=1"},
+		"/api/v1/openapi.yaml":     {"x=1"},
+		"/api/v1/audit":            {"limit=1", "outcome=started&limit=2", "subject=" + a.owner, "subject=" + b.owner},
+		"/api/v1/audit/export":     {"x=1"},
 	}
 	var out []string
 	for _, rt := range s.routes {
@@ -233,6 +242,15 @@ func routeTargets(t *testing.T, s *Server, a, b *testOrg) []string {
 	return out
 }
 
+// rawSides is each issue query with side=before and side=after.
+func rawSides(issues []string) []string {
+	var out []string
+	for _, q := range issues {
+		out = append(out, q+"&side=before", q+"&side=after")
+	}
+	return out
+}
+
 // CHAT is the chat stream of the test store.
 const CHAT = "sim/chat/sim-chat-core/sim-list-all"
 
@@ -241,6 +259,7 @@ type answer struct {
 	status int
 	header map[string]string
 	body   []byte
+	audit  bool // an audit page, checked by answerOf (the body is a constant)
 }
 
 func answerOf(t *testing.T, rec *httptest.ResponseRecorder, target string) answer {
@@ -253,6 +272,28 @@ func answerOf(t *testing.T, rec *httptest.ResponseRecorder, target string) answe
 	// problem documents without theirs (the X-Request-Id header is not compared either).
 	if rid := rec.Header().Get(headerRequestID); rid != "" && strings.HasPrefix(rec.Header().Get("Content-Type"), "application/problem+json") {
 		a.body = bytes.Replace(a.body, []byte(`,"requestId":"`+rid+`"`), nil, 1)
+	}
+	if strings.HasPrefix(target, "/api/v1/audit") && rec.Code == http.StatusOK {
+		// Audit pages differ between the two servers by design (request IDs, and a single-store
+		// server's log also holds the unauthenticated requests a multi-organisation server keeps
+		// in its server log), and an organisation's log rightly names the run IDs its own callers
+		// asked about, whatever organisation they belong to. What must hold: every entry is of
+		// the organisation whose log it is. Then the body is compared as a constant.
+		var page struct {
+			Organisation string           `json:"organisation"`
+			Entries      []auditlog.Entry `json:"entries"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || page.Organisation == "" {
+			t.Fatalf("GET %s: audit answer %v %.200s", target, err, rec.Body.Bytes())
+		}
+		for _, e := range page.Entries {
+			if e.Org != page.Organisation {
+				t.Fatalf("GET %s: the audit log of %s holds an entry of %s", target, page.Organisation, e.Org)
+			}
+		}
+		a.body = []byte("an audit page of one organisation")
+		a.header["Content-Disposition"], a.header["ETag"] = "", ""
+		a.audit = true
 	}
 	if strings.HasPrefix(target, "/api/v1/me") && rec.Code == http.StatusOK {
 		// The only difference allowed: /me names the organisation on a multi-organisation server.
@@ -579,6 +620,7 @@ func TestNewMultiRefusals(t *testing.T) {
 		"unreachable org": {[]OrgOptions{a.options(),
 			edit(b.options(), func(o *OrgOptions) { o.APITokensFile, o.AuditorGrantsFile, o.RolesFile = "", "", "" })}, oidcOpts, "nobody could reach"},
 		"missing store": {[]OrgOptions{edit(a.options(), func(o *OrgOptions) { o.Store = filepath.Join(t.TempDir(), "x") })}, oidcOpts, "store"},
+		"vendor feed":   {[]OrgOptions{a.options()}, Options{OIDC: testOIDC(nil), VendorFeed: true}, "single-store"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := NewMulti(tc.list, tc.opts)

@@ -1,7 +1,7 @@
 // The app shell: skip link, navigation sidebar (a drawer on small screens), top bar with
 // breadcrumbs, the organisation slot, search, refresh, shortcuts, theme and the signed-in user;
 // the page; the footer; and the app-wide overlays (command palette, shortcuts help, toasts).
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Link, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { healthQuery, meQuery } from "../api/queries";
@@ -9,7 +9,7 @@ import { signOut } from "../lib/auth";
 import { FEED_URL, JSON_FEED_URL, OPENAPI_URL, type Me, type MeGrant } from "../api/client";
 import { watchSystemTheme, type ThemePreference } from "../lib/theme";
 import { applyPrefs, readPrefs, setPrefs, usePrefs } from "../lib/prefs";
-import { AUDITOR_PATHS, NAV_GROUPS, NAV_ITEMS, type NavItem } from "../lib/nav";
+import { NAV_ITEMS, visibleNav, type NavGroup, type NavItem } from "../lib/nav";
 import { useGlobalShortcuts } from "../lib/shortcuts";
 import { openPalette, openShortcuts, setDrawer, ui } from "../lib/ui";
 import { Breadcrumbs } from "./Breadcrumbs";
@@ -112,8 +112,17 @@ function AuditorAccess() {
           {grants.map((g) => (
             <li key={g.name}>
               <p className="text-sm">
-                Grant <strong>{g.name}</strong>: read-only access to {g.runs.length === 1 ? "this run" : "these runs"}{" "}
-                (detail, report and evidence pack) until <Time iso={g.expiresAt} />.
+                Grant <strong>{g.name}</strong>: read-only access
+                {g.runs.length > 0 ? (
+                  <> to {g.runs.length === 1 ? "this run" : "these runs"} (detail, report and evidence pack)</>
+                ) : null}
+                {g.auditLog ? (
+                  <>
+                    {g.runs.length > 0 ? " and" : " to"} the organisation&apos;s <Link to="/audit">audit log</Link> (view
+                    and export)
+                  </>
+                ) : null}{" "}
+                until <Time iso={g.expiresAt} />.
               </p>
               <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
                 {g.runs.map((r) => (
@@ -207,22 +216,20 @@ function currentItem(pathname: string): NavItem | undefined {
 
 function Sidebar({
   restricted,
+  groups,
   collapsed,
   drawerOpen,
   closeDrawer,
 }: {
   restricted: boolean;
+  /** The pages this caller is offered (visibleNav). */
+  groups: NavGroup[];
   collapsed: boolean;
   drawerOpen: boolean;
   closeDrawer: () => void;
 }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const active = currentItem(pathname);
-  const groups = restricted
-    ? NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => AUDITOR_PATHS.includes(i.to)) })).filter(
-        (g) => g.items.length > 0,
-      )
-    : NAV_GROUPS;
   // Collapsed applies on wide screens only; the drawer always shows labels.
   const hideLabel = collapsed ? "lg:sr-only" : "";
   return (
@@ -380,7 +387,11 @@ export function Layout({ children }: { children?: ReactNode }) {
   // An auditor without "read" can open only the runs their grants name: the other pages would
   // all answer 403, so they are not offered.
   const auditorOnly = auditorGrants(me.data) !== undefined && !me.data?.permissions.includes("read");
-  useGlobalShortcuts(auditorOnly);
+  // Pages that need a permission (the audit log needs audit:read) are offered only with it.
+  const permissions = me.data?.permissions;
+  const groups = useMemo(() => visibleNav(permissions ?? [], auditorOnly), [permissions, auditorOnly]);
+  const pages = useMemo(() => groups.flatMap((g) => g.items), [groups]);
+  useGlobalShortcuts(auditorOnly, pages);
   const prefs = usePrefs();
   const { drawer } = ui.use();
   const desktop = useIsDesktop();
@@ -425,6 +436,7 @@ export function Layout({ children }: { children?: ReactNode }) {
       </a>
       <Sidebar
         restricted={auditorOnly}
+        groups={groups}
         collapsed={prefs.sidebarCollapsed}
         drawerOpen={drawer}
         closeDrawer={() => setDrawer(false)}
@@ -461,7 +473,7 @@ export function Layout({ children }: { children?: ReactNode }) {
           </div>
         </footer>
       </div>
-      <CommandPalette restricted={auditorOnly} />
+      <CommandPalette restricted={auditorOnly} pages={pages} />
       <ShortcutsHelp />
       <Toasts />
     </div>

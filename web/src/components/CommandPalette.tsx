@@ -8,7 +8,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { driftIssuesQuery, runsQuery, streamsQuery } from "../api/queries";
 import { formatUTC, isRunId, plural } from "../lib/format";
 import { ISO_WEEK_RE } from "../lib/isoweek";
-import { NAV_ITEMS } from "../lib/nav";
+import { visibleNav, type NavItem } from "../lib/nav";
 import { setPrefs } from "../lib/prefs";
 import { closePalette, openShortcuts, ui } from "../lib/ui";
 import { Dialog } from "./Dialog";
@@ -38,7 +38,11 @@ export function matches(item: Pick<PaletteItem, "label" | "detail" | "keywords" 
 
 const PER_GROUP = 8;
 
-export function CommandPalette({ restricted }: { restricted: boolean }) {
+/**
+ * pages: the pages this caller is offered (the layout's visibleNav). Default: every page that needs
+ * no permission, or none for an auditor without "read".
+ */
+export function CommandPalette({ restricted, pages }: { restricted: boolean; pages?: readonly NavItem[] }) {
   const open = ui.use().palette;
   return (
     <Dialog
@@ -50,12 +54,15 @@ export function CommandPalette({ restricted }: { restricted: boolean }) {
       placement="top"
       wide
     >
-      <PaletteBody restricted={restricted} />
+      <PaletteBody
+        restricted={restricted}
+        pages={pages ?? (restricted ? [] : visibleNav([], false).flatMap((g) => g.items))}
+      />
     </Dialog>
   );
 }
 
-function PaletteBody({ restricted }: { restricted: boolean }) {
+function PaletteBody({ restricted, pages }: { restricted: boolean; pages: readonly NavItem[] }) {
   const navigate = useNavigate();
   const client = useQueryClient();
   const [query, setQuery] = useState("");
@@ -95,17 +102,15 @@ function PaletteBody({ restricted }: { restricted: boolean }) {
         run: () => go({ to: "/weekly", search: { week: q } }),
       });
     }
-    if (!restricted) {
-      for (const n of NAV_ITEMS) {
-        out.push({
-          id: `page-${n.to}`,
-          group: "Pages",
-          label: n.label,
-          detail: n.description,
-          icon: <NavIcon name={n.icon} />,
-          run: () => go({ to: n.to }),
-        });
-      }
+    for (const n of pages) {
+      out.push({
+        id: `page-${n.to}`,
+        group: "Pages",
+        label: n.label,
+        detail: n.description,
+        icon: <NavIcon name={n.icon} />,
+        run: () => go({ to: n.to }),
+      });
     }
     out.push(
       {
@@ -194,7 +199,7 @@ function PaletteBody({ restricted }: { restricted: boolean }) {
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- go and client are stable for this dialog
-  }, [query, restricted, streams.data, runs.data, issues.data]);
+  }, [query, restricted, pages, streams.data, runs.data, issues.data]);
 
   // Filter, then cap each group so one large group does not push the others out of view.
   const shown = useMemo(() => {

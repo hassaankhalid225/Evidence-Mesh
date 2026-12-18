@@ -58,6 +58,7 @@ var committedVerdicts = map[string]reconcile.Verdict{
 	"rs-1.4.0": reconcile.SeedIncomplete,
 	"rs-1.5.0": reconcile.SeedIncomplete,
 	"rs-1.6.0": reconcile.SeedIncomplete,
+	"rs-1.7.0": reconcile.SeedIncomplete,
 }
 
 // committedPack returns the committed test pack of a rule set (sub: further path elements, e.g.

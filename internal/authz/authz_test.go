@@ -19,6 +19,8 @@ var prdCapability = map[string]Permission{
 	"Manage users, SSO, API keys":           UsersAdmin,
 	"View/export audit log":                 AuditRead,
 	"Billing":                               BillingAdmin,
+	"Read authenticated drift feeds":        FeedRead,
+	"Read vendor feed (preview)":            FeedVendor,
 }
 
 // TestMatrixMatchesPRD reads the RBAC matrix from docs/product/02-PRD.md and checks the code
@@ -79,8 +81,13 @@ func TestMatrixMatchesPRD(t *testing.T) {
 				}
 				continue
 			}
-			if cell != "✓" && cell != "—" && cell != "pack-scoped" {
-				t.Errorf("%s / %s: unexpected cell %q (ADR-0013 must say how to read it)", capability, col, cell)
+			// "pack-scoped" (ADR-0013 §4) and the audit log grant cell (ADR-0021) are opened by an
+			// explicit, expiring grant, never by the role: the role itself must not hold p.
+			if cell != "✓" && cell != "—" && cell != "pack-scoped" && cell != auditLogGrantCell {
+				t.Errorf("%s / %s: unexpected cell %q (ADR-0013 or ADR-0021 must say how to read it)", capability, col, cell)
+			}
+			if cell == auditLogGrantCell && (p != AuditRead || col != string(ExternalAuditor)) {
+				t.Errorf("%s / %s: %q is only for the External Auditor's audit:read", capability, col, cell)
 			}
 			if got := Grants(Role(col), p); got != (cell == "✓") {
 				t.Errorf("%s / %s %q: granted = %v", capability, col, cell, got)
@@ -88,6 +95,10 @@ func TestMatrixMatchesPRD(t *testing.T) {
 		}
 	}
 }
+
+// auditLogGrantCell is the PRD matrix cell for an External Auditor reading the audit log: only
+// through a grant made with `emctl grants new --audit-log` (ADR-0021).
+const auditLogGrantCell = "grant with `--audit-log` (ADR-0021)"
 
 func splitRow(line string) []string {
 	line = strings.TrimSpace(line)
@@ -254,5 +265,29 @@ func TestRoleSetReloadAndFailClosed(t *testing.T) {
 	write(`{"version":1,"people":[{"subject":"b","role":"Analyst"}]}`, base.Add(4*time.Minute))
 	if r, ok, err := s.Lookup("b", "", false); r != Analyst || !ok || err != nil {
 		t.Fatalf("recovered: %q %v %v", r, ok, err)
+	}
+}
+
+// Read implies FeedRead and nothing else does: a read token keeps the drift feed; a feed-only
+// token gets nothing more; the vendor feed is never implied.
+func TestExpand(t *testing.T) {
+	cases := []struct{ in, want []Permission }{
+		{[]Permission{Read}, []Permission{Read, FeedRead}},
+		{[]Permission{FeedRead}, []Permission{FeedRead}},
+		{[]Permission{FeedVendor, Read}, []Permission{Read, FeedRead, FeedVendor}},
+		{[]Permission{AlertsAdmin, FeedRead, Read}, []Permission{Read, AlertsAdmin, FeedRead}},
+		{nil, []Permission{}},
+	}
+	for _, c := range cases {
+		if got := Expand(c.in); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("Expand(%v) = %v, want %v", c.in, got, c.want)
+		}
+	}
+	// Every role that grants a permission also grants what it implies, so a role's permissions
+	// need no expansion (the PRD matrix and implied agree).
+	for _, r := range Roles {
+		if got := Expand(RolePermissions(r)); !reflect.DeepEqual(got, append([]Permission{}, RolePermissions(r)...)) && len(RolePermissions(r)) > 0 {
+			t.Errorf("role %s: permissions %v are not closed under implication (%v)", r, RolePermissions(r), got)
+		}
 	}
 }

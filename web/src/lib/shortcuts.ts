@@ -5,7 +5,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { NAV_ITEMS } from "./nav";
+import { NAV_ITEMS, visibleNav, type NavItem } from "./nav";
 import { readPrefs, setPrefs } from "./prefs";
 import { openPalette, openShortcuts, ui } from "./ui";
 
@@ -35,8 +35,11 @@ function typing(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
-/** Installs the global key handler (once, in the layout). */
-export function useGlobalShortcuts(restricted: boolean): void {
+/**
+ * Installs the global key handler (once, in the layout). pages: the pages "g" may open (the
+ * layout's visibleNav); default every page that needs no permission, none when restricted.
+ */
+export function useGlobalShortcuts(restricted: boolean, pages?: readonly NavItem[]): void {
   const navigate = useNavigate();
   const client = useQueryClient();
   useEffect(() => {
@@ -54,8 +57,9 @@ export function useGlobalShortcuts(restricted: boolean): void {
       const now = Date.now();
       if (pendingG && now - pendingG < 1500) {
         pendingG = 0;
-        const item = NAV_ITEMS.find((n) => n.key === e.key.toLowerCase());
-        if (item && !restricted) {
+        const allowed = pages ?? (restricted ? [] : visibleNav([], false).flatMap((g) => g.items));
+        const item = allowed.find((n) => n.key === e.key.toLowerCase());
+        if (item) {
           e.preventDefault();
           void navigate({ to: item.to });
         }
@@ -90,5 +94,5 @@ export function useGlobalShortcuts(restricted: boolean): void {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, client, restricted]);
+  }, [navigate, client, restricted, pages]);
 }

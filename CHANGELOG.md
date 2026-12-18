@@ -5,6 +5,221 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Rule set `rs-1.7.0`: the run record** (PRD FR-EVD-01 #7, #8, #10, #17; FR-REC-01, FR-REC-03;
+  FR-ENG-05). New packs record, in the signed plan and manifest: the known-limitations registry
+  they used (`plan.limitationsRegistry` `{version, hash}`, `versions.limitationsRegistry`, new
+  fingerprint component `limitationsRegistry`); the recipe's declared `endpoint`, `idType` and
+  `settleMillis`; the seed settle record (`manifest.seedSettle`); expected and retrieved counts
+  per container (`manifest.countsByContainer`, also for path B); and the drift-state transitions
+  the run causes (`manifest.drift`), previewed against the drift ledger before sealing
+  (`drift.Ledger.Preview`; `emctl demo`, `schedule` and `reconcile` with a ledger or store).
+  Findings, verdicts and `resultHash` are those of `rs-1.6.0`. Check numbers: V21 and P12 are the
+  archive timestamp chain, so the run record is **V22** and its ledger check **P13**.
+  - New check **V22** (run record) in `emverify` and the in-repo verifier; **V10** rejects the run
+    record in packs of earlier rule sets; older packs verify as before (V22 "not applicable").
+  - New period-pack check **P13**: each run's drift transitions equal its ledger entry's events,
+    with a warning when another run of the same stream was recorded between preview and append.
+    P13 also fails a period pack whose ledger was rebuilt without a run that a later run's
+    manifest names as its previous run.
+  - Committed test packs `internal/evidence/testdata/rulesets/rs-1.7.0/` (and `drift-record/`).
+- **Page-token hashes on request rows** (PRD FR-REC-03): every request row of the simulator, M365,
+  Gmail and Slack collectors carries `pageTokenHash`, the SHA-256 of the opaque page token or
+  cursor it sent (never the token), and `apiVersion` when known (simulator header, Graph
+  `v1.0`/`beta`, Gmail `v1`). V22 checks the form under every rule set.
+- **Recipe documents** (PRD F-REC-02, FR-REC-01): versioned YAML/JSON recipe files
+  (`apiVersion: evidencemesh.io/v1`, `kind: Recipe`) with a JSON Schema
+  (`internal/recipe/recipe-v1.schema.json`), strict parsing and validation against each
+  provider's declared methods (endpoint, ID type, page-size bound, settle window) and endpoint
+  allow-list. The ten recipes the product ships are committed files with golden hashes
+  (`internal/recipe/builtin/`); `emctl demo` and `emctl schedule` run them. New
+  `emctl recipes list|show|validate|schema` and `emctl demo --recipe FILE`. `query` and
+  `dateRange` are declared but refused by every method of this build. See
+  `docs/architecture/RECIPES.md`.
+- **Known-limitations registry `lr-1.2.0`** (PRD FR-ENG-05): every entry has an API path, an
+  access date and a first-observed date (`not-observed` until a live tenant shows it);
+  `LIMITATIONS.md` regenerated.
+- **Finding links contract test** (PRD FR-ENG-06): every finding of every simulated behaviour
+  profile, on both official paths, carries its rule and category, and its fixture key, request
+  rows and raw capture unless a documented exception applies.
+- **Per-field clause tags** (PRD FR-EVD-06, partial): `report.FieldClauses` tags every field of
+  `plan.json` and `manifest.json`, with a reflection lint; the report layout is unchanged.
+- **Tamper-evident audit log** (ADR-0021; PRD F-ADM-05, FR-ADM-03, FR-ADM-05; provisional pending
+  the founder's patent-attorney review before public launch). `emserver` records every request
+  (refused ones included: 401, 403, 400, 404/405, 429, the Host check), sign-in, sign-in start and
+  sign-out as one append-only entry per organisation: who, what (action, method, route template,
+  run ID), when, from where (peer address, sanitised User-Agent), the result and the request ID.
+  Never request bodies, query strings, cookies, tokens or secrets. Not recorded: the health check
+  and the web app's files.
+  - **Mechanism:** each entry's RFC 8785 canonical JSON is a leaf of an RFC 6962 Merkle tree; tree
+    heads are signed (DSSE) **on demand only** (export, `emctl audit head`); inclusion and
+    consistency proofs per RFC 6962 / RFC 9162. No fixed-interval commitments, no chain of heads,
+    no blockchain (design-around 1 of `docs/research/05-ip.md`).
+  - **Fail closed:** write methods and the audit routes are recorded before they run and refused
+    with `503 audit-unavailable` when they cannot be; sign-out is never refused.
+  - **Stores** (`internal/auditlog`): in memory (default, 100 000 entries, warned at start),
+    `emserver --audit-log FILE` (JSON Lines, fsync, file lock, checked on open), or
+    `--audit-dsn-env NAME` (PostgreSQL, `internal/auditlog/pgaudit`, triggers refuse UPDATE,
+    DELETE and TRUNCATE). `--audit-key KEY.pem` or `--audit-kms-key KEY` signs heads. With
+    `--orgs`, each organisation's `auditLog` file, and a separate `_server` log for requests
+    refused before an organisation is known.
+  - **API:** `GET /api/v1/audit` (newest first; `subject`, `action` or `action.` prefix,
+    `outcome`, `from`, `to`, `limit` 1–500, `cursor`) and `GET /api/v1/audit/export` (the whole
+    log with a signed tree head), both needing `audit:read` (now in use: Owner, Admin, Quality
+    Reviewer). OpenAPI and `web/src/api/schema.d.ts` updated.
+  - **CLIs:** `emverify audit [--key] [--key-history] [--previous EARLIER] [--json] FILE` (checks
+    A01–A07: format, entries, signature, key validity, root, inclusion proofs, consistency with an
+    earlier head); `emctl audit head|export|verify|consistency`.
+  - **External Auditor grants:** `emctl grants new --audit-log` gives the grant `audit:read`; a
+    grant with it may name no run. Every view by a grant holder is now an audit entry.
+  - **Web app:** an Audit log page (filters, table with search, sort and CSV, load more, Export
+    button), shown in the navigation and command palette only with `audit:read`.
+  - `internal/merkle`: RFC 6962 consistency proofs (`ConsistencyProof`, `VerifyConsistency`),
+    tested against the transparency-dev/merkle test vectors (Apache-2.0).
+  - Tests: tamper cases (edited, deleted, reordered, inserted, truncated entries; wrong key;
+    wrong organisation), consistency proofs, store conformance (memory, file, PostgreSQL),
+    cross-organisation isolation, no secrets in entries (including a fuzz test), fail-closed
+    behaviour, emserver restart persistence, CLI exit codes, web unit tests and an e2e test.
+  - Docs: ADR-0021, GATE-LOG entry, `docs/architecture/API.md` "Audit log",
+    `THREAT_MODEL.md` §3.8e and R22–R23, `docs/user-guide/ACCESS.md` "The audit log",
+    `docs/legal/OPEN_QUESTIONS.md` items 30–31 (personal data in an append-only log; patent
+    position).
+  - **Not built:** RFC 3161 time stamps on heads (the head's time is the signer's clock),
+    retention and erasure, recording query-string parameters, and recording a read whose entry
+    failed after the response was sent (logged as an error instead).
+- **Long-term archive and re-timestamping** (PRD F-EVD-13, NFR-LTV-02, ADR-0022). `emctl archive
+  renew PACK (--tsa-url URL | --dev-tsa DIR)` adds an RFC 3161 archive timestamp to a run pack or
+  period pack directory: `archive-timestamps/NNNN.json`, a canonical statement over the pack digest
+  (SHA-256 of the sorted `sha256sum` listing of every file) and every earlier timestamp token, and
+  `NNNN.tsr`, a token over it. Sealed files are never changed; the pack must verify first; a
+  renewal made after a timestamp it must preserve has expired is refused. `emctl archive status`
+  prints the chain and the renew-before date. The design follows the Evidence Record idea of
+  RFC 4998 (read 2026-12-18, with RFC 3161 §4, RFC 6283 and ETSI TS 119 512 V1.2.1), not its
+  ASN.1 syntax.
+  - New verifier checks, only for renewed packs: **V21** (run pack) and **P12** (period pack):
+    numbering, canonical statement, known schema and hash algorithm, pack digest, the exact
+    covered tokens, each renewal token chained to the supplied roots, time order, and that each
+    renewal was made while the timestamps it preserves were still valid (RFC 4998 §5.3).
+    `emverify` warns when the newest renewal's TSA certificate has expired. Packs without
+    renewals verify exactly as before; a verifier that predates this fails a renewed pack at V13
+    or P09 rather than accepting it. Specified in EVIDENCE_PACK_SPEC §15 and VERIFYING_EVIDENCE.
+  - Not checked: revocation of TSA certificates; whether an algorithm was weak at renewal time
+    (UNVERIFIED). Not built: a `hashAlgorithm` other than SHA-256 (migration), redundant chains,
+    export as an RFC 4998 / RFC 6283 evidence record.
+  - `LocalTSA` gets an explicit certificate validity window (`NewLocalTSAValidBetween`, for expiry
+    tests) and an RFC 3161 HTTP handler (`LocalTSA.ServeHTTP`) so tests exercise `HTTPTSA` without
+    a public TSA.
+- **Every released rule set verified through `emverify`** (PRD F-ENG-07, already built): a test
+  runs the binary's entry point on the committed pack of every released rule set (`rs-1.0.0` …
+  `rs-1.6.0`, plus the listing-cap and dual-path packs): each verifies, recomputed under its own
+  rule set, and each fails when a record, the verdict or a timestamp is changed.
+- **Separate run steps** (PRD F-CLI-01, FR-CLI-01; `docs/user-guide/RUN_STEPS.md`). `emctl seed`
+  seeds the simulated tenant and signs each fixture set's plan into a run directory (`--out`,
+  default `.em/run`); `emctl collect` reads the seed back and collects against the signed plan;
+  `emctl reconcile` reconciles, seals, verifies and records the packs (store and ledger as
+  `emctl demo`); `emctl run` is the three in order. The packs are the ones `emctl demo` writes.
+  Steps refuse to run out of order (collect before a signed plan exists, reconcile before
+  collect, a plan edited or signed by another key) and refuse to run twice: a run directory holds
+  one run, collected once against its pre-registered plan. A failed reconcile records each pack
+  it sealed, so a retry never seals a set twice.
+  - `campaign.Run` is now `CommitPlan` → `Planned.Collect` → `Planned.Finish`; `ResumePlan` and
+    `evidence.Writer.LoadCommittedPlan` reopen a signed plan in a later process (signature
+    checked against the signing key, payload unchanged, TSA identity restored). `emctl demo`
+    and `emctl schedule` behave as before.
+  - `emctl fixtures expand FILE [--out F]` prints a set's canonical expansion (expected state,
+    markers, seeding steps, source and expected hashes).
+- **Simulated tenant reset and fixture rotation** (PRD F-SEED-07, simulator only). The steps
+  share a simulated tenant saved in a tenant directory (`sim.Server.Snapshot` /
+  `RestoreServer`; default `<out>/tenant`, `--tenant DIR` to share one between runs). Seeds go
+  into a namespace per run (`--rotate run`, default) or per UTC day/week/month, or `--namespace`.
+  `--keep-namespaces N` and `emctl tenant reset --tenant DIR (--namespace NS | --keep N | --all)`
+  remove old namespaces (containers, items, files only they used), never one whose run is not
+  yet reconciled unless `--force`; `emctl tenant list` shows them. Evidence packs, captures and
+  the ledger are untouched. What a live-tenant reset would need (Graph, Gmail, Slack, cited) is
+  documented and not built.
+- **Canary streams** (PRD F-DRF-06, SCHEDULER.md §4.1). A schedule stream with `canaryFor: [...]`
+  is a canary: a small fixture set (at most 25 items, same evidence type) running more often
+  than the streams it guards. A suspected drift in a regular canary run is confirmed on the
+  canary's own stream as before, and also runs each guarded stream early (job kind `early`,
+  `confirmDelay` later, at most one pending per stream, not a scheduled slot). A canary never
+  changes a guarded stream's drift status or verdict; drift and verdict rules are unchanged.
+  New fixture sets `fixtures/canary/sim-chat-canary.yaml` and `sim-mail-canary.yaml` (golden
+  pinned), sample schedule `fixtures/schedules/sim-daily-canary.yaml`, and `TestCanaryCoverage`
+  pinning which simulated provider changes the canaries detect (gap: `silent-listing-cap`).
+- **Watcher sources from msgraph-metadata and the Admin SDK** (F-WAT-02, FR-WAT-01).
+  `msgraph-metadata-csdl` (clean v1.0 CSDL with descriptions) and `msgraph-metadata-openapi`
+  (`openapi/v1.0/openapi.yaml`, about 45 MB) from `microsoftgraph/msgraph-metadata`, and the
+  Discovery documents of the Admin SDK Reports (`reports_v1`) and Directory (`directory_v1`)
+  APIs, all checked 2026-12-18 (citations in `docs/architecture/CHANGE_WATCHER.md` §1). New
+  source kind `openapi` (`watch.FlattenOpenAPI`): strict YAML (no anchors or aliases, no
+  duplicate keys), identity-keyed lists, full flattening inside the focus and one SHA-256 leaf per
+  path or component outside it; new candidate rules for paging parameters, `@odata.nextLink` /
+  `deltaLink` / `x-ms-pageable`, `x-ms-deprecation`, property type changes and bounds. Tests use
+  real excerpts served by `httptest` (`internal/watch/testdata/sources/README.md` gives source
+  URLs, dates, commit and full-document SHA-256s).
+- **Ops alert for a failing watcher source** (FR-WAT-01 "source fetch failures alert ops"). The
+  watcher records one `failing` and one `recovered` event per failure episode in the hash-chained
+  `source-events.jsonl`; `emctl alerts --watch-dir` (and `emctl schedule` after each poll)
+  delivers each once as a `watch-source` alert through every sink and route, with its own cursor
+  `alerts.watch.state.json`. A source that fails on every retry raises one alert, not one per poll.
+- **Deep links in alerts** (FR-ALR-02). `emctl alerts --app-url URL` (`--alert-app-url` in
+  `emctl schedule`) adds `link`, the alert's web app page, to every alert (signed with the
+  webhook payload; an "Open in EvidenceMesh" line in chat and email, a Teams button). No link
+  without the flag. The alert schema stays `alert/v1`: `link`, `watch` and the kind
+  `watch-source` are optional additions under the versioning rule now written in ALERTS.md §4.
+- **Feed permissions and field documentation** (F-FEED-02). New permission and token scope
+  `feed:read` for `GET /api/v1/feed.{atom,json,rss}`; `read` implies it, so nothing that read the
+  feeds before loses them, and a `feed:read`-only token reads the feeds and nothing else. Drift
+  feed items link to their web app issue page when emserver serves the web app with
+  `--public-url` (`emctl watch feed --app-url`). `docs/architecture/FEEDS.md` lists every field of
+  the public changelog feeds (provider, evidence-type and rule-level facts only; static files,
+  never served by emserver) and of the authenticated feeds; a new test checks that no stream,
+  signature, run or linker reaches the public feeds.
+- **Vendor feed, product preview** (F-FEED-03, FR-FEED-03). `GET /api/v1/vendor-feed.json`, only
+  with `emserver --vendor-feed` and the new permission `feed:vendor` (Owner, Admin, or a token
+  with that scope; never implied; single-store servers only). Per issue: signature and rule,
+  transitions, runs and findings, affected items before/after, configuration comparison, change
+  links, reproduction fixture (fixture set, recipe, expected records) and the signed manifests
+  (DSSE) of the baseline, first-seen and last-seen runs; suspected issues on opt-in
+  (`suspected=true`). Computed on each request from the verified ledger and packs. Tested over
+  simulator data only.
+- PRD §9.11 matrix rows "Read authenticated drift feeds" and "Read vendor feed (preview)";
+  ADR-0013 §7c records the decision. Open legal questions 28 (Google Discovery excerpts) and 29
+  (vendor feed to a third party).
+
+- **Raw provider JSON on drift issues** (PRD F-WEB-02, FR-WEB-02). New read-only
+  `GET /api/v1/drift/issues/raw?stream&signature&side=before|after[&providerId]` returns the exact
+  bytes of one affected item, cut from the page the collector captured (found by its provider ID:
+  the first object whose `id` equals it, or for a Slack message the `ts`; `internal/rawjson`, RFC
+  6901 pointer), as a JSON string (never markup), with the capture's SHA-256 and the request
+  metadata row: method, allow-list path template (`AllowList.Template`, new
+  `internal/provider/allowlists`), status, page, SHA-256 of the page token when the request carried
+  one (`cursor`, `pageToken`, `$skiptoken`, `$deltatoken`; the token itself is never returned),
+  start time. The run's pack is verified on the request and the capture re-hashed; limits 16 MiB
+  per page, 1 MiB per item; states say why a side is not shown. Read permission, organisation
+  scoped; `providerId` must be named by the issue's findings. The drift issue page shows it behind
+  "Show raw provider JSON": request rows, the before / after JSON as a line diff, exact-byte
+  downloads. Graph's `$skiptoken` / `$deltatoken` as page-token parameters are UNVERIFIED (no
+  live Graph collector yet).
+- **Run detail lists its drift** (`RunDetail.drift`): every finding signature the run's own ledger
+  entry observed or changed, with the status change recorded, linked to the drift issue in the
+  web app ("Drift recorded by this run").
+- **Publisher key history page** (PRD F-EVD-10, ADR-0007). `GET /api/v1/keys/history` shows the
+  history the server verifies packs with, checked on each request with the verifier's code
+  (`evidence.EvaluateKeyHistoryLog`, new): keys with status as of the last event, every add /
+  retire / revoke event with signer, RFC 3161 time, payload SHA-256 and whether it counted, and the
+  state `verified`, `integrity-only`, `unverified` or `not-configured`.
+  `GET /api/v1/keys/history.jsonl` serves the exact file (503 when it does not verify). New web app
+  page "Signing keys" (`/keys`) with the download and the `emverify --key-history` command.
+  `emctl public --key-history --key --tsa-root` also writes a static `keys.html` and the history
+  next to it, only for a history that verifies against that root key and TSA root (ADR-0016
+  addendum).
+- **Windowed tables** (PRD F-WEB-07, FR-WEB-07). `DataTable` draws only the visible rows (plus 12)
+  of lists over 200 rows, keeps `aria-rowcount` / `aria-rowindex`, Tab / Shift+Tab through rows
+  beyond the window, print of all rows, and search, sort and CSV export over all rows. No new
+  dependency (`web/src/lib/virtual.ts`).
+- **E2E**: Overview → raw provider JSON in 3 clicks; keyboard-only Overview → Runs → run detail →
+  drift issue → raw JSON; a 10,000-row table (windowed, responsive, CSV of all rows, no CSP
+  report); the Signing keys page; the public `keys.html`.
 - **Windows file locks** (ADR-0014 addendum). `internal/filelock` now locks with `LockFileEx` /
   `UnlockFileEx` on Windows (exclusive; `Acquire` waits, `TryAcquire` uses
   `LOCKFILE_FAIL_IMMEDIATELY`), so `emctl schedule` (scheduler and `--worker` processes),
@@ -821,6 +1036,8 @@ versioning: [SemVer](https://semver.org/).
     server's request ID when it sends one), clearer empty states, print styles for report pages.
 
 ### Changed
+- The alert delivery history API and web page know the alert kind `watch-source`.
+- `GET /api/v1/me` now lists `feed:read` among the permissions of every caller that has `read`.
 - Report PDFs: header `%PDF-1.7`, Producer `EvidenceMesh internal/report/pdf v2`; text widths
   are the Go fonts' (layout differs slightly from v1 files; JSON and HTML unchanged). Files are
   larger (demo weekly report 136 KB, was 16 KB). The Adobe AFM width tables were removed
@@ -879,6 +1096,7 @@ versioning: [SemVer](https://semver.org/).
 - CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.
 
 ### Fixed
+- EVIDENCE_PACK_SPEC §10 named `rs-1.5.0` as the rule set of new packs; it is `rs-1.6.0`.
 - Atom drift feed: entries had no `atom:content` and no alternate link, which RFC 4287 §4.1.1.1
   forbids; found by the W3C feed validator.
 - Report PDFs: stream `/Length` counted the end-of-line before `endstream` (veraPDF rule

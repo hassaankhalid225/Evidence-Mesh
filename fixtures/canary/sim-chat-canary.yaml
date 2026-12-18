@@ -1,0 +1,47 @@
+# Canary for sim-chat-core (PRD F-DRF-06): one item per behaviour most likely to drift, small
+# enough to run every hour. See docs/architecture/SCHEDULER.md §4.1.
+apiVersion: evidencemesh.io/v1
+kind: FixtureSet
+metadata:
+  name: sim-chat-canary
+  version: 1.0.0
+  provider: sim
+  evidenceType: chat
+  description: Canary for sim-chat-core - edit with history, deletion, reaction and unreaction, threaded reply.
+spec:
+  seed: 20261218
+  containers:
+    - { key: general, kind: chat.channel, name: general }
+  items:
+    - key: c-edited
+      kind: chat.message
+      container: general
+      fields: { text: Canary price is 100 USD., author: bob }
+      lifecycle:
+        - op: edit
+          fields: { text: Canary price is 150 USD. }
+    - key: c-deleted
+      kind: chat.message
+      container: general
+      fields: { text: Canary message to delete., author: mallory }
+      lifecycle:
+        - op: delete
+    - key: c-reacted
+      kind: chat.message
+      container: general
+      fields: { text: "Canary approved?", author: dave }
+      lifecycle:
+        - op: react
+          child: { key: c-thumbs, kind: chat.reaction, fields: { emoji: thumbsup, user: alice } }
+        - op: react
+          child: { key: c-eyes, kind: chat.reaction, fields: { emoji: eyes, user: bob } }
+        - op: unreact
+          childKey: c-eyes
+    - key: c-root
+      kind: chat.message
+      container: general
+      fields: { text: "Canary thread opened 14:02 UTC.", author: oncall }
+    - key: c-reply
+      kind: chat.message
+      parent: c-root
+      fields: { text: Canary reply., author: sre }

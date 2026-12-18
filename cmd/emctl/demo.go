@@ -27,6 +27,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/limits"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
+	"github.com/hassaankhalid225/evidence-mesh/internal/recipe"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
 
@@ -53,15 +54,22 @@ func startSim(tenant string, p sim.Profile) (*simEnv, error) {
 	}, nil
 }
 
-// simRecipe is the collection recipe used for simulated runs. EvidenceType comes from the fixture
-// metadata so the plan, manifest and recipe agree.
-func simRecipe(s *fixture.Set) provider.Recipe {
-	return provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: s.Metadata.EvidenceType, Method: "list",
-		PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true}
+// Built-in recipe names of simulated runs (internal/recipe/builtin, PRD F-REC-02).
+const (
+	simRecipeName  = "sim-list-all"
+	simExportName  = "sim-export-all"
+	simRecipeOwner = "sim"
+)
+
+// simRecipe is the collection recipe used for simulated runs: the committed built-in recipe file
+// sim-list-all for the fixture set's evidence type, so the plan, manifest and recipe agree.
+func simRecipe(s *fixture.Set) (provider.Recipe, error) {
+	return recipe.Lookup(simRecipeOwner, simRecipeName, s.Metadata.EvidenceType)
 }
 
 // simPathB returns the recipe of a second official path to the same containers as simRecipe
-// (dual-path runs, ADR-0017): the simulator's export path. Only "export" is a second path.
+// (dual-path runs, ADR-0017): the simulator's export path (built-in recipe sim-export-all). Only
+// "export" is a second path.
 func simPathB(s *fixture.Set, method string) (*provider.Recipe, error) {
 	if method != sim.MethodExport {
 		return nil, fmt.Errorf("unknown --path-b %q: the simulator's second official path is %q", method, sim.MethodExport)
@@ -69,8 +77,23 @@ func simPathB(s *fixture.Set, method string) (*provider.Recipe, error) {
 	if s == nil {
 		return nil, nil // method check only
 	}
-	r := simRecipe(s)
-	r.Name, r.Method, r.PageSize = "sim-export-all", sim.MethodExport, 0
+	r, err := recipe.Lookup(simRecipeOwner, simExportName, s.Metadata.EvidenceType)
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// loadRecipeFile loads and validates a recipe document (`--recipe`) for simulated runs.
+func loadRecipeFile(path string) (*provider.Recipe, error) {
+	d, err := recipe.LoadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	r := d.Recipe()
+	if r.Provider != simRecipeOwner {
+		return nil, fmt.Errorf("recipe %s is for provider %q; this command runs against the simulator (%q)", path, r.Provider, simRecipeOwner)
+	}
 	return &r, nil
 }
 
@@ -120,8 +143,17 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		"against the ground truth and against each other (dual-path run, rule set rs-1.5.0, ADR-0017); the simulator's is \""+sim.MethodExport+"\"")
 	profilePath := fs.String("requirement-profile", "", "customer requirement profile (JSON, requirement-profile/v1) applied to every plan's acceptance criteria; "+
 		"every criterion it names must exist in each fixture set's plan")
+	recipePath := fs.String("recipe", "", "collect with this recipe document (YAML or JSON, recipe/v1; see `emctl recipes`) instead of the built-in "+
+		simRecipeName+"; its evidence type must match every fixture set's")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	var userRecipe *provider.Recipe
+	if *recipePath != "" {
+		var err error
+		if userRecipe, err = loadRecipeFile(*recipePath); err != nil {
+			return err
+		}
 	}
 	if *pathB != "" {
 		if _, err := simPathB(nil, *pathB); err != nil {
@@ -145,6 +177,13 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	sets, err := loadSets(*fixtures)
 	if err != nil {
 		return err
+	}
+	if userRecipe != nil {
+		for _, s := range sets {
+			if s.Metadata.EvidenceType != userRecipe.EvidenceType {
+				return fmt.Errorf("recipe %s collects evidence type %q; fixture set %s is %q", *recipePath, userRecipe.EvidenceType, s.Metadata.Name, s.Metadata.EvidenceType)
+			}
+		}
 	}
 	if *storeDir != "" {
 		if *ledgerPath != "" {
@@ -217,7 +256,7 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		name := s.Metadata.Name
 		res, err := runSet(ctx, setRun{Prov: env.prov, Set: s, GroundTruth: gts[name], Captures: store,
 			Pub: pub, PackDir: filepath.Join(*out, name), Store: *storeDir, Ledger: ledger, Profile: reqProfile, SimProfile: profile.Name,
-			PathB: *pathB}, stdout)
+			PathB: *pathB, Recipe: userRecipe}, stdout)
 		if err != nil {
 			return err
 		}
@@ -292,12 +331,16 @@ type setRun struct {
 	// PathB, when set, is the method of a second official path (simPathB; dual-path run,
 	// ADR-0017).
 	PathB string
+	// Recipe, when set, replaces the built-in recipe (simRecipe) of path A (`emctl demo --recipe`).
+	Recipe *provider.Recipe
 }
 
-// ledgerAppender records a run in a drift ledger: a *drift.LedgerFile (appended and saved under
-// the ledger lock) or, in tests, an in-memory *drift.Ledger.
+// ledgerAppender records a run in a drift ledger: a *drift.LedgerFile (previewed, then appended
+// and saved, under the ledger lock). Preview computes the transitions a run will cause, sealed
+// into its manifest (rule set rs-1.7.0, PRD FR-EVD-01 #17).
 type ledgerAppender interface {
 	Append(drift.Observation) (drift.Entry, error)
+	Preview(drift.Observation) (drift.Preview, error)
 }
 
 // setResult is the outcome of runSet.
@@ -310,7 +353,8 @@ type setResult struct {
 
 // runSet runs one seeded fixture set into a store: plan, collect, reconcile and seal a signed pack,
 // move it into the run store, verify it, and append the run to the drift ledger. `emctl demo` and
-// `emctl schedule` both run fixture sets through this one function.
+// `emctl schedule` both run fixture sets through this one function; `emctl seed`, `collect` and
+// `reconcile` run the same pieces (setConfig, campaign steps, finishSet) as separate steps.
 func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error) {
 	name := r.Set.Metadata.Name
 	dir := r.PackDir
@@ -328,8 +372,38 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 	} else if err := os.RemoveAll(dir); err != nil {
 		return nil, err
 	}
-	recipe := simRecipe(r.Set)
-	lims := limits.CapLimitations(r.GroundTruth, recipe.Method, r.SimProfile)
+	cfg, err := setConfig(r, dir, stdout)
+	if err != nil {
+		return nil, err
+	}
+	o, err := campaign.Run(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("run %s: %w", name, err)
+	}
+	return finishSet(name, r.Store, r.Ledger, dir, o, stdout)
+}
+
+// simTenantSettings are the tenant settings recorded in every simulated run's configuration.
+func simTenantSettings() map[string]string {
+	return map[string]string{"retention": "none (simulated tenant)", "holds": "none"}
+}
+
+// setConfig is the campaign configuration of one seeded fixture set with its pack in dir: the
+// recipe (r.Recipe, or the simulator's built-in recipe file), the listing caps documented for
+// the simulated behaviour (registered in the plan), the limitations registry the run used, the
+// drift-transition preview (rule set rs-1.7.0), the optional second path and requirement
+// profile, and the publisher.
+func setConfig(r setRun, dir string, stdout io.Writer) (campaign.Config, error) {
+	name := r.Set.Metadata.Name
+	rec := r.Recipe
+	if rec == nil {
+		builtin, err := simRecipe(r.Set)
+		if err != nil {
+			return campaign.Config{}, err
+		}
+		rec = &builtin
+	}
+	lims := limits.CapLimitations(r.GroundTruth, rec.Method, r.SimProfile)
 	for _, l := range lims {
 		fmt.Fprintf(stdout, "limits   %-18s plan registers the documented listing cap %s (%s)\n", name, l.ID, l.Scope())
 	}
@@ -337,21 +411,29 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 	if r.PathB != "" {
 		var err error
 		if pathB, err = simPathB(r.Set, r.PathB); err != nil {
-			return nil, err
+			return campaign.Config{}, err
 		}
-		fmt.Fprintf(stdout, "paths    %-18s path A %s (%s), path B %s (%s)\n", name, recipe.Name, recipe.Method, pathB.Name, pathB.Method)
+		fmt.Fprintf(stdout, "paths    %-18s path A %s (%s), path B %s (%s)\n", name, rec.Name, rec.Method, pathB.Name, pathB.Method)
 	}
-	o, err := campaign.Run(ctx, campaign.Config{
-		Provider: r.Prov, GroundTruth: r.GroundTruth, Recipe: recipe, PathB: pathB, Store: r.Captures, Limitations: lims,
-		Signer: r.Pub.Signer, TSA: r.Pub.TSA, TSARootPEM: r.Pub.TSARoot, KeyHistory: r.Pub.History, PackDir: dir,
-		TenantSettings:     map[string]string{"retention": "none (simulated tenant)", "holds": "none"},
-		RequirementProfile: r.Profile,
-	})
+	regHash, err := limits.Hash()
 	if err != nil {
-		return nil, fmt.Errorf("run %s: %w", name, err)
+		return campaign.Config{}, err
 	}
-	if r.Store != "" {
-		final := bundle.Store{Root: r.Store}.RunDir(o.Manifest.RunID)
+	return campaign.Config{
+		Provider: r.Prov, GroundTruth: r.GroundTruth, Recipe: *rec, PathB: pathB, Store: r.Captures, Limitations: lims,
+		Registry:     &evidence.RegistryRef{Version: limits.Version, Hash: regHash},
+		DriftPreview: driftPreview(r.Ledger),
+		Signer:       r.Pub.Signer, TSA: r.Pub.TSA, TSARootPEM: r.Pub.TSARoot, KeyHistory: r.Pub.History, PackDir: dir,
+		TenantSettings: simTenantSettings(), RequirementProfile: r.Profile,
+	}, nil
+}
+
+// finishSet takes a sealed pack in dir: it moves it into the run store (store not empty) as
+// runs/<runId>, verifies it, prints the run's lines and appends it to the drift ledger (ledger
+// not nil).
+func finishSet(name, store string, ledger ledgerAppender, dir string, o *campaign.Outcome, stdout io.Writer) (*setResult, error) {
+	if store != "" {
+		final := bundle.Store{Root: store}.RunDir(o.Manifest.RunID)
 		if err := os.Rename(dir, final); err != nil {
 			return nil, err
 		}
@@ -372,8 +454,9 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 			name, evidence.ScopeWarningsText(sc.Warnings))
 	}
 	res := &setResult{Outcome: o, Dir: dir, Report: rep}
-	if r.Ledger != nil {
-		if res.Events, err = recordRun(r.Ledger, dir, o, rep, stdout); err != nil {
+	if ledger != nil {
+		var err error
+		if res.Events, err = recordRun(ledger, dir, o, rep, stdout); err != nil {
 			return nil, err
 		}
 	}
@@ -417,6 +500,22 @@ func mkdirUnique(parent, prefix string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("could not create a unique directory in %s", parent)
+}
+
+// driftPreview returns the campaign hook that previews a run against the ledger it will be
+// recorded in (nil without a ledger). The observation carries no time or manifest hash yet: they
+// do not change the transitions (drift.Ledger.Preview).
+func driftPreview(l ledgerAppender) func(string, *reconcile.Result) (*evidence.DriftRecord, error) {
+	if l == nil {
+		return nil
+	}
+	return func(stream string, res *reconcile.Result) (*evidence.DriftRecord, error) {
+		p, err := l.Preview(drift.ObservationFromResult(stream, "run_preview", "", "", res))
+		if err != nil {
+			return nil, err
+		}
+		return p.Record(stream, drift.DefaultPolicy), nil
+	}
 }
 
 // recordRun appends a verified run to the drift ledger. The observation time is the manifest's

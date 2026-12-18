@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -31,9 +32,15 @@ func cmdProfiles(_ context.Context, _ []string, stdout, _ io.Writer) error {
 }
 
 const fixturesUsage = `usage: emctl fixtures validate [--tenant-domain D]... [--allow-number N]... PATH...   (files or directories)
+       emctl fixtures expand [--out FILE] [--tenant-domain D]... [--allow-number N]... FILE
        emctl fixtures schema                 print the FDL v1 JSON Schema (for editors)
        emctl fixtures register (--store DIR | --registry-dsn-env NAME) [--tenant-domain D]... [--allow-number N]... PATH...
        emctl fixtures list (--store DIR | --registry-dsn-env NAME) [--json]
+
+expand validates one fixture set as validate does and prints its expansion as canonical JSON (RFC
+8785): every item's expected final state with its marker, the seeding steps in order, and the
+sourceHash / expectedHash pinned in the golden tests (FIXTURE_LANGUAGE.md §4). It runs offline and
+seeds nothing; --out writes the JSON to FILE instead of stdout.
 
 register validates each set as validate does and records name@version with its content and
 expected-state hashes in the fixture registry (PRD FR-FIX-04): the run store's fixtures.jsonl, or
@@ -63,6 +70,8 @@ func cmdFixtures(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		}
 		_, err := stdout.Write(fixture.Schema())
 		return err
+	case "expand":
+		return fixturesExpand(args, stdout, stderr)
 	case "register":
 		return fixturesRegister(ctx, args, stdout, stderr)
 	case "list":
@@ -102,6 +111,49 @@ func fixturesValidate(args []string, stdout, stderr io.Writer) error {
 	if len(problems) > 0 {
 		return fmt.Errorf("invalid fixtures:\n  %s", strings.Join(problems, "\n  "))
 	}
+	return nil
+}
+
+// fixturesExpand is `emctl fixtures expand`; args[0] is "expand".
+func fixturesExpand(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("fixtures expand", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { fmt.Fprintln(stderr, fixturesUsage) }
+	policy := policyFlags(fs)
+	out := fs.String("out", "", "write the expanded set to this file instead of stdout")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(stderr, fixturesUsage)
+		return errUsage
+	}
+	if st, err := os.Stat(fs.Arg(0)); err == nil && st.IsDir() {
+		return fmt.Errorf("fixtures expand takes one fixture set file, not a directory (%s)", fs.Arg(0))
+	}
+	sets, err := loadFixturePaths(fs.Args(), policy())
+	if err != nil {
+		return err
+	}
+	s := sets[0]
+	x, err := expandFor(s)
+	if err != nil {
+		return fmt.Errorf("%s: %w", s.Metadata.Name, err)
+	}
+	b, err := json.Marshal(x) // canonical JSON (Expanded.MarshalJSON)
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	if *out == "" {
+		_, err = stdout.Write(b)
+		return err
+	}
+	if err := os.WriteFile(*out, b, 0o600); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "expanded %s v%s: %d items, %d steps, source %s, expected %s -> %s\n",
+		s.Metadata.Name, s.Metadata.Version, len(x.Items), len(x.Steps), x.SourceHash, x.ExpectedHash, *out)
 	return nil
 }
 

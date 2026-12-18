@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
@@ -19,6 +20,7 @@ func TestDriftFeedsMeetTheirSpecs(t *testing.T) {
 		"no site":   {},
 		"home only": {Home: "https://em.example.test/"},
 		"home+self": {Home: "https://em.example.test/", Self: "https://em.example.test/api/v1/feed.rss"},
+		"app links": {Home: "https://em.example.test/", App: "https://em.example.test"},
 	}
 	inputs := map[string]struct {
 		e []drift.Event
@@ -50,5 +52,53 @@ func TestDriftFeedsMeetTheirSpecs(t *testing.T) {
 				t.Errorf("RSS %s/%s:\n%v\n%s", sname, iname, err, r)
 			}
 		}
+	}
+}
+
+// FR-ALR-02 for the authenticated drift feed: with FeedSite.App, every drift item links to its
+// issue page in the web app (the page an alert's deep link opens), in all three formats; change
+// items keep their provider link; without App, drift items carry no link.
+func TestDriftFeedAppLinks(t *testing.T) {
+	events, changes, links := wordingFeedInputs()
+	site := FeedSite{Home: "https://em.example.test/", App: "https://em.example.test/app"}
+	items, err := driftFeedItems(events, changes, links, site.App)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drifts := 0
+	for _, it := range items {
+		if it.Ext.Kind != "drift" {
+			continue
+		}
+		drifts++
+		want := AppIssueLink(site.App, it.Ext.Stream, it.Ext.Signature)
+		if it.Link != want || !strings.HasPrefix(want, "https://em.example.test/app/drift/issue?stream=") {
+			t.Errorf("drift item link %q, want %q", it.Link, want)
+		}
+		for _, f := range []func(string, FeedSite, []drift.Event, []Change, []Link) ([]byte, error){RenderDriftFeed, RenderDriftJSONFeed, RenderDriftRSS} {
+			b, err := f("test", site, events, changes, links)
+			if err != nil {
+				t.Fatal(err)
+			}
+			esc := strings.ReplaceAll(want, "&", "&amp;")
+			if !strings.Contains(string(b), want) && !strings.Contains(string(b), esc) && !strings.Contains(string(b), strings.ReplaceAll(want, "&", `\u0026`)) {
+				t.Errorf("feed lacks the link %s:\n%s", want, b)
+			}
+		}
+	}
+	if drifts == 0 {
+		t.Fatal("no drift items in the inputs")
+	}
+	plain, _ := driftFeedItems(events, changes, links, "")
+	for _, it := range plain {
+		if it.Ext.Kind == "drift" && it.Link != "" {
+			t.Errorf("drift item has a link without App: %q", it.Link)
+		}
+	}
+	if got := AppIssueLink("https://x.test", "m365/mail/a b", "R|c&d"); got != "https://x.test/drift/issue?stream=m365%2Fmail%2Fa%20b&signature=R%7Cc%26d" {
+		t.Errorf("AppIssueLink = %s", got)
+	}
+	if _, err := RenderDriftJSONFeed("test", FeedSite{App: "javascript:alert(1)"}, events, nil, nil); err == nil {
+		t.Error("a non-web App URL was accepted")
 	}
 }

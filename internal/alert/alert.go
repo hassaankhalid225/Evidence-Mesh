@@ -46,6 +46,9 @@ const (
 	// KindTest is a delivery test (emctl alerts --test). It comes from no ledger entry and
 	// carries no test result.
 	KindTest = "test"
+	// KindWatch is an ops alert of the change watcher: a source started failing or recovered
+	// (PRD FR-WAT-01). It comes from the watcher's source-event log, not the ledger.
+	KindWatch = "watch-source"
 )
 
 // Severity orders alerts for filtering.
@@ -92,7 +95,13 @@ type Alert struct {
 	Drift     *drift.Event `json:"drift,omitempty"`
 	Gap       *drift.Gap   `json:"gap,omitempty"`
 	Seed      *SeedAlert   `json:"seed,omitempty"`
-	Note      string       `json:"note"`
+	// Watch details a watch-source alert (added 2026-12-18, optional: see ALERTS.md §4.1).
+	Watch *WatchAlert `json:"watch,omitempty"`
+	// Link is the web app page of the alert's drift issue, run, gaps or source (PRD FR-ALR-02),
+	// present only when the sender is configured with the web app's base URL (LinkBase; added
+	// 2026-12-18, optional: see ALERTS.md §4.1). It is not part of the alert's identity.
+	Link string `json:"link,omitempty"`
+	Note string `json:"note"`
 
 	sev Severity
 }
@@ -282,6 +291,10 @@ type Dispatcher struct {
 	Rand  func() float64
 	// OnAttempt, when set, sees every recorded attempt (progress output).
 	OnAttempt func(Attempt)
+	// Links, when its Base is set, adds the web app deep link to every alert sent (FR-ALR-02).
+	Links LinkBase
+	// WatchEvents are the change watcher's source events, for Redeliver of a watch-source alert.
+	WatchEvents []WatchEvent
 }
 
 func (d *Dispatcher) init() {
@@ -317,18 +330,41 @@ func (d *Dispatcher) init() {
 // (a crash between the two) is sent again by the next dispatch, with the same alert ID and
 // delivery ID.
 func (d *Dispatcher) Dispatch(ctx context.Context, l *drift.Ledger, st *State) (Result, error) {
-	d.init()
-	var res Result
 	if st.Next < 0 || st.Next > len(l.Entries) {
-		return res, ErrLedgerReplaced
+		return Result{}, ErrLedgerReplaced
 	}
 	if st.Next > 0 && l.Entries[st.Next-1].Hash != st.HeadHash {
-		return res, ErrLedgerReplaced
+		return Result{}, ErrLedgerReplaced
 	}
-	pending := l.Entries[st.Next:]
+	var units []outboxEntry
+	for _, e := range l.Entries[st.Next:] {
+		units = append(units, outboxEntry{seq: e.Seq, hash: e.Hash, what: "ledger entry", alerts: FromEntry(e)})
+	}
+	return d.dispatch(ctx, units, st)
+}
+
+// outboxEntry is one entry of an outbox (a ledger entry, or a source event of the change
+// watcher) with the alerts it yields.
+type outboxEntry struct {
+	seq    int
+	hash   string
+	what   string // "ledger entry" or "source event", for messages
+	alerts []Alert
+}
+
+// dispatch delivers the alerts of the entries in order, as Dispatch describes, and moves st past
+// each entry whose deliveries are all settled.
+func (d *Dispatcher) dispatch(ctx context.Context, pending []outboxEntry, st *State) (Result, error) {
+	d.init()
+	var res Result
+	for i := range pending {
+		for j := range pending[i].alerts {
+			pending[i].alerts[j] = d.Links.Apply(pending[i].alerts[j])
+		}
+	}
 	ids := map[string]bool{}
 	for _, e := range pending {
-		for _, a := range FromEntry(e) {
+		for _, a := range e.alerts {
 			ids[a.ID] = true
 		}
 	}
@@ -351,7 +387,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, l *drift.Ledger, st *State) (
 	for _, e := range pending {
 		var blocked error
 		sent := 0
-		for _, a := range FromEntry(e) {
+		for _, a := range e.alerts {
 			if a.sev < d.Min {
 				res.Filtered++
 				continue
@@ -363,7 +399,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, l *drift.Ledger, st *State) (
 				}
 				if _, ok := s.(localSink); ok {
 					if err := s.Send(ctx, a); err != nil {
-						return res, fmt.Errorf("alert: %s: alert %s (ledger entry %d): %w", s.Name(), a.ID, e.Seq, err)
+						return res, fmt.Errorf("alert: %s: alert %s (%s %d): %w", s.Name(), a.ID, e.what, e.seq, err)
 					}
 					continue
 				}
@@ -380,8 +416,8 @@ func (d *Dispatcher) Dispatch(ctx context.Context, l *drift.Ledger, st *State) (
 				now := d.Clock.Now()
 				if nb, err := time.Parse(HistoryTimeFormat, prev.Last.NotBefore); seen && err == nil && now.Before(nb) {
 					settled, down[name] = false, true
-					blocked = fmt.Errorf("alert: %s: alert %s (ledger entry %d): the receiver asked not to retry before %s (Retry-After)",
-						name, a.ID, e.Seq, prev.Last.NotBefore)
+					blocked = fmt.Errorf("alert: %s: alert %s (%s %d): the receiver asked not to retry before %s (Retry-After)",
+						name, a.ID, e.what, e.seq, prev.Last.NotBefore)
 					continue
 				}
 				first := now
@@ -410,7 +446,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, l *drift.Ledger, st *State) (
 					}
 				default:
 					settled, down[name] = false, true
-					blocked = fmt.Errorf("alert: %s: alert %s (ledger entry %d): %w", name, a.ID, e.Seq, err)
+					blocked = fmt.Errorf("alert: %s: alert %s (%s %d): %w", name, a.ID, e.what, e.seq, err)
 				}
 				if cerr := ctx.Err(); cerr != nil {
 					return res, cerr
@@ -424,7 +460,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, l *drift.Ledger, st *State) (
 			return res, blocked
 		}
 		res.Sent += sent
-		st.Version, st.Next, st.HeadHash = 1, e.Seq+1, e.Hash
+		st.Version, st.Next, st.HeadHash = 1, e.seq+1, e.hash
 		res.Entries++
 	}
 	return res, nil
@@ -492,8 +528,8 @@ func (d *Dispatcher) deliver(ctx context.Context, pol RetryPolicy, a Alert, name
 
 // Redeliver sends a terminally failed delivery again with a fresh retry budget, through the sink
 // of the same name (a route's filter is bypassed: the alert matched it when it was first sent).
-// The alert is recomputed from the ledger, so it is byte-for-byte the alert first sent. Delivery
-// tests cannot be redelivered.
+// The alert is recomputed from the ledger (or from WatchEvents), so it is byte-for-byte the alert
+// first sent when the same LinkBase is configured. Delivery tests cannot be redelivered.
 func (d *Dispatcher) Redeliver(ctx context.Context, l *drift.Ledger, deliveryID string) (Delivery, error) {
 	d.init()
 	prior, _, err := d.History.Read(func(a Attempt) bool { return a.DeliveryID == deliveryID })
@@ -509,16 +545,23 @@ func (d *Dispatcher) Redeliver(ctx context.Context, l *drift.Ledger, deliveryID 
 		return prev, fmt.Errorf("alert: delivery %s is %s; only a failed delivery can be redelivered", deliveryID, prev.State)
 	}
 	var al *Alert
-	for _, e := range l.Entries {
-		for _, a := range FromEntry(e) {
-			if a.ID == prev.AlertID {
-				a := a
-				al = &a
-			}
+	var all []Alert
+	if l != nil {
+		for _, e := range l.Entries {
+			all = append(all, FromEntry(e)...)
+		}
+	}
+	for _, ev := range d.WatchEvents {
+		all = append(all, FromWatchEvent(ev))
+	}
+	for _, a := range all {
+		if a.ID == prev.AlertID {
+			a := d.Links.Apply(a)
+			al = &a
 		}
 	}
 	if al == nil {
-		return prev, fmt.Errorf("alert: alert %s of delivery %s is not in the ledger (delivery tests cannot be redelivered)", prev.AlertID, deliveryID)
+		return prev, fmt.Errorf("alert: alert %s of delivery %s is not in the ledger or the watcher's source-event log (delivery tests cannot be redelivered)", prev.AlertID, deliveryID)
 	}
 	for _, s := range d.Sinks {
 		if s.Name() != prev.Destination {
@@ -538,6 +581,7 @@ func (d *Dispatcher) Redeliver(ctx context.Context, l *drift.Ledger, deliveryID 
 // and records it: "delivered", or "failed" (a test is not retried).
 func (d *Dispatcher) SendTest(ctx context.Context, a Alert, s Sink) error {
 	d.init()
+	a = d.Links.Apply(a)
 	via := s
 	if r, ok := s.(*Routed); ok {
 		via = r.Destination()
@@ -596,7 +640,14 @@ func (t TextSink) Send(_ context.Context, a Alert) error {
 
 // textLine is the TextSink's line for an alert.
 func textLine(a Alert) string {
-	return fmt.Sprintf("ALERT %-6s %-5s %s  %s  [id %s, ledger entry %d]\n", a.Severity, a.Kind, a.Stream, a.Summary, a.ID, a.LedgerSeq)
+	ref := fmt.Sprintf("ledger entry %d", a.LedgerSeq)
+	if a.Watch != nil {
+		ref = fmt.Sprintf("source event %d", a.Watch.Seq)
+	}
+	if a.Link != "" {
+		ref += ", " + a.Link
+	}
+	return fmt.Sprintf("ALERT %-6s %-5s %s  %s  [id %s, %s]\n", a.Severity, a.Kind, a.Stream, a.Summary, a.ID, ref)
 }
 
 // JSONLSink writes each alert as one canonical JSON line (for example to an append-only file).

@@ -162,7 +162,7 @@ func Caps() []model.CountCap {
 		Items: MaxPageSize, Behaviour: model.CapPage, Recipe: MethodList,
 		Description: `maxResults "defaults to 100. The maximum allowed value for this field is 500."; further messages follow behind nextPageToken.`,
 		Source:      DocList, AccessDate: CapsAccessDate,
-		Probe: "fixtures/probes/gmail/gmail-messages-cap-list.yaml",
+		Probe: "fixtures/probes/gmail/gmail-messages-cap-list.yaml", FirstObserved: model.NotObserved,
 	}}
 }
 

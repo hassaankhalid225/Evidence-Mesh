@@ -104,7 +104,9 @@ func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r prov
 
 // get performs a GET (Web API call or file download) with bounded retries on rate limiting and
 // transient server errors, and records every attempt.
-func (c *collector) get(ctx context.Context, fetch func() (*exchange, error), ck string, page int) (*exchange, error) {
+//
+// token is the cursor the request continues from (PRD FR-REC-03), "" for none.
+func (c *collector) get(ctx context.Context, fetch func() (*exchange, error), token, ck string, page int) (*exchange, error) {
 	for attempt := 0; ; attempt++ {
 		ex, err := fetch()
 		if err != nil {
@@ -116,7 +118,9 @@ func (c *collector) get(ctx context.Context, fetch func() (*exchange, error), ck
 		}
 		rec := provider.RequestRecord{Seq: c.seq, Method: ex.method, Endpoint: ex.endpoint, Status: ex.status, Container: ck, Page: page,
 			CaptureRef: ref, Retry: attempt > 0, StartedAt: ex.started.UTC().Format(time.RFC3339Nano),
-			DurationMillis: ex.elapsed.Milliseconds(), Headers: provider.SafeResponseHeaders(ex.header)}
+			DurationMillis: ex.elapsed.Milliseconds(), Headers: provider.SafeResponseHeaders(ex.header),
+			// The Slack Web API has no version, so APIVersion stays empty.
+			PageTokenHash: provider.PageTokenHash(token)}
 		c.seq++
 		limited, down := rateLimited(ex), unavailable(ex)
 		switch {
@@ -141,7 +145,7 @@ func (c *collector) get(ctx context.Context, fetch func() (*exchange, error), ck
 func (c *collector) api(ctx context.Context, method string, args url.Values, ck string, page int) (*exchange, int, error) {
 	ex, err := c.get(ctx, func() (*exchange, error) {
 		return c.p.callAPI(ctx, provider.RoleCollect, c.p.CollectTokens, http.MethodGet, method, args)
-	}, ck, page)
+	}, args.Get("cursor"), ck, page)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -400,7 +404,7 @@ func (c *collector) file(ctx context.Context, f wFile, ck, ref string, pos int) 
 		ci.Fields["downloadSkipped"] = "no url_private"
 		return ci, nil
 	}
-	ex, err := c.get(ctx, func() (*exchange, error) { return c.p.download(ctx, src) }, ck, -1)
+	ex, err := c.get(ctx, func() (*exchange, error) { return c.p.download(ctx, src) }, "", ck, -1)
 	if err != nil {
 		return model.Item{}, err
 	}

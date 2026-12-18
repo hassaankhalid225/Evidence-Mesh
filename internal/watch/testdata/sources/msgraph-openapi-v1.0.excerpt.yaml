@@ -1,0 +1,140 @@
+openapi: 3.0.4
+info:
+  title: OData Service for namespace microsoft.graph
+  description: This OData service is located at https://graph.microsoft.com/v1.0
+  version: v1.0
+  x-ms-generated-by:
+    toolName: Microsoft.OpenApi.OData
+    toolVersion: 0.0.0.0
+servers:
+  - url: https://graph.microsoft.com/v1.0
+paths:
+  /me/messages:
+    description: Provides operations to manage the messages property of the microsoft.graph.user entity.
+    get:
+      tags:
+        - me.message
+      summary: Get open extension
+      description: Get an open extension (openTypeExtension object) identified by name or fully qualified name. The table in the Permissions section lists the resources that support open extensions. The following table lists the three scenarios where you can get an open extension from a supported resource instance.
+      externalDocs:
+        description: Find more info here
+        url: https://learn.microsoft.com/graph/api/opentypeextension-get?view=graph-rest-1.0
+      operationId: me.ListMessages
+      parameters:
+        - name: includeHiddenMessages
+          in: query
+          description: Include Hidden Messages
+          schema:
+            type: string
+        - $ref: '#/components/parameters/top'
+        - $ref: '#/components/parameters/skip'
+        - $ref: '#/components/parameters/search'
+        - $ref: '#/components/parameters/filter'
+        - $ref: '#/components/parameters/count'
+        - name: $orderby
+          in: query
+          description: Order items by property values
+          style: form
+          explode: false
+          schema:
+            uniqueItems: true
+            type: array
+            items:
+              type: string
+        - name: $select
+          in: query
+          description: Select properties to be returned
+          style: form
+          explode: false
+          schema:
+            uniqueItems: true
+            type: array
+            items:
+              type: string
+        - name: $expand
+          in: query
+          description: Expand related entities
+          style: form
+          explode: false
+          schema:
+            uniqueItems: true
+            type: array
+            items:
+              type: string
+      responses:
+        2XX:
+          $ref: '#/components/responses/microsoft.graph.messageCollectionResponse'
+        4XX:
+          $ref: '#/components/responses/error'
+        5XX:
+          $ref: '#/components/responses/error'
+      x-ms-pageable:
+        nextLinkName: '@odata.nextLink'
+        operationName: listMore
+      x-ms-docs-operation-type: operation
+components:
+  schemas:
+    microsoft.graph.importance:
+      title: importance
+      enum:
+        - low
+        - normal
+        - high
+      type: string
+    microsoft.graph.message:
+      allOf:
+        - $ref: '#/components/schemas/microsoft.graph.outlookItem'
+        - title: message
+          required:
+            - '@odata.type'
+          type: object
+          properties:
+            bccRecipients:
+              type: array
+              items:
+                $ref: '#/components/schemas/microsoft.graph.recipient'
+              description: 'The Bcc: recipients for the message.'
+            body:
+              anyOf:
+                - $ref: '#/components/schemas/microsoft.graph.itemBody'
+                - type: object
+                  nullable: true
+              description: The body of the message. It can be in HTML or text format. Find out about safe HTML in a message body.
+            bodyPreview:
+              type: string
+              description: The first 255 characters of the message body. It is in text format.
+              nullable: true
+            ccRecipients:
+              type: array
+              items:
+                $ref: '#/components/schemas/microsoft.graph.recipient'
+              description: 'The Cc: recipients for the message.'
+            conversationId:
+              type: string
+              description: The ID of the conversation the email belongs to.
+              nullable: true
+            conversationIndex:
+              type: string
+              description: Indicates the position of the message within the conversation.
+              format: base64url
+              nullable: true
+    microsoft.graph.admin:
+      title: admin
+      required:
+        - '@odata.type'
+      type: object
+      properties:
+        configurationManagement:
+          anyOf:
+            - $ref: '#/components/schemas/microsoft.graph.configurationManagement'
+            - type: object
+              nullable: true
+          description: A container for Tenant Configuration Management (TCM) resources. Read-only.
+          x-ms-navigationProperty: true
+        edge:
+          anyOf:
+            - $ref: '#/components/schemas/microsoft.graph.edge'
+            - type: object
+              nullable: true
+          description: A container for Microsoft Edge resources. Read-only.
+          x-ms-navigationProperty: true

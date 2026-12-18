@@ -3,7 +3,8 @@
 - **Status:** Accepted (delegated, see ADR-0000; not a GATE, so there is no GATE-LOG entry).
   Implemented: `internal/authz`, `internal/apitoken` (scopes), `internal/api/authorize.go`,
   `emserver --roles`, `emctl tokens new --scope`; External Auditor grants (§4, amended
-  2026-12-16): `internal/grant`, `emserver --auditor-grants`, `emctl grants`.
+  2026-12-16): `internal/grant`, `emserver --auditor-grants`, `emctl grants`; feed permissions
+  (§7c, amended 2026-12-18): `feed:read`, `feed:vendor`, `authz.Expand`.
 - **Date:** 2026-12-16
 - **Requirements:** PRD FR-ADM-02 ("RBAC per matrix below, enforced server-side"), F-ADM-04
   (RBAC), FR-ADM-05 / F-ADM-08 (External Auditor: pack-scoped, time-boxed), FR-API-04 ("API keys
@@ -64,7 +65,7 @@
 | `scenarios:request` | Request custom scenarios | no (reserved) |
 | `auditors:grant` | Grant External Auditor access | no (reserved for an HTTP route; grants are written with `emctl grants` on the server host, §4) |
 | `users:admin` | Manage users, SSO, API keys | no (reserved) |
-| `audit:read` | View/export audit log | no (reserved) |
+| `audit:read` | View/export audit log | `GET /api/v1/audit`, `GET /api/v1/audit/export` (added 2026-12-18, ADR-0021); also given by an External Auditor grant made with `emctl grants new --audit-log` |
 | `billing:admin` | Billing | no (reserved) |
 
 Permissions are not hierarchical: `pack:generate` does not include `read`.
@@ -220,9 +221,9 @@ permission. An active **grant** lets one auditor read the runs it names, and not
     or `malformed grant token`.
   - Token values are never logged (tested).
 - **Not built, and why:**
-  - **An audit entry for every view** (FR-ADM-05 acceptance). It needs the tamper-evident audit
-    log (FR-ADM-03), which waits on a founder decision. The `auditor grant used` slog line
-    records each view, but it is not tamper-evident.
+  - ~~**An audit entry for every view**~~ **Built 2026-12-18 (ADR-0021):** every request of a
+    grant holder, opened or refused, is an entry in the organisation's tamper-evident audit log,
+    and a grant made with `--audit-log` also gives `audit:read`.
   - **Granting from the web app or the API** (`auditors:grant`): a write endpoint (see above).
   - **Period-pack grants:** no server-side packs.
   - Telling the auditor that access was granted, or will expire soon.
@@ -335,14 +336,18 @@ server's operator to give you one".
 | `GET /api/v1/drift/events` | `read` |
 | `GET /api/v1/drift/issues` | `read` |
 | `GET /api/v1/drift/issues/detail` | `read` |
+| `GET /api/v1/drift/issues/raw` | `read` (added 2026-12-18: the raw JSON of an item the detail already compares) |
 | `GET /api/v1/drift/issues/change-event` | `read` (§7a) |
 | `GET /api/v1/gaps` | `read` |
 | `GET /api/v1/packs/preview` | `read` |
 | `GET /api/v1/heads` | `read` |
+| `GET /api/v1/keys/history`, `keys/history.jsonl` | `read` (added 2026-12-18: the publisher key history is trust material meant to be public; not opened by an auditor grant, like every route outside §4) |
 | `GET /api/v1/fixtures` | `read` (§7b) |
 | `GET /api/v1/changes` | `read` |
-| `GET /api/v1/feed.atom`, `feed.json`, `feed.rss` | `read` |
+| `GET /api/v1/feed.atom`, `feed.json`, `feed.rss` | `feed:read`, implied by `read` (§7c; `read` until 2026-12-18) |
+| `GET /api/v1/vendor-feed.json` | `feed:vendor` (§7c), and only with `emserver --vendor-feed` |
 | `GET /api/v1/weekly`, `weekly/report`, `weekly/report.pdf` | `read` |
+| `GET /api/v1/audit`, `audit/export` | `audit:read` (added 2026-12-18, ADR-0021), or an active auditor grant made with `--audit-log`; both are recorded before they are served |
 | Web app files (outside `/api/` and `/auth/`) | public (they hold no data; ADR-0010) |
 
 With `emserver --orgs` (ADR-0018) the table is the same for every organisation. No route takes an
@@ -399,6 +404,36 @@ the store. When `POST /api/v1/fixtures` is built, it should declare `scenarios:r
 
 This is a recommendation for the future route, not a decision built in code. `pack:generate` was
 considered and not chosen: registering a fixture set produces no pack.
+
+### 7c. Feeds: `feed:read` and `feed:vendor` (amended 2026-12-18)
+
+F-FEED-02 asks for an authenticated feed that "requires a token with the feed permission", and
+FR-FEED-03 for a vendor feed whose access "requires the vendor-feed entitlement". Two rows were
+added to the PRD §9.11 matrix, and so two permissions (appended after `billing:admin`, so the
+order of the existing ones is unchanged):
+
+| Row | Permission | Owner | Admin | QR | Analyst | Viewer | External Auditor | Service account |
+|---|---|---|---|---|---|---|---|---|
+| Read authenticated drift feeds | `feed:read` | ✓ | ✓ | ✓ | ✓ | ✓ | — | scoped |
+| Read vendor feed (preview) | `feed:vendor` | ✓ | ✓ | — | — | — | — | scoped |
+
+- `GET /api/v1/feed.{atom,json,rss}` need `feed:read`. **`read` implies `feed:read`**
+  (`authz.Expand`, applied to token scopes; the roles and the unauthenticated and no-roles-file
+  defaults list it). Options considered: (a) keep the feeds on `read`: no feed-only token, so a
+  token kept in a feed reader could read every run and pack; (b) a separate `feed:read` that
+  `read` does not imply: every existing read token would lose the feeds, a breaking change for
+  no security gain, since the feed shows only what `/api/v1/drift/*` shows a reader; (c) chosen:
+  a separate `feed:read` that `read` implies. It adds least privilege (a feed-only token) and
+  breaks nothing. Implication is one-way and fixed in code; no other permission implies another.
+- `GET /api/v1/vendor-feed.json` needs `feed:vendor`, never implied, never given to an
+  unauthenticated caller, and answered only when the server runs with `--vendor-feed` (404
+  otherwise). The switch is the organisation's vendor-feed entitlement; the permission says who
+  may use it. Owner and Admin hold it because the feed carries signed manifests that name test
+  tenants; QR, Analyst and Viewer read the same data through `read` already but have no reason to
+  hold an entitlement meant for a third party. On a multi-organisation server (`--orgs`) the
+  preview is refused at start: an entitlement belongs to one organisation and the orgs file has
+  no per-organisation switch yet.
+- External Auditor grants open no feed (§4: `grantRoutes` is unchanged).
 
 ### 8. One central check
 - Each route in `internal/api/server.go` declares its permission (`route.Perm`): `read`, a

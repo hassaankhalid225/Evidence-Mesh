@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
+	"github.com/hassaankhalid225/evidence-mesh/internal/auditlog"
 	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
@@ -41,6 +42,9 @@ type OrgOptions struct {
 	APITokensFile     string
 	RolesFile         string
 	AuditorGrantsFile string
+	// AuditLog is the organisation's audit log (ADR-0021); its organisation must be ID. Nil: an
+	// in-memory log.
+	AuditLog *auditlog.Log
 }
 
 // NewMulti returns a server for several organisations (ADR-0018). opts holds what they share
@@ -55,6 +59,11 @@ func NewMulti(list []OrgOptions, opts Options) (*Server, error) {
 	if len(opts.TrustedKeysPEM) > 0 || len(opts.TSARootsPEM) > 0 || opts.KeyHistory != nil || opts.WatchDir != "" ||
 		opts.APITokensFile != "" || opts.RolesFile != "" || opts.AuditorGrantsFile != "" {
 		return nil, errors.New("api: with several organisations, trust material, the watch directory and credential files are set per organisation (OrgOptions), not in Options")
+	}
+	if opts.VendorFeed {
+		// The vendor-feed entitlement belongs to one organisation; the preview has no per-organisation
+		// switch yet, so it is not offered on a multi-organisation server (deny by default).
+		return nil, errors.New("api: the vendor feed preview is available on a single-store server only, not with several organisations")
 	}
 	return build(list, opts, true)
 }
@@ -73,6 +82,7 @@ type orgServer struct {
 	verify   chan struct{} // semaphore for pack verification, shared by every organisation
 	creds    orgCreds
 	mux      *http.ServeMux
+	audit    *auditlog.Log // this organisation's audit log, and no other's (ADR-0021)
 
 	mu    sync.Mutex
 	cache *snapshot // last verified ledger, keyed by the SHA-256 of the file bytes
@@ -103,7 +113,13 @@ func newOrgServer(oo OrgOptions, opts Options, multi, authOn bool, verify chan s
 	opts.TrustedKeysPEM, opts.TSARootsPEM, opts.KeyHistory, opts.WatchDir = oo.TrustedKeysPEM, oo.TSARootsPEM, oo.KeyHistory, oo.WatchDir
 	opts.APITokensFile, opts.RolesFile, opts.AuditorGrantsFile = oo.APITokensFile, oo.RolesFile, oo.AuditorGrantsFile
 	o := &orgServer{id: oo.ID, name: oo.Name, multi: multi, authOn: authOn, store: bundle.Store{Root: filepath.Clean(oo.Store)},
-		opts: opts, log: opts.Logger, verify: verify}
+		opts: opts, log: opts.Logger, verify: verify, audit: oo.AuditLog}
+	if o.audit == nil {
+		o.audit = memoryAuditLog(oo.ID)
+	}
+	if o.audit.Org() != oo.ID {
+		return nil, fmt.Errorf("%sthe audit log given is organisation %q's", at, o.audit.Org())
+	}
 	if multi {
 		o.log = opts.Logger.With("org", oo.ID)
 	}
@@ -366,4 +382,13 @@ func (s *Server) memberships(subject, email string, emailVerified bool) []MeOrga
 		}
 	}
 	return out
+}
+
+// memoryAuditLog returns an empty in-memory audit log for org (an ID already checked).
+func memoryAuditLog(org string) *auditlog.Log {
+	m, err := auditlog.NewMemory(org)
+	if err != nil {
+		panic(err) // org was validated by the caller
+	}
+	return auditlog.New(m)
 }

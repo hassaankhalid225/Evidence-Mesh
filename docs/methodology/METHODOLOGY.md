@@ -1,12 +1,14 @@
 # EvidenceMesh test methodology (v1)
 
-_Status: public, versioned with the rule set (`rs-1.6.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
+_Status: public, versioned with the rule set (`rs-1.7.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
 verdict, its settle window, the stability re-read, evidence links on every finding, documented
 listing caps classed `expected` (§3c), dual official-path runs (§3d) with the two new rules
-XPATH-001 and XPATH-002, and deleted items a provider does not show listed as not observable by
-the seed check (§3a); scope manifests and `SCOPE_EXCESS` are configuration records outside the
-rule set). Last reviewed
-2026-12-16.
+XPATH-001 and XPATH-002, deleted items a provider does not show listed as not observable by
+the seed check (§3a), and the run record: the known-limitations registry version, the recipe's
+declared endpoint, ID type and settle window, the settle record, counts per container and the
+run's drift transitions in the signed manifest, with no change to any result or verdict; scope
+manifests and `SCOPE_EXCESS` are configuration records outside the rule set). Last reviewed
+2026-12-18.
 This is the document a quality manager, examiner, opposing expert or court-appointed reviewer
 reads to understand exactly what an EvidenceMesh test proves and what it does not._
 
@@ -41,7 +43,7 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
                                                   │
          collect with the method under test ──▶ collected records + every raw response
                                                   │
-              deterministic reconciliation rules (rs-1.6.0) ──▶ findings + verdict
+              deterministic reconciliation rules (rs-1.7.0) ──▶ findings + verdict
                                                   │
          stability re-read: every item the collection missed ──▶ SEED_INCOMPLETE
          read back by ID again (absent = tenant instability)      if any is absent
@@ -115,6 +117,14 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
    inclusion only. It does not re-check the run's result (that needs the full pack, step 8), and
    it says nothing about the other items or about whether a method is valid
    (`docs/methodology/VERIFYING_EVIDENCE.md`, "Verifying an item inclusion proof").
+10. **Keeping a pack verifiable for decades** (ADR-0022). Each time-stamp is checked against
+   its TSA certificate at its own time, but certificates expire and algorithms weaken. Whoever keeps
+   a pack renews it before then (`emctl archive renew`): a new RFC 3161 time-stamp over a digest of
+   every file of the pack and over every earlier time-stamp, added in `archive-timestamps/` without
+   changing the sealed files (the Evidence Record idea of RFC 4998). The verifier checks that each
+   renewal covers the unchanged pack and was made while the time-stamps it preserves were still
+   valid (V21; P12 for a period pack). It does not check revocation, and it cannot know when an
+   algorithm became weak: that remains the reader's judgement.
 
 ## 3. Rules and verdicts
 
@@ -503,7 +513,7 @@ Read these limits alongside any result:
 | Raw data available for inspection (FSR Code 24.12.1–24.12.2) | `captures/`, `ground-truth.json`, `collection.json` |
 | Specific configuration (FSR Code 97.4.10) | Manifest `configuration`, `versions`, `recipe` |
 | Testing at time of use for cloud tools (SWGDE 18-Q-001 v2.1 §5.1.2.4) | Scheduled runs; pack time-stamps |
-| Records kept 30 years after last use (FSR Code 24.10) | Offline-verifiable format built on published standards |
+| Records kept 30 years after last use (FSR Code 24.10) | Offline-verifiable format built on published standards; archive time-stamp renewals before TSA certificates expire (ADR-0022, V21/P12) |
 | Performance characteristics of the method (ISO/IEC 17025 7.2.2.4 c) | Period Validation Evidence Report, section I; formulas in §8 |
 
 ## 7. Change control
@@ -513,7 +523,9 @@ verdict gets a new rule-set version; a change to the rule catalogue text also ge
 rule-catalogue hash (`rs-1.1.0` and `rs-1.2.0` changed the verdict policy, `rs-1.3.0` the finding content and `rs-1.4.0` the
 classification under documented listing caps, not the catalogue, so they kept the `rs-1.0.0` hash;
 `rs-1.5.0` added the rules XPATH-001 and XPATH-002, so it has a new catalogue hash; `rs-1.6.0`
-changed only which seeded items the seed check requires, so it keeps the `rs-1.5.0` hash). Every released rule set stays in the verifier: a pack's results are recomputed
+changed only which seeded items the seed check requires, so it keeps the `rs-1.5.0` hash;
+`rs-1.7.0` adds the run record to the manifest and changes no finding or verdict, so it keeps it
+too). Every released rule set stays in the verifier: a pack's results are recomputed
 under the rule set the pack names, never a newer one, so older packs remain verifiable
 (`emverify --rule-sets` lists the rule sets a verifier has; EVIDENCE_PACK_SPEC §10). A pack naming
 a rule set the verifier does not have fails verification with that reason; it never passes.

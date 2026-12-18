@@ -43,8 +43,9 @@ func (r *Report) warn(id, title, detail string) {
 	r.Checks = append(r.Checks, evidence.Check{ID: id, Title: title, OK: true, Warning: true, Detail: detail})
 }
 
-// Verify checks a bundle completely and offline. Checks P01–P09 cover the bundle; each run pack
-// is verified with evidence.Verify (V01–V16) using the same trust options.
+// Verify checks a bundle completely and offline. Checks P01–P09 cover the bundle (with P12 for a
+// renewed pack and P13 for the run records' drift transitions); each run pack is verified with
+// evidence.Verify (V01–V22) using the same trust options.
 func Verify(dir string, opts evidence.VerifyOptions) *Report { return VerifyFS(os.DirFS(dir), opts) }
 
 // VerifyFS is Verify for a period pack held by fsys: a directory (os.DirFS), or the in-memory copy
@@ -65,6 +66,11 @@ func VerifyFS(fsys fs.FS, opts evidence.VerifyOptions) *Report {
 		rep.add("P01b", "TSA trust", false, "shipped TSA root is corrupt: "+trust.RootErr.Error())
 	} else if trust.RootsShipped {
 		rep.warn("P01b", "TSA trust", "Using the development TSA root shipped in the bundle. Times are internally consistent but do not prove time to a third party.")
+	}
+	// P12: archive timestamps added after sealing (ADR-0022), only when the pack was renewed.
+	if evidence.HasArchiveTimestamps(fsys) {
+		tr := evidence.ArchiveTrustFor(fsys, opts)
+		rep.Checks = append(rep.Checks, evidence.ArchiveCheck("P12", evidence.CheckArchiveChain(fsys, tr), tr))
 	}
 	read := func(name string) []byte {
 		b, err := fs.ReadFile(fsys, name)
@@ -181,6 +187,7 @@ func VerifyFS(fsys fs.FS, opts evidence.VerifyOptions) *Report {
 	}
 	rep.add("P08", "Every run pack verifies and matches the ledger", len(bad) == 0,
 		fmt.Sprintf("%d run packs, %d failed%s", len(idx.Runs), len(bad), listOrNone(bad)))
+	checkDriftRecords(rep, l)
 
 	unexpected := unexpectedTop(fsys, idx)
 	rep.add("P09", "No unlisted files or runs", len(unexpected) == 0, "unexpected:"+orNone(unexpected))
@@ -253,6 +260,14 @@ func unexpectedTop(fsys fs.FS, idx Index) []string {
 				ok := (n == evidence.DirKeys && (strings.HasSuffix(s.Name(), ".pub.pem") || n+"/"+s.Name() == evidence.FileKeyHistory)) ||
 					(n == "tsa" && s.Name() == "tsa-root.pem")
 				if !ok || s.IsDir() {
+					out = append(out, n+"/"+s.Name())
+				}
+			}
+		case e.IsDir() && n == evidence.DirArchiveTimestamps:
+			// Archive timestamps (ADR-0022): only NNNN.json / NNNN.tsr; P12 checks the rest.
+			sub, _ := fs.ReadDir(fsys, n)
+			for _, s := range sub {
+				if s.IsDir() || !evidence.IsArchiveTimestampPath(n+"/"+s.Name()) {
 					out = append(out, n+"/"+s.Name())
 				}
 			}

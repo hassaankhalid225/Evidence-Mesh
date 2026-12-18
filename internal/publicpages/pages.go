@@ -199,20 +199,25 @@ func csp() string {
 		"'; img-src 'none'; base-uri 'none'; form-action 'none'"
 }
 
-func nav(current string) []navLink {
-	return []navLink{
+// nav links the pages generated together; the key history page only when it is one of them.
+func nav(current string, withKeys bool) []navLink {
+	n := []navLink{
 		{File: MethodologyFile, Label: "Test methodology", Current: current == MethodologyFile},
 		{File: LimitationsFile, Label: "Known limitations", Current: current == LimitationsFile},
 	}
+	if withKeys {
+		n = append(n, navLink{File: KeysFile, Label: "Publisher key history", Current: current == KeysFile})
+	}
+	return n
 }
 
-func render(file string, d pageData) (*Page, error) {
+func render(file string, d pageData, withKeys bool) (*Page, error) {
 	t, err := parseTemplate()
 	if err != nil {
 		return nil, err
 	}
 	d.CSS = template.CSS(pageCSS) // #nosec G203 -- pageCSS is this package's embedded style sheet, not input
-	d.CSP, d.Nav, d.Scope = csp(), nav(file), ScopeNote
+	d.CSP, d.Nav, d.Scope = csp(), nav(file, withKeys), ScopeNote
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, d); err != nil {
 		return nil, err
@@ -230,7 +235,9 @@ func parseTemplate() (*template.Template, error) {
 func accessedText(date string) string { return "accessed " + date }
 
 // Methodology renders the methodology page from the Markdown of METHODOLOGY.md.
-func Methodology(src []byte) (*Page, error) {
+func Methodology(src []byte) (*Page, error) { return methodology(src, false) }
+
+func methodology(src []byte, withKeys bool) (*Page, error) {
 	doc, err := renderMarkdown(string(src))
 	if err != nil {
 		return nil, fmt.Errorf("publicpages: %s: %w", MethodologySource, err)
@@ -242,13 +249,15 @@ func Methodology(src []byte) (*Page, error) {
 		}
 	}
 	return render(MethodologyFile, pageData{Title: doc.Title, TOC: toc, Body: template.HTML(doc.Body), //nolint:gosec // rendered and escaped by renderMarkdown
-		Sources: []sourceRef{{MethodologySource, sha256Hex(src)}}})
+		Sources: []sourceRef{{MethodologySource, sha256Hex(src)}}}, withKeys)
 }
 
 // Limitations renders the limitations page from the Markdown of LIMITATIONS.md and the registry.
 // The document's generated section (between limits.DocBegin and limits.DocEnd) must equal
 // reg.Markdown; it is replaced on the page by the registry with every source and access date.
-func Limitations(src []byte, reg *Registry) (*Page, error) {
+func Limitations(src []byte, reg *Registry) (*Page, error) { return limitations(src, reg, false) }
+
+func limitations(src []byte, reg *Registry, withKeys bool) (*Page, error) {
 	if err := reg.check(); err != nil {
 		return nil, fmt.Errorf("publicpages: %w", err)
 	}
@@ -280,20 +289,29 @@ func Limitations(src []byte, reg *Registry) (*Page, error) {
 	}
 	body := strings.Replace(doc.Body, slotHTML, reghtml.String(), 1)
 	return render(LimitationsFile, pageData{Title: doc.Title, Body: template.HTML(body), //nolint:gosec // rendered and escaped by renderMarkdown and html/template
-		Sources: []sourceRef{{LimitationsSource, sha256Hex(src)}}, Registry: reg})
+		Sources: []sourceRef{{LimitationsSource, sha256Hex(src)}}, Registry: reg}, withKeys)
 }
 
-// Build renders both pages from the two documents and the registry, sorted by file name.
-func Build(methodologyMD, limitationsMD []byte, reg *Registry) ([]*Page, error) {
-	m, err := Methodology(methodologyMD)
+// Build renders both pages from the two documents and the registry, and the key history page when
+// keys is not nil (every page then links to it), sorted by file name.
+func Build(methodologyMD, limitationsMD []byte, reg *Registry, keys *KeyHistoryInput) ([]*Page, error) {
+	withKeys := keys != nil
+	m, err := methodology(methodologyMD, withKeys)
 	if err != nil {
 		return nil, err
 	}
-	l, err := Limitations(limitationsMD, reg)
+	l, err := limitations(limitationsMD, reg, withKeys)
 	if err != nil {
 		return nil, err
 	}
 	ps := []*Page{m, l}
+	if withKeys {
+		k, err := keysPage(*keys, true)
+		if err != nil {
+			return nil, err
+		}
+		ps = append(ps, k)
+	}
 	sort.Slice(ps, func(i, j int) bool { return ps[i].File < ps[j].File })
 	return ps, nil
 }

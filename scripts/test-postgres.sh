@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Run the PostgreSQL job-queue and fixture-registry tests (ADR-0002) against a throwaway local
-# cluster.
+# Run the PostgreSQL job-queue, fixture-registry and audit-log tests (ADR-0002, ADR-0021) against a
+# throwaway local cluster.
 #
 # usage: scripts/test-postgres.sh [go test packages and flags]
-#        (default: ./internal/queue/..., ./internal/fixture/registry/... and the Postgres tests
-#        of ./cmd/emctl)
+#        (default: ./internal/queue/..., ./internal/fixture/registry/..., ./internal/auditlog/...
+#        and the Postgres tests of ./cmd/emctl)
 #
 # The cluster lives in one new temporary directory, listens on a Unix socket inside it only (no
 # TCP port), uses trust authentication (nothing else can reach the socket directory, mode 0700)
@@ -69,6 +69,6 @@ cd "$root"
 if [[ $# -gt 0 ]]; then
   go test -race -count=1 "$@"
 else
-  go test -race -count=1 ./internal/queue/... ./internal/fixture/registry/...
+  go test -race -count=1 ./internal/queue/... ./internal/fixture/registry/... ./internal/auditlog/...
   go test -race -count=1 -run Postgres ./cmd/emctl/
 fi

@@ -1,9 +1,12 @@
 package evidence
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -206,6 +209,55 @@ func (w *Writer) CommitPlan(ctx context.Context, p *Plan) (string, error) {
 	return h, nil
 }
 
+// LoadCommittedPlan reopens the plan an earlier CommitPlan wrote into w.Dir, so that collection
+// and sealing can run in a later process (`emctl collect`, `emctl reconcile`; PRD F-CLI-01). The
+// plan's envelope must verify with w.Signer's public key and carry exactly plan.json's bytes, and
+// plan.json must be canonical JSON: a plan edited or re-signed with another key after it was
+// committed is refused. It returns the plan and the SHA-256 of its payload, and records the TSA
+// identity of plan.tsr for Seal, as CommitPlan does. The full pack check (time-stamp chain and
+// all) is still evidence.Verify on the sealed pack.
+func (w *Writer) LoadCommittedPlan() (*Plan, string, error) {
+	read := func(name string) ([]byte, error) {
+		b, err := os.ReadFile(filepath.Join(w.Dir, filepath.FromSlash(name)))
+		if err != nil {
+			return nil, fmt.Errorf("evidence: no committed plan in %s: %w", w.Dir, err)
+		}
+		return b, nil
+	}
+	payload, err := read(FilePlan)
+	if err != nil {
+		return nil, "", err
+	}
+	envJSON, err := read(FilePlanEnvelope)
+	if err != nil {
+		return nil, "", err
+	}
+	tok, err := read(FilePlanTimestamp)
+	if err != nil {
+		return nil, "", err
+	}
+	env, err := UnmarshalEnvelope(envJSON)
+	if err != nil {
+		return nil, "", err
+	}
+	trusted := map[string]ed25519.PublicKey{w.Signer.KeyID(): w.Signer.Public()}
+	signed, _, err := VerifyEnvelopeResolved(env, PayloadTypePlan, trusted, DirResolver(w.Dir))
+	if err != nil {
+		return nil, "", fmt.Errorf("evidence: the committed plan's signature does not verify with signing key %s: %w", w.Signer.KeyID(), err)
+	}
+	if !bytes.Equal(signed, payload) || !isCanonical(payload) {
+		return nil, "", fmt.Errorf("evidence: %s is not the payload its signature covers (edited after it was committed?)", FilePlan)
+	}
+	var p Plan
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return nil, "", fmt.Errorf("evidence: %s: %w", FilePlan, err)
+	}
+	if w.planTSA, err = TSAIdentityFromToken(w.TSA.Name(), tok); err != nil {
+		return nil, "", fmt.Errorf("evidence: TSA identity of the plan's time-stamp: %w", err)
+	}
+	return &p, sha256Hex(payload), nil
+}
+
 // SealInput is everything needed to finish a pack after collection and reconciliation.
 type SealInput struct {
 	Plan              *Plan
@@ -223,6 +275,10 @@ type SealInput struct {
 	Build             *BuildRecord
 	CollectionStarted time.Time
 	CollectionEnded   time.Time
+	// Drift is the drift-state transitions the run causes, computed against the drift ledger before
+	// sealing (PRD FR-EVD-01 #17); nil when the run is not recorded in a ledger. Sealed only under a
+	// rule set with RunRecord (rs-1.7.0).
+	Drift *DriftRecord
 }
 
 // Seal writes ground truth, collection, captures and public key, then signs and timestamps the
@@ -322,6 +378,23 @@ func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
 			return nil, err
 		}
 		m.PathB = &PathBRecord{Recipe: b.Recipe, CollectionRoot: root, CollectionItems: len(b.Items), Requests: len(b.Telemetry.Requests)}
+	}
+	// The complete run record of PRD FR-EVD-01 (rule set rs-1.7.0 and later; checked by V22).
+	if rs, err := reconcile.LookupRuleSet(in.Plan.RuleSet); err == nil && rs.RunRecord {
+		if r := in.Plan.LimitationsRegistry; r != nil {
+			m.Versions.LimitationsRegistry = r.Version
+		}
+		if rb := in.Collection.SeedReadBack; rb != nil && rb.Settle != nil {
+			cp := *rb.Settle
+			m.SeedSettle = &cp
+		}
+		m.CountsByContainer = ContainerCounts(in.GroundTruth, in.Collection)
+		if m.PathB != nil {
+			m.PathB.CountsByContainer = ContainerCounts(in.GroundTruth, in.Collection.PathB)
+		}
+		m.Drift = in.Drift
+	} else if in.Drift != nil || in.Plan.LimitationsRegistry != nil {
+		return nil, fmt.Errorf("evidence: rule set %s does not record drift transitions or a registry version (from rs-1.7.0)", in.Plan.RuleSet)
 	}
 	if m.CriteriaAssessment, err = AssessCriteria(in.Plan.AssertionCriteria, in.Result, rh, in.GroundTruth); err != nil {
 		return nil, err

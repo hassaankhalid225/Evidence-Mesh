@@ -5,6 +5,7 @@ package campaign
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -61,6 +62,14 @@ type Config struct {
 	// dependency versions). Nil: this process's own build (evidence.CurrentBuild). Tests set a
 	// fixed one to compare builds.
 	Build *evidence.BuildRecord
+	// Registry names the known-limitations registry Limitations come from (PRD FR-ENG-05; plan
+	// limitationsRegistry, rule sets from rs-1.7.0). Nil: the plan names none.
+	Registry *evidence.RegistryRef
+	// DriftPreview, when set, computes the drift-state transitions the run will cause in the drift
+	// ledger it is recorded in (PRD FR-EVD-01 #17; drift.Ledger.Preview). It is called after
+	// reconciliation and before sealing, with the run's stream (evidence.StreamID) and result, and
+	// its record is sealed into the manifest. Nil: the manifest records no transitions.
+	DriftPreview func(stream string, res *reconcile.Result) (*evidence.DriftRecord, error)
 }
 
 func (c *Config) build() *evidence.BuildRecord {
@@ -85,19 +94,80 @@ type Outcome struct {
 // provider implements provider.SeedVerifier; when either finds a seeded item missing or changed,
 // the run still collects and reconciles (findings are evidence too) but its verdict is
 // SEED_INCOMPLETE.
+//
+// Run is CommitPlan, then Planned.Collect, then Planned.Finish in one process. `emctl seed`,
+// `emctl collect` and `emctl reconcile` call the three steps separately (PRD F-CLI-01), with
+// ResumePlan reopening the signed plan in between; the result is the same pack.
 func Run(ctx context.Context, c Config) (*Outcome, error) {
+	p, err := CommitPlan(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	col, err := p.Collect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return p.Finish(ctx, col)
+}
+
+// Planned is a run whose plan is signed, time-stamped and written to Config.PackDir: the plan is
+// pre-registered, so collection may start.
+type Planned struct {
+	c        Config
+	w        *evidence.Writer
+	plan     *evidence.Plan
+	planHash string
+}
+
+// Plan returns the committed plan.
+func (p *Planned) Plan() *evidence.Plan { return p.plan }
+
+// PlanSHA256 returns the SHA-256 of the committed plan payload (plan.json).
+func (p *Planned) PlanSHA256() string { return p.planHash }
+
+// Collected is the output of the collection step: the collection (with the seed read-back) and
+// the collection window. It is what `emctl collect` keeps in the run directory for `emctl
+// reconcile`.
+type Collected struct {
+	Collection *provider.Collection `json:"collection"`
+	Started    time.Time            `json:"started"`
+	Ended      time.Time            `json:"ended"`
+}
+
+func (c *Config) defaults() {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
 	if c.Sleep == nil {
 		c.Sleep = sleep
 	}
-	w := &evidence.Writer{Dir: c.PackDir, Signer: c.Signer, TSA: c.TSA, TSARootPEM: c.TSARootPEM, KeyHistory: c.KeyHistory}
+}
+
+func (c *Config) writer() *evidence.Writer {
+	return &evidence.Writer{Dir: c.PackDir, Signer: c.Signer, TSA: c.TSA, TSARootPEM: c.TSARootPEM, KeyHistory: c.KeyHistory}
+}
+
+// CommitPlan builds the plan from the ground truth, the recipe (and second path), the
+// limitations and the requirement profile, signs and time-stamps it and writes it into
+// c.PackDir. Nothing is collected yet.
+func CommitPlan(ctx context.Context, c Config) (*Planned, error) {
+	c.defaults()
+	w := c.writer()
 	plan, err := evidence.BuildPlan(c.GroundTruth, c.Recipe, c.Limitations, version.Version, c.Now())
 	if err != nil {
 		return nil, err
 	}
 	plan.BaselineSchema = c.BaselineSchema
+	if c.Registry != nil {
+		r := *c.Registry
+		plan.LimitationsRegistry = &r
+	}
+	// A recipe's declared parameters (endpoint, ID type, page size, query, date range, settle
+	// window; PRD FR-REC-01) must be ones the provider's method supports, checked before anything
+	// is committed.
+	if err := checkRecipes(c); err != nil {
+		return nil, err
+	}
 	if c.PathB != nil {
 		if err := plan.SetPathB(*c.PathB); err != nil {
 			return nil, fmt.Errorf("campaign: second path: %w", err)
@@ -108,8 +178,7 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 	if err := plan.RegisterCriteria(c.GroundTruth, c.RequirementProfile); err != nil {
 		return nil, fmt.Errorf("campaign: acceptance criteria: %w", err)
 	}
-	sv, verifies := c.Provider.(provider.SeedVerifier)
-	if verifies {
+	if _, verifies := c.Provider.(provider.SeedVerifier); verifies {
 		plan.SeedVerification = provider.SeedVerificationReadBack
 		plan.StabilityReRead = provider.StabilityReReadByID
 		if st, ok := c.Provider.(provider.SeedSettler); ok {
@@ -126,20 +195,53 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 	if err != nil {
 		return nil, fmt.Errorf("campaign: commit plan: %w", err)
 	}
+	return &Planned{c: c, w: w, plan: plan, planHash: planHash}, nil
+}
+
+// ResumePlan reopens the plan an earlier CommitPlan wrote into c.PackDir (possibly in another
+// process): the plan's signature must verify with c.Signer's public key and its ground-truth
+// hash must match c.GroundTruth, so a plan edited, re-signed with another key or paired with
+// other ground truth is refused before anything is collected.
+func ResumePlan(c Config) (*Planned, error) {
+	c.defaults()
+	w := c.writer()
+	plan, planHash, err := w.LoadCommittedPlan()
+	if err != nil {
+		return nil, fmt.Errorf("campaign: %w", err)
+	}
+	_, gtHash, err := evidence.CanonicalSHA256(c.GroundTruth)
+	if err != nil {
+		return nil, err
+	}
+	if gtHash != plan.GroundTruthSHA256 {
+		return nil, fmt.Errorf("campaign: the ground truth (sha256 %s) is not the one the signed plan pins (%s)", gtHash, plan.GroundTruthSHA256)
+	}
+	return &Planned{c: c, w: w, plan: plan, planHash: planHash}, nil
+}
+
+// Collect runs the seed read-back (within the plan's settle window) and collects through the
+// plan's recipe and, in a dual-path run, its second path.
+func (p *Planned) Collect(ctx context.Context) (*Collected, error) {
+	c, plan := &p.c, p.plan
 	var readBack *provider.SeedReadBack
-	if verifies {
+	if plan.SeedVerification != "" {
+		sv, ok := c.Provider.(provider.SeedVerifier)
+		if !ok {
+			return nil, errors.New("campaign: the plan registers a seed read-back, but the provider cannot read items back")
+		}
+		var err error
 		if readBack, err = verifySeedSettled(ctx, sv, c.GroundTruth, c.Store, plan.SeedSettle, c.Now, c.Sleep); err != nil {
 			return nil, fmt.Errorf("campaign: seed verification: %w", err)
 		}
 	}
 	started := c.Now()
-	col, err := c.Provider.Collect(ctx, c.GroundTruth, c.Recipe, c.Store)
+	col, err := c.Provider.Collect(ctx, c.GroundTruth, plan.Recipe, c.Store)
 	if err != nil {
 		return nil, fmt.Errorf("campaign: collect: %w", err)
 	}
 	if plan.PathB != nil {
 		// The second path collects the same containers through the other official method, right
-		// after the first; one seed verification (above) and one stability re-read (below) serve
+		// after the first; one seed verification (above) and one stability re-read (Finish) serve
 		// both, because they check the tenant, not a path.
 		if col.PathB, err = c.Provider.Collect(ctx, c.GroundTruth, *plan.PathB, c.Store); err != nil {
 			return nil, fmt.Errorf("campaign: collect path B (%s): %w", plan.PathB.Name, err)
@@ -147,6 +249,17 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 	}
 	ended := c.Now()
 	col.SeedReadBack = readBack
+	return &Collected{Collection: col, Started: started, Ended: ended}, nil
+}
+
+// Finish reconciles the collection against the ground truth, re-reads by ID the items the
+// collection missed (stability re-read), records the scopes and seals the signed, time-stamped
+// manifest into the pack.
+func (p *Planned) Finish(ctx context.Context, cd *Collected) (*Outcome, error) {
+	c, plan, col := &p.c, p.plan, cd.Collection
+	if (plan.PathB != nil) != (col.PathB != nil) {
+		return nil, errors.New("campaign: the collection and the signed plan disagree on a second path")
+	}
 	schema, sources, err := reconcile.FingerprintSources(col, c.Store)
 	if err != nil {
 		return nil, err
@@ -162,7 +275,8 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 	// Stability re-read (PRD FR-SEED-05): read every item the collection missed back again by its
 	// recorded provider ID, so an item the tenant lost is not confirmed as provider drift. The
 	// keys come from the deterministic result, so the verifier derives the same set.
-	if keys := reconcile.StabilityKeys(res.Findings); verifies && len(keys) > 0 {
+	sv, verifies := c.Provider.(provider.SeedVerifier)
+	if keys := reconcile.StabilityKeys(res.Findings); verifies && plan.StabilityReRead != "" && len(keys) > 0 {
 		if col.StabilityReadBack, err = sv.VerifySeed(ctx, subGroundTruth(c.GroundTruth, keys), c.Store); err != nil {
 			return nil, fmt.Errorf("campaign: stability re-read: %w", err)
 		}
@@ -180,15 +294,45 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 			return nil, fmt.Errorf("campaign: scope manifest: %w", err)
 		}
 	}
-	m, err := w.Seal(ctx, evidence.SealInput{
-		Plan: plan, PlanPayloadSHA256: planHash, GroundTruth: c.GroundTruth, Collection: col, Result: res,
+	var driftRec *evidence.DriftRecord
+	if c.DriftPreview != nil {
+		stream := evidence.StreamID(plan.Provider, plan.EvidenceType, plan.Fixture.Name, plan.Recipe.Name)
+		if driftRec, err = c.DriftPreview(stream, res); err != nil {
+			return nil, fmt.Errorf("campaign: drift preview: %w", err)
+		}
+	}
+	m, err := p.w.Seal(ctx, evidence.SealInput{
+		Plan: plan, PlanPayloadSHA256: p.planHash, GroundTruth: c.GroundTruth, Collection: col, Result: res,
 		Store: c.Store, EngineVersion: version.Version, CollectorVersion: c.Provider.Name() + "/" + version.Version,
-		TenantSettings: c.TenantSettings, Scopes: scopes, Build: c.build(), CollectionStarted: started, CollectionEnded: ended,
+		TenantSettings: c.TenantSettings, Scopes: scopes, Build: c.build(), CollectionStarted: cd.Started, CollectionEnded: cd.Ended,
+		Drift: driftRec,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("campaign: seal: %w", err)
 	}
 	return &Outcome{Manifest: m, Result: res, Schema: schema, PackDir: c.PackDir, Collection: col}, nil
+}
+
+// checkRecipes checks the run's recipes against the methods the provider declares
+// (provider.MethodDescriber), when it declares them, and its seed settle window.
+func checkRecipes(c Config) error {
+	md, ok := c.Provider.(provider.MethodDescriber)
+	if !ok {
+		return nil
+	}
+	var settle *provider.SeedSettle
+	if st, ok := c.Provider.(provider.SeedSettler); ok {
+		settle = st.SeedSettleWindow()
+	}
+	for _, r := range []*provider.Recipe{&c.Recipe, c.PathB} {
+		if r == nil {
+			continue
+		}
+		if err := provider.CheckRecipe(*r, md.Methods(), settle); err != nil {
+			return fmt.Errorf("campaign: recipe %s: %w", r.Name, err)
+		}
+	}
+	return nil
 }
 
 // schemaIf returns cur only when a baseline exists (so STRUCT-001 compares like with like).

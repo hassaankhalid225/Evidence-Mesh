@@ -198,7 +198,7 @@ needed. Milestones per brief §8.
 | F-SEED-04 | Ground-truth manifest with captured fields and seeding log | Must | M1 | Built (`provider.GroundTruth` + seed log; sim and 3 connector fakes) |
 | F-SEED-05 | Seed verification + tenant stability check (ISO 17043-style) | Must | M2 | Partly built (sim read-back, `SEED_INCOMPLETE`; settle window, stability re-read, connector read-back missing) |
 | F-SEED-06 | Retention/hold settings capture per tenant | Must | M1 | Not built (`tenantSettings` slot only) |
-| F-SEED-07 | Tenant reset / fixture rotation without losing history | Should | M4 | Not built |
+| F-SEED-07 | Tenant reset / fixture rotation without losing history | Should | M4 | Built for the simulator (seed namespaces per run or UTC period, `--keep-namespaces`, `emctl tenant list` and `emctl tenant reset`; evidence and ledger untouched); live connectors not built, requirements in `docs/user-guide/RUN_STEPS.md` §3.1 |
 | **Recipes and collectors** |||||
 | F-REC-01 | Reference collectors per provider/evidence type, official endpoints only | Must | M2, M5 | Partly built (sim + M365 mail, Slack, Gmail vs contract fakes; other types missing; live runs need tenants) |
 | F-REC-02 | Declarative collection recipes (casework-like parameters) | Must | M2 | Partly built (`provider.Recipe`, hashed in plan; no recipe file or schema, date range, query, ID type, settle time) |
@@ -221,12 +221,12 @@ needed. Milestones per brief §8.
 | F-DRF-03 | Drift events with open-since, age, severity, class, signatures | Must | M4 | Built (drift issues API and web page) |
 | F-DRF-04 | Stability check before confirmation | Must | M4 | Not built (in progress 2026-12-16) |
 | F-DRF-05 | Scheduler: daily campaigns, per-tenant mutual exclusion, crash resume (ADR-0002) | Must | M4 | Partly built (`internal/scheduler`, queues; no checkpointed step resume; 30-day soak needs live tenant) |
-| F-DRF-06 | Canary fixtures (small, more frequent runs) | Should | M4 | Not built |
+| F-DRF-06 | Canary fixtures (small, more frequent runs) | Should | M4 | Built: `canaryFor` streams, `fixtures/canary/`, early runs of guarded streams (SCHEDULER.md §4.1) |
 | F-DRF-07 | Change Event export pre-filled into impact-assessment template | Must | M4 | Built (`internal/changeevent`, `emctl changeevent`) |
 | F-DRF-08 | Internal-change attribution via fingerprint diff | Must | M4 | Built (drift events record `ConfigChanged`; changelog excludes them) |
 | **Change watcher** |||||
 | F-WAT-01 | Graph changelog RSS ingestion | Must | M6 | Built (`internal/watch`, `emctl watch poll`) |
-| F-WAT-02 | Spec diffs: Graph `$metadata` / `msgraph-metadata`; Google Discovery documents (incl. `revision` and description text) | Must | M6 | Partly built (CSDL + Discovery diffs; no `msgraph-metadata` OpenAPI, no Admin SDK) |
+| F-WAT-02 | Spec diffs: Graph `$metadata` / `msgraph-metadata`; Google Discovery documents (incl. `revision` and description text) | Must | M6 | Built (CSDL, Discovery and OpenAPI diffs: `graph-metadata`, `msgraph-metadata-csdl`, `msgraph-metadata-openapi`, Gmail/Drive/Vault and Admin SDK Reports/Directory Discovery; failing sources raise one ops alert per episode) |
 | F-WAT-03 | Google Atom release-note feeds + Workspace Updates; Slack changelog RSS/Atom | Must | M6 | Built (`fixtures/watch/sources.yaml`) |
 | F-WAT-04 | Link change entries to drift events (documented / undocumented / candidate) | Must | M6 | Built (`emctl watch suggest`, `link`) |
 | F-WAT-05 | Drift-candidate flags for enum additions, new paging, ID-format changes (02, M28) | Should | M6 | Built (`watch.Candidates`) |
@@ -241,22 +241,22 @@ needed. Milestones per brief §8.
 | F-EVD-07 | `emverify` offline verifier + manual verification procedure | Must | M3 | Built (`cmd/emverify`, `VERIFYING_EVIDENCE.md`) |
 | F-EVD-08 | Transparency-log anchoring (Rekor or self-hosted) | Could | post-M8 | Not built |
 | F-EVD-09 | Customer templates: end-user requirements, 24.13 statement, impact assessment, reviewer attestation | Must | M3 | Built (`emctl templates`; not yet opened in Word) |
-| F-EVD-10 | Key management: KMS-backed signer, public key history page, rotation | Must | M3 (file key), M8 (KMS) | Partly built (file key, signed history, rotation; KMS signer needs AWS account) |
+| F-EVD-10 | Key management: KMS-backed signer, public key history page, rotation | Must | M3 (file key), M8 (KMS) | Partly built (file key, signed history, rotation, key history page in the web app and `emctl public`; KMS signer needs AWS account) |
 | F-EVD-11 | Per-item Merkle inclusion proofs | Should | M3 | Built (`emctl proof`, `emverify --proof`) |
 | F-EVD-12 | Forbidden-terms lint on all generated text | Must | M3 | Built (`internal/wording`) |
-| F-EVD-13 | Long-term evidence archive (30-year retention, re-timestamping plan) | Should | M8 | Not built |
+| F-EVD-13 | Long-term evidence archive (30-year retention, re-timestamping plan) | Should | M8 | Built (ADR-0022: `emctl archive renew`/`status`, archive timestamp chain checked by V21/P12; not built: SHA-256 migration, revocation checks) |
 | **API and CLI** |||||
 | F-API-01 | REST API, OpenAPI 3.1, TS types generated (ADR-0005) | Must | M7 | Built (`internal/api`, read-only) |
 | F-API-02 | Scoped, expiring API keys | Must | M7 | Built (`emctl tokens --scope --expires`) |
-| F-CLI-01 | `emctl` (fixtures, seed, collect, reconcile, run, report, pack, demo) | Must | M1–M3 | Partly built (no separate `seed`, `collect`, `reconcile`, `run`, `fixtures expand`) |
+| F-CLI-01 | `emctl` (fixtures, seed, collect, reconcile, run, report, pack, demo) | Must | M1–M3 | Built for the simulator (`seed`, `collect`, `reconcile`, `run` share a run directory, `docs/user-guide/RUN_STEPS.md`; `fixtures expand`); period packs are `emctl bundle`, there is no command named `pack` |
 | **Web app** |||||
 | F-WEB-01 | Overview (UJ-1) | Must | M7 | Built (Overview matrix) |
-| F-WEB-02 | Drift detail with JSON diff viewer (UJ-2) | Must | M7 | Partly built (no raw provider JSON or request metadata) |
+| F-WEB-02 | Drift detail with JSON diff viewer (UJ-2) | Must | M7 | Built (raw provider JSON and request metadata added 2026-12-18; "from an alert link" waits for alerts that link to the app) |
 | F-WEB-03 | Run explorer (UJ-3) | Must | M7 | Built (Runs, Run, pack ZIP download) |
 | F-WEB-04 | Pack builder (UJ-4) | Must | M7 | Partly built (preview only; generation waits on audit log and KMS) |
 | F-WEB-05 | Alerts and feed settings (UJ-5) | Must | M7 | Partly built (read-only delivery history; no subscription editing or test-send) |
 | F-WEB-06 | Admin (UJ-6) | Must | M7 | Not built (CLI and roles file only) |
-| F-WEB-07 | Light/dark themes, keyboard navigation, WCAG 2.2 AA | Must | M7 | Partly built (themes, axe in tests; no table virtualisation) |
+| F-WEB-07 | Light/dark themes, keyboard navigation, WCAG 2.2 AA | Must | M7 | Partly built (themes, axe in tests, windowed tables; UJ-5 keyboard journey waits for the alert subscription UI) |
 | F-WEB-08 | Public limitations registry and methodology pages | Should | M6 | Partly built (Markdown docs only; no public pages) |
 | **Alerts and feed** |||||
 | F-ALR-01 | Email alerts | Must | M4 | Built (`alert.Email`; no live delivery yet) |
@@ -265,16 +265,16 @@ needed. Milestones per brief §8.
 | F-ALR-04 | Weekly Drift Report (PDF + JSON) | Must | M4 | Built (`emctl weekly`) |
 | F-FEED-01 | Public changelog + daily provider × evidence-type matrix | Must | M6 | Built (`emctl changelog`; publishing waits on legal question 12) |
 | F-FEED-02 | RSS and JSON feeds (public and authenticated) | Must | M6 | Partly built (Atom, JSON Feed, RSS served; no external validator run) |
-| F-FEED-03 | Detailed vendor feed (signatures, raw diffs, reproduction fixtures, suspected-state opt-in) | Should | M8 | Not built |
+| F-FEED-03 | Detailed vendor feed (signatures, raw diffs, reproduction fixtures, suspected-state opt-in) | Should | M8 | Product preview (`GET /api/v1/vendor-feed.json`, `emserver --vendor-feed`, permission `feed:vendor`; simulator data only; `docs/architecture/FEEDS.md` §4) |
 | **Admin, security, accounts** |||||
 | F-ADM-01 | OIDC SSO | Must | M7 | Built (`internal/oidc`) |
 | F-ADM-02 | SAML SSO | Should | M8 | Not built |
 | F-ADM-03 | MFA for non-SSO accounts | Must | M7 | Not built (no local accounts; MFA left to the IdP) |
 | F-ADM-04 | RBAC (§9.11) | Must | M7 | Built (`internal/authz`, roles file) |
-| F-ADM-05 | Tamper-evident audit log of every user/API action | Must | M7 | Blocked: patent-attorney input (FR-ADM-03) |
-| F-ADM-06 | Multi-organisation isolation | Must | M7 | Not built |
+| F-ADM-05 | Tamper-evident audit log of every user/API action | Must | M7 | Built (ADR-0021; provisional pending the founder's patent-attorney review before public launch): `internal/auditlog`, `GET /api/v1/audit` and `/export`, `emverify audit`, `emctl audit`, web Audit log page. Signed export is JSON; the page's CSV is unsigned |
+| F-ADM-06 | Multi-organisation isolation | Must | M7 | Built (ADR-0018): one run store, ledger, audit log and token set per organisation on one server; every route org-scoped |
 | F-ADM-07 | Billing-ready accounts: plans, seats, usage meters | Should | M7 | Not built |
-| F-ADM-08 | External Auditor role: time-boxed, pack-scoped read access | Should | M7 | Partly built (role defined with no permissions; pack-scoped grants missing) |
+| F-ADM-08 | External Auditor role: time-boxed, pack-scoped read access | Should | M7 | Partly built: run-scoped, expiring grants (ADR-0013 §4) with an audit entry for every view, and `--audit-log` grants that open the audit log (ADR-0021); period-pack grants and granting from the app missing |
 | **Post-v1 (Won't in v1)** |||||
 | F-ATC-01 | At-time-of-collection check / Collection-Time Test Record (UJ-8) | Won't (v1.x) | v1.x | Not built (out of v1 scope) |
 | F-FPM-01 | Configuration-fingerprint matching against customer-declared setup | Won't (v1.x) | v1.x | Not built (out of v1 scope) |
@@ -451,7 +451,7 @@ The signed run manifest (JCS canonical JSON, DSSE, Ed25519; ADR-0004) MUST conta
 |---|---|---|
 | FR-ADM-01 | OIDC SSO MUST be supported; SAML SHOULD be; non-SSO accounts MUST use MFA (TOTP or WebAuthn). | Login E2E with a test IdP; MFA enforced on local accounts. |
 | FR-ADM-02 | RBAC per matrix below, enforced server-side. | Authorisation tests per role × endpoint; UI hides disallowed actions. |
-| FR-ADM-03 | Every user and API action MUST be written to a tamper-evident, append-only audit log (who, what, when, from where, result). Mechanism chosen in an ADR with patent-attorney input (05 design-around 1). | Audit export verifies; deleting or editing an entry is detectable. |
+| FR-ADM-03 | Every user and API action MUST be written to a tamper-evident, append-only audit log (who, what, when, from where, result). Mechanism chosen in an ADR with patent-attorney input (05 design-around 1). **Status:** mechanism chosen in ADR-0021 under founder delegation (RFC 6962 Merkle tree, heads signed on demand only), provisional until the founder's patent-attorney review before public launch. | Audit export verifies; deleting or editing an entry is detectable. |
 | FR-ADM-04 | Organisations MUST be isolated: no cross-org reads of packs, subscriptions or audit logs. | Multi-tenant authorisation fuzz tests. |
 | FR-ADM-05 | External Auditor access MUST be pack-scoped and expire automatically (default 30 days). | Access denied after expiry; audit entries for every view. |
 
@@ -463,8 +463,10 @@ The signed run manifest (JCS canonical JSON, DSSE, Ed25519; ADR-0004) MUST conta
 | Request custom scenarios | ✓ | ✓ | ✓ | ✓ | — | — | — |
 | Grant External Auditor access | ✓ | ✓ | ✓ | — | — | — | — |
 | Manage users, SSO, API keys | ✓ | ✓ | — | — | — | — | — |
-| View/export audit log | ✓ | ✓ | ✓ | — | — | — | — |
+| View/export audit log | ✓ | ✓ | ✓ | — | — | grant with `--audit-log` (ADR-0021) | — |
 | Billing | ✓ | — | — | — | — | — | — |
+| Read authenticated drift feeds | ✓ | ✓ | ✓ | ✓ | ✓ | — | scoped |
+| Read vendor feed (preview) | ✓ | ✓ | — | — | — | — | scoped |
 
 ---
 
@@ -486,7 +488,7 @@ The signed run manifest (JCS canonical JSON, DSSE, Ed25519; ADR-0004) MUST conta
 | NFR-AUD-01 | Auditability | Every finding traceable to fixture item, request, raw capture, rule spec (FR-ENG-06). | Contract tests. |
 | NFR-AUD-02 | Auditability | Raw captures retained for the life of the pack that references them (Code 24.12.1 raw data "available for inspection"). | Retention policy enforcement test. |
 | NFR-LTV-01 | 30-year verifiability | Packs verifiable offline with no EvidenceMesh service; standard algorithms (SHA-256, Ed25519, RFC 3161, RFC 8785) documented; public key and TSA chain shipped in pack. | FR-EVD-08/09. |
-| NFR-LTV-02 | 30-year verifiability | Documented algorithm-migration and re-timestamping plan before TSA certificates or algorithms weaken (mechanism: ADR to be written; ASSUMPTION that periodic re-timestamping of archived manifests suffices). | ADR accepted by M8. |
+| NFR-LTV-02 | 30-year verifiability | Documented algorithm-migration and re-timestamping plan before TSA certificates or algorithms weaken (mechanism: ADR-0022, an RFC 4998-style archive timestamp chain over the whole pack, renewed before the newest TSA certificate expires; the earlier ASSUMPTION is replaced by that design). | ADR-0022 accepted 2026-12-18. |
 | NFR-LTV-03 | Business continuity | Customers receive complete packs (not links); escrow of verifier source and key history (Code 18.2.8 business continuity for external providers; 01). | Contract clause; pack self-containment test. |
 | NFR-DEP-01 | Deployability | SaaS: single Go binary (`emserver`, roles by flag) + Postgres + S3-compatible storage; web SPA embedded (ADR-0002, ADR-0005). | One-command local stack; IaC for SaaS. |
 | NFR-DEP-02 | Deployability | Engine interfaces (queue, signer, store) pluggable so a **customer-run worker** can run later without a central DB. | In-memory queue and file signer exist and pass the same tests. |

@@ -195,7 +195,11 @@ func TestCommittedListingCapPack(t *testing.T) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		t.Fatal(err)
 	}
-	if want := capLimitation(t); len(p.Limitations) != 1 || p.Limitations[0] != want {
+	// The pack was sealed with registry lr-1.1.0; lr-1.2.0 added the API path and first-observed
+	// date to every entry (PRD FR-ENG-05), which the committed plan predates.
+	want := capLimitation(t)
+	want.APIPath, want.FirstObserved = "", ""
+	if len(p.Limitations) != 1 || p.Limitations[0] != want {
 		t.Errorf("plan limitations %+v, want %+v", p.Limitations, want)
 	}
 	if c := checkOf(rep, "V20"); !strings.Contains(c.Detail, "all-met") {

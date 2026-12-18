@@ -1,9 +1,10 @@
 # Who can do what: roles and API token scopes
 
-_PRD FR-ADM-02, FR-ADM-05, FR-API-04, the RBAC matrix (§9.11). ADR-0010 (sign-in), ADR-0013
-(this page), ADR-0018 (several organisations). Commands: `emserver --roles`, `emserver
---auditor-grants`, `emserver --orgs`, `emctl tokens new --scope`, `emctl grants`, `emctl orgs
-check`. API: `GET /api/v1/me`._
+_PRD FR-ADM-02, FR-ADM-03, FR-ADM-05, FR-API-04, the RBAC matrix (§9.11). ADR-0010 (sign-in),
+ADR-0013 (this page), ADR-0018 (several organisations), ADR-0021 (audit log). Commands: `emserver
+--roles`, `emserver --auditor-grants`, `emserver --orgs`, `emserver --audit-log`, `emctl tokens
+new --scope`, `emctl grants`, `emctl orgs check`, `emctl audit`, `emverify audit`. API:
+`GET /api/v1/me`, `GET /api/v1/audit`._
 
 `emserver` answers two questions for every request:
 
@@ -27,6 +28,9 @@ A role is one of the six from the PRD, spelled exactly like this:
 | `Quality Reviewer` | yes | generate packs, manage alert subscriptions, request scenarios, grant auditor access, read the audit log |
 | `Analyst` | yes | manage alert subscriptions, request scenarios |
 | `Viewer` | yes | nothing more |
+
+Owner and Admin can also read the vendor feed preview, on a server started with `--vendor-feed`
+(`docs/architecture/FEEDS.md` §4).
 | `External Auditor` | **only the runs an active grant names**, until it expires (see "Give an external auditor access" below) | nothing more |
 
 ### Give people roles
@@ -71,27 +75,32 @@ decides who may sign in. The roles file decides what they may do once signed in.
 
 ## Scopes for API tokens
 
-A token can carry one or more of three scopes:
+A token can carry one or more of five scopes:
 
 | Scope | Allows |
 |---|---|
-| `read` | everything a Viewer can read (all current API endpoints) |
+| `read` | everything a Viewer can read (all current read endpoints, the drift feeds included) |
 | `pack:generate` | generating packs, once the server can (not used yet) |
-| `alerts:admin` | managing alert subscriptions, once the server can (not used yet) |
+| `alerts:admin` | the alert delivery history (`GET /api/v1/alerts/deliveries`) |
+| `feed:read` | the authenticated drift feeds (`/api/v1/feed.atom`, `.json`, `.rss`) and nothing else: the token to put in a feed reader |
+| `feed:vendor` | the vendor feed preview (`/api/v1/vendor-feed.json`) and nothing else, on a server started with `--vendor-feed` |
 
 ```
 emctl tokens new --name ci --file /etc/evidencemesh/tokens.jsonl                  # scope read
 emctl tokens new --name packer --file /etc/evidencemesh/tokens.jsonl \
   --scope read --scope pack:generate
+emctl tokens new --name feedreader --file /etc/evidencemesh/tokens.jsonl --scope feed:read
 emctl tokens list --file /etc/evidencemesh/tokens.jsonl                           # shows scopes
 ```
 
-- **Without `--scope`**, a token has `read`. Scopes do not include one another: a token with only
-  `pack:generate` cannot read.
+- **Without `--scope`**, a token has `read`. Only one scope includes another: `read` includes
+  `feed:read` (the drift feed shows what a reader already sees). A token with only
+  `pack:generate` cannot read, and a token with only `feed:read` reads the feeds and nothing else.
+  `feed:vendor` is never included in another scope.
 - **Tokens created before scopes existed** keep working and have exactly `read`.
 - **To change a token's scopes,** revoke it (`emctl tokens revoke`) and create a new one.
 - A token without the scope an endpoint needs gets `403` with problem type `forbidden` and
-  `WWW-Authenticate: Bearer error="insufficient_scope", scope="read"`.
+  `WWW-Authenticate: Bearer error="insufficient_scope", scope="<the scope it needs>"`.
 
 ## Give an external auditor access to some runs
 
@@ -140,17 +149,60 @@ run they can open its page, its Validation Evidence Report (HTML and PDF) and it
 What to know:
 - **Expiry is checked on every request.** An expired or revoked token gets `401`. A signed-in
   auditor whose grants have all expired still sees who they are, but every run answers `403`.
+- **Every view is on the audit log.** Each request of a grant holder, opened or refused, is an
+  entry in the organisation's tamper-evident audit log (see "The audit log" below).
+- **Letting an auditor see the audit log:** add `--audit-log` to `emctl grants new`. The grant
+  then also opens the organisation's audit log (`audit:read`: the Audit log page, and the
+  export they can check with `emverify audit`). A grant with `--audit-log` may name no run:
+
+  ```
+  emctl grants new --name firm-x-log --file /etc/evidencemesh/grants.jsonl --token --audit-log
+  ```
 - **Not built yet:**
-  - The server logs each view (`auditor grant used`, with the grant and the run), but that log
-    is not tamper-evident. The audit entry per view that the PRD asks for (FR-ADM-05) comes
-    with the audit log.
   - Grants are edited on the server host. Granting from the web app comes later.
   - Period packs cannot be granted, because the server does not store them. Grant the runs of
     the period, or send the auditor the period pack you built with `emctl bundle`.
 - **What the auditor sees besides the runs:** the run page shows the ledger's entry count and
   head hash (not its content).
 - In the web app, an auditor sees "Your auditor access" with the granted runs and their expiry,
-  and no main navigation.
+  and no main navigation except the Audit log page when a grant has `--audit-log`.
+
+## The audit log
+
+`emserver` records every request (refused ones too), sign-in and sign-out in an append-only,
+tamper-evident audit log per organisation: who, what, when, from where, the result and the
+request ID. It never records request bodies, query strings, cookies or tokens. Details:
+`docs/architecture/API.md`, "Audit log", and ADR-0021.
+
+- **Who can read it:** Owner, Admin and Quality Reviewer, and External Auditor grants made with
+  `--audit-log`. API tokens cannot. The web app shows the Audit log page only to them.
+- **Keep it on disk.** Without a flag the log is in memory and is lost on restart (the server
+  warns at start). Use one of:
+
+  ```
+  emserver ... --audit-log /var/lib/evidencemesh/audit.jsonl --audit-key /etc/evidencemesh/audit-key.pem
+  emserver ... --audit-dsn-env EM_AUDIT_DSN --audit-key /etc/evidencemesh/audit-key.pem
+  ```
+
+  With `--orgs`, give each organisation an `"auditLog"` file in the organisations file;
+  `--audit-log` is then the server's own log (requests refused before an organisation is known).
+- **Writes fail closed.** A request other than `GET`/`HEAD`, and every audit log request, is
+  refused with `503 audit-unavailable` when it cannot be recorded first.
+- **Signed exports.** `--audit-key` (Ed25519 PEM, for example from `emctl keygen`) or
+  `--audit-kms-key` signs a tree head over the whole log when someone exports it (the Export
+  button, `GET /api/v1/audit/export`, or `emctl audit export --log FILE --key KEY.pem`). Heads
+  are signed only when asked for. `emctl audit head` signs one now, so you can hand it to a
+  customer or auditor.
+- **Checking an export:**
+
+  ```
+  emverify audit --key audit-key.pub.pem audit-default-42.json
+  emverify audit --key audit-key.pub.pem --previous head-last-month.json audit-default-42.json
+  ```
+
+  An edited, deleted, reordered or missing entry fails the check. `--previous` also proves that
+  the new export extends an earlier head, which is what shows a rewrite by whoever runs the
+  server. Keep earlier heads somewhere the operator cannot change them.
 
 ## Several organisations on one server
 

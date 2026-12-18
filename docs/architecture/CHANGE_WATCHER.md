@@ -23,9 +23,26 @@ fetched and checked, and each entry carries the citation key of that document.
 | `gmail-release-notes` | gmail | RSS feed | [G6] |
 | `workspace-updates` | gmail, gdrive | Atom feed | [G12] |
 | `slack-changelog` | slack | Atom feed | [S6] |
+| `msgraph-metadata-csdl` | m365 | OData CSDL XML from the `microsoftgraph/msgraph-metadata` repository (clean v1.0 CSDL with descriptions, about 8.4 MB), same focus as `graph-metadata` | [M30] |
+| `msgraph-metadata-openapi` | m365 | OpenAPI 3 YAML from the same repository (`openapi/v1.0/openapi.yaml`, about 45 MB), with a focus on the mail paths and schemas | [M30] |
+| `admin-reports-discovery` | gmail, gdrive | Discovery JSON of the Admin SDK Reports API `reports_v1` | Google APIs Discovery directory |
+| `admin-directory-discovery` | gmail, gdrive | Discovery JSON of the Admin SDK Directory API `directory_v1` | Google APIs Discovery directory |
 
-**Not covered yet:** the `msgraph-metadata` OpenAPI YAML [M30], about 45 MB. The CSDL document
-above describes the same schema, so a YAML differ adds little for now.
+The four sources added for F-WAT-02 were fetched and checked on 2026-12-18:
+- msgraph-metadata: `https://github.com/microsoftgraph/msgraph-metadata` (MIT licence), commit
+  `3b4f454d217534ce29fe01d4132dd17a3ce3f415`. The repository's `apis.yaml` names
+  `openapi/v1.0/openapi.yaml` as the v1.0 OpenAPI document. The clean CSDL
+  (`clean_v10_metadata/cleanMetadataWithDescriptionsv1.0.xml`) carries 16,373 `Description`
+  annotations; the live `$metadata` behind `graph-metadata` carries none, so the clean CSDL can
+  show documentation-only changes that `graph-metadata` cannot.
+- Admin SDK: `https://www.googleapis.com/discovery/v1/apis?name=admin` lists `reports_v1` and
+  `directory_v1` with the discovery URLs used above. The `admin.googleapis.com/$discovery/rest`
+  form returned the same document. The Reports API is where Workspace audit activity (Gmail,
+  Drive) is read, so a change there can affect evidence collection.
+- The licence of Google's Discovery documents is `UNVERIFIED`; it is listed in
+  `docs/legal/OPEN_QUESTIONS.md`. Only small excerpts are kept as test fixtures
+  (`internal/watch/testdata/sources/README.md` records their provenance and SHA-256 of the full
+  documents).
 
 Source rules (enforced by `LoadSources` and `checkURL`):
 - unknown fields are refused;
@@ -41,8 +58,24 @@ Source rules (enforced by `LoadSources` and `checkURL`):
 Limits:
 - a body over 64 MiB is refused;
 - redirects are followed by Go's default client (at most 10);
-- a failing source records `lastError` in its state and does not stop the other sources.
-  `emctl watch poll` then exits 1.
+- a failing source records `lastError` and a count of consecutive failures (`failures`) in its
+  state and does not stop the other sources. `emctl watch poll` then exits 1.
+
+### Source failure episodes (FR-WAT-01 ops alert)
+
+A failing source is an operations problem: drift that its provider documents would go unseen.
+The watcher records one event per failure **episode**, not per failed poll, in the hash-chained
+log `source-events.jsonl` (`SourceEvent`: source, providers, URL, state, at, failingSince, error,
+failures):
+- `failing` is appended when a poll fails and the source's last event is not `failing`;
+- `recovered` is appended when a poll succeeds and the source's last event is `failing`, with the
+  number of failed polls in the episode.
+
+The state is read from the log itself, so a crash between the state file and the log cannot
+record an episode twice, and a lost state file does not start a new one. Errors are stored
+without control characters and capped at 300 characters. `emctl alerts --watch-dir DIR` (and
+`emctl schedule` with alerts on) delivers each event once as a `watch-source` alert through the
+configured sinks; see ALERTS.md.
 
 All sources are public documentation pages. No credentials are used, and no tenant data is
 touched.
@@ -82,6 +115,18 @@ Schema[…].Annotations[microsoft.graph.message/…].Annotation[Org.OData.Core.V
   siblings get `#2`, `#3`, and so on. This is the only part that depends on position.
 - The Graph v1.0 document gives about 34,000 leaves and flattens in under 0.1 s.
 - A document with a DTD is refused, as is any document whose root is not `edmx:Edmx`.
+
+**OpenAPI documents** (`kind: openapi`, `FlattenOpenAPI`) are YAML with a single document whose
+root is a mapping with `openapi: 3.x`. Anchors and aliases, duplicate keys and non-scalar keys are
+refused (no alias expansion). Under `paths` and `components.<section>`, an entry whose key
+(followed by `.`) contains a focus string is flattened in full; every other entry becomes one leaf
+`<entry>#sha256` holding the SHA-256 of its canonical form (keys sorted), which bounds memory and
+time on the 45 MB Graph document. Lists of mappings are keyed by identity (`[in:name]` for
+parameters, `[name]`, `[$ref=…]`), so reordering changes nothing; lists of scalars are sets.
+Besides the Discovery rules of §4, OpenAPI diffs are flagged when a paging parameter is added
+(`$skiptoken`, `$skip`, `$top`, `pageToken`, `cursor`, `skipToken`), when `@odata.nextLink`,
+`@odata.deltaLink` or `x-ms-pageable` is added, when `x-ms-deprecation` appears, when a property's
+`type` or `$ref` changes or is removed, and when a bound or default value changes.
 
 **Focus.** A spec source may list `focus` strings. All diffs are still recorded, but the candidate
 rules run only on diffs whose path contains one of the strings, and those diffs are listed first.
@@ -213,7 +258,7 @@ In the JSON feed (spec: https://www.jsonfeed.org/version/1.1/, accessed 2026-12-
 | item `title`, `content_text` | The Atom title and content text |
 | item `date_published` | The Atom `updated` time (RFC 3339) |
 | item `tags` | The Atom categories |
-| item `url` | Change entries only, and only for an `http(s)` link from the change log |
+| item `url` | Change entries: an `http(s)` link from the change log. Drift entries: the issue's page in the web app, only when a web app URL is configured (`emserver --public-url` with the web app served, or `emctl watch feed --app-url URL`) |
 | `_evidencemesh` (feed) | `feedId` (the Atom feed ID) and `updated` (newest item, or the epoch when empty) |
 | `_evidencemesh` (item) | `kind` (`drift` or `change`); for drift: stream, signature, rule, state, run, configuration changes, linked change IDs; for changes: change ID, providers, the rules that flagged it |
 
@@ -232,7 +277,7 @@ In the RSS feed (spec: https://www.rssboard.org/rss-specification, version 2.0.1
 | item `guid isPermaLink="false"` | The Atom entry ID: a URN, so it is not a permalink (the spec's default is `true`) |
 | item `pubDate` | RFC 822 with a four-digit year and `+0000`, e.g. `Tue, 15 Dec 2026 09:10:00 +0000` |
 | item `category` | The Atom categories |
-| item `link` | Change entries only, and only for an `http(s)` link from the change log |
+| item `link` | As the JSON Feed item `url`: a change entry's `http(s)` link, or a drift entry's web app page when configured |
 
 The RSS specification names no media type for feeds. The server uses `application/rss+xml`,
 the type in the profile's `atom:link` example.
@@ -250,12 +295,16 @@ permalink `guid`s, `enclosure` and `source` attributes, and every element the sp
 not list in a declared namespace. Each rule has a negative test. This is not a full validator; the
 external validators of §6.1 run on the demo's feeds in CI.
 
-**Public and authenticated feeds.** These drift feeds also carry drift that nobody attributed to
-a provider, including drift after a change of our own configuration, and need sign-in
-(permission `read`): they are the authenticated feeds. The
-public feeds are the provider changelog's (`emctl changelog`: `changelog.feed.json` and, with
-`--site-url`, `changelog.rss`; `docs/user-guide/PUBLIC_CHANGELOG.md`), which list only what the
-public changelog lists (FR-FEED-01) and are checked by the same package.
+**Public and authenticated feeds (F-FEED-02).** These drift feeds also carry drift that nobody
+attributed to a provider, including drift after a change of our own configuration, and name
+streams, signatures, runs and the people who linked changes. They need authentication and the
+permission `feed:read` (implied by `read`; a token with only `feed:read` reads the feeds and
+nothing else): they are the authenticated feeds. The public feeds are the provider changelog's
+(`emctl changelog`: `changelog.feed.json` and, with `--site-url`, `changelog.rss`;
+`docs/user-guide/PUBLIC_CHANGELOG.md`), which list only what the public changelog lists
+(FR-FEED-01), carry provider, evidence-type and rule-level facts only, are static files never
+served by emserver, and are checked by the same package. `docs/architecture/FEEDS.md` lists
+every field of each feed, and of the vendor feed preview (F-FEED-03).
 
 ### 6.1 External validation (FR-FEED-02)
 
@@ -356,7 +405,11 @@ Recorded summary, verbatim from the feed:
 
 - Feed candidates are keyword rules (see §4). They give false positives and miss changes worded
   in other ways.
-- The Graph OpenAPI YAML is not diffed (see §1).
+- The Graph OpenAPI YAML (`msgraph-metadata-openapi`) is diffed in full only inside its focus
+  (paths and schemas whose key starts with a focus entry). Every other path or component is one
+  leaf holding the SHA-256 of its canonical form: a change there is recorded as "changed", without
+  saying which field. Flattening the full 45 MB document took about 2.1 s and about 1 GB of
+  allocation on the development machine (27,160 leaves, 21,688 of them hashes).
 - Only the focus types of `graph-metadata` produce candidates. A change elsewhere in Graph is
   recorded, but not flagged.
 - A provider can change behaviour without publishing anything. Such drift is linked as
