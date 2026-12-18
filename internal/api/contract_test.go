@@ -324,6 +324,7 @@ func TestContractRoutesMatchSpec(t *testing.T) {
 	for k := range inSpec {
 		method, p, _ := strings.Cut(k, " ")
 		p = strings.ReplaceAll(p, "{runId}", "run_0123456789abcdef0123456789abcdef")
+		p = strings.ReplaceAll(p, "{jobId}", "job_0123456789abcdef01234567")
 		req, err := http.NewRequest(method, p, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -351,7 +352,11 @@ func TestContractSpecSelfConsistent(t *testing.T) {
 			t.Errorf("%s: missing or duplicate operationId %q", k, id)
 		}
 		ids[id] = true
-		if _, ok := op["responses"].(map[string]any)["200"]; !ok {
+		// Every operation succeeds with 200, except a create, which may answer 202 Accepted
+		// (the pack jobs, ADR-0024).
+		_, ok200 := op["responses"].(map[string]any)["200"]
+		_, ok202 := op["responses"].(map[string]any)["202"]
+		if !ok200 && (!ok202 || !strings.HasPrefix(k, "POST ")) {
 			t.Errorf("%s: no 200 response", k)
 		}
 		// security is declared on every operation and matches what the server enforces: public
@@ -848,6 +853,53 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		{sample{bad, rawAfter, 503}, []string{"If-None-Match", "*"}},
 		{sample{authed, rawBefore, 200}, bearer}, {sample{withRoles, rawAfter, 200}, reviewer},
 		{sample{withGrants, rawAfter, 403}, grantBearer}}
+	// Pack jobs (ADR-0024): a server with a pack key over a copy of the store, a finished period
+	// job, a finished run-pack job and a job held while it signs. Sample paths of a POST carry
+	// the request body after a newline (contractRequest).
+	gf := newJobFixtureOn(t, ts, copyStore(t, ts.root), func(o *Options) { o.PackJobs.MaxActive = 50 })
+	gen := gf.gen
+	periodBody, runBody := testPeriodBody, `{"kind":"run-pack","runId":"`+ts.chat[1]+`"}`
+	doneJob := createJob(t, gf.srv, periodBody, gen...).JobID
+	runJob := createJob(t, gf.srv, runBody, gen...).JobID
+	waitJob(t, gf.srv, doneJob, gen...)
+	waitJob(t, gf.srv, runJob, gen...)
+	gf.tsa.drain()
+	gf.tsa.gate = make(chan struct{})
+	heldJob := createJob(t, gf.srv, periodBody, gen...).JobID
+	<-gf.tsa.calls
+	createJob(t, gf.srv, periodBody, append([]string{HeaderIdempotencyKey, `"k2"`}, gen...)...)
+	jobs, unknownJob := "/api/v1/packs/jobs", "/api/v1/packs/jobs/job_0123456789abcdef01234567"
+	post := func(body string) string { return jobs + "\n" + body }
+	withHeaders["POST /api/v1/packs/jobs"] = []hsample{{sample{gf.srv, post(periodBody), 202}, gen},
+		{sample{gf.srv, post(runBody), 202}, gen},
+		{sample{gf.srv, post(periodBody), 202}, append([]string{HeaderIdempotencyKey, `"k2"`}, gen...)},
+		{sample{gf.srv, post(runBody), 422}, append([]string{HeaderIdempotencyKey, `"k2"`}, gen...)},
+		{sample{gf.srv, post(`{"kind":"pdf"}`), 400}, gen},
+		{sample{gf.srv, post(periodBody), 400}, append([]string{HeaderIdempotencyKey, "k2"}, gen...)},
+		{sample{gf.srv, post(`{"kind":"run-pack","runId":"` + noSuchRun + `"}`), 404}, gen},
+		{sample{gf.srv, post(`{"kind":"period-pack","from":"2026-11-01T00:00:00Z","to":"2026-11-02T00:00:00Z"}`), 409}, gen},
+		{sample{gf.srv, post(periodBody), 412}, append([]string{"If-Match", `"` + strings.Repeat("0", 64) + `"`}, gen...)},
+		{sample{gf.srv, post(periodBody), 415}, append([]string{"Content-Type", "text/plain"}, gen...)},
+		{sample{authed, post(periodBody), 503}, noScope}} // noScope has pack:generate; authed has no pack key
+	withHeaders["GET /api/v1/packs/jobs/{jobId}"] = []hsample{{sample{gf.srv, jobs + "/" + doneJob, 200}, gen},
+		{sample{gf.srv, jobs + "/" + heldJob, 200}, gen}, {sample{gf.srv, jobs + "/job_x", 400}, gen},
+		{sample{gf.srv, unknownJob, 404}, gen}, {sample{gf.srv, jobs + "/" + doneJob + "?x=1", 400}, gen}}
+	withHeaders["DELETE /api/v1/packs/jobs/{jobId}"] = []hsample{{sample{gf.srv, jobs + "/" + heldJob, 200}, gen},
+		{sample{gf.srv, jobs + "/" + doneJob, 409}, gen}, {sample{gf.srv, unknownJob, 404}, gen},
+		{sample{gf.srv, jobs + "/job_x", 400}, gen}}
+	doneDownload := jobs + "/" + doneJob + "/download"
+	withHeaders["GET /api/v1/packs/jobs/{jobId}/download"] = []hsample{{sample{gf.srv, doneDownload, 200}, gen},
+		{sample{gf.srv, jobs + "/" + runJob + "/download", 200}, gen},
+		{sample{gf.srv, doneDownload, 304}, append(etagOfGetH(t, gf.srv, doneDownload, gen), gen...)},
+		{sample{gf.srv, jobs + "/" + heldJob + "/download", 409}, gen},
+		{sample{gf.srv, unknownJob + "/download", 404}, gen}, {sample{gf.srv, jobs + "/job_x/download", 400}, gen}}
+	// A server without authentication (loopback, read only) generates nothing.
+	for _, op := range []string{"POST /api/v1/packs/jobs", "GET /api/v1/packs/jobs/{jobId}", "DELETE /api/v1/packs/jobs/{jobId}",
+		"GET /api/v1/packs/jobs/{jobId}/download"} {
+		_, p, _ := strings.Cut(op, " ")
+		samples[op] = []sample{{good, strings.ReplaceAll(p, "{jobId}", doneJob), 403}}
+	}
+
 	ops := sp.operations()
 	for key := range ops {
 		if len(samples[key]) == 0 {
@@ -857,6 +909,7 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		// public one answers without them.
 		_, p, _ := strings.Cut(key, " ")
 		p = strings.ReplaceAll(p, "{runId}", ts.chat[1])
+		p = strings.ReplaceAll(p, "{jobId}", "job_0123456789abcdef01234567")
 		if isPublic(p) {
 			samples[key] = append(samples[key], sample{authed, p, 200}, sample{withOIDC, p, 200}, sample{withRoles, p, 200})
 		} else {
@@ -866,7 +919,11 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		// Every operation that needs a permission answers 403 to a caller without it: a token
 		// without the scope, an External Auditor, a person the roles file does not name.
 		if _, ok := ops[key]["responses"].(map[string]any)["403"]; ok {
-			withHeaders[key] = append(withHeaders[key], hsample{sample{authed, p, 403}, noScope},
+			lacking := noScope // pack:generate only
+			if routePerm(good, key) == string(authz.PackGenerate) {
+				lacking = bearer // read only
+			}
+			withHeaders[key] = append(withHeaders[key], hsample{sample{authed, p, 403}, lacking},
 				hsample{sample{withRoles, p, 403}, auditor}, hsample{sample{withRoles, p, 403}, unlisted})
 		}
 	}
@@ -963,7 +1020,7 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			continue
 		}
 		for _, smp := range list {
-			rec := do(t, smp.server, http.MethodGet, smp.path, smp.hdr...)
+			rec := contractRequest(t, smp.server, op, smp.path, smp.hdr)
 			check(op, "("+smp.path+")", rec, smp.status)
 			if smp.status == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") != "Bearer" {
 				t.Errorf("%s (%s): 401 without WWW-Authenticate: Bearer", op, smp.path)
@@ -1090,6 +1147,27 @@ func TestContractListLimitsMatchServer(t *testing.T) {
 	if q := param("GET /api/v1/runs", "q"); num(q["maxLength"]) != maxRunsQueryLen {
 		t.Errorf("runs q maxLength %v, server %d", q["maxLength"], maxRunsQueryLen)
 	}
+}
+
+// contractRequest sends one contract sample with the operation's method. A POST sample's path
+// carries its JSON body after a newline; Content-Type is application/json unless hdr sets it.
+func contractRequest(t *testing.T, srv *Server, op, path string, hdr []string) *httptest.ResponseRecorder {
+	t.Helper()
+	method, _, _ := strings.Cut(op, " ")
+	target, body, _ := strings.Cut(path, "\n")
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", mediaJSON)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+		if strings.EqualFold(hdr[i], "Host") {
+			req.Host = hdr[i+1]
+		}
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	return rec
 }
 
 // etagOfGetH returns an If-None-Match header with the ETag of a GET sent with hdr.

@@ -252,7 +252,9 @@ func TestWrongKeyRejected(t *testing.T) {
 }
 
 // P10: a later pack whose ledger extends the earlier one passes; a ledger rebuilt without a run
-// (re-signed by the key holder, so P01–P09 all pass) is caught against the earlier pack.
+// (re-signed by the key holder, so P01–P09 all pass) is caught against the earlier pack. Since
+// rs-1.7.0 the pack alone also fails P13: a later run's signed manifest names the removed run as
+// the stream's previous run (manifest.drift.previousRun).
 func TestContinuityAcrossPacks(t *testing.T) {
 	e := bundletest.Standard(t)
 	first, _ := e.Build(t, bundletest.T0.Add(-time.Hour), bundletest.T0.Add(4*time.Hour))
@@ -276,8 +278,9 @@ func TestContinuityAcrossPacks(t *testing.T) {
 	must(t, rebuilt.SaveFile(e.Store.LedgerPath()))
 	must(t, os.RemoveAll(e.Store.RunDir(e.Runs[1])))
 	forged, _ := e.Build(t, bundletest.T0.Add(-time.Hour), bundletest.T0.Add(6*time.Hour))
-	if rep := bundle.Verify(forged, e.Strict()); !rep.OK {
-		t.Fatalf("re-signed pack should pass P01–P09 on its own:\n%s", rep.Text())
+	if rep := bundle.Verify(forged, e.Strict()); rep.OK || strings.Join(failedChecks(rep), ",") != "P13" ||
+		!strings.Contains(rep.Text(), e.Runs[1]) {
+		t.Fatalf("re-signed pack should pass P01–P09 on its own and fail only P13, naming the removed run:\n%s", rep.Text())
 	}
 	rep := bundle.VerifyAfter(forged, first, e.Strict())
 	if rep.OK || !contains(failedChecks(rep), "P10") {
@@ -500,5 +503,36 @@ func TestFractionalPeriodRefused(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "whole seconds") {
 			t.Errorf("Build %v–%v: %v", c[0], c[1], err)
 		}
+	}
+}
+
+// A caller-chosen bundle ID (emserver derives one per generation job, ADR-0024) is the pack's
+// bundleId; a malformed one and a cancelled context are refused.
+func TestBuildBundleID(t *testing.T) {
+	e := bundletest.Standard(t)
+	in := bundle.BuildInput{Store: e.Store, Signer: e.Signer, TSA: e.TSA, Now: bundletest.T0.Add(5 * time.Hour),
+		From: bundletest.T0.Add(-time.Hour), To: bundletest.T0.Add(4 * time.Hour), BundleID: "bundle_" + strings.Repeat("ab", 16)}
+	in.OutDir = filepath.Join(t.TempDir(), "out")
+	idx, err := bundle.Build(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idx.BundleID != in.BundleID {
+		t.Fatalf("bundleId %s, want %s", idx.BundleID, in.BundleID)
+	}
+	if rep := bundle.Verify(in.OutDir, e.Strict()); !rep.OK {
+		t.Fatalf("verification failed:\n%s", rep.Text())
+	}
+	for _, bad := range []string{"bundle_XYZ", "bundle_" + strings.Repeat("AB", 16), "run_" + strings.Repeat("ab", 16)} {
+		in.BundleID, in.OutDir = bad, filepath.Join(t.TempDir(), "out")
+		if _, err := bundle.Build(context.Background(), in); err == nil {
+			t.Errorf("bundle ID %q accepted", bad)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	in.BundleID, in.OutDir = "", filepath.Join(t.TempDir(), "out")
+	if _, err := bundle.Build(ctx, in); err == nil {
+		t.Error("Build ignored a cancelled context")
 	}
 }

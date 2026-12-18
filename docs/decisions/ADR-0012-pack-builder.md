@@ -3,8 +3,10 @@
 - **Status:** Accepted (delegated, see ADR-0000; not a GATE: the brief's GATEs are the phase
   gates 0–2, so there is no GATE-LOG entry). Slice 1 implemented: `bundle.Select`,
   `GET /api/v1/packs/preview` (`internal/api/packs.go`), the web app's Packs page
-  (`web/src/routes/Packs.tsx`). Slice 2 (generation on the server) is **not built**; its open
-  questions are listed below.
+  (`web/src/routes/Packs.tsx`). **Slice 2 (generation on the server) implemented 2026-12-18 by
+  ADR-0024**: asynchronous jobs under `/api/v1/packs/jobs`, an operator-named pack key
+  (`emserver --pack-key` or `--kms-key`), fail-closed audit, `Idempotency-Key` and `If-Match`. The
+  open questions below are kept as written, with ADR-0024's answers noted.
 - **Date:** 2026-12-16
 - **Requirements:** PRD UJ-4, F-WEB-04 / FR-WEB-04 ("Pack builder MUST implement FR-EVD-05/07";
   "attempt to exclude FAIL run is refused"), FR-EVD-05 (pack contents), FR-EVD-07 (completeness
@@ -127,8 +129,15 @@
 10. **Not in the preview:** the clause map and the customer requirement profile (UJ-4 steps 2–3).
     The API has neither; `emctl report --period` renders the clause map from a built pack.
 
-## Slice 2: generation on the server (not built; open design questions)
-Each question needs an answer before the server may sign anything in the publisher's name.
+## Slice 2: generation on the server (built by ADR-0024; the questions as first asked)
+Each question needed an answer before the server may sign anything in the publisher's name.
+_ADR-0024 answers questions 1 (`POST /api/v1/packs/jobs` → `202` + job; `Idempotency-Key` per
+draft-ietf-httpapi-idempotency-key-header-09; `If-Match` with the preview's ETag, `412` when the
+ledger moved; `Origin` check for sessions; retention 7 days by default), 4 (the ADR-0021 audit log,
+fail-closed for create and cancel), 5 (option (a): the operator names a file key or, in
+production, the ADR-0020 KMS key; checked against the key history on every create; option (b)
+stays open) and 6 (`--pack-tsa-url`; a TSA failure fails the job closed). Still open: future
+`to`, P10 continuity, formats and templates from the server, grants of stored period packs._
 
 1. **Write endpoints.** A likely shape:
    - `POST /api/v1/packs` with `{from, to, streams}`, answered `202` with a job resource

@@ -14,7 +14,8 @@ import (
 // (PRD FR-ENG-04): rule COMP-001 for the cap's kind, covering only the items beyond the cap
 // (BeyondListingPosition = Items), with the cap's source and access date. Under rule set rs-1.4.0
 // and later the engine classes the COMP-001 finding of such an item as expected; an item missing
-// before the cap stays a finding. A page cap generates none (ok=false): a capped page is followed
+// before the cap stays a finding. The cap's API and first-observed date become the limitation's
+// apiPath and firstObserved (PRD FR-ENG-05). A page cap generates none (ok=false): a capped page is followed
 // by a continuation, so every item must still be returned.
 func CapLimitation(c model.CountCap) (reconcile.Limitation, bool) {
 	if c.Behaviour != model.CapListing || c.Items < 1 {
@@ -24,6 +25,7 @@ func CapLimitation(c model.CountCap) (reconcile.Limitation, bool) {
 		ID: c.ID, Provider: c.Provider, Rule: "COMP-001", Kind: c.Kind,
 		Reason: fmt.Sprintf("Documented listing cap of %d items per %s listing (%s): %s", c.Items, c.ContainerKind, c.API, c.Description),
 		Source: c.Source, AccessDate: c.AccessDate, BeyondListingPosition: c.Items,
+		APIPath: c.API, FirstObserved: c.FirstObserved,
 	}, true
 }
 

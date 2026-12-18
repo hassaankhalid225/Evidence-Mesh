@@ -2,11 +2,14 @@ openapi: 3.1.0
 info:
   title: EvidenceMesh API
   version: 0.1.0
-  summary: Read-only access to one EvidenceMesh run store.
+  summary: Access to one EvidenceMesh run store, and server-side pack generation.
   description: |
-    Read-only HTTP API over one EvidenceMesh run store (`<store>/ledger.jsonl`,
+    HTTP API over one EvidenceMesh run store (`<store>/ledger.jsonl`,
     `<store>/runs/<runId>/`, `<store>/keys/`). It serves test results, drift history and the
-    offline verifier's checks; it does not run tests, sign anything or change the store.
+    offline verifier's checks; it does not run tests or change the ledger or the run packs. The
+    only operations that write are the pack jobs (`/api/v1/packs/jobs`, ADR-0024): they need
+    `pack:generate`, sign period packs with the server's pack key (configured by the operator,
+    never sent in a request) and write their results under `<store>/jobs/`.
 
     **Authentication (ADR-0010).** Two optional methods, either or both: a server-side session
     from OpenID Connect sign-in (the browser holds only the opaque `__Host-em_session` cookie;
@@ -25,11 +28,12 @@ info:
     (`<loginPath>?next=<current path>`).
 
     **Authorisation (ADR-0013).** Every operation needs a permission. All operations here except
-    `health`, `openapi.yaml`, `me`, the drift feeds, the vendor feed, the alert delivery history
-    and the audit log need `read`; `me` needs only an authenticated caller; the drift feeds
+    `health`, `openapi.yaml`, `me`, the drift feeds, the vendor feed, the alert delivery history,
+    the audit log and the pack jobs need `read`; `me` needs only an authenticated caller; the drift feeds
     (`/api/v1/feed.*`) need `feed:read`; the vendor feed preview needs `feed:vendor`;
     `GET /api/v1/alerts/deliveries` needs `alerts:admin`; `GET /api/v1/audit` and
-    `/api/v1/audit/export` need `audit:read`. `read` implies `feed:read` (the drift
+    `/api/v1/audit/export` need `audit:read`; the pack jobs (`/api/v1/packs/jobs*`) need
+    `pack:generate`. `read` implies `feed:read` (the drift
     feed shows only what the drift operations show a reader), so a token with `read` reads the
     feeds, while a token with only `feed:read` reads the feeds and nothing else. An API token has
     the permissions of its scopes (`read`, `pack:generate`, `alerts:admin`, `feed:read`,
@@ -864,6 +868,236 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "503": {$ref: "#/components/responses/Unavailable"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/packs/jobs:
+    post:
+      operationId: createPackJob
+      tags: [packs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Start generating a period Validation Evidence Pack or a run-pack export on the server
+      description: |
+        Server-side pack generation (ADR-0024, ADR-0012 slice 2, FR-WEB-04). Needs
+        `pack:generate`. The request names what to build; the server answers `202 Accepted` at
+        once with the job and its URL in `Location`, and builds in a bounded worker pool. Poll
+        `GET /api/v1/packs/jobs/{jobId}` until `state` is final, then download the result.
+
+        A `period-pack` job builds the same period Validation Evidence Pack as `emctl bundle`
+        over the same period and streams (the run set of `GET /api/v1/packs/preview`; **no run
+        can be excluded**), signs its index with the server's pack key (`emserver --pack-key` or
+        `--kms-key`; never a key sent in a request) and time-stamps it, then verifies the finished
+        ZIP with the period verifier (P01–P12) before it offers it. Without a pack key the answer
+        is `503` with problem type `signing-unavailable`; the preview keeps working. A `run-pack`
+        job exports one run's sealed pack as `GET /api/v1/runs/{runId}/pack` does (nothing is
+        signed), for runs too large for a synchronous download.
+
+        **Idempotency** (draft-ietf-httpapi-idempotency-key-header-09). With an `Idempotency-Key`
+        header (a Structured Field String), the same key from the same caller with the same
+        request returns the same job (`202` again, also after it finished); the same key with a
+        different request is `422`. Keys are per caller and kept as long as the job.
+
+        **If-Match.** A `period-pack` request may carry the `ETag` of the preview the person
+        looked at; when the preview of the same period and streams has a different tag now (the
+        ledger moved), the answer is `412` and nothing is built.
+
+        A browser session must send an `Origin` the server allows (`--public-url` or the OIDC
+        redirect URL's origin); API tokens need none. The audit log records the create before it
+        is carried out (`503 audit-unavailable` otherwise) and names the new job's ID.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: An RFC 9651 String (in double quotes), 1 to 255 printable ASCII characters.
+          schema: {type: string, maxLength: 600}
+          example: '"9b2c1e7a-generate-december"'
+        - name: If-Match
+          in: header
+          required: false
+          description: The `ETag` of `GET /api/v1/packs/preview` for the same period and streams, or `*`. Strong comparison. Not allowed with `run-pack`.
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PackJobRequest"}
+            example: {kind: period-pack, from: "2026-12-01T00:00:00Z", to: "2027-01-01T00:00:00Z"}
+      responses:
+        "202":
+          description: The job was created (or, with the same Idempotency-Key and request, found).
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            Location:
+              description: The job's URL path, `/api/v1/packs/jobs/<jobId>`.
+              schema: {type: string, pattern: "^/api/v1/packs/jobs/job_[0-9a-f]{24}$"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PackJob"}
+        "400":
+          description: |
+            A malformed body or Idempotency-Key, an unknown field (there is no field that
+            excludes a run, and no field that carries a key), a bad period or stream list, a
+            stream the ledger does not record, If-Match with a run-pack, or a query string.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Problem type `pack-not-verified`, the period and streams hold no run.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "412":
+          description: Problem type `precondition-failed`, the preview's ETag is no longer the one in If-Match.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "415":
+          description: Problem type `unsupported-media-type`, the body is not `application/json`.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: Problem type `idempotency-key-reused`, this caller used the key for a different request.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "429":
+          description: Problem type `too-many-jobs`, the organisation has as many queued and running jobs as the server allows.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            Retry-After:
+              description: Seconds to wait before trying again.
+              schema: {type: string, pattern: "^[0-9]+$"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: |
+            Problem type `signing-unavailable` (no pack key, a key the store's key history does not
+            hold as valid now, a key history that does not verify, or no time-stamping authority),
+            `jobs-unavailable` (another emserver process runs this store's jobs),
+            `audit-unavailable`, or the ledger does not verify.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/packs/jobs/{jobId}:
+    get:
+      operationId: getPackJob
+      tags: [packs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: A pack job's state, progress and result
+      description: |
+        Needs `pack:generate`. Poll this until `state` is `succeeded`, `failed` or `cancelled`.
+        `steps` lists the job's steps in order; `step` is the one it is in, `stepsDone` how many
+        are complete. A job a server restart interrupted is `failed` with error type
+        `job-interrupted`; jobs are never resumed. A finished job is kept until `expiresAt`,
+        then answers `404`.
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: The job.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PackJob"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: cancelPackJob
+      tags: [packs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Cancel a queued or running pack job
+      description: |
+        Needs `pack:generate`. A queued or running job becomes `cancelled` at once; its partial
+        files are removed and nothing is offered for download. Cancelling a cancelled job again
+        answers the same. A finished job is `409` (it is deleted when its retention ends).
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: The cancelled job.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PackJob"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Problem type `job-finished`.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: Problem type `jobs-unavailable` (another emserver process runs this store's jobs) or `audit-unavailable`.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/packs/jobs/{jobId}/download:
+    get:
+      operationId: downloadPackJob
+      tags: [packs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: A succeeded pack job's result as a ZIP
+      description: |
+        Needs `pack:generate`. The ZIP the job wrote and verified, byte for byte (every download
+        is the same file; it is not rebuilt). The server checks the file's SHA-256 against the one
+        it recorded before serving it. Check it offline with the job's `result.verify.command`
+        (`emverify`), with an independently obtained publisher key and TSA root.
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: The result as a ZIP archive.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            ETag: {$ref: "#/components/headers/ETag"}
+            Repr-Digest: {$ref: "#/components/headers/ReprDigest"}
+            Content-Disposition: {$ref: "#/components/headers/ContentDisposition"}
+          content:
+            application/zip:
+              schema: {type: string, format: binary}
+        "304": {$ref: "#/components/responses/NotModified"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Problem type `job-not-finished` (the job has not succeeded), or `pack-not-verified` (the stored file is missing or changed since it was written).
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        default: {$ref: "#/components/responses/Error"}
   /api/v1/keys/history:
     get:
       operationId: getKeyHistory
@@ -1504,6 +1738,14 @@ components:
       schema:
         type: string
         pattern: "^run_[0-9a-f]{32}$"
+    JobId:
+      name: jobId
+      in: path
+      required: true
+      description: A pack job ID (ADR-0024).
+      schema:
+        type: string
+        pattern: "^job_[0-9a-f]{24}$"
     Week:
       name: week
       in: query
@@ -1551,7 +1793,7 @@ components:
         (`sha-256=:<base64>:`). The same digest as the `ETag`, in another encoding.
       schema: {type: string, pattern: "^sha-256=:[A-Za-z0-9+/]{43}=:$"}
     ContentDisposition:
-      description: '`attachment; filename="<name>"` with an ASCII file name: `<runId>.zip`, `<runId>-report.pdf`, `weekly-<week>.pdf` or `change-event-<id>.json` / `.html`.'
+      description: '`attachment; filename="<name>"` with an ASCII file name: `<runId>.zip`, `<bundleId>.zip` (a pack job), `<runId>-report.pdf`, `weekly-<week>.pdf` or `change-event-<id>.json` / `.html`.'
       schema: {type: string, pattern: "^attachment; filename=\"[A-Za-z0-9_.-]+\"$"}
     ContentSecurityPolicy:
       description: Set on every response. JSON responses allow nothing; the report allows inline styles only.
@@ -1599,7 +1841,7 @@ components:
             status: 403
             detail: "the role \"External Auditor\" does not grant the permission \"read\""
     Error:
-      description: Any other error, for example 403 (Host header not allowed) or 405 (this API is read-only).
+      description: Any other error, for example 403 (Host header not allowed, or a browser write whose Origin is not allowed) or 405 (the method is not supported).
       headers:
         X-Request-Id: {$ref: "#/components/headers/XRequestId"}
       content:
@@ -1787,6 +2029,14 @@ components:
             - https://evidencemesh.io/problems/pack-too-large
             - https://evidencemesh.io/problems/fixture-registry-unverified
             - https://evidencemesh.io/problems/audit-unavailable
+            - https://evidencemesh.io/problems/signing-unavailable
+            - https://evidencemesh.io/problems/job-not-finished
+            - https://evidencemesh.io/problems/job-finished
+            - https://evidencemesh.io/problems/too-many-jobs
+            - https://evidencemesh.io/problems/idempotency-key-reused
+            - https://evidencemesh.io/problems/precondition-failed
+            - https://evidencemesh.io/problems/unsupported-media-type
+            - https://evidencemesh.io/problems/jobs-unavailable
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
@@ -2120,7 +2370,7 @@ components:
           items: {$ref: "#/components/schemas/RunSummary"}
         nextCursor: {type: [string, "null"], description: "Null on the last page."}
     Check:
-      description: One check of the offline verifier (V01-V20, see docs/methodology/VERIFYING_EVIDENCE.md).
+      description: One check of the offline verifier (V01-V20; V21 archive timestamp chain, only for a renewed pack; V22 run record, rule set rs-1.7.0 and later; see docs/methodology/VERIFYING_EVIDENCE.md).
       type: object
       additionalProperties: false
       required: [id, title, ok, warning, detail]
@@ -3431,6 +3681,122 @@ components:
                   meaning: {type: string}
             note: {type: string}
         wording: {type: string, description: "What a period pack is and is not (the pack index's wording)."}
+    PackJobRequest:
+      description: |
+        What a pack job builds. `period-pack`: `from` and `to` (RFC 3339 in whole seconds, both
+        inclusive, as `emctl bundle`) and optional `streams` (distinct; default every stream).
+        `run-pack`: `runId` only. Unknown fields are `400`: there is no field that excludes a
+        run and no field that carries a key.
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind: {type: string, enum: [period-pack, run-pack]}
+        from: {type: string, format: date-time, maxLength: 64}
+        to: {type: string, format: date-time, maxLength: 64}
+        streams: {type: array, items: {type: string}, minItems: 1}
+        runId: {$ref: "#/components/schemas/RunId"}
+    PackJobState:
+      type: string
+      enum: [queued, running, succeeded, failed, cancelled]
+    PackJob:
+      description: A server-side pack job (ADR-0024).
+      type: object
+      additionalProperties: false
+      required: [jobId, kind, state, step, stepsDone, stepsTotal, steps, createdAt, startedAt, finishedAt, expiresAt, createdBy,
+        request, result, error, wording, links]
+      properties:
+        jobId: {type: string, pattern: "^job_[0-9a-f]{24}$"}
+        kind: {type: string, enum: [period-pack, run-pack]}
+        state: {$ref: "#/components/schemas/PackJobState"}
+        step: {type: string, description: "The step the job is in, or the last one it reached."}
+        stepsDone: {type: integer, minimum: 0}
+        stepsTotal: {type: integer, minimum: 1}
+        steps: {type: array, items: {type: string}, description: "The job's steps in order, after queued."}
+        createdAt: {type: string, format: date-time}
+        startedAt:
+          oneOf:
+            - {type: string, format: date-time}
+            - {type: "null"}
+        finishedAt:
+          oneOf:
+            - {type: string, format: date-time}
+            - {type: "null"}
+        expiresAt:
+          description: When a finished job and its result are deleted; null while it runs.
+          oneOf:
+            - {type: string, format: date-time}
+            - {type: "null"}
+        createdBy:
+          type: object
+          additionalProperties: false
+          required: [authMethod, subject]
+          properties:
+            authMethod: {type: string, enum: [session, token]}
+            subject: {type: string}
+        request: {$ref: "#/components/schemas/PackJobRequest"}
+        result:
+          oneOf:
+            - $ref: "#/components/schemas/PackJobResult"
+            - type: "null"
+        error:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [type, detail]
+              properties:
+                type: {type: string, format: uri}
+                detail: {type: string}
+            - type: "null"
+        wording: {type: string, description: "What the result is and is not."}
+        links:
+          type: object
+          additionalProperties: false
+          required: [self, download]
+          properties:
+            self: {type: string}
+            download: {type: string}
+    PackJobResult:
+      type: object
+      additionalProperties: false
+      required: [filename, bytes, sha256, download, bundleId, runId, runs, signingKeyId, verify]
+      properties:
+        filename: {type: string, pattern: "^(bundle_[0-9a-f]{32}|run_[0-9a-f]{32})\\.zip$"}
+        bytes: {type: integer, minimum: 1}
+        sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+        download: {type: string}
+        bundleId:
+          description: The period pack's bundleId; null for a run pack.
+          oneOf:
+            - {type: string, pattern: "^bundle_[0-9a-f]{32}$"}
+            - {type: "null"}
+        runId:
+          description: The exported run; null for a period pack.
+          oneOf:
+            - $ref: "#/components/schemas/RunId"
+            - {type: "null"}
+        runs: {type: integer, minimum: 1}
+        signingKeyId:
+          description: The key that signed the period pack's index (SHA-256 of the raw Ed25519 public key); null for a run pack.
+          oneOf:
+            - {type: string, pattern: "^[0-9a-f]{64}$"}
+            - {type: "null"}
+        verify:
+          type: object
+          additionalProperties: false
+          required: [command, variables, note]
+          properties:
+            command: {type: string, description: "The emverify command that checks the downloaded ZIP offline."}
+            variables:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [name, meaning]
+                properties:
+                  name: {type: string, pattern: "^EM_[A-Z_]+$"}
+                  meaning: {type: string}
+            note: {type: string}
     WeeklyStatus:
       type: string
       enum: [drift-detected, under-confirmation, pass, inconclusive, not-tested]

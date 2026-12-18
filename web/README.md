@@ -187,12 +187,14 @@ browser's origin is :5173); test sign-out against the embedded build.
    root key and development TSA root), which `public.spec.ts` opens from disk;
 3. starts `emserver` on a free loopback port with no authentication (read permission only), and a
    second `emserver` over the same store with only an External Auditor grants file
-   (`--auditor-grants`; `emctl grants new --token` grants the ledger's first run), a
-   two-organisation `emserver` (`--orgs`), and an `emserver` with SAML sign-in (ADR-0025) whose
-   identity provider is `emtestidp` (a test IdP built from
-   `internal/samlsp/samltest/emtestidp`, never a release binary) on `http://localhost`, while
-   that `emserver` is on `http://127.0.0.1` (so the IdP's POST to the ACS is cross-site); runs
-   `npx playwright test --trace off` and always stops every server.
+   (`--auditor-grants`; `emctl grants new --token` grants the ledger's first run), the
+   two-organisation server, a fourth server over the same store that generates period packs
+   (ADR-0024: `--pack-key` with the store's file key, `--api-tokens` with one token scoped
+   `read` + `pack:generate`), and a fifth with SAML sign-in (ADR-0025) whose identity provider is
+   `emtestidp` (a test IdP built from `internal/samlsp/samltest/emtestidp`, never a release
+   binary) on `http://localhost`, while that `emserver` is on `http://127.0.0.1` (so the IdP's
+   POST to the ACS is cross-site); runs `npx playwright test --trace off` and always stops the
+   servers.
 
 Run timestamps come from the machine's clock (only the scheduler clock is fixed), so the tests read
 dates and run IDs from the API. No sleeps: every wait is on a locator or an event.
@@ -212,6 +214,7 @@ server address the script sets (`EM_E2E_BASE_URL`).
 | `keys.spec.ts` | F-EVD-10 | The signing-keys page against the store's emctl key history: "Verified by the server", the root key (active) and its event, the download of `history.jsonl` is byte-identical to `<store>/keys/history.jsonl` and its SHA-256 is the one the API reports; axe. |
 | `pages.spec.ts` | | Gaps (3 missed slots, reason in words); Weekly Drift Report for the week of the runs (status text and icon per stream, rules, PDF download); provider changes (candidate flag, filter, external links in a new tab); alert deliveries answer 403 on a server without sign-in and the page explains `alerts:admin`. |
 | `public.spec.ts` | F-WEB-08, F-EVD-10 | The public methodology, known-limitations and publisher key history pages (static files from `emctl public`, ADR-0016, opened from disk): one h1, scope note, navigation between them, no console or CSP errors, the style applied under the page's own CSP, axe in light and dark, skip link and visible focus, the methodology contents list, a source link with an access date for every limitation and provider cap, and on `keys.html` the store's key and event with the published `history.jsonl` byte-identical to the store's. |
+| `generate.spec.ts` | FR-WEB-04 (ADR-0012 slice 2, ADR-0024) | With a token holding `pack:generate`: preview a period, "Generate pack", the job finishes and the page shows the `Download bundle_….zip` link and the exact `emverify` command (axe); **the downloaded ZIP verifies with `emverify --key --tsa-root`**; a request with a stale `If-Match` answers 412. |
 | `auditor.spec.ts` | F-ADM-08, FR-ADM-05 (part) | A browser sending the grant token sees "Your auditor access" with the granted run and no main navigation (axe); the run page opens and the pack fetched with the token **verifies with `emverify`**; another run shows the 403 explanation; over the API the granted run's detail, report and pack answer 200, another run, the run list, the streams and the feed 403; without the token 401. The browser sends the token as a header (a real auditor browser uses a session cookie; OIDC is not exercised here). |
 | `saml.spec.ts` | F-ADM-02, FR-ADM-01 (SAML part) | A data page without a session goes to the sign-in page (no navigation, axe), "Sign in with SSO (SAML)" → the test IdP (which checked the signed AuthnRequest) → "Sign in as alice@example.com" → back on the requested page, signed in as Owner; `/me` shows the `saml:` subject, email and name from the assertion's attributes; the session cookie is `__Host-`, HttpOnly, Secure, SameSite=Lax and the single-use SAML cookie is gone; Settings shows the SP metadata URL and ACS read only; sign-out ends the session. An unsigned assertion is refused (400 "Sign-in failed", no session cookie), and the audit log holds the refusal with reason `unsigned` and the later successful sign-in. API calls go through the page's fetch: Chromium sends `Secure` cookies to `http://127.0.0.1` (a potentially trustworthy origin), Playwright's request API does not. |
 | `shell.spec.ts` | FR-WEB-07 (part) | Command palette (Ctrl+K, part of a run ID, Enter opens the run, focus on the heading, Escape returns focus); `?` shortcuts and `g d`; the sidebar collapses and stays collapsed after a reload; on a 390 x 844 phone the navigation is a drawer (opened, page inert, Escape, focus back, a link closes it); Getting started and an inline help toggletip from the keyboard, axe in light and dark. |

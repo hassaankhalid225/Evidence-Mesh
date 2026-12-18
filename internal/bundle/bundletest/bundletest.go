@@ -20,6 +20,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/fixture"
+	"github.com/hassaankhalid225/evidence-mesh/internal/limits"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/provider/sim"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
@@ -47,6 +48,9 @@ type Env struct {
 	// PathB, when set, makes later runs dual-path runs (ADR-0017): this recipe is collected as
 	// the second official path.
 	PathB *provider.Recipe
+	// Root, when set, is the key verifiers pin (Strict); nil means Signer. Set it when Signer is
+	// a later key of the history (for example a KMS key that took over from the file root key).
+	Root ed25519.PublicKey
 }
 
 // LoadSet loads fixtures/sim/<name>.yaml.
@@ -93,8 +97,26 @@ func NewWithSigner(t *testing.T, signer evidence.Signer) *Env {
 }
 
 // Run performs one campaign at time at with the given provider profile, stores its pack in the
-// store and appends it to the store's ledger — exactly what `emctl demo --store` does.
+// store and appends it to the store's ledger — exactly what `emctl demo --store` does, including
+// the limitations registry reference and the drift preview sealed into the manifest (rule set
+// rs-1.7.0).
 func (e *Env) Run(t *testing.T, at time.Time, p sim.Profile) {
+	t.Helper()
+	e.Prepare(t, at, p).Record(t)
+}
+
+// Pending is a run whose pack is sealed and stored but not yet appended to the ledger.
+type Pending struct {
+	env *Env
+	out *campaign.Outcome
+	dir string
+	rep *evidence.Report
+}
+
+// Prepare is the first half of Run: the campaign, with its drift transitions previewed against
+// the store's ledger as it is now, sealed and stored. Record appends it. Two runs of one stream
+// prepared before either is recorded are concurrent runs (P13 warns about the later one).
+func (e *Env) Prepare(t *testing.T, at time.Time, p sim.Profile) *Pending {
 	t.Helper()
 	e.Clock.T = at
 	srv := sim.NewServer("tenant-b", sim.DefaultProfile(), at)
@@ -109,11 +131,23 @@ func (e *Env) Run(t *testing.T, at time.Time, p sim.Profile) {
 	}
 	srv.SetProfile(p)
 	tmp := filepath.Join(e.Store.Root, bundle.DirRuns, ".pending")
+	regHash, err := limits.Hash()
+	if err != nil {
+		t.Fatal(err)
+	}
 	out, err := campaign.Run(ctx, campaign.Config{
+		Registry: &evidence.RegistryRef{Version: limits.Version, Hash: regHash},
 		Provider: prov, GroundTruth: gt, Store: mem, Signer: e.Signer, TSA: e.TSA, TSARootPEM: e.TSA.RootPEM, KeyHistory: e.History,
 		PackDir: tmp, Now: e.Clock.Now, Limitations: e.Limitations, PathB: e.PathB,
 		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: e.Set.Metadata.EvidenceType, Method: "list",
 			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
+		DriftPreview: func(stream string, res *reconcile.Result) (*evidence.DriftRecord, error) {
+			l, err := drift.LoadFile(e.Store.LedgerPath(), drift.DefaultPolicy)
+			if err != nil {
+				return nil, err
+			}
+			return l.Preview(drift.ObservationFromResult(stream, "run_preview", "", "", res)).Record(stream, drift.DefaultPolicy), nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +160,14 @@ func (e *Env) Run(t *testing.T, at time.Time, p sim.Profile) {
 	if !rep.OK {
 		t.Fatalf("run pack does not verify:\n%s", rep.Text())
 	}
-	mb, err := os.ReadFile(filepath.Join(dir, evidence.FileManifest))
+	return &Pending{env: e, out: out, dir: dir, rep: rep}
+}
+
+// Record appends a prepared run to the store's ledger.
+func (r *Pending) Record(t *testing.T) {
+	t.Helper()
+	e := r.env
+	mb, err := os.ReadFile(filepath.Join(r.dir, evidence.FileManifest))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,13 +175,13 @@ func (e *Env) Run(t *testing.T, at time.Time, p sim.Profile) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.Append(bundle.Observation(out.Manifest, mb, rep.ManifestTime, out.Result)); err != nil {
+	if _, err := l.Append(bundle.Observation(r.out.Manifest, mb, r.rep.ManifestTime, r.out.Result)); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.SaveFile(e.Store.LedgerPath()); err != nil {
 		t.Fatal(err)
 	}
-	e.Runs = append(e.Runs, out.Manifest.RunID)
+	e.Runs = append(e.Runs, r.out.Manifest.RunID)
 }
 
 // Gap records a gap for the env's stream (the stream of its last run) at time at.
@@ -181,7 +222,20 @@ func (e *Env) Strict() evidence.VerifyOptions {
 	if err != nil {
 		panic(err)
 	}
-	return evidence.VerifyOptions{TrustedKeys: []ed25519.PublicKey{e.Signer.Public()}, TSARoots: pool}
+	root := e.Root
+	if root == nil {
+		root = e.Signer.Public()
+	}
+	return evidence.VerifyOptions{TrustedKeys: []ed25519.PublicKey{root}, TSARoots: pool, KeyHistory: e.strictHistory()}
+}
+
+// strictHistory is the history Strict supplies: only with Root set (a later key signs), since
+// the key history is then what links Signer to the pinned root.
+func (e *Env) strictHistory() []byte {
+	if e.Root == nil {
+		return nil
+	}
+	return e.History
 }
 
 // Build seals a period pack for [from, to] into a new temporary directory.

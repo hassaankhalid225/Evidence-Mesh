@@ -92,6 +92,10 @@ func TestStepsMatchDemo(t *testing.T) {
 		if rep := evidence.Verify(p.Dir, evidence.VerifyOptions{}); !rep.OK {
 			t.Errorf("%s does not verify:\n%s", p.Dir, rep.Text())
 		}
+		// Negative: without a ledger there is nothing to preview, so no drift record is sealed.
+		if m := readManifest(t, p.Dir); m.Drift != nil {
+			t.Errorf("%s: drift record without a ledger: %+v", p.Dir, m.Drift)
+		}
 	}
 	st := readRunState(t, out)
 	var steps []string
@@ -251,10 +255,29 @@ func TestReconcileStoreAndRetry(t *testing.T) {
 		if !strings.HasPrefix(p.Dir, filepath.Join(store, "runs", "run_")) {
 			t.Errorf("pack %s not in the store", p.Dir)
 		}
+		// Rule set rs-1.7.0: reconcile previews the run's drift transitions against the store's
+		// ledger and seals them into the manifest's run record, as `emctl demo --store` does.
+		if m := readManifest(t, p.Dir); m.Drift == nil || m.Drift.Stream == "" {
+			t.Errorf("pack %s has no drift record", p.Dir)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(store, "fixtures.jsonl")); err != nil {
 		t.Errorf("fixture sets not registered in the store: %v", err)
 	}
+}
+
+// readManifest reads the readable copy of a pack's signed manifest.
+func readManifest(t *testing.T, dir string) evidence.Manifest {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m evidence.Manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
 }
 
 func countLines(t *testing.T, path string) int {

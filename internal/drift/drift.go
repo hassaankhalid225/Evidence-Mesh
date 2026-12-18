@@ -138,19 +138,11 @@ func ObservationFromResult(stream, runID, at, manifestSHA256 string, r *reconcil
 		o.TenantInstability = st.IncompleteKeys()
 		o.StabilityVerified = st.VerifiedKeys()
 	}
-	seen := map[string]bool{}
-	for _, f := range r.Findings {
-		if f.Class == reconcile.Expected || f.Class == reconcile.Transport {
-			continue
-		}
-		s := f.Signature()
-		if !seen[s] {
-			seen[s] = true
-			o.Signatures = append(o.Signatures, s)
-			o.Rules[s] = f.Rule
-		}
+	// The same signatures a sealed manifest's drift record is checked against (V22).
+	sigs, rules := evidence.DriftSignatures(r)
+	if len(sigs) > 0 {
+		o.Signatures, o.Rules = sigs, rules
 	}
-	sort.Strings(o.Signatures)
 	return o
 }
 

@@ -20,3 +20,6 @@ fd2d01d61c26c34ed26fee433ce335669827bbb4:internal/kmssign/kmsfake/kmsfake.go:gen
 fd2d01d61c26c34ed26fee433ce335669827bbb4:internal/kmssign/kmsfake/kmsfake.go:generic-api-key:160
 # The same public hash in the rs-1.6.0 test pack.
 906fcd14038f70d1bce5a030a65177f149d97ed2:internal/evidence/testdata/rulesets/rs-1.6.0/pack/manifest.json:generic-api-key:1
+# The same public hash in the rs-1.7.0 test packs (standard run and drift-record run).
+c57ed88cc66be09cbf25110072e88846121ae8e0:internal/evidence/testdata/rulesets/rs-1.7.0/pack/manifest.json:generic-api-key:1
+c57ed88cc66be09cbf25110072e88846121ae8e0:internal/evidence/testdata/rulesets/rs-1.7.0/drift-record/pack/manifest.json:generic-api-key:1

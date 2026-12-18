@@ -219,6 +219,11 @@ func routeTargets(t *testing.T, s *Server, a, b *testOrg) []string {
 		"/api/v1/auth/methods":     {"x=1"},
 		"/api/v1/audit":            {"limit=1", "outcome=started&limit=2", "subject=" + a.owner, "subject=" + b.owner},
 		"/api/v1/audit/export":     {"x=1"},
+		// Pack jobs (ADR-0024): this table sends GET, so the create and cancel routes answer 405
+		// on both servers; TestOrgPackJobIsolation creates a job of B and asks for it as A.
+		"/api/v1/packs/jobs":                  {"x=1"},
+		"/api/v1/packs/jobs/{jobId}":          {"x=1"},
+		"/api/v1/packs/jobs/{jobId}/download": {"x=1"},
 	}
 	var out []string
 	for _, rt := range s.routes {
@@ -232,6 +237,10 @@ func routeTargets(t *testing.T, s *Server, a, b *testOrg) []string {
 			for _, id := range ids {
 				paths = append(paths, strings.ReplaceAll(rt.Pattern, "{runId}", id))
 			}
+		}
+		if strings.Contains(rt.Pattern, "{jobId}") {
+			paths = []string{strings.ReplaceAll(rt.Pattern, "{jobId}", "job_0123456789abcdef01234567"),
+				strings.ReplaceAll(rt.Pattern, "{jobId}", "job_x")}
 		}
 		for _, p := range paths {
 			out = append(out, p, p+"?org=b", p+"?org=a")
