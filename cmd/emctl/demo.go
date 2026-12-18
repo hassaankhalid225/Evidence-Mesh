@@ -353,7 +353,8 @@ type setResult struct {
 
 // runSet runs one seeded fixture set into a store: plan, collect, reconcile and seal a signed pack,
 // move it into the run store, verify it, and append the run to the drift ledger. `emctl demo` and
-// `emctl schedule` both run fixture sets through this one function.
+// `emctl schedule` both run fixture sets through this one function; `emctl seed`, `collect` and
+// `reconcile` run the same pieces (setConfig, campaign steps, finishSet) as separate steps.
 func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error) {
 	name := r.Set.Metadata.Name
 	dir := r.PackDir
@@ -371,11 +372,34 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 	} else if err := os.RemoveAll(dir); err != nil {
 		return nil, err
 	}
+	cfg, err := setConfig(r, dir, stdout)
+	if err != nil {
+		return nil, err
+	}
+	o, err := campaign.Run(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("run %s: %w", name, err)
+	}
+	return finishSet(name, r.Store, r.Ledger, dir, o, stdout)
+}
+
+// simTenantSettings are the tenant settings recorded in every simulated run's configuration.
+func simTenantSettings() map[string]string {
+	return map[string]string{"retention": "none (simulated tenant)", "holds": "none"}
+}
+
+// setConfig is the campaign configuration of one seeded fixture set with its pack in dir: the
+// recipe (r.Recipe, or the simulator's built-in recipe file), the listing caps documented for
+// the simulated behaviour (registered in the plan), the limitations registry the run used, the
+// drift-transition preview (rule set rs-1.7.0), the optional second path and requirement
+// profile, and the publisher.
+func setConfig(r setRun, dir string, stdout io.Writer) (campaign.Config, error) {
+	name := r.Set.Metadata.Name
 	rec := r.Recipe
 	if rec == nil {
 		builtin, err := simRecipe(r.Set)
 		if err != nil {
-			return nil, err
+			return campaign.Config{}, err
 		}
 		rec = &builtin
 	}
@@ -387,27 +411,29 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 	if r.PathB != "" {
 		var err error
 		if pathB, err = simPathB(r.Set, r.PathB); err != nil {
-			return nil, err
+			return campaign.Config{}, err
 		}
 		fmt.Fprintf(stdout, "paths    %-18s path A %s (%s), path B %s (%s)\n", name, rec.Name, rec.Method, pathB.Name, pathB.Method)
 	}
 	regHash, err := limits.Hash()
 	if err != nil {
-		return nil, err
+		return campaign.Config{}, err
 	}
-	o, err := campaign.Run(ctx, campaign.Config{
+	return campaign.Config{
 		Provider: r.Prov, GroundTruth: r.GroundTruth, Recipe: *rec, PathB: pathB, Store: r.Captures, Limitations: lims,
 		Registry:     &evidence.RegistryRef{Version: limits.Version, Hash: regHash},
 		DriftPreview: driftPreview(r.Ledger),
 		Signer:       r.Pub.Signer, TSA: r.Pub.TSA, TSARootPEM: r.Pub.TSARoot, KeyHistory: r.Pub.History, PackDir: dir,
-		TenantSettings:     map[string]string{"retention": "none (simulated tenant)", "holds": "none"},
-		RequirementProfile: r.Profile,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("run %s: %w", name, err)
-	}
-	if r.Store != "" {
-		final := bundle.Store{Root: r.Store}.RunDir(o.Manifest.RunID)
+		TenantSettings: simTenantSettings(), RequirementProfile: r.Profile,
+	}, nil
+}
+
+// finishSet takes a sealed pack in dir: it moves it into the run store (store not empty) as
+// runs/<runId>, verifies it, prints the run's lines and appends it to the drift ledger (ledger
+// not nil).
+func finishSet(name, store string, ledger ledgerAppender, dir string, o *campaign.Outcome, stdout io.Writer) (*setResult, error) {
+	if store != "" {
+		final := bundle.Store{Root: store}.RunDir(o.Manifest.RunID)
 		if err := os.Rename(dir, final); err != nil {
 			return nil, err
 		}
@@ -428,8 +454,9 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 			name, evidence.ScopeWarningsText(sc.Warnings))
 	}
 	res := &setResult{Outcome: o, Dir: dir, Report: rep}
-	if r.Ledger != nil {
-		if res.Events, err = recordRun(r.Ledger, dir, o, rep, stdout); err != nil {
+	if ledger != nil {
+		var err error
+		if res.Events, err = recordRun(ledger, dir, o, rep, stdout); err != nil {
 			return nil, err
 		}
 	}

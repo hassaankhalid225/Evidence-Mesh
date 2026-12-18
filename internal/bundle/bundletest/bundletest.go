@@ -112,7 +112,7 @@ type Pending struct {
 
 // Prepare is the first half of Run: the campaign, with its drift transitions previewed against
 // the store's ledger as it is now, sealed and stored. Record appends it. Two runs of one stream
-// prepared before either is recorded are concurrent runs (P12 warns about the later one).
+// prepared before either is recorded are concurrent runs (P13 warns about the later one).
 func (e *Env) Prepare(t *testing.T, at time.Time, p sim.Profile) *Pending {
 	t.Helper()
 	e.Clock.T = at

@@ -77,6 +77,10 @@ type Options struct {
 	// configuration and never from a request. The RSS feed needs it (RSS requires an absolute
 	// channel link) and answers 404 without it; the JSON feed then names its home page and own URL.
 	PublicURL string
+	// VendorFeed switches on the vendor feed preview (F-FEED-03): GET /api/v1/vendor-feed.json,
+	// for callers with the permission feed:vendor. Off: the route answers 404. Switching it on is
+	// the organisation's vendor-feed entitlement; the permission says who may use it.
+	VendorFeed bool
 	// WatchDir is the change watcher's directory (emctl watch --dir). When empty, /api/v1/changes
 	// answers 404 and the drift feed carries drift events only.
 	WatchDir string
@@ -268,19 +272,27 @@ func (s *Server) routeTable(o *orgServer) []route {
 		{http.MethodGet, "/api/v1/drift/events", authz.Read, o.handleDriftEvents},
 		{http.MethodGet, "/api/v1/drift/issues", authz.Read, o.handleDriftIssues},
 		{http.MethodGet, "/api/v1/drift/issues/detail", authz.Read, o.handleDriftIssueDetail},
+		// The raw JSON of an item the detail already compares, read from the same verified packs.
+		{http.MethodGet, "/api/v1/drift/issues/raw", authz.Read, o.handleDriftIssueRaw},
 		// Change Event export renders data a reader already sees; it signs and stores nothing
 		// (ADR-0013 §7, "Change Event export").
 		{http.MethodGet, "/api/v1/drift/issues/change-event", authz.Read, o.handleChangeEvent},
 		{http.MethodGet, "/api/v1/gaps", authz.Read, o.handleGaps},
 		{http.MethodGet, "/api/v1/packs/preview", authz.Read, o.handlePackPreview},
 		{http.MethodGet, "/api/v1/heads", authz.Read, o.handleHeads},
+		// The publisher key history is public trust material (F-EVD-10): any reader may see it.
+		{http.MethodGet, "/api/v1/keys/history", authz.Read, o.handleKeyHistory},
+		{http.MethodGet, "/api/v1/keys/history.jsonl", authz.Read, o.handleKeyHistoryFile},
 		// The fixture registry lists names, versions and hashes of the fixture sets runs used:
 		// part of what a reader of the results already sees in each run's manifest.
 		{http.MethodGet, "/api/v1/fixtures", authz.Read, o.handleFixtures},
 		{http.MethodGet, "/api/v1/changes", authz.Read, o.handleChanges},
-		{http.MethodGet, "/api/v1/feed.atom", authz.Read, o.handleFeed},
-		{http.MethodGet, "/api/v1/feed.json", authz.Read, o.handleJSONFeed},
-		{http.MethodGet, "/api/v1/feed.rss", authz.Read, o.handleRSSFeed},
+		{http.MethodGet, "/api/v1/feed.atom", authz.FeedRead, o.handleFeed},
+		{http.MethodGet, "/api/v1/feed.json", authz.FeedRead, o.handleJSONFeed},
+		{http.MethodGet, "/api/v1/feed.rss", authz.FeedRead, o.handleRSSFeed},
+		// The vendor feed preview (F-FEED-03): full issue detail, signed manifests and the
+		// reproduction fixture, for a vendor given the feed:vendor permission.
+		{http.MethodGet, "/api/v1/vendor-feed.json", authz.FeedVendor, o.handleVendorFeed},
 		{http.MethodGet, "/api/v1/weekly", authz.Read, o.handleWeekly},
 		{http.MethodGet, "/api/v1/weekly/report", authz.Read, o.handleWeeklyReport},
 		{http.MethodGet, "/api/v1/weekly/report.pdf", authz.Read, o.handleWeeklyReportPDF},

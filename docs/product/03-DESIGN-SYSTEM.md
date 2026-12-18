@@ -96,7 +96,8 @@ the light theme and on the Overview and Compare pages in the dark theme.
 | `PageHeader` | h1 (focus target after navigation), one-line summary, longer explanation, actions. |
 | `Section` | A card with an h2, optional description, inline help and actions. |
 | `Tiles`, `Fields` | Summary counts as cards (a border tone when a count needs attention, always with its label); key-value lists. |
-| `DataTable` | Sortable column headers (`aria-sort`), search over the loaded rows, column show and hide (remembered per table), CSV export of the visible rows (RFC 4180, spreadsheet-formula guard), density-aware cells, row count. Search and sort live in the URL. |
+| `DataTable` | Sortable column headers (`aria-sort`), search over the loaded rows, column show and hide (remembered per table), CSV export of the visible rows (RFC 4180, spreadsheet-formula guard), density-aware cells, row count. Search and sort live in the URL. Over 200 rows it is windowed: only the visible rows (plus 12) are drawn inside a focusable scroll region (70 % of the viewport, sticky header), with `aria-rowcount` / `aria-rowindex`, Tab and Shift+Tab drawing the next or previous row, all rows when printing, and search, sort and CSV over every row. |
+| `RawJson` | Behind a "Show raw provider JSON" disclosure button (`aria-expanded`): the request metadata row per side, the provider's exact bytes as text in a focusable region or as a before / after line diff (`LineDiffTable`, `-` / `+` as text), and exact-byte downloads. Never rendered as markup. |
 | `ListControls`, `Popover` | Page size (`Per page`) and saved views (named URL filter sets in this browser); a small disclosure panel closed with Escape. |
 | `Badge`, `VerdictBadge`, `DriftStatusBadge` | Word plus icon, tone from the status tokens. |
 | `Hash` + `CopyButton` | IDs and hashes in full (never shortened), with a copy button and a toast. |
@@ -108,6 +109,6 @@ the light theme and on the Overview and Compare pages in the dark theme.
 
 ## 5. Print
 
-Report-like pages (run detail, drift issue, compare, weekly report, period pack preview) print
+Report-like pages (run detail, drift issue, compare, weekly report, period pack preview, signing keys) print
 without the sidebar, top bar, toolbars and buttons, in light colours, with tables unclipped and the
 URL printed after each external link (`@media print` in `web/src/index.css`).

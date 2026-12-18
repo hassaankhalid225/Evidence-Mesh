@@ -188,6 +188,9 @@ func routeTargets(t *testing.T, s *Server, a, b *testOrg) []string {
 		"/api/v1/drift/issues":              {"status=all"},
 		"/api/v1/drift/issues/detail":       issues,
 		"/api/v1/drift/issues/change-event": append(issues, issues[0]+"&format=html", issues[len(issues)-1]+"&format=html"),
+		"/api/v1/drift/issues/raw":          rawSides(issues),
+		"/api/v1/keys/history":              {"x=1"},
+		"/api/v1/keys/history.jsonl":        {"x=1"},
 		"/api/v1/packs/preview":             {period},
 		"/api/v1/weekly":                    {"week=2026-W49"},
 		"/api/v1/weekly/report":             {"week=2026-W49"},
@@ -206,9 +209,12 @@ func routeTargets(t *testing.T, s *Server, a, b *testOrg) []string {
 		"/api/v1/me":                        {"x=1"},
 		"/api/v1/feed.atom":                 {"x=1"},
 		"/api/v1/feed.json":                 {"x=1"},
-		"/api/v1/feed.rss":                  {"x=1"},
-		"/api/v1/health":                    {"x=1"},
-		"/api/v1/openapi.yaml":              {"x=1"},
+		// A multi-organisation server never serves the vendor feed (NewMulti refuses VendorFeed):
+		// both sides answer 404 (or 400 for a parameter), and nothing of the other organisation.
+		"/api/v1/vendor-feed.json": {"provider=sim", "suspected=true"},
+		"/api/v1/feed.rss":         {"x=1"},
+		"/api/v1/health":           {"x=1"},
+		"/api/v1/openapi.yaml":     {"x=1"},
 	}
 	var out []string
 	for _, rt := range s.routes {
@@ -229,6 +235,15 @@ func routeTargets(t *testing.T, s *Server, a, b *testOrg) []string {
 				out = append(out, p+"?"+q, p+"?"+q+"&org=b")
 			}
 		}
+	}
+	return out
+}
+
+// rawSides is each issue query with side=before and side=after.
+func rawSides(issues []string) []string {
+	var out []string
+	for _, q := range issues {
+		out = append(out, q+"&side=before", q+"&side=after")
 	}
 	return out
 }
@@ -579,6 +594,7 @@ func TestNewMultiRefusals(t *testing.T) {
 		"unreachable org": {[]OrgOptions{a.options(),
 			edit(b.options(), func(o *OrgOptions) { o.APITokensFile, o.AuditorGrantsFile, o.RolesFile = "", "", "" })}, oidcOpts, "nobody could reach"},
 		"missing store": {[]OrgOptions{edit(a.options(), func(o *OrgOptions) { o.Store = filepath.Join(t.TempDir(), "x") })}, oidcOpts, "store"},
+		"vendor feed":   {[]OrgOptions{a.options()}, Options{OIDC: testOIDC(nil), VendorFeed: true}, "single-store"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := NewMulti(tc.list, tc.opts)

@@ -71,7 +71,7 @@ type RuleSet struct {
 	// .firstObserved), request rows' page-token hash and API version, and in the manifest the seed
 	// settle window followed (manifest.seedSettle), expected and retrieved counts per container
 	// (manifest.countsByContainer) and the drift transitions the run caused (manifest.drift),
-	// checked by V21. Results, verdicts and the catalogue are computed exactly as under rs-1.6.0;
+	// checked by V22. Results, verdicts and the catalogue are computed exactly as under rs-1.6.0;
 	// the rule set is the version a verifier selects these checks by (V10), so a verifier that
 	// predates them stops at V10 instead of accepting fields it cannot check. Since rs-1.7.0.
 	RunRecord bool
@@ -187,7 +187,7 @@ var released = []RuleSet{
 		ID: "rs-1.7.0", CatalogueSHA256: catalogueRS15SHA256, catalogue: rules,
 		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}, SeedCheck: true, SettleWindow: true, StabilityReRead: true,
 		FindingTrace: true, ListingCaps: true, DualPath: true, DeletedNotObservable: true, RunRecord: true,
-		Summary: "rs-1.6.0 plus the complete run record, checked by V21: recipe declarations (endpoint, ID type, query, " +
+		Summary: "rs-1.6.0 plus the complete run record, checked by V22: recipe declarations (endpoint, ID type, query, " +
 			"date range, settle time), the known-limitations registry version, page-token hashes on request rows, and in the " +
 			"manifest the seed settle window, counts per container and the drift transitions the run caused. Results and " +
 			"verdicts are computed exactly as under rs-1.6.0. Same 22 rules and catalogue hash.",

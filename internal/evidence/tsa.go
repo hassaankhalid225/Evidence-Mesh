@@ -98,8 +98,22 @@ type LocalTSA struct {
 	clock   func() time.Time
 }
 
-// NewLocalTSA creates a TSA whose root and signing certificate are generated now.
+// NewLocalTSA creates a TSA whose root and signing certificate are generated now and are valid
+// from one hour before now for 30 years.
 func NewLocalTSA(clock func() time.Time) (*LocalTSA, error) {
+	if clock == nil {
+		clock = time.Now
+	}
+	now := clock()
+	return NewLocalTSAValidBetween(clock, now.Add(-time.Hour), now.Add(30*365*24*time.Hour))
+}
+
+// NewLocalTSAValidBetween is NewLocalTSA with certificates valid from notBefore to notAfter. Tests
+// of archive timestamp renewal (ADR-0022) use it to make a TSA certificate expire. The CMS
+// signature of every token also carries the real signing time (pkcs7 adds time.Now()), and
+// parsing a token checks that time against the certificate, so the window must include the
+// real time of the test as well as the times the clock gives.
+func NewLocalTSAValidBetween(clock func() time.Time, notBefore, notAfter time.Time) (*LocalTSA, error) {
 	if clock == nil {
 		clock = time.Now
 	}
@@ -107,10 +121,9 @@ func NewLocalTSA(clock func() time.Time) (*LocalTSA, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := clock()
 	root := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "EvidenceMesh DEVELOPMENT TSA Root (untrusted)"},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(30, 0, 0),
+		NotBefore: notBefore, NotAfter: notAfter,
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
 	}
 	rootDER, err := x509.CreateCertificate(rand.Reader, root, root, &rootKey.PublicKey, rootKey)
@@ -124,7 +137,7 @@ func NewLocalTSA(clock func() time.Time) (*LocalTSA, error) {
 	}
 	leaf := &x509.Certificate{
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "EvidenceMesh DEVELOPMENT TSA (untrusted)"},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(30, 0, 0),
+		NotBefore: notBefore, NotAfter: notAfter,
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping},
 	}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leaf, rootCert, &tsaKey.PublicKey, rootKey)
@@ -156,6 +169,38 @@ func (t *LocalTSA) Timestamp(_ context.Context, digest []byte) ([]byte, error) {
 		return nil, err
 	}
 	return parsed.RawToken, nil
+}
+
+// ServeHTTP answers RFC 3161 time-stamp requests over HTTP (RFC 3161 §3.4: a DER TimeStampReq in
+// the body of a POST, a DER TimeStampResp back), echoing the request's nonce. It lets tests and
+// local development exercise HTTPTSA, and so `emctl archive renew --tsa-url`, without calling a
+// public TSA. Like every LocalTSA token, the answers prove nothing about time to a third party.
+func (t *LocalTSA) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST a DER TimeStampReq", http.StatusMethodNotAllowed)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil {
+		http.Error(w, "read request", http.StatusBadRequest)
+		return
+	}
+	req, err := timestamp.ParseRequest(body)
+	if err != nil || req.HashAlgorithm != crypto.SHA256 {
+		http.Error(w, "want a DER TimeStampReq with a SHA-256 imprint", http.StatusBadRequest)
+		return
+	}
+	ts := timestamp.Timestamp{
+		HashAlgorithm: crypto.SHA256, HashedMessage: req.HashedMessage, Time: t.clock().UTC(), Nonce: req.Nonce,
+		Policy: []int{1, 3, 6, 1, 4, 1, 99999, 1}, AddTSACertificate: req.Certificates,
+	}
+	resp, err := ts.CreateResponseWithOpts(t.cert, t.key, crypto.SHA256)
+	if err != nil {
+		http.Error(w, "sign", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/timestamp-reply")
+	_, _ = w.Write(resp)
 }
 
 // TokenInfo is what verification learned from a timestamp token.

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:DataServices>
+    <Schema Namespace="microsoft.graph" Alias="graph" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EnumType Name="importance">
+        <Member Name="low" Value="0" />
+        <Member Name="normal" Value="1" />
+        <Member Name="high" Value="2" />
+      </EnumType>
+      <EntityType Name="mailFolder" BaseType="graph.entity">
+        <Property Name="childFolderCount" Type="Edm.Int32">
+          <Annotation Term="Org.OData.Core.V1.Description" String="The number of immediate child mailFolders in the current mailFolder." />
+        </Property>
+        <Property Name="displayName" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Description" String="The mailFolder's display name." />
+        </Property>
+        <Property Name="isHidden" Type="Edm.Boolean">
+          <Annotation Term="Org.OData.Core.V1.Description" String="Indicates whether the mailFolder is hidden. This property can be set only when creating the folder. Find more information in Hidden mail folders." />
+        </Property>
+        <Property Name="parentFolderId" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Description" String="The unique identifier for the mailFolder's parent mailFolder." />
+        </Property>
+        <Property Name="totalItemCount" Type="Edm.Int32">
+          <Annotation Term="Org.OData.Core.V1.Description" String="The number of items in the mailFolder." />
+        </Property>
+      </EntityType>
+      <EntityType Name="message" BaseType="graph.outlookItem" OpenType="true" HasStream="true">
+        <Property Name="bodyPreview" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Description" String="The first 255 characters of the message body. It is in text format." />
+        </Property>
+        <Property Name="conversationId" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Description" String="The ID of the conversation the email belongs to." />
+        </Property>
+        <Property Name="importance" Type="graph.importance">
+          <Annotation Term="Org.OData.Core.V1.Description" String="The importance of the message. The possible values are: low, normal, and high." />
+        </Property>
+        <Property Name="internetMessageId" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Description" String="The message ID in the format specified by RFC2822." />
+        </Property>
+        <Property Name="receivedDateTime" Type="Edm.DateTimeOffset">
+          <Annotation Term="Org.OData.Core.V1.Description" String="The date and time the message was received.  The date and time information uses ISO 8601 format and is always in UTC time. For example, midnight UTC on Jan 1, 2014 is 2014-01-01T00:00:00Z." />
+        </Property>
+        <Property Name="subject" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Description" String="The subject of the message." />
+        </Property>
+      </EntityType>
+      <ComplexType Name="itemBody">
+        <Property Name="content" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Description" String="The content of the item." />
+        </Property>
+        <Property Name="contentType" Type="graph.bodyType">
+          <Annotation Term="Org.OData.Core.V1.Description" String="The type of the content. Possible values are text and html." />
+        </Property>
+      </ComplexType>
+      <EntityType Name="accessReviewScheduleDefinition" BaseType="graph.entity">
+        <Property Name="descriptionForReviewers" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Description" String="Description provided  by review creators to provide more context of the review to reviewers. Reviewers see this description in the email sent to them requesting their review. Email notifications support up to 256 characters. Supports $select." />
+        </Property>
+        <Property Name="displayName" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Description" String="Name of the access review series. Supports $select and $orderby. Required on create." />
+        </Property>
+      </EntityType>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

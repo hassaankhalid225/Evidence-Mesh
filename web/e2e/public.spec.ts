@@ -1,7 +1,9 @@
-// F-WEB-08: the public methodology and known-limitations pages (ADR-0016). scripts/e2e.sh writes
+// F-WEB-08, F-EVD-10: the public methodology, known-limitations and publisher key history pages
+// (ADR-0016). scripts/e2e.sh writes
 // them with `emctl public` into EM_E2E_PUBLIC_DIR; they are static files, opened here from disk
 // (no server: they must work wherever they are hosted).
 import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { env, expectNoSeriousA11yViolations } from "./helpers";
@@ -9,6 +11,7 @@ import { env, expectNoSeriousA11yViolations } from "./helpers";
 const PAGES = [
   ["methodology.html", "EvidenceMesh test methodology (v1)", "Test methodology"],
   ["limitations.html", "Known-limitations registry (F-ENG-04)", "Known limitations"],
+  ["keys.html", "Publisher key history", "Publisher key history"],
 ] as const;
 
 function pageURL(file: string): string {
@@ -101,4 +104,21 @@ test("limitations: every limitation and every provider cap shows its source link
     }
   }
   await expect(page.getByText(/^Registry lr-\d+\.\d+\.\d+, content hash sha256:[0-9a-f]{64}\.$/)).toBeVisible();
+});
+
+test("key history: the store's keys and events, and the published file is the store's history byte for byte", async ({ page }) => {
+  await open(page, "keys.html");
+  const keys = page.getByRole("region", { name: "Publisher keys table" });
+  await expect(keys.locator("tbody tr")).toHaveCount(1);
+  await expect(keys).toContainText("root key");
+  await expect(keys).toContainText("active");
+  const events = page.getByRole("region", { name: "Key events table" });
+  await expect(events.locator("tbody tr")).toHaveCount(1);
+  await expect(events).toContainText("root key created by emctl");
+  const link = page.getByRole("link", { name: "history.jsonl" }).first();
+  await expect(link).toHaveAttribute("href", "history.jsonl");
+  const published = readFileSync(join(env("EM_E2E_PUBLIC_DIR"), "history.jsonl"));
+  expect(published.equals(readFileSync(join(env("EM_E2E_STORE"), "keys", "history.jsonl")))).toBe(true);
+  await page.getByRole("navigation", { name: "Public pages" }).getByRole("link", { name: "Test methodology" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "EvidenceMesh test methodology (v1)" })).toBeVisible();
 });

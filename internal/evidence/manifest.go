@@ -165,7 +165,7 @@ type PathBRecord struct {
 	CollectionRoot  string          `json:"collectionRoot"`
 	CollectionItems int             `json:"collectionItems"`
 	Requests        int             `json:"requests"`
-	// CountsByContainer is ContainerCounts of path B's collection (rs-1.7.0, V21).
+	// CountsByContainer is ContainerCounts of path B's collection (rs-1.7.0, V22).
 	CountsByContainer []ContainerCount `json:"countsByContainer,omitempty"`
 }
 
@@ -186,7 +186,7 @@ type ContainerCount struct {
 
 // DriftRecord is the drift-state transitions a run caused (PRD FR-EVD-01 #17), computed before
 // the manifest was sealed against the drift ledger's state for the run's stream, the same way the
-// ledger computes them when the run is recorded (internal/drift). A period pack's P12 checks that
+// ledger computes them when the run is recorded (internal/drift). A period pack's P13 checks that
 // the ledger entry of the run shows the same transitions.
 type DriftRecord struct {
 	// Stream is the run's test stream (StreamID of the manifest).
@@ -320,18 +320,18 @@ type Manifest struct {
 	PathB *PathBRecord `json:"pathB,omitempty"`
 
 	// The fields below complete the run record of PRD FR-EVD-01 (rule set rs-1.7.0, RunRecord;
-	// checked by V21). Each is absent in packs sealed under earlier rule sets.
+	// checked by V22). Each is absent in packs sealed under earlier rule sets.
 
 	// SeedSettle is the seed settle window the seed read-back followed (FR-EVD-01 #7): a copy of
 	// collection.seedReadBack.settle, whose window is the plan's seedSettle. Absent when the plan
 	// pre-registered no settle window.
 	SeedSettle *provider.SeedSettleRecord `json:"seedSettle,omitempty"`
 	// CountsByContainer is the expected and retrieved number of items per container of path A
-	// (FR-EVD-01 #8; ContainerCounts), recomputed by V21. Path B's are in pathB.countsByContainer.
+	// (FR-EVD-01 #8; ContainerCounts), recomputed by V22. Path B's are in pathB.countsByContainer.
 	CountsByContainer []ContainerCount `json:"countsByContainer,omitempty"`
 	// Drift is the drift-state transitions the run caused (FR-EVD-01 #17). Present when the run
 	// was sealed with a drift ledger (emctl demo --store or --ledger, emctl schedule); the ledger
-	// entry that records the run carries the same transitions (P12).
+	// entry that records the run carries the same transitions (P13).
 	Drift *DriftRecord `json:"drift,omitempty"`
 }
 

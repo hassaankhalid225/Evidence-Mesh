@@ -9,7 +9,7 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
 
-// P12's decisions on hand-made ledgers and drift records.
+// P13's decisions on hand-made ledgers and drift records.
 func TestCheckDriftRecords(t *testing.T) {
 	const stream, sig = "sim/chat/set/sim-list-all", "MEAN-002|c|k1||edited"
 	run := func(n string) string { return "run_" + strings.Repeat(n, 32) }
@@ -54,8 +54,8 @@ func TestCheckDriftRecords(t *testing.T) {
 			rep := &Report{Runs: []RunResult{{RunID: m.RunID, Report: &evidence.Report{Manifest: m}}}}
 			checkDriftRecords(rep, l)
 			c := rep.Checks[0]
-			if c.ID != "P12" || c.OK != tc.ok || c.Warning != tc.warn || !strings.Contains(c.Detail, tc.detail) {
-				t.Errorf("P12 %+v", c)
+			if c.ID != "P13" || c.OK != tc.ok || c.Warning != tc.warn || !strings.Contains(c.Detail, tc.detail) {
+				t.Errorf("P13 %+v", c)
 			}
 		})
 	}

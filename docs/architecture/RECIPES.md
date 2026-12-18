@@ -108,4 +108,4 @@ document's bytes. A recipe's `name` is part of its drift stream (`provider/evide
 and the canonical recipe is a component of the configuration fingerprint (`recipe`), so a changed
 recipe is attributed to our side in drift tracking. The `endpoint`, `idType`, `query`,
 `dateRange` and `settleMillis` fields exist in packs from rule set `rs-1.7.0`; V10 rejects them in
-older packs, and V21 checks `settleMillis` against the plan's settle window.
+older packs, and V22 checks `settleMillis` against the plan's settle window.

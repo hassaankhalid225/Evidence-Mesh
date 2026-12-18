@@ -138,7 +138,7 @@ func ObservationFromResult(stream, runID, at, manifestSHA256 string, r *reconcil
 		o.TenantInstability = st.IncompleteKeys()
 		o.StabilityVerified = st.VerifiedKeys()
 	}
-	// The same signatures a sealed manifest's drift record is checked against (V21).
+	// The same signatures a sealed manifest's drift record is checked against (V22).
 	sigs, rules := evidence.DriftSignatures(r)
 	if len(sigs) > 0 {
 		o.Signatures, o.Rules = sigs, rules

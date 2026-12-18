@@ -16,10 +16,15 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/filelock"
+	"github.com/hassaankhalid225/evidence-mesh/internal/watch"
 )
 
 // fileAlertState is the alert delivery cursor inside a run store.
 const fileAlertState = "alerts.state.json"
+
+// fileWatchAlertState is the cursor over the change watcher's source-event log (ops alerts of
+// failing sources, FR-WAT-01), next to the ledger cursor.
+const fileWatchAlertState = "alerts.watch.state.json"
 
 // defaultSecretEnv names the environment variable holding the webhook secret. The secret is
 // never taken from a flag (flags show up in process lists and shell history).
@@ -41,6 +46,7 @@ type alertConfig struct {
 	routes                          *string
 	retries                         *int
 	retryBase                       *time.Duration
+	appURL                          *string
 }
 
 // smtpFlags configure an SMTP server and a sender, shared by alert email and the weekly report.
@@ -93,6 +99,7 @@ func addAlertFlags(fs *flag.FlagSet, prefix string) alertConfig {
 		routes:      fs.String(prefix+"routes", "", "routes file (YAML): send matching alerts to further webhooks, chats or email addresses by provider, evidence type, stream, kind, state and severity"),
 		retries:     fs.Int(prefix+"retries", alert.DefaultRetryPolicy.MaxAttempts-1, "retries per delivery within one dispatch, with exponential backoff and jitter (0: one attempt)"),
 		retryBase:   fs.Duration(prefix+"retry-base", alert.DefaultRetryPolicy.BaseDelay, "backoff before the first retry; it doubles per retry (up to 30s)"),
+		appURL:      fs.String(prefix+"app-url", "", "the web app's base URL (https://host[/prefix]): every alert links to its drift issue, run, gaps or source page there (no link when empty)"),
 	}
 }
 
@@ -103,7 +110,11 @@ type alerter struct {
 	sinks  []alert.Sink
 	routes []*alert.Routed
 	policy alert.RetryPolicy
+	links  alert.LinkBase
 	out    io.Writer
+	// watchDir is the change watcher's directory whose source-event log is also an alert outbox
+	// (empty: none).
+	watchDir string
 }
 
 // dispatcher returns a Dispatcher over the store's delivery history (in memory when the store
@@ -114,7 +125,7 @@ func (a *alerter) dispatcher() *alert.Dispatcher {
 	if fi, err := os.Stat(a.store); err == nil && fi.IsDir() {
 		hp = filepath.Join(a.store, alert.FileHistory)
 	}
-	return &alert.Dispatcher{Min: a.min, Sinks: a.sinks, Policy: a.policy, History: alert.NewHistory(hp),
+	return &alert.Dispatcher{Min: a.min, Sinks: a.sinks, Policy: a.policy, History: alert.NewHistory(hp), Links: a.links,
 		OnAttempt: func(at alert.Attempt) {
 			if at.Outcome == alert.OutcomeDelivered {
 				return
@@ -158,7 +169,11 @@ func newAlerter(store string, c alertConfig, out io.Writer) (*alerter, error) {
 	}
 	pol := alert.DefaultRetryPolicy
 	pol.MaxAttempts, pol.BaseDelay = *c.retries+1, *c.retryBase
-	a := &alerter{store: store, min: min, sinks: []alert.Sink{alert.TextSink{W: out}}, policy: pol, out: out}
+	links, err := alert.NewLinkBase(*c.appURL)
+	if err != nil {
+		return nil, err
+	}
+	a := &alerter{store: store, min: min, sinks: []alert.Sink{alert.TextSink{W: out}}, policy: pol, links: links, out: out}
 	if *c.webhook != "" {
 		secret := os.Getenv(*c.secretEnv)
 		if secret == "" {
@@ -300,8 +315,108 @@ func (a *alerter) preview(out io.Writer) error {
 			fmt.Fprintf(out, "%s %-6s %s %s -> %s\n", al.ID, al.Severity, al.Kind, al.Stream, strings.Join(to, ", "))
 		}
 	}
+	evs, err := a.watchEvents()
+	if err != nil {
+		return err
+	}
+	if evs != nil {
+		wst, err := alert.LoadState(filepath.Join(a.store, fileWatchAlertState))
+		if err != nil {
+			return err
+		}
+		if wst.Next > len(evs) || (wst.Next > 0 && evs[wst.Next-1].Hash != wst.HeadHash) {
+			return alert.ErrSourceEventsReplaced
+		}
+		for _, ev := range evs[wst.Next:] {
+			al := alert.FromWatchEvent(ev)
+			if al.Level() < a.min {
+				continue
+			}
+			n++
+			var to []string
+			for _, r := range a.routes {
+				if r.Matches(al) {
+					to = append(to, r.Name())
+				}
+			}
+			if len(to) == 0 {
+				to = []string{"(no route)"}
+			}
+			fmt.Fprintf(out, "%s %-6s %s %s -> %s\n", al.ID, al.Severity, al.Kind, al.Watch.Source, strings.Join(to, ", "))
+		}
+	}
 	fmt.Fprintf(out, "alerts: dry run, %d alert(s) pending; nothing sent, cursor not moved\n", n)
 	return nil
+}
+
+// watchEvents reads the change watcher's source-event log, verified; nil when no watch directory
+// is configured or the watcher has recorded no event yet.
+func (a *alerter) watchEvents() ([]alert.WatchEvent, error) {
+	if a.watchDir == "" {
+		return nil, nil
+	}
+	if _, err := os.Stat(watch.SourceEventLogPath(a.watchDir)); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	recs, err := watch.LoadSourceEvents(a.watchDir)
+	if err != nil {
+		return nil, fmt.Errorf("change watcher source events: %w", err)
+	}
+	out := make([]alert.WatchEvent, 0, len(recs))
+	for _, r := range recs {
+		e := r.Event
+		out = append(out, alert.WatchEvent{Seq: r.Seq, Hash: r.Hash, Source: e.Source, Providers: e.Providers, URL: e.URL,
+			State: e.State, At: e.At, FailingSince: e.FailingSince, Error: e.Error, Failures: e.Failures})
+	}
+	return out, nil
+}
+
+// dispatchWatch sends the ops alerts of the change watcher's source events not yet delivered
+// (FR-WAT-01) and saves their cursor. It takes the store's delivery lock like dispatch.
+func (a *alerter) dispatchWatch(ctx context.Context) (alert.Result, error) {
+	evs, err := a.watchEvents()
+	if err != nil || evs == nil {
+		return alert.Result{}, err
+	}
+	lock, err := a.lock()
+	if err != nil {
+		return alert.Result{}, err
+	}
+	defer func() { _ = lock.Release() }()
+	return a.dispatchWatchLocked(ctx, evs)
+}
+
+func (a *alerter) dispatchWatchLocked(ctx context.Context, evs []alert.WatchEvent) (alert.Result, error) {
+	statePath := filepath.Join(a.store, fileWatchAlertState)
+	st, err := alert.LoadState(statePath)
+	if err != nil {
+		return alert.Result{}, err
+	}
+	res, derr := a.dispatcher().DispatchWatch(ctx, evs, st)
+	if res.Entries > 0 {
+		if err := os.MkdirAll(a.store, 0o750); err != nil {
+			return res, err
+		}
+		if err := alert.SaveState(statePath, st); err != nil {
+			return res, err
+		}
+	}
+	a.reportFailed(res)
+	return res, derr
+}
+
+// reportFailed prints an ops line for each delivery that failed for good.
+func (a *alerter) reportFailed(res alert.Result) {
+	// A delivery that failed for good is an ops alert of its own: printed like an alert, kept in
+	// the delivery history (emctl alerts history --state failed) and redeliverable.
+	for _, f := range res.Failed {
+		src := fmt.Sprintf("ledger entry %d", f.LedgerSeq)
+		if f.Kind == alert.KindWatch {
+			src = "change watcher source event"
+		}
+		fmt.Fprintf(a.out, "ALERT ops    delivery-failed %s  alert %s (%s, %s) was not delivered after %d attempt(s): %s; see emctl alerts history --state failed, then emctl alerts redeliver --delivery %s  [delivery %s]\n",
+			f.Destination, f.AlertID, f.Kind, src, f.Attempts, attemptDetail(f.Last), f.DeliveryID, f.DeliveryID)
+	}
 }
 
 // dispatch sends the alerts of ledger entries not yet delivered and saves the cursor.
@@ -329,13 +444,22 @@ func (a *alerter) dispatch(ctx context.Context) (alert.Result, error) {
 			return res, err
 		}
 	}
-	// A delivery that failed for good is an ops alert of its own: printed like an alert, kept in
-	// the delivery history (emctl alerts history --state failed) and redeliverable.
-	for _, f := range res.Failed {
-		fmt.Fprintf(a.out, "ALERT ops    delivery-failed %s  alert %s (%s, ledger entry %d) was not delivered after %d attempt(s): %s; see emctl alerts history --state failed, then emctl alerts redeliver --delivery %s  [delivery %s]\n",
-			f.Destination, f.AlertID, f.Kind, f.LedgerSeq, f.Attempts, attemptDetail(f.Last), f.DeliveryID, f.DeliveryID)
+	a.reportFailed(res)
+	if derr != nil {
+		return res, derr
 	}
-	return res, derr
+	// Then the change watcher's ops alerts, under the same lock.
+	evs, err := a.watchEvents()
+	if err != nil || evs == nil {
+		return res, err
+	}
+	wres, werr := a.dispatchWatchLocked(ctx, evs)
+	res.Entries += wres.Entries
+	res.Sent += wres.Sent
+	res.Filtered += wres.Filtered
+	res.Attempts += wres.Attempts
+	res.Failed = append(res.Failed, wres.Failed...)
+	return res, werr
 }
 
 // lock takes the store's delivery lock (ADR-0014), held while the cursor or the delivery history
@@ -365,6 +489,7 @@ func cmdAlerts(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	fs := flag.NewFlagSet("alerts", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	store := fs.String("store", ".em/store", "run store whose ledger is the alert source")
+	watchDir := fs.String("watch-dir", "", "change watcher directory whose source failures are also alerted (default <store>/watch when it exists)")
 	cfg := addAlertFlags(fs, "")
 	dryRun := fs.Bool("dry-run", false, "print which routes each pending alert would go to; send nothing")
 	test := fs.Bool("test", false, "send one delivery-test alert to every configured destination (routes included, whatever their filter) and report each; the ledger and cursor are not used")
@@ -372,13 +497,14 @@ func cmdAlerts(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		return err
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: emctl alerts [--store DIR] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--chat-url-env NAME] [--email-to ADDRS --email-from ADDR --smtp-addr HOST:PORT] [--routes FILE [--dry-run]] [--test] [--min-severity low] [--retries 3] [--retry-base 1s]\n       emctl alerts history [--store DIR] [--state delivered|pending|failed] [--delivery ID] [--attempts] [--json]\n       emctl alerts redeliver --delivery ID [--store DIR] [destination flags as above]")
+		fmt.Fprintln(stderr, "usage: emctl alerts [--store DIR] [--watch-dir DIR] [--app-url URL] [--webhook URL] [--secret-env NAME] [--chat slack|teams] [--chat-url-env NAME] [--email-to ADDRS --email-from ADDR --smtp-addr HOST:PORT] [--routes FILE [--dry-run]] [--test] [--min-severity low] [--retries 3] [--retry-base 1s]\n       emctl alerts history [--store DIR] [--state delivered|pending|failed] [--delivery ID] [--attempts] [--json]\n       emctl alerts redeliver --delivery ID [--store DIR] [destination flags as above]")
 		return errUsage
 	}
 	a, err := newAlerter(*store, cfg, stdout)
 	if err != nil {
 		return err
 	}
+	a.watchDir = defaultWatchDir(*store, *watchDir)
 	if *dryRun && *test {
 		return errors.New("use either --dry-run or --test, not both")
 	}
@@ -389,13 +515,28 @@ func cmdAlerts(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		return a.testSend(ctx, stdout)
 	}
 	res, err := a.dispatch(ctx)
-	fmt.Fprintf(stdout, "alerts: %d ledger entries processed, %d alert(s) sent, %d below %s, %d delivery attempt(s), %d delivery(ies) failed for good\n",
+	fmt.Fprintf(stdout, "alerts: %d ledger entries and source events processed, %d alert(s) sent, %d below %s, %d delivery attempt(s), %d delivery(ies) failed for good\n",
 		res.Entries, res.Sent, res.Filtered, a.min, res.Attempts, len(res.Failed))
 	if errors.Is(err, alert.ErrLedgerReplaced) {
 		return fmt.Errorf("%w; the ledger was rebuilt since alerts were last sent. Investigate before resetting %s", err, fileAlertState)
+	}
+	if errors.Is(err, alert.ErrSourceEventsReplaced) {
+		return fmt.Errorf("%w; investigate before resetting %s", err, fileWatchAlertState)
 	}
 	if err == nil && len(res.Failed) > 0 {
 		return fmt.Errorf("%d delivery(ies) failed for good; see emctl alerts history --state failed", len(res.Failed))
 	}
 	return err
+}
+
+// defaultWatchDir is the explicit watch directory, else <store>/watch when it exists, else none.
+func defaultWatchDir(store, explicit string) string {
+	if explicit != "" {
+		return explicit
+	}
+	d := filepath.Join(store, "watch")
+	if fi, err := os.Stat(d); err == nil && fi.IsDir() {
+		return d
+	}
+	return ""
 }

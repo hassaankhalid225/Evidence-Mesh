@@ -2,6 +2,8 @@ package report
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,5 +132,62 @@ func TestChangelogFeedRefusals(t *testing.T) {
 	bad.Entries[0].ConfirmedAt = "yesterday"
 	if _, err := ChangelogRSS(&bad, feedSite); err == nil {
 		t.Error("an unparsable confirmation time accepted")
+	}
+}
+
+// F-FEED-02: the public feeds carry provider, evidence-type and rule-level facts only. Each JSON
+// Feed item has exactly the documented fields (docs/architecture/FEEDS.md), its tags are provider,
+// evidence type, severity and attribution, and nothing of the tracked stream (fixture set, recipe),
+// the signature, a run, or the person who linked the change appears in either feed.
+func TestPublicChangelogFeedsCarryNoTenantDetail(t *testing.T) {
+	c := feedChangelog(t)
+	if len(c.Entries) == 0 {
+		t.Fatal("no entries")
+	}
+	j, err := ChangelogJSONFeed(c, feedSite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := ChangelogRSS(c, feedSite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(j, &f); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Items) != len(c.Entries) {
+		t.Fatalf("%d items for %d entries", len(f.Items), len(c.Entries))
+	}
+	allowed := map[string]bool{"id": true, "url": true, "title": true, "content_text": true, "date_published": true, "tags": true}
+	for i, it := range f.Items {
+		for k := range it {
+			if !allowed[k] {
+				t.Errorf("item %d has the undocumented field %q", i, k)
+			}
+		}
+		e := c.Entries[i]
+		tags, _ := it["tags"].([]any)
+		if fmt.Sprint(tags) != fmt.Sprint([]any{e.Provider, e.EvidenceType, e.Severity, e.Attribution}) {
+			t.Errorf("item %d tags %v", i, tags)
+		}
+	}
+	var linkers []string
+	for _, l := range changelogLinks() {
+		linkers = append(linkers, l.Linker)
+	}
+	for _, e := range c.Entries {
+		// Streams are provider/evidenceType/fixture/recipe: the fixture and recipe parts name the
+		// customer's test set-up and must not leave in the public feed.
+		parts := strings.Split(e.Stream, "/")
+		for name, b := range map[string][]byte{"json": j, "rss": r} {
+			for _, leak := range append([]string{e.Stream, "|" + e.Signature, `"` + e.Signature + `"`, ">" + e.Signature + "<", "run_", "/" + strings.Join(parts[2:], "/")}, linkers...) {
+				if bytes.Contains(b, []byte(leak)) {
+					t.Errorf("%s feed contains %q (entry %s)", name, leak, e.ID)
+				}
+			}
+		}
 	}
 }

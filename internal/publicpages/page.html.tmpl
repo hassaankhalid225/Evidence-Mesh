@@ -80,3 +80,43 @@ The same sources give the same page.</p>
 </div>
 </section>
 {{end}}
+{{- define "keys"}}<p>Which keys may sign EvidenceMesh evidence packs, and from when to when. Every event of the history is signed by a key that was valid at the event's RFC 3161 time-stamp and names the SHA-256 of the previous event's signed payload, so an event cannot be removed, changed or reordered without the check failing.</p>
+<p><code>emctl public</code> checked this history when it generated the page, with the offline verifier's own code (emverify check V17): the hash chain, every signature, every RFC 3161 time-stamp and its certificate chain up to the TSA root below, and that the first key is the root key below. Do not rely on this page alone: download the history and check it yourself, with a root key and TSA root you obtained independently.</p>
+<h2 id="check">What was checked</h2>
+<div class="cap"><dl>
+<dt>Root key</dt><dd><code>{{.Root}}</code> (key ID: SHA-256 of the raw Ed25519 public key)</dd>
+<dt>TSA root</dt><dd>PEM file with SHA-256 <code>{{.TSARootSHA256}}</code></dd>
+<dt>History</dt><dd><a href="{{.File}}" download>{{.File}}</a>, {{.Bytes}} bytes, SHA-256 <code>{{.HistorySHA256}}</code></dd>
+<dt>Events</dt><dd>{{.Events}}</dd>
+<dt>Head</dt><dd><code>{{.Head}}</code> (SHA-256 of the last event's signed payload)</dd>
+<dt>Key status</dt><dd>As of the history's last event; the page reads no clock.</dd>
+</dl></div>
+<h2 id="keys">Keys</h2>
+<p>A key may sign from its add event until it is retired. A revoked key is invalid for anything time-stamped at or after its compromise time.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Publisher keys table">
+<table>
+<thead><tr><th scope="col">Key ID</th><th scope="col">Status</th><th scope="col">Added (UTC)</th><th scope="col">Added by</th><th scope="col">Retired (UTC)</th><th scope="col">Compromised since (UTC)</th><th scope="col">Public key (Ed25519, base64)</th></tr></thead>
+<tbody>
+{{range .Keys}}<tr id="key-{{.KeyID}}">
+<td><code>{{.KeyID}}</code>{{if .Root}}<br>root key{{end}}</td><td>{{.Status}}</td><td class="nowrap">{{.AddedAt}}</td><td>{{if eq .AddedBy .KeyID}}itself{{else}}<code>{{.AddedBy}}</code>{{end}}</td>
+<td class="nowrap">{{if .RetiredAt}}{{.RetiredAt}}{{else}}no{{end}}</td><td class="nowrap">{{if .CompromisedSince}}{{.CompromisedSince}}{{else}}no{{end}}</td><td><code>{{.PublicKey}}</code></td>
+</tr>
+{{end}}</tbody>
+</table>
+</div>
+<h2 id="events">Signed events</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Key events table">
+<table>
+<thead><tr><th scope="col">#</th><th scope="col">Event</th><th scope="col">Key</th><th scope="col">Signed by</th><th scope="col">Time (RFC 3161, UTC)</th><th scope="col">Reason</th><th scope="col">Counted</th><th scope="col">Payload SHA-256</th></tr></thead>
+<tbody>
+{{range .Log}}<tr>
+<td class="num">{{.Seq}}</td><td>{{.Type}}{{if .CompromisedSince}}<br>compromised since {{.CompromisedSince}}{{end}}</td><td><code>{{.KeyID}}</code></td><td><code>{{.Signer}}</code></td>
+<td class="nowrap">{{.At}}</td><td>{{if .Reason}}{{.Reason}}{{else}}none{{end}}</td><td>{{if .Counted}}yes{{else}}no: the signer was not valid at that time, so the event changes nothing{{end}}</td><td><code>{{.PayloadSHA256}}</code></td>
+</tr>
+{{end}}</tbody>
+</table>
+</div>
+<h2 id="offline">Check it yourself</h2>
+<p>Download <a href="{{.File}}" download>{{.File}}</a> (published next to this page, byte for byte the file checked above), obtain the publisher's root key and the TSA root independently of this page, and give them to the offline verifier with a pack the publisher signed:</p>
+<pre tabindex="0" role="region" aria-label="Offline check command"><code>{{.Command}}</code></pre>
+{{end}}

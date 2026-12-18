@@ -15,10 +15,10 @@ import (
 )
 
 // The run record (rule set rs-1.7.0, reconcile.RuleSet.RunRecord) completes the signed record of
-// a run that PRD FR-EVD-01, FR-REC-01, FR-REC-03 and FR-ENG-05 ask for. Check V21 checks it; V10
+// a run that PRD FR-EVD-01, FR-REC-01, FR-REC-03 and FR-ENG-05 ask for. Check V22 checks it; V10
 // rejects any part of it in a pack sealed under an earlier rule set (runRecordPresence).
 
-const v21Title = "Run record: settle window, counts per container, registry version, page tokens, drift transitions"
+const v22Title = "Run record: settle window, counts per container, registry version, page tokens, drift transitions"
 
 var (
 	hex64RE       = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -58,7 +58,7 @@ func runRecordPresence(rs reconcile.RuleSet, plan *Plan, man *Manifest) []string
 	return out
 }
 
-// checkRunRecord is V21. Under a rule set with RunRecord it checks, from the shipped files alone:
+// checkRunRecord is V22. Under a rule set with RunRecord it checks, from the shipped files alone:
 //
 //   - the registry version: plan.limitationsRegistry, when present, is well formed and
 //     manifest.versions.limitationsRegistry is its version (else both are absent); every plan
@@ -81,7 +81,7 @@ func checkRunRecord(rep *Report, rs reconcile.RuleSet, plan *Plan, man *Manifest
 		if len(tokenProbs) > 0 {
 			detail += "; " + strings.Join(tokenProbs, "; ")
 		}
-		rep.add("V21", v21Title, len(tokenProbs) == 0, detail)
+		rep.add("V22", v22Title, len(tokenProbs) == 0, detail)
 		return
 	}
 	probs := tokenProbs
@@ -149,7 +149,7 @@ func checkRunRecord(rep *Report, rs reconcile.RuleSet, plan *Plan, man *Manifest
 	if len(probs) > 0 {
 		detail += "; " + strings.Join(probs, "; ")
 	}
-	rep.add("V21", v21Title, len(probs) == 0, detail)
+	rep.add("V22", v22Title, len(probs) == 0, detail)
 }
 
 // pageTokenHashes counts the page-token hashes of the request rows of a collection and its second
@@ -182,7 +182,7 @@ var driftStatuses = []string{"", "suspected", "confirmed", "resolved", "flaky"}
 // order with known statuses, an INCONCLUSIVE or SEED_INCOMPLETE run has none, a signature moving
 // to suspected or confirmed is a drift signature of this run (with its rule) and one moving to
 // resolved is not, and the first run of a stream moves only untracked signatures. Whether the
-// transitions follow from the ledger's history is checked against the ledger by a period pack (P12).
+// transitions follow from the ledger's history is checked against the ledger by a period pack (P13).
 func checkDriftRecord(d *DriftRecord, man *Manifest) []string {
 	var probs []string
 	if want := StreamID(man.Provider, man.EvidenceType, man.Fixture.Name, man.Recipe.Name); d.Stream != want {

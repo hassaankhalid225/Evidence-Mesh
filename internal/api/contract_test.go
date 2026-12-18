@@ -502,6 +502,23 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	alertsBearer := []string{"Authorization", "Bearer " + alertsTok}
 	deliveries := "/api/v1/alerts/deliveries"
 
+	// The vendor feed preview (feed:vendor, --vendor-feed): a token with the scope on a server
+	// with the feed on, and one with the feed off.
+	vendorTokens := filepath.Join(t.TempDir(), "tokens.jsonl")
+	vendorTok, err := apitoken.AddScoped(vendorTokens, "vendor", fixedNow, time.Time{}, []string{"feed:vendor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	readerTok, err := apitoken.AddScoped(vendorTokens, "reader", fixedNow, time.Time{}, []string{"read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vendorOn := newServer(t, ts.root, Options{APITokensFile: vendorTokens, VendorFeed: true, PublicURL: "https://em.example.test"})
+	vendorOff := newServer(t, ts.root, Options{APITokensFile: vendorTokens})
+	vendorBearer := []string{"Authorization", "Bearer " + vendorTok}
+	readerBearer := []string{"Authorization", "Bearer " + readerTok}
+	vendorFeed := "/api/v1/vendor-feed.json"
+
 	run, report := "/api/v1/runs/"+ts.chat[1], "/api/v1/runs/"+ts.chat[1]+"/report"
 	reportPDF, pack := report+".pdf", run+"/pack"
 	firstIssue := decode[DriftIssuesResponse](t, get(t, good, "/api/v1/drift/issues?status=all")).Issues[0]
@@ -562,6 +579,18 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{sample{withHistory, deliveries + "?state=lost", 400}, histReviewer},
 			{sample{authed, deliveries, 200}, alertsBearer}, {sample{withRoles, deliveries, 200}, reviewer},
 			{sample{authed, deliveries, 403}, bearer}},
+		"GET /api/v1/vendor-feed.json": {{sample{vendorOn, vendorFeed, 200}, vendorBearer},
+			{sample{vendorOn, vendorFeed + "?suspected=true&limit=1", 200}, vendorBearer},
+			{sample{vendorOn, vendorFeed + "?provider=nobody", 200}, vendorBearer},
+			{sample{vendorOn, vendorFeed + "?provider=Bad!", 400}, vendorBearer},
+			{sample{vendorOn, vendorFeed + "?suspected=yes", 400}, vendorBearer},
+			{sample{vendorOn, vendorFeed + "?limit=0", 400}, vendorBearer},
+			{sample{vendorOn, vendorFeed + "?limit=51", 400}, vendorBearer},
+			{sample{vendorOn, vendorFeed + "?x=1", 400}, vendorBearer},
+			{sample{vendorOn, vendorFeed, 304}, append(etagOfGetH(t, vendorOn, vendorFeed, vendorBearer), vendorBearer...)},
+			{sample{vendorOn, vendorFeed, 403}, readerBearer},
+			{sample{vendorOff, vendorFeed, 404}, vendorBearer},
+			{sample{vendorOn, vendorFeed, 401}, nil}},
 		// An ETag never turns an error into 304: the ledger is verified first.
 		"GET /api/v1/drift/events": {{sample{good, "/api/v1/drift/events", 304}, etagOfGet(good, "/api/v1/drift/events")},
 			{sample{good, "/api/v1/drift/events", 304}, []string{"If-None-Match", "*"}},
@@ -653,9 +682,11 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		"GET /api/v1/me": {{good, "/api/v1/me", 200}, {withOIDC, "/api/v1/me", 401}},
 		// Without authentication a caller has read only, so the delivery history is refused.
 		"GET /api/v1/alerts/deliveries": {{good, deliveries, 403}},
-		"GET /api/v1/health":            {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
-		"GET /api/v1/openapi.yaml":      {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},
-		"GET /api/v1/streams":           {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}, {seeded, "/api/v1/streams", 200}},
+		// Without authentication a caller never has feed:vendor (an entitlement, never implied).
+		"GET /api/v1/vendor-feed.json": {{good, "/api/v1/vendor-feed.json", 403}},
+		"GET /api/v1/health":           {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
+		"GET /api/v1/openapi.yaml":     {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},
+		"GET /api/v1/streams":          {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}, {seeded, "/api/v1/streams", 200}},
 		"GET /api/v1/runs": {{good, "/api/v1/runs", 200}, {good, "/api/v1/runs?limit=2", 200}, {good, "/api/v1/runs?verdict=FAIL&limit=1", 200},
 			{seeded, "/api/v1/runs?verdict=SEED_INCOMPLETE", 200}, {good, "/api/v1/runs?q=CHAT+run_&limit=1", 200},
 			{good, "/api/v1/runs?q=no-such-run", 200}, {good, "/api/v1/runs?q=" + strings.Repeat("a", 201), 400},
@@ -723,6 +754,46 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 			{good, "/api/v1/drift/issues?status=all&cursor=" + foreign(listIssues, "", "all"), 409},
 			{good, "/api/v1/drift/issues?status=x", 400}, {bad, "/api/v1/drift/issues", 503}},
 	}
+	// The key history (F-EVD-10): verified (the standard store), integrity only (no root key
+	// in the store), not configured (no history), and a history that does not verify.
+	noRootKey := copyStore(t, ts.root)
+	if err := os.Remove(filepath.Join(noRootKey, DirStoreKeys, FileStoreRootKey)); err != nil {
+		t.Fatal(err)
+	}
+	integrityOnly := newServer(t, noRootKey, Options{})
+	noHistRoot := copyStore(t, ts.root)
+	if err := os.Remove(filepath.Join(noHistRoot, DirStoreKeys, FileStoreHistory)); err != nil {
+		t.Fatal(err)
+	}
+	noHistory := newServer(t, noHistRoot, Options{})
+	badHistRoot := copyStore(t, ts.root)
+	flipByte(t, filepath.Join(badHistRoot, DirStoreKeys, FileStoreHistory), `"payload":"`)
+	badHistory := newServer(t, badHistRoot, Options{})
+	samples["GET /api/v1/keys/history"] = []sample{{good, "/api/v1/keys/history", 200}, {integrityOnly, "/api/v1/keys/history", 200},
+		{noHistory, "/api/v1/keys/history", 200}, {badHistory, "/api/v1/keys/history", 200},
+		{good, "/api/v1/keys/history?x=1", 400}, {noTrust, "/api/v1/keys/history", 503}}
+	samples["GET /api/v1/keys/history.jsonl"] = []sample{{good, "/api/v1/keys/history.jsonl", 200},
+		{integrityOnly, "/api/v1/keys/history.jsonl", 200}, {noHistory, "/api/v1/keys/history.jsonl", 404},
+		{badHistory, "/api/v1/keys/history.jsonl", 503}, {good, "/api/v1/keys/history.jsonl?x=1", 400},
+		{noTrust, "/api/v1/keys/history.jsonl", 503}}
+	withHeaders["GET /api/v1/keys/history"] = []hsample{{sample{good, "/api/v1/keys/history", 304}, etagOfGet(good, "/api/v1/keys/history")},
+		{sample{authed, "/api/v1/keys/history", 200}, bearer}, {sample{withRoles, "/api/v1/keys/history", 200}, reviewer},
+		{sample{withGrants, "/api/v1/keys/history", 403}, grantBearer}}
+	withHeaders["GET /api/v1/keys/history.jsonl"] = []hsample{{sample{good, "/api/v1/keys/history.jsonl", 304}, etagOfGet(good, "/api/v1/keys/history.jsonl")},
+		{sample{badHistory, "/api/v1/keys/history.jsonl", 503}, []string{"If-None-Match", "*"}}}
+	// Raw provider JSON (F-WEB-02): both sides of an issue; the baseline's pack tampered; the
+	// parameters refused.
+	rawBefore, rawAfter := rawURL(firstIssue.Stream, firstIssue.Signature, "before"), rawURL(firstIssue.Stream, firstIssue.Signature, "after")
+	samples["GET /api/v1/drift/issues/raw"] = []sample{{good, rawBefore, 200}, {good, rawAfter, 200}, {gapped, rawAfter, 200},
+		{tampered, rawBefore, 200}, {tamperedIssue, rawAfter, 200},
+		{good, rawAfter + "&providerId=x", 400}, {good, rawURL(firstIssue.Stream, firstIssue.Signature, "middle"), 400},
+		{good, "/api/v1/drift/issues/raw?side=after", 400}, {good, rawAfter + "&x=1", 400},
+		{good, rawURL(firstIssue.Stream, "MEAN-001|x|y||z", "after"), 404}, {good, rawURL("x", firstIssue.Signature, "after"), 404},
+		{bad, rawAfter, 503}, {noTrust, rawAfter, 503}}
+	withHeaders["GET /api/v1/drift/issues/raw"] = []hsample{{sample{good, rawAfter, 304}, etagOfGet(good, rawAfter)},
+		{sample{bad, rawAfter, 503}, []string{"If-None-Match", "*"}},
+		{sample{authed, rawBefore, 200}, bearer}, {sample{withRoles, rawAfter, 200}, reviewer},
+		{sample{withGrants, rawAfter, 403}, grantBearer}}
 	ops := sp.operations()
 	for key := range ops {
 		if len(samples[key]) == 0 {
@@ -847,7 +918,7 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 				p := problem(t, rec, http.StatusForbidden, ProblemForbidden)
 				wantAuth := ""
 				switch {
-				case smp.server == authed:
+				case smp.server == authed || smp.server == vendorOn:
 					wantAuth = fmt.Sprintf(`Bearer error="insufficient_scope", scope="%s"`, routePerm(good, op))
 				case smp.server == withGrants && len(smp.hdr) == 2 && smp.hdr[0] == "Authorization":
 					wantAuth = `Bearer error="insufficient_scope"` // a grant token: no scope opens the resource
@@ -965,4 +1036,14 @@ func TestContractListLimitsMatchServer(t *testing.T) {
 	if q := param("GET /api/v1/runs", "q"); num(q["maxLength"]) != maxRunsQueryLen {
 		t.Errorf("runs q maxLength %v, server %d", q["maxLength"], maxRunsQueryLen)
 	}
+}
+
+// etagOfGetH returns an If-None-Match header with the ETag of a GET sent with hdr.
+func etagOfGetH(t *testing.T, srv *Server, target string, hdr []string) []string {
+	t.Helper()
+	tag := do(t, srv, http.MethodGet, target, hdr...).Header().Get(headerETag)
+	if tag == "" {
+		t.Fatalf("%s: no ETag", target)
+	}
+	return []string{"If-None-Match", tag}
 }

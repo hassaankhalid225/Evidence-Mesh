@@ -1,7 +1,8 @@
 # Verifying an EvidenceMesh Validation Evidence Pack
 
 _Status: normative for pack format v1 (`run-manifest/v1`, `test-plan/v1`, released rule sets
-`rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0`, `rs-1.5.0` and `rs-1.6.0`).
+`rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0`, `rs-1.5.0` and `rs-1.6.0`; archive
+timestamp statements `archive-timestamp/v1`).
 Reference implementation: `internal/evidence/verify.go`, CLI `emverify`._
 
 This document lets anyone check a pack **without EvidenceMesh software, without network access
@@ -58,7 +59,8 @@ mitigations are a public methodology, independent time-stamping and the raw seed
 ## Procedure
 
 Run every check. Do not stop at the first failure, and report each check's outcome. The check IDs
-match `emverify` output (V01–V21).
+match `emverify` output: V01–V20, V21 (archive timestamp chain, only for a renewed pack) and
+V22 (run record, rule set `rs-1.7.0` and later; earlier packs show it as "not applicable").
 
 **V01 Publisher key.** Each file `keys/<id>.pub.pem` must be a PEM `PUBLIC KEY` (PKIX) holding
 an Ed25519 key, and `<id>` must equal the lowercase hex SHA-256 of the raw 32-byte public key. If
@@ -154,7 +156,7 @@ Check that:
 | `rs-1.4.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.3.0` plus documented listing caps (PRD FR-ENG-04): a plan limitation with `beyondListingPosition` N classes as `expected` the COMP-001 finding of an item the cap documents as not returned (V14 below), so it does not fail the run; an item missing before the cap still does. |
 | `rs-1.5.0` | `72b00a14ef93b72e5e97d33c61a9569c41dd43676019461abd9b0df0cd75f7a1` | as `rs-1.1.0` | `rs-1.4.0` plus dual official-path reconciliation (PRD F-REC-04, FR-REC-05; ADR-0017): when the plan pre-registers a second path (`plan.pathB`), both collections are reconciled against the same ground truth by the same rules (findings tagged `path` `A` or `B`), then compared with each other by the new rules XPATH-001 (presence) and XPATH-002 (values). The verdict is the worst, in the order FAIL, INCONCLUSIVE, WARN, PASS, of path A's, path B's and the cross-path verdict; SEED_INCOMPLETE still takes precedence. A single-path run is computed exactly as under `rs-1.4.0`. |
 | `rs-1.6.0` | same as `rs-1.5.0` | as `rs-1.1.0` | `rs-1.5.0` plus seed verification of providers that do not show deleted items: a seeded item that is deleted and of a kind whose catalogue entry (in `ground-truth.json` → `catalogue`) declares deleted items not visible (`observability.deletedVisible: false`) is not required by the seed check or the stability check; it is listed in `notObservable` instead of `missing`. Every other item is checked exactly as under `rs-1.5.0`. |
-| `rs-1.7.0` | same as `rs-1.5.0` | as `rs-1.1.0` | `rs-1.6.0` plus the run record (PRD FR-EVD-01 #7, #8, #10, #17; FR-REC-01; FR-ENG-05): the known-limitations registry version, the recipe's declared endpoint, ID type and settle window, the seed settle record and counts per container in the manifest, and the run's drift transitions, checked by V21. Findings, verdicts and `resultHash` are computed exactly as under `rs-1.6.0`. |
+| `rs-1.7.0` | same as `rs-1.5.0` | as `rs-1.1.0` | `rs-1.6.0` plus the run record (PRD FR-EVD-01 #7, #8, #10, #17; FR-REC-01; FR-ENG-05): the known-limitations registry version, the recipe's declared endpoint, ID type and settle window, the seed settle record and counts per container in the manifest, and the run's drift transitions, checked by V22. Findings, verdicts and `resultHash` are computed exactly as under `rs-1.6.0`. |
 
 The catalogue (the list in `docs/architecture/RULES.md`, generated from
 `internal/reconcile/rules.go`) is the same 20 rules for the first five; `rs-1.5.0` adds XPATH-001
@@ -182,7 +184,8 @@ re-read responses), and, in a dual-path run, every `captureRef` in `pathB.teleme
 every `rawRef` of `pathB.items` and their children. The RFC 6962 root over the sorted digests
 (leaf = the 32 raw digest bytes) must equal `manifest.evidence.capturesRoot`, and the count must
 equal `captureCount`. **No other files may exist in the pack** except the documented ones
-(`VERIFY.md` is an unsigned convenience file).
+(`VERIFY.md` is an unsigned convenience file; `archive-timestamps/NNNN.json` and `.tsr` are
+renewals, checked by V21).
 
 **V14 Recompute the results.** Apply the reconciliation rules of the pack's rule set (V10;
 `docs/architecture/RULES.md`) to the ground truth and collection, with `plan.limitations`. If V10
@@ -340,8 +343,55 @@ customer requirement profile) is described in `docs/architecture/EVIDENCE_PACK_S
 need not repeat the derivation, because the criteria themselves are pre-registered in the signed
 plan.
 
-**V21 Run record** (rule set `rs-1.7.0` and later; PRD FR-EVD-01 #7, #8, #10, #17, FR-REC-01,
-FR-REC-03, FR-ENG-05). Under an earlier rule set, V21 passes as "run record not applicable" (V10
+**V21 Archive timestamp chain** (only for a pack with an `archive-timestamps/` directory; packs
+without one have no V21; ADR-0022, EVIDENCE_PACK_SPEC.md §15). A pack keeper renews a sealed pack
+before its TSA certificate expires or an algorithm weakens (`emctl archive renew`). A renewal adds
+`archive-timestamps/NNNN.json` (a statement) and `NNNN.tsr` (an RFC 3161 token over it) and
+changes nothing else. This follows the Evidence Record idea of RFC 4998 (§1.2, §5.3), not its
+ASN.1 syntax. Check:
+1. **Layout.** The directory holds only `NNNN.json` and `NNNN.tsr` (four digits), numbered from
+   `0001` without gaps, each number with both files.
+2. **Pack digest.** List every regular file of the pack outside `archive-timestamps/` as
+   `<hex SHA-256 of the file>  <path>` (two spaces, path relative and `/`-separated), one line
+   each ending in a newline, sorted by path in byte order; the pack digest is the hex SHA-256 of
+   that text and `packFiles` the number of lines. With standard tools, in the pack directory:
+   `find . -type f ! -path './archive-timestamps/*' | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum | sha256sum`.
+3. **Covered tokens.** The sealed tokens are the `*.tsr` files of step 2's listing, in its order
+   (a run pack: `manifest.tsr`, `plan.tsr`).
+4. For each renewal *i*, in order:
+   - `NNNN.json` is canonical JSON with exactly the fields `schema`
+     (`https://evidencemesh.io/schemas/archive-timestamp/v1`), `seq` (= *i*), `hashAlgorithm`,
+     `packDigest`, `packFiles` and `coveredTokens`. `hashAlgorithm` must be `SHA-256`; any other
+     value fails ("not known to this verifier": use a verifier release that lists it);
+   - `packDigest` and `packFiles` equal step 2;
+   - `coveredTokens` is exactly `[{path, sha256}]` of the sealed tokens followed by
+     `archive-timestamps/0001.tsr` … the renewal before *i*, each with the SHA-256 of its bytes;
+   - `NNNN.tsr` is a valid RFC 3161 token (as V05) whose imprint is SHA-256 of the bytes of
+     `NNNN.json`, and whose signer certificate chains to a trusted TSA root at the token's time;
+   - its time is not before the time of any token it covers;
+   - **it was made in time:** every timestamp it must preserve was still valid at its time: for
+     renewal 1 every sealed token, for a later renewal the renewal before it (RFC 4998 §5.3:
+     "Each Archive Timestamp MUST be valid relative to the time of the following Archive
+     Timestamp"). With trusted roots, valid means the token's signer certificate chains to a
+     trusted root at the renewal's time with the time-stamping key usage; without roots, only
+     the signer certificate's own validity period is compared.
+
+TSA roots are used as in V04: give the root of **every** TSA used, original and renewals (repeat
+`--tsa-root`). A renewal by a TSA whose root you did not supply fails. With only the development
+root shipped in the pack, or with no root, V21 passes with a warning when everything else holds.
+`emverify` also compares the newest renewal with the current time and **warns** when its TSA
+certificate has expired: the chain can no longer be extended, and it shows that the pack existed
+by the newest renewal's time. This is the only clock-dependent line of any report.
+
+V21 does **not** check: revocation of any TSA certificate (no CRL or OCSP response is in the pack;
+a TSA whose key was compromised makes its tokens untrustworthy, RFC 3161 §4: check the TSA's
+published revocation status yourself); whether an algorithm was already weak when a renewal was
+made (that judgement is yours; no algorithm-suitability policy is built); the timestamps inside
+`keys/history.jsonl` beyond what step 2 covers.
+
+
+**V22 Run record** (rule set `rs-1.7.0` and later; PRD FR-EVD-01 #7, #8, #10, #17, FR-REC-01,
+FR-REC-03, FR-ENG-05). Under an earlier rule set, V22 passes as "run record not applicable" (V10
 already failed if the pack carries any of it), but still checks the form of the page-token hashes
 (step 4). Otherwise:
 1. **Registry version.** If `plan.limitationsRegistry` is present it is `{version, hash}` with
@@ -349,7 +399,7 @@ already failed if the pack carries any of it), but still checks the form of the 
    `manifest.versions.limitationsRegistry` equals its `version`; if absent, so is the manifest's.
    Every `plan.limitations[].firstObserved` that is present is a date `YYYY-MM-DD` or the text
    `not-observed`. (The registry itself is published as `docs/methodology/LIMITATIONS.md`; the
-   pack does not ship it, so V21 cannot recompute the hash.)
+   pack does not ship it, so V22 cannot recompute the hash.)
 2. **Settle window.** `manifest.seedSettle` must equal `collection.json` → `seedReadBack.settle`
    (both absent, or deep-equal), and when present its `window` must equal `plan.seedSettle`. A
    recipe's `settleMillis` (`plan.recipe`, `plan.pathB`), when present, must equal
@@ -382,10 +432,10 @@ already failed if the pack carries any of it), but still checks the form of the 
    transition to `resolved` must name a signature the run does not show. With no `previousRun`,
    every `from` must be `""`. An `INCONCLUSIVE` or `SEED_INCOMPLETE` run has no transitions.
    Whether the transitions follow from the ledger's history cannot be checked from one run pack:
-   a period pack checks it against the ledger (P12).
+   a period pack checks it against the ledger (P13).
 
-The pack **verifies** if and only if no check failed. Warnings (V01, V04, V17, V19) must be shown to
-the reader.
+The pack **verifies** if and only if no check failed. Warnings (V01, V04, V17, V19, V21) must be
+shown to the reader.
 
 ## Period Validation Evidence Packs
 
@@ -438,25 +488,11 @@ either side of a gap still count as consecutive.
 **P07 Order.** The index time-stamp is not earlier than the last run in the period.
 
 **P08 Run packs.** Every run listed in the index is present in `runs/<runId>/` and passes
-V01–V21 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
+V01–V20 on its own, V21 if that run pack was renewed before bundling, and V22. Its `manifest.json` hashes to the value recorded in the ledger, its verified
 manifest time equals the ledger time, and its run ID and verdict equal the ledger's.
 
 **P09 Nothing unlisted.** No file or run directory exists in the pack beyond those the format
 defines and the index lists.
-
-**P12 Drift transitions match the ledger** (run packs of rule set `rs-1.7.0` and later). A run
-records in its signed manifest the drift transitions it causes (`manifest.drift`, V21), computed
-against the ledger before the manifest was sealed. For every run pack that P08 verified and that
-has `manifest.drift`, find the run's ledger entry (by run ID) and check: `drift.stream` is the
-entry's stream; `drift.policy` is the entry's policy; `drift.ledgerEntries` is not more than the
-number of entries before it; `drift.previousRun`, when present, is a run of the same stream
-recorded before the entry. Then find the stream's run recorded right before the entry (gap entries
-are not runs). If it is `drift.previousRun` (or both are none), `drift.transitions` must equal the
-entry's `events` exactly (signature, rule, from, to, in order); otherwise another run of the
-stream was recorded between the preview and this run's entry, and P12 passes **with a warning**
-naming the run: its manifest describes the state it was previewed against, and the ledger's events
-are the ones that count. Run packs without a drift record are not checked; if none has one, P12
-passes as not applicable.
 
 **P10 Continuity (optional, `--previous`).** Given an earlier period pack from the same
 publisher, which must itself verify with the same key and TSA root, every entry of its ledger
@@ -483,6 +519,28 @@ A ledger rebuilt without a run fails P11 for anyone holding a head published aft
 recorded, even without an earlier period pack. A head that nobody saved before the publisher
 withdrew it protects nobody: save the heads file each time you fetch it.
 
+**P12 Archive timestamp chain** (only for a period pack with `archive-timestamps/` at its root).
+Exactly as V21, over the whole period pack: the pack digest lists every file of the period pack
+(every run pack included) outside the top-level `archive-timestamps/`, and the sealed tokens are
+`bundle.tsr` and every run's `manifest.tsr` and `plan.tsr`, sorted by path. A renewal must have
+been made while all of them were still valid. P09 accepts `archive-timestamps/NNNN.json` and
+`.tsr` at the root.
+
+**P13 Drift transitions match the ledger** (run packs of rule set `rs-1.7.0` and later; `emverify`
+shows it right after P08, whose verified run packs it uses). A run
+records in its signed manifest the drift transitions it causes (`manifest.drift`, V22), computed
+against the ledger before the manifest was sealed. For every run pack that P08 verified and that
+has `manifest.drift`, find the run's ledger entry (by run ID) and check: `drift.stream` is the
+entry's stream; `drift.policy` is the entry's policy; `drift.ledgerEntries` is not more than the
+number of entries before it; `drift.previousRun`, when present, is a run of the same stream
+recorded before the entry. Then find the stream's run recorded right before the entry (gap entries
+are not runs). If it is `drift.previousRun` (or both are none), `drift.transitions` must equal the
+entry's `events` exactly (signature, rule, from, to, in order); otherwise another run of the
+stream was recorded between the preview and this run's entry, and P13 passes **with a warning**
+naming the run: its manifest describes the state it was previewed against, and the ledger's events
+are the ones that count. Run packs without a drift record are not checked; if none has one, P13
+passes as not applicable.
+
 ### What a period pack does and does not prove
 
 It proves that the pack is exactly what the key holder signed, that every run the publisher's
@@ -491,9 +549,9 @@ drift history are recomputed from that ledger rather than written by hand.
 
 On its own it does **not** prove that the ledger was never rebuilt. A key holder could rebuild the
 whole ledger without an awkward run and sign a new pack that passes P01–P09. (With run packs of
-rule set `rs-1.7.0`, P12 fails such a pack when a later run of the same stream recorded the removed
+rule set `rs-1.7.0`, P13 fails such a pack when a later run of the same stream recorded the removed
 run as its previous run in its signed manifest; a key holder who also removes every later run of
-that stream escapes P12, so it narrows the attack rather than closing it.) Keep every period
+that stream escapes P13, so it narrows the attack rather than closing it.) Keep every period
 pack you receive and verify each new one with `--previous`: P10 then fails if any run recorded in
 an earlier pack has disappeared or changed. Runs recorded only *after* your last pack, and never
 shown to anyone, cannot be checked this way; published ledger heads (P11, below) narrow that window
@@ -672,11 +730,17 @@ emverify --key root.pub.pem --tsa-root tsa-root.pem --key-history history.jsonl 
 emverify --json path/to/pack > report.json
 emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/period-pack
 emverify --key root.pub.pem --tsa-root tsa-root.pem --proof item.proof.json --item KEY --run run_<id>
+emverify --key publisher.pub.pem --tsa-root original-tsa-root.pem --tsa-root renewal-tsa-root.pem path/to/renewed-pack
 emverify --rule-sets
 ```
 
 `--rule-sets` lists the released rule sets this `emverify` recomputes results under. A pack
-sealed under any of them verifies with this binary; a pack naming another fails V10.
+sealed under any of them verifies with this binary; a pack naming another fails V10 with the
+reason (newer than this verifier, or not a released rule set) and is not recomputed (V14 fails).
+The tests of `emverify` itself run it on the committed test pack of every released rule set
+(`internal/evidence/testdata/rulesets/`, including the extra listing-cap and dual-path packs):
+each verifies, recomputed under its own rule set, and each fails when a collected record, the
+displayed verdict or the plan timestamp is changed (PRD F-ENG-07).
 
 Exit status: `0` verified, `1` verification failed, `2` usage or I/O error, or a ZIP archive
 refused under the rules above (nothing was verified).
@@ -689,6 +753,9 @@ refused under the rules above (nothing was verified).
 - V07 bounds the plan against the signed results, not against the start of collection. A plan
   time-stamped during collection would pass V07. The manifest's `collectionStarted` is the
   publisher's own clock, so it is not independent evidence.
+- Long-term renewal (V21, P12) covers TSA certificate expiry and a weakening TSA algorithm. It
+  cannot yet carry a migration away from SHA-256 (only `hashAlgorithm` `SHA-256` is known), and
+  it does not check revocation (ADR-0022).
 - Truncating the newest key-history events (for example, dropping a recent revocation) is not
   detectable from one copy. Use the publisher's current history (`--key-history`) and keep the
   copies you receive. Daily publication of the history head is planned (NFR-REL-01).

@@ -449,7 +449,7 @@ func TestSuggestLinksAndFeed(t *testing.T) {
 	if got["version"] != "https://jsonfeed.org/version/1.1" || got["title"] != "EvidenceMesh drift feed: test" {
 		t.Errorf("feed header %v %v", got["version"], got["title"])
 	}
-	want, err := driftFeedItems(events[:3], changes, links)
+	want, err := driftFeedItems(events[:3], changes, links, "")
 	if err != nil || len(want) != len(items) {
 		t.Fatalf("items %d (atom %d): %v", len(want), len(items), err)
 	}

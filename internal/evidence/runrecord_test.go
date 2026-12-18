@@ -53,7 +53,7 @@ func editFlagDrift() sim.Profile {
 }
 
 // A run sealed under rs-1.7.0 records the settle window, counts per container, the registry
-// version, page-token hashes and drift transitions, and V21 checks every one of them.
+// version, page-token hashes and drift transitions, and V22 checks every one of them.
 func TestRunRecordIsSealedAndVerified(t *testing.T) {
 	for _, previous := range []bool{false, true} {
 		b := buildPackAfterSeed(t, editFlagDrift(), nil, nil, fixedSigner(t), withRunRecord(t, previous))
@@ -99,10 +99,10 @@ func TestRunRecordIsSealedAndVerified(t *testing.T) {
 		if previous != (d.PreviousRun == prevRunID) {
 			t.Errorf("previous run %q", d.PreviousRun)
 		}
-		v21 := checkOf(rep, "V21")
+		v21 := checkOf(rep, "V22")
 		for _, want := range []string{"registry " + limits.Version, "settle window", "container count", "page-token hash", "drift transition"} {
 			if !strings.Contains(v21.Detail, want) {
-				t.Errorf("V21 detail %q lacks %q", v21.Detail, want)
+				t.Errorf("V22 detail %q lacks %q", v21.Detail, want)
 			}
 		}
 		// Every list request after the first page of a container carries a token hash, never the
@@ -141,13 +141,13 @@ func TestRunRecordWithoutLedger(t *testing.T) {
 	if m.Drift != nil || m.Versions.LimitationsRegistry != "" || m.SeedSettle == nil || len(m.CountsByContainer) == 0 {
 		t.Errorf("drift %v registry %q settle %v counts %v", m.Drift, m.Versions.LimitationsRegistry, m.SeedSettle, m.CountsByContainer)
 	}
-	if c := checkOf(rep, "V21"); !c.OK || !strings.Contains(c.Detail, "no drift transitions recorded") {
-		t.Errorf("V21 %+v", c)
+	if c := checkOf(rep, "V22"); !c.OK || !strings.Contains(c.Detail, "no drift transitions recorded") {
+		t.Errorf("V22 %+v", c)
 	}
 }
 
-// Every part of the run record that is altered and re-signed fails V21.
-func TestResignedRunRecordFailsV21(t *testing.T) {
+// Every part of the run record that is altered and re-signed fails V22.
+func TestResignedRunRecordFailsV22(t *testing.T) {
 	b := buildPackAfterSeed(t, editFlagDrift(), nil, nil, fixedSigner(t), withRunRecord(t, true))
 	m0 := readManifest(t, b.dir)
 	sig0 := m0.Drift.Transitions[0].Signature
@@ -181,20 +181,20 @@ func TestResignedRunRecordFailsV21(t *testing.T) {
 			mutate(m)
 			resign(t, dir, b, m)
 			rep := evidence.Verify(dir, b.strict())
-			if c := checkOf(rep, "V21"); rep.OK || c.OK {
-				t.Errorf("V21 %+v; failed %v", c, failed(rep))
+			if c := checkOf(rep, "V22"); rep.OK || c.OK {
+				t.Errorf("V22 %+v; failed %v", c, failed(rep))
 			}
 		})
 	}
 }
 
-// Under a rule set before rs-1.7.0 the run record does not exist: V21 is not applicable, and V10
+// Under a rule set before rs-1.7.0 the run record does not exist: V22 is not applicable, and V10
 // rejects a pack that carries any part of it.
 func TestRunRecordUnderOlderRuleSet(t *testing.T) {
 	b := sealUnder(t, sealSpec{semantics: "rs-1.1.0", seed: true})
 	rep := evidence.Verify(b.dir, b.strict())
-	if c := checkOf(rep, "V21"); !rep.OK || !c.OK || !strings.Contains(c.Detail, "not applicable") {
-		t.Fatalf("V21 %+v; failed %v", c, failed(rep))
+	if c := checkOf(rep, "V22"); !rep.OK || !c.OK || !strings.Contains(c.Detail, "not applicable") {
+		t.Fatalf("V22 %+v; failed %v", c, failed(rep))
 	}
 	for name, mutate := range map[string]func(m *evidence.Manifest){
 		"counts": func(m *evidence.Manifest) {
@@ -290,7 +290,7 @@ func TestCommittedRunRecordPacks(t *testing.T) {
 		d.Transitions[0] != (evidence.DriftTransition{Signature: "COMP-001|shared|f-deleted||", Rule: "COMP-001", From: "suspected", To: "confirmed"}) {
 		t.Errorf("drift record %+v", d)
 	}
-	if c := checkOf(rep, "V21"); !c.OK || !strings.Contains(c.Detail, "1 drift transition(s) against 1 ledger entries") {
-		t.Errorf("V21 %+v", c)
+	if c := checkOf(rep, "V22"); !c.OK || !strings.Contains(c.Detail, "1 drift transition(s) against 1 ledger entries") {
+		t.Errorf("V22 %+v", c)
 	}
 }

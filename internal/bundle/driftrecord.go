@@ -9,12 +9,12 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 )
 
-const p12Title = "Run manifests' drift transitions match the ledger"
+const p13Title = "Run manifests' drift transitions match the ledger"
 
-// checkDriftRecords is P12. A run sealed under rule set rs-1.7.0 or later with a drift ledger
+// checkDriftRecords is P13. A run sealed under rule set rs-1.7.0 or later with a drift ledger
 // records, in its signed manifest, the drift-state transitions it would cause (manifest.drift,
 // PRD FR-EVD-01 #17), previewed against the ledger before sealing. For every run pack P08
-// verified that carries one, P12 finds the run's ledger entry and:
+// verified that carries one, P13 finds the run's ledger entry and:
 //
 //   - fails when the stream or policy differ from the entry's, when the record claims more ledger
 //     entries than preceded the run's entry, or when its previousRun is not a run of the stream
@@ -83,13 +83,13 @@ func checkDriftRecords(rep *Report, l *drift.Ledger) {
 	detail := fmt.Sprintf("%d run(s) record drift transitions", checked)
 	switch {
 	case len(bad) > 0:
-		rep.add("P12", p12Title, false, detail+"; mismatched: "+strings.Join(bad, "; "))
+		rep.add("P13", p13Title, false, detail+"; mismatched: "+strings.Join(bad, "; "))
 	case len(stale) > 0:
-		rep.warn("P12", p12Title, detail+"; another run of the same stream was recorded between preview and append, so the ledger's transitions apply for: "+strings.Join(stale, "; "))
+		rep.warn("P13", p13Title, detail+"; another run of the same stream was recorded between preview and append, so the ledger's transitions apply for: "+strings.Join(stale, "; "))
 	case checked == 0:
-		rep.add("P12", p12Title, true, "not applicable: no run pack records drift transitions (rule sets before rs-1.7.0, or runs sealed without a ledger)")
+		rep.add("P13", p13Title, true, "not applicable: no run pack records drift transitions (rule sets before rs-1.7.0, or runs sealed without a ledger)")
 	default:
-		rep.add("P12", p12Title, true, detail+"; every one equals its ledger entry's events")
+		rep.add("P13", p13Title, true, detail+"; every one equals its ledger entry's events")
 	}
 }
 

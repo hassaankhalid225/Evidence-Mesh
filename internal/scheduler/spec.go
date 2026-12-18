@@ -32,6 +32,10 @@ const (
 	// DefaultMaxAttempts is the attempts per job when a stream names none.
 	DefaultMaxAttempts = 3
 	maxAttemptsLimit   = 10
+	// MaxCanaryItems is the most expanded items a canary stream's fixture set may hold (PRD
+	// F-DRF-06: canaries are small so they can run often). emctl schedule checks it when it loads
+	// the fixture sets.
+	MaxCanaryItems = 25
 )
 
 // Providers lists the providers a schedule may name. Only the simulator can run offline today.
@@ -59,7 +63,16 @@ type StreamSpec struct {
 	// LockKey names the tenant: runs with the same key never overlap.
 	LockKey     string
 	MaxAttempts int
+	// CanaryFor, when set, makes this stream a canary (PRD F-DRF-06): a small fixture set run more
+	// often than the full streams it names. When a regular run of the canary raises a suspected
+	// drift, the scheduler runs each named stream early (KindEarly), ConfirmDelay later, besides
+	// the canary's own confirmation. A canary decides no drift status and no verdict of the streams
+	// it guards (SCHEDULER.md §4.1). Sorted, no duplicates.
+	CanaryFor []string
 }
+
+// Canary reports whether the stream is a canary.
+func (s StreamSpec) Canary() bool { return len(s.CanaryFor) > 0 }
 
 // Stream returns the stream with the given name.
 func (s *Spec) Stream(name string) (StreamSpec, bool) {
@@ -89,13 +102,14 @@ type body struct {
 }
 
 type streamFile struct {
-	Name        string `yaml:"name"`
-	Fixture     string `yaml:"fixture"`
-	Provider    string `yaml:"provider"`
-	Profile     string `yaml:"profile"`
-	Interval    string `yaml:"interval"`
-	LockKey     string `yaml:"lockKey"`
-	MaxAttempts int    `yaml:"maxAttempts"`
+	Name        string   `yaml:"name"`
+	Fixture     string   `yaml:"fixture"`
+	Provider    string   `yaml:"provider"`
+	Profile     string   `yaml:"profile"`
+	Interval    string   `yaml:"interval"`
+	LockKey     string   `yaml:"lockKey"`
+	MaxAttempts int      `yaml:"maxAttempts"`
+	CanaryFor   []string `yaml:"canaryFor"`
 }
 
 // LoadSpec reads and strictly parses a schedule file and checks that every fixture file exists.
@@ -169,7 +183,34 @@ func (f *file) validate(baseDir string) (*Spec, error) {
 		s.Streams = append(s.Streams, st)
 	}
 	sort.Slice(s.Streams, func(i, j int) bool { return s.Streams[i].Name < s.Streams[j].Name })
+	if err := s.checkCanaries(); err != nil {
+		return nil, err
+	}
 	return s, nil
+}
+
+// checkCanaries checks every canary stream against the streams it guards: each exists, is not a
+// canary and not the canary itself, has the same provider, and runs less often than the canary.
+func (s *Spec) checkCanaries() error {
+	for _, c := range s.Streams {
+		for _, g := range c.CanaryFor {
+			full, ok := s.Stream(g)
+			switch {
+			case g == c.Name:
+				return fmt.Errorf("stream %s: canaryFor names the stream itself", c.Name)
+			case !ok:
+				return fmt.Errorf("stream %s: canaryFor names unknown stream %q", c.Name, g)
+			case full.Canary():
+				return fmt.Errorf("stream %s: canaryFor names %s, which is a canary itself", c.Name, g)
+			case full.Provider != c.Provider:
+				return fmt.Errorf("stream %s: canaryFor names %s of provider %s, the canary's is %s", c.Name, g, full.Provider, c.Provider)
+			case c.Interval >= full.Interval:
+				return fmt.Errorf("stream %s: a canary must run more often than the stream it guards: interval %s, %s runs every %s",
+					c.Name, c.Interval, g, full.Interval)
+			}
+		}
+	}
+	return nil
 }
 
 func (sf streamFile) validate(baseDir string) (StreamSpec, error) {
@@ -206,6 +247,16 @@ func (sf streamFile) validate(baseDir string) (StreamSpec, error) {
 	}
 	if st.MaxAttempts < 1 || st.MaxAttempts > maxAttemptsLimit {
 		return st, fmt.Errorf("stream %s: maxAttempts must be between 1 and %d", st.Name, maxAttemptsLimit)
+	}
+	if sf.CanaryFor != nil && len(sf.CanaryFor) == 0 {
+		return st, fmt.Errorf("stream %s: canaryFor is empty: name the streams this canary guards, or leave it out", st.Name)
+	}
+	st.CanaryFor = append([]string(nil), sf.CanaryFor...)
+	sort.Strings(st.CanaryFor)
+	for i := 1; i < len(st.CanaryFor); i++ {
+		if st.CanaryFor[i] == st.CanaryFor[i-1] {
+			return st, fmt.Errorf("stream %s: canaryFor names %s twice", st.Name, st.CanaryFor[i])
+		}
 	}
 	return st, nil
 }

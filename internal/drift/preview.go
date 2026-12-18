@@ -7,7 +7,7 @@ import (
 // Preview is what recording an observation would do to a ledger, computed without changing it:
 // the drift record a run's manifest carries (PRD FR-EVD-01 #17, rule set rs-1.7.0). A run is
 // previewed before its manifest is sealed and recorded after it is verified, so the two match
-// unless another run of the same stream was recorded in between; a period pack's P12 checks that.
+// unless another run of the same stream was recorded in between; a period pack's P13 checks that.
 type Preview struct {
 	// Entries is the number of ledger entries the preview was computed after.
 	Entries int

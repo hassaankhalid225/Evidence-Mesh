@@ -307,6 +307,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/drift/issues/raw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Raw provider JSON of an affected item, before or after (with its request row)
+         * @description The raw provider JSON of one item the drift issue detail compares (PRD F-WEB-02,
+         *     FR-WEB-02): in the baseline run (`side=before`, the stream's last PASS run before the
+         *     issue first appeared) or in the first run that saw the issue (`side=after`). The item is
+         *     the one the detail shows: the collected item matching the signature's fixture key, or,
+         *     for a signature with no fixture key, the collected item `providerId` names (it must be
+         *     one the first run's findings name; such an item has no "before").
+         *
+         *     The run's pack is verified on this request; `collection.json` is read pinned to the
+         *     verified manifest; the captured page (`captures/<sha256>`) its record came from is
+         *     re-hashed against its name. The item is found in the page by its provider ID with a fixed
+         *     rule (the first object, in document order, whose member `id` is that string; for a
+         *     `<container>/<ts>` ID with no `id` match, member `ts`), and `raw` is the exact bytes of
+         *     that object, unchanged, as a JSON string: show it as text, never as markup. `location`
+         *     gives its RFC 6901 JSON Pointer in the page. The request metadata row gives method, the
+         *     allow-listed path template, status, page, the SHA-256 of the page token (never the
+         *     token) and the start time.
+         *
+         *     Anything not available is a `state` with a `detail`, not an error: `no-run`,
+         *     `pack-unusable`, `no-item`, `no-capture`, `capture-unreadable`, `capture-not-json`,
+         *     `not-located`, `too-large` (the page over `limits.pageBytes` or the item over
+         *     `limits.itemBytes`), `not-utf8`. Every capture is also in the run's evidence pack.
+         */
+        get: operations["getDriftIssueRawItem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/drift/issues/change-event": {
         parameters: {
             query?: never;
@@ -397,6 +437,61 @@ export interface paths {
          *     themselves are verified by `emverify` (P08) once the period pack is built.
          */
         get: operations["previewPeriodPack"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/keys/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The publisher key history this server verifies packs with, checked on this request
+         * @description The signed publisher key history (PRD F-EVD-10, FR-EVD-11, ADR-0007) this server uses:
+         *     `emserver --key-history`, else the store's `keys/history.jsonl`. It is checked on every
+         *     request with the verifier's own code (the checks behind `emverify` V17 / P02): hash
+         *     chain, each event's Ed25519 signature by a key valid at that time, each RFC 3161
+         *     time-stamp against the TSA root, and the root key against the publisher key this server
+         *     uses (`--key`, else the store's `keys/root-key.pub.pem`; `trust` says which: only
+         *     `operator` is independent of the store). `state` is `verified` (all of that),
+         *     `integrity-only` (no root key or no TSA root: `detail` says which), `unverified` (nothing of the history is shown;
+         *     `detail` says why) or `not-configured` (no history: each pack is checked against the copy
+         *     it ships). Key status is as of the history's last event (no server clock). The raw file
+         *     is `GET /api/v1/keys/history.jsonl`.
+         */
+        get: operations["getKeyHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/keys/history.jsonl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The raw signed key history file, for offline checking
+         * @description The exact bytes of the key history `GET /api/v1/keys/history` shows, as an attachment
+         *     named `history.jsonl` (`application/octet-stream`), with a strong `ETag` and an RFC 9530
+         *     `Repr-Digest`. Served only when it verifies at least for integrity; otherwise `503
+         *     trust-unavailable`. Check it offline with `emverify --key root.pub.pem --tsa-root
+         *     tsa-root.pem --key-history history.jsonl <pack>`, with the root key and TSA root obtained
+         *     independently.
+         */
+        get: operations["getKeyHistoryFile"];
         put?: never;
         post?: never;
         delete?: never;
@@ -500,7 +595,15 @@ export interface paths {
          *     candidates when a change watcher is configured. Deterministic: the same ledger and logs
          *     give the same bytes. Items are test results, not statements about any provider. Each
          *     entry's text is its atom:content (type text); with --public-url the feed also has
-         *     link rel="self" and rel="alternate".
+         *     link rel="self" and rel="alternate", and when the server also serves the web app each
+         *     drift entry links to its issue page (/drift/issue?stream=…&signature=…).
+         *
+         *     This is the authenticated drift feed (F-FEED-02): full detail, including streams,
+         *     signatures, run IDs and the names and rationale of the people who linked changes. It
+         *     needs `feed:read` (implied by `read`). The public feed is a different, static product:
+         *     the changelog feeds `emctl changelog --site-url` writes, which carry provider,
+         *     evidence-type and rule-level facts only and are never served by emserver
+         *     (docs/architecture/FEEDS.md lists the fields of both).
          */
         get: operations["getDriftFeed"];
         put?: never;
@@ -555,6 +658,41 @@ export interface paths {
          *     statements about any provider.
          */
         get: operations["getDriftRSSFeed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vendor-feed.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Vendor feed (product preview)
+         * @description PRODUCT PREVIEW (PRD F-FEED-03, FR-FEED-03); fields may change without notice. Per-issue
+         *     detail for a collection-tool vendor: the drift signature and rule, every status
+         *     transition, the baseline, first-seen and last-seen runs with the signature's findings,
+         *     the affected items before and after (canonical records and recorded requests from the
+         *     verified packs), the configuration comparison, the change links, a reproduction fixture
+         *     (fixture set, recipe and the expected record of each affected fixture item) and the
+         *     signed manifest (DSSE envelope) of each of those runs. Computed from the verified ledger
+         *     and packs on every request, with no publication delay; vendors poll it (alert webhooks
+         *     are the push channel). Suspected issues are left out unless `suspected=true`. Newest
+         *     activity first (time of the run that last saw the issue), then stream and signature.
+         *
+         *     Answered only when the server runs with `--vendor-feed` (404 otherwise; single store
+         *     only) and only to a caller with `feed:vendor` (an API token with that scope, or a person
+         *     whose role grants it: Owner or Admin). `feed:vendor` is never implied by another
+         *     permission. Each signed manifest names the test tenant of its run: give the scope only to
+         *     a vendor who may see it. Built and tested over simulator data only.
+         */
+        get: operations["getVendorFeed"];
         put?: never;
         post?: never;
         delete?: never;
@@ -746,11 +884,12 @@ export interface components {
             api: "v1";
         };
         /**
-         * @description A permission (ADR-0013), one per row of the PRD's RBAC matrix. Only `read` is used by an
-         *     operation today; the others are reserved for the write endpoints to come.
+         * @description A permission (ADR-0013), one per row of the PRD's RBAC matrix. `read`, `alerts:admin`,
+         *     `feed:read` and `feed:vendor` are used by operations today; the others are reserved for
+         *     the write endpoints to come.
          * @enum {string}
          */
-        Permission: "read" | "pack:generate" | "alerts:admin" | "scenarios:request" | "auditors:grant" | "users:admin" | "audit:read" | "billing:admin";
+        Permission: "read" | "pack:generate" | "alerts:admin" | "scenarios:request" | "auditors:grant" | "users:admin" | "audit:read" | "billing:admin" | "feed:read" | "feed:vendor";
         /** @description What the caller may do, each permission once, in the order of the `Permission` enum. */
         Permissions: components["schemas"]["Permission"][];
         Me: {
@@ -783,7 +922,7 @@ export interface components {
             subject: string;
             tokenName: string;
             /** @description The token's scopes. A token created before scopes existed has `read`. */
-            scopes: ("read" | "pack:generate" | "alerts:admin")[];
+            scopes: ("read" | "pack:generate" | "alerts:admin" | "feed:read" | "feed:vendor")[];
             permissions: components["schemas"]["Permissions"];
             organisation?: components["schemas"]["MeOrganisation"];
         } | {
@@ -1157,6 +1296,8 @@ export interface components {
         RunDetail: {
             ledger: components["schemas"]["LedgerState"];
             run: components["schemas"]["RunSummary"];
+            /** @description What this run's own ledger entry recorded about drift (signatures observed, transitions made), sorted by signature. Nothing from other runs. */
+            drift: components["schemas"]["RunDrift"][];
             pack: components["schemas"]["PackState"];
             manifest: components["schemas"]["ManifestSummary"] | null;
             verification: components["schemas"]["Verification"];
@@ -1165,6 +1306,131 @@ export interface components {
                 tsaRoot: components["schemas"]["TrustSource"];
                 keyHistory: components["schemas"]["TrustSource"];
             };
+        };
+        /** @description Raw provider JSON of one affected item in one run (GET /api/v1/drift/issues/raw). */
+        RawItem: {
+            ledger: components["schemas"]["LedgerState"];
+            stream: string;
+            signature: string;
+            /** @enum {string} */
+            side: "before" | "after";
+            /** @enum {string} */
+            state: "located" | "no-run" | "pack-unusable" | "no-item" | "no-capture" | "capture-unreadable" | "capture-not-json" | "not-located" | "too-large" | "not-utf8";
+            detail: string;
+            run: components["schemas"]["RawRun"] | null;
+            /** @description Fixture key of the item; empty when the signature names none. */
+            key: string;
+            providerId: string;
+            /** @description Collected items that matched (more than 1 is a duplicate; the first is shown). */
+            matches: number;
+            request: components["schemas"]["RawRequest"] | null;
+            capture: {
+                sha256: string;
+                bytes: number;
+            } | null;
+            location: {
+                /** @description RFC 6901 JSON Pointer of the item in the captured page (empty: the whole page). */
+                pointer: string;
+                /** @enum {string} */
+                matchedBy: "id" | "ts";
+                matches: number;
+            } | null;
+            /** @description The exact bytes of the item's JSON object, as text. Null unless state is located. Never render it as markup. */
+            raw: string | null;
+            rawBytes: number;
+            /** @description SHA-256 of the item's bytes (empty until located). */
+            rawSha256: string;
+            limits: {
+                pageBytes: number;
+                itemBytes: number;
+            };
+        };
+        RawRun: {
+            runId: components["schemas"]["RunId"];
+            seq: number;
+            /** Format: date-time */
+            at: string;
+            verdict: components["schemas"]["Verdict"];
+            pack: components["schemas"]["IssuePack"];
+        };
+        /** @description The request metadata row of the recorded request whose response is the captured page. The page token itself is never returned. */
+        RawRequest: {
+            seq: number;
+            method: string;
+            /** @description The provider allow-list entry the request matches (null when none of this build's entries does). */
+            pathTemplate: string | null;
+            origin: string | null;
+            status: number;
+            page: number;
+            pageTokenParam: ("cursor" | "pageToken" | "$skiptoken" | "$deltatoken") | null;
+            pageTokenSha256: string | null;
+            startedAt: string;
+            durationMillis: number;
+            retry: boolean;
+        };
+        /** @description The publisher key history and the outcome of checking it (GET /api/v1/keys/history). */
+        KeyHistory: {
+            /** @enum {string} */
+            state: "verified" | "integrity-only" | "unverified" | "not-configured";
+            detail: string;
+            /** @enum {string} */
+            source: "operator" | "store" | "none";
+            trust: {
+                publisherKey: components["schemas"]["TrustSource"];
+                tsaRoot: components["schemas"]["TrustSource"];
+            };
+            /** @description SHA-256 of the history file (empty when none). */
+            sha256: string;
+            bytes: number;
+            /** @description Key ID of the root (first) key. */
+            root: string;
+            /** @description SHA-256 of the last event's signed payload. */
+            head: string;
+            events: number;
+            keys: {
+                keyId: string;
+                /** @description Base64 raw Ed25519 public key. */
+                publicKey: string;
+                root: boolean;
+                /**
+                 * @description As of the history's last event.
+                 * @enum {string}
+                 */
+                status: "active" | "retired" | "revoked";
+                /** Format: date-time */
+                addedAt: string;
+                addedBy: string;
+                retiredAt: string | null;
+                compromisedSince: string | null;
+            }[];
+            log: {
+                seq: number;
+                /** @enum {string} */
+                type: "add" | "retire" | "revoke";
+                keyId: string;
+                signer: string;
+                /**
+                 * Format: date-time
+                 * @description RFC 3161 time of the event's signature.
+                 */
+                at: string;
+                reason: string;
+                compromisedSince: string | null;
+                payloadSha256: string;
+                /** @description false: the signer was not valid at that time, so the event changes nothing. */
+                counted: boolean;
+            }[];
+        };
+        RunDrift: {
+            signature: string;
+            rule: string;
+            /** @description The run's findings have this signature (false for an issue the run resolved). */
+            seen: boolean;
+            transition: {
+                /** @description Empty: the signature was not tracked before. */
+                from: string;
+                to: components["schemas"]["DriftStatus"];
+            } | null;
         };
         /** @enum {string} */
         DriftStatus: "suspected" | "confirmed" | "resolved" | "flaky";
@@ -1375,36 +1641,120 @@ export interface components {
             items: components["schemas"]["AffectedItem"][];
             /** @description Affected items beyond the response's limit of 25. */
             itemsOmitted: number;
-            configuration: {
-                baseline: components["schemas"]["ConfigSide"] | null;
-                firstSeen: components["schemas"]["ConfigSide"];
-                /** @description Both sides have a recorded fingerprint. */
-                compared: boolean;
-                /** @description Components that differ between the baseline and the first run that saw the issue, without the TSA identity (component tsa, which cannot change what a run collects); empty = nothing on our side changed (or not compared). */
-                changed: string[];
+            configuration: components["schemas"]["IssueConfiguration"];
+            changeLinks: components["schemas"]["IssueChangeLinks"];
+        };
+        IssueConfiguration: {
+            baseline: components["schemas"]["ConfigSide"] | null;
+            firstSeen: components["schemas"]["ConfigSide"];
+            /** @description Both sides have a recorded fingerprint. */
+            compared: boolean;
+            /** @description Components that differ between the baseline and the first run that saw the issue, without the TSA identity (component tsa, which cannot change what a run collects); empty = nothing on our side changed (or not compared). */
+            changed: string[];
+        };
+        /** @description Provider change entries a person linked to this issue (emctl watch link). Links are statements by the named person; they decide nothing. */
+        IssueChangeLinks: {
+            /**
+             * @description not-configured: the server has no change watcher; unverified: the link log or change log does not verify, so no link is shown.
+             * @enum {string}
+             */
+            state: "not-configured" | "verified" | "unverified";
+            detail?: string;
+            links: {
+                /** @enum {string} */
+                type: "documented" | "undocumented" | "candidate";
+                linker: string;
+                rationale: string;
+                /** Format: date-time */
+                at: string;
+                /** @description The link confirms a machine suggestion. */
+                fromSuggestion: boolean;
+                changeId: string;
+                /** @description The linked change entry; null when the change log has no entry with this ID. */
+                change: components["schemas"]["Change"] | null;
+            }[];
+        };
+        /** @description The vendor feed preview (F-FEED-03). docs/architecture/FEEDS.md lists every field. */
+        VendorFeed: {
+            /** @enum {string} */
+            schema: "https://evidencemesh.io/schemas/vendor-feed/v0";
+            /** @enum {boolean} */
+            preview: true;
+            notice: string;
+            ledger: components["schemas"]["LedgerState"];
+            /** @description The provider filter; empty for every provider. */
+            provider: string;
+            includesSuspected: boolean;
+            items: components["schemas"]["VendorFeedItem"][];
+            /** @description Matching issues beyond the limit. */
+            itemsOmitted: number;
+        };
+        VendorFeedItem: {
+            provider: string;
+            evidenceType: string;
+            issue: components["schemas"]["DriftIssue"];
+            rule: components["schemas"]["RuleInfo"] | null;
+            /** Format: date-time */
+            firstSeenAt: string;
+            /** Format: date-time */
+            openSince: string | null;
+            /** Format: date-time */
+            resolvedAt: string | null;
+            events: components["schemas"]["DriftEvent"][];
+            baseline: components["schemas"]["IssueRun"] | null;
+            firstSeenRun: components["schemas"]["IssueRun"];
+            lastSeenRun: components["schemas"]["IssueRun"];
+            items: components["schemas"]["AffectedItem"][];
+            itemsOmitted: number;
+            configuration: components["schemas"]["IssueConfiguration"];
+            changeLinks: components["schemas"]["IssueChangeLinks"];
+            /** @description From the first-seen run's verified pack; null when that pack does not verify on this request. */
+            reproduction: components["schemas"]["VendorReproduction"] | null;
+            /** @description The signed manifests of the baseline, first-seen and (when different) last-seen runs. */
+            manifests: components["schemas"]["VendorManifest"][];
+            /**
+             * Format: uri
+             * @description The issue's page in the web app (server with --public-url and the web app only).
+             */
+            link?: string;
+        };
+        VendorReproduction: {
+            runId: string;
+            fixture: {
+                name: string;
+                version: string;
+                sourceHash: string;
+                expectedHash: string;
             };
-            /** @description Provider change entries a person linked to this issue (emctl watch link). Links are statements by the named person; they decide nothing. */
-            changeLinks: {
-                /**
-                 * @description not-configured: the server has no change watcher; unverified: the link log or change log does not verify, so no link is shown.
-                 * @enum {string}
-                 */
-                state: "not-configured" | "verified" | "unverified";
-                detail?: string;
-                links: {
-                    /** @enum {string} */
-                    type: "documented" | "undocumented" | "candidate";
-                    linker: string;
-                    rationale: string;
-                    /** Format: date-time */
-                    at: string;
-                    /** @description The link confirms a machine suggestion. */
-                    fromSuggestion: boolean;
-                    changeId: string;
-                    /** @description The linked change entry; null when the change log has no entry with this ID. */
-                    change: components["schemas"]["Change"] | null;
-                }[];
+            /** @description The collection recipe of the run (internal/provider.Recipe), as in the manifest. */
+            recipe: {
+                name: string;
+                provider: string;
+                evidenceType: string;
+                method: string;
+                pageSize: number;
             };
+            /** @description Merkle root of the ground truth, as in the manifest. */
+            groundTruthRoot: string;
+            /** @description The expected (seeded) record of each affected fixture item. */
+            expected: {
+                key: string;
+                record: components["schemas"]["CanonicalItem"] | null;
+            }[];
+        };
+        VendorManifest: {
+            /** @enum {string} */
+            role: "baseline" | "firstSeen" | "lastSeen";
+            runId: string;
+            /** @description The manifest hash the ledger records; the envelope's payload hashes to it. */
+            manifestSha256: string;
+            /** @description The pack's manifest.dsse.json (DSSE, Ed25519) whose payload is manifest.json; null when the pack does not verify on this request. */
+            envelope: {
+                payloadType: string;
+                /** @description Standard base64 of manifest.json. */
+                payload: string;
+                signatures: Record<string, never>[];
+            } | null;
         };
         AlertDeliveryAttempt: {
             /** Format: date-time */
@@ -1432,9 +1782,12 @@ export interface components {
         AlertDelivery: {
             deliveryId: string;
             alertId: string;
-            /** @enum {string} */
-            kind: "drift" | "gap" | "seed-incomplete" | "test";
-            /** @description -1 for a delivery test. */
+            /**
+             * @description watch-source: a change-watcher source failing or recovered (no ledger entry).
+             * @enum {string}
+             */
+            kind: "drift" | "gap" | "seed-incomplete" | "test" | "watch-source";
+            /** @description -1 for a delivery test and a watch-source alert (neither comes from a ledger entry). */
             ledgerSeq: number;
             /** @description Destination name: kind and host (and route name), never a URL. */
             destination: string;
@@ -2816,6 +3169,56 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getDriftIssueRawItem: {
+        parameters: {
+            query: {
+                /** @description The issue's stream (exact match). */
+                stream: string;
+                /** @description The issue's signature, `rule|container|key|childKey|field` (exact match). */
+                signature: string;
+                /** @description `before`: the baseline run. `after`: the first run that saw the issue. */
+                side: "before" | "after";
+                /** @description Only for a signature with no fixture key; the collected item's provider ID, as the detail lists it. */
+                providerId?: string;
+            };
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The item's raw JSON, or the state that says why it is not shown. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RawItem"];
+                };
+            };
+            304: components["responses"]["NotModified"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description The ledger has no such stream or issue, or the issue's findings name no item with this providerId. */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     getChangeEvent: {
         parameters: {
             query: {
@@ -2999,6 +3402,71 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getKeyHistory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The history and the outcome of checking it. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyHistory"];
+                };
+            };
+            304: components["responses"]["NotModified"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getKeyHistoryFile: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The history file. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    ETag: components["headers"]["ETag"];
+                    "Repr-Digest": components["headers"]["ReprDigest"];
+                    "Content-Disposition": components["headers"]["ContentDisposition"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            304: components["responses"]["NotModified"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             503: components["responses"]["Unavailable"];
             default: components["responses"]["Error"];
         };
@@ -3240,6 +3708,54 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description The ledger or the change watcher's logs do not verify. */
+            503: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getVendorFeed: {
+        parameters: {
+            query?: {
+                /** @description Only issues of this provider (the stream's first part, e.g. m365, gmail, slack). */
+                provider?: string;
+                /** @description Opt in to suspected issues (not yet confirmed). */
+                suspected?: "true" | "false";
+                /** @description Most issues returned (each verifies up to three packs). */
+                limit?: number;
+            };
+            header?: {
+                /** @description An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The vendor feed. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorFeed"];
+                };
+            };
+            304: components["responses"]["NotModified"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The ledger does not verify. */
             503: {
                 headers: {
                     "X-Request-Id": components["headers"]["XRequestId"];
