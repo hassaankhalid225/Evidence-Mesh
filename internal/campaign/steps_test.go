@@ -64,7 +64,7 @@ func TestStepsResumePlanGivesVerifiedPack(t *testing.T) {
 		verdict string
 	}{
 		{sim.DefaultProfile(), "PASS"},
-		{sim.NamedProfiles()["history-removed"], "FAIL"},
+		{sim.NamedProfiles()["deleted-hidden"], "FAIL"},
 	} {
 		t.Run(tc.profile.Name, func(t *testing.T) {
 			env := newStepEnv(t, tc.profile)
