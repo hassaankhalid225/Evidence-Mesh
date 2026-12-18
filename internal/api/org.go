@@ -87,6 +87,8 @@ type orgServer struct {
 	audit    *auditlog.Log   // this organisation's audit log, and no other's (ADR-0021)
 	idem     *idemStore      // this organisation's idempotency keys (ADR-0023 §3)
 	origins  map[string]bool // the server's own origins, for the CSRF check (nil: no sign-in)
+	jobs     *orgJobs        // this organisation's pack jobs, in its own store (ADR-0024)
+	runner   *jobRunner      // the server's worker pool
 
 	mu    sync.Mutex
 	cache *snapshot // last verified ledger, keyed by the SHA-256 of the file bytes
@@ -118,7 +120,8 @@ func newOrgServer(oo OrgOptions, opts Options, multi, authOn bool, verify chan s
 	opts.APITokensFile, opts.RolesFile, opts.AuditorGrantsFile = oo.APITokensFile, oo.RolesFile, oo.AuditorGrantsFile
 	opts.AlertRoutesFile = oo.AlertRoutesFile
 	o := &orgServer{id: oo.ID, name: oo.Name, multi: multi, authOn: authOn, store: bundle.Store{Root: filepath.Clean(oo.Store)},
-		opts: opts, log: opts.Logger, verify: verify, audit: oo.AuditLog, idem: newIdemStore()}
+		opts: opts, log: opts.Logger, verify: verify, audit: oo.AuditLog, idem: newIdemStore(),
+		jobs: &orgJobs{dir: filepath.Join(filepath.Clean(oo.Store), DirStoreJobs)}}
 	if o.audit == nil {
 		o.audit = memoryAuditLog(oo.ID)
 	}

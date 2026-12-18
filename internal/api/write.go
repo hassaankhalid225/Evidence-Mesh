@@ -13,7 +13,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -33,9 +32,13 @@ import (
 //  2. The audit log's fail-closed "started" entry (ADR-0021 §4): no entry, no write.
 //  3. The request body: at most maxWriteBody bytes, read once, so that the idempotency
 //     fingerprint and the handler see the same bytes.
-//  4. Idempotency-Key (FR-API-03; draft-ietf-httpapi-idempotency-key-header-09): optional. A key
+//  4. Idempotency-Key (FR-API-03; draft-ietf-httpapi-idempotency-key-header-09): optional, one
+//     RFC 9651 sf-string (idempotencyKey; 400 otherwise), scoped to the caller (idemScope). A key
 //     seen before with the same fingerprint replays the stored response; with another fingerprint
-//     it is 422; while the first request is still running it is 409.
+//     it is 422; while the first request is still running it is 409. The stored result is kept in
+//     this organisation's idemStore, except where the write's own durable record is the result
+//     (durableIdem: a pack job, ADR-0024 §6), which the handler looks up with the same scope,
+//     fingerprint rule and problems.
 //
 // Each handler records what it changed (auditRecord.change): the target and the SHA-256 of its
 // secret-free representation before and after. That goes into the request's final audit entry.
@@ -69,8 +72,12 @@ const (
 	maxWriteBody = 64 << 10
 	// headerCSRF carries the session's CSRF token on writes.
 	headerCSRF = "X-CSRF-Token"
-	// headerIdempotencyKey is the draft's field name.
-	headerIdempotencyKey = "Idempotency-Key"
+	// HeaderIdempotencyKey is the request header of draft-ietf-httpapi-idempotency-key-header-09
+	// (https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header, accessed
+	// 2026-12-18), §2.1: an Item Structured Header Field (RFC 9651) whose value MUST be a String.
+	HeaderIdempotencyKey = "Idempotency-Key"
+	// maxIdempotencyKeyLen bounds the key's characters (the draft sets no limit; 255 is ours).
+	maxIdempotencyKeyLen = 255
 	// headerIdempotentReplayed marks a replayed response (our own header, not from the draft).
 	headerIdempotentReplayed = "Idempotent-Replayed"
 	// IdempotencyTTL is how long a key and its response are kept (ADR-0023 §3).
@@ -113,9 +120,65 @@ func (o *orgServer) checkCSRF(r *http.Request) *Problem {
 
 // Idempotency keys.
 
-// idemKeyRE: the draft's sf-string (quoted, printable ASCII without '"' and '\'), or the same
-// characters unquoted (a leniency for clients that do not quote; ADR-0023 §3).
-var idemKeyRE = regexp.MustCompile(`^"([\x20\x21\x23-\x5b\x5d-\x7e]{1,255})"$|^([\x21\x23-\x5b\x5d-\x7e]{1,255})$`)
+// idempotencyKey returns the request's Idempotency-Key (the String's characters), "" when there
+// is none, or a 400 problem when it is not one RFC 9651 sf-string: a DQUOTE, printable ASCII with
+// `\"` and `\\` as the only escapes, a DQUOTE (RFC 9651 §3.3.3). An empty string, a repeated
+// header and an unquoted value are refused too (the draft says the value MUST be a String).
+func idempotencyKey(r *http.Request) (string, *Problem) {
+	vals := r.Header.Values(HeaderIdempotencyKey)
+	if len(vals) == 0 {
+		return "", nil
+	}
+	bad := badRequest(`Idempotency-Key must be one Structured Field String of 1 to 255 printable ASCII characters, in double quotes, for example Idempotency-Key: "8e03978e-40d5-43e8-bc93-6894a57f9324"`)
+	if len(vals) != 1 {
+		return "", bad
+	}
+	// RFC 9651 §4.2: leading and trailing spaces of the field value are discarded.
+	v := strings.Trim(vals[0], " ")
+	if len(v) < 2 || v[0] != '"' || v[len(v)-1] != '"' {
+		return "", bad
+	}
+	var out []byte
+	inner := v[1 : len(v)-1]
+	for i := 0; i < len(inner); i++ {
+		c := inner[i]
+		switch {
+		case c == '\\':
+			if i+1 >= len(inner) || (inner[i+1] != '"' && inner[i+1] != '\\') {
+				return "", bad
+			}
+			i++
+			out = append(out, inner[i])
+		case c == '"' || c < 0x20 || c > 0x7e:
+			return "", bad
+		default:
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 || len(out) > maxIdempotencyKeyLen {
+		return "", bad
+	}
+	return string(out), nil
+}
+
+// idemScope is the caller-scoped form of an Idempotency-Key (the draft's composite key, §2.4 and
+// §5): the SHA-256 of the authentication method, the subject and the key, in hex. One caller's key
+// never finds another caller's result, and the key itself is never stored.
+func idemScope(r *http.Request, key string) string {
+	method, subject := "none", ""
+	if id, _ := r.Context().Value(identityKey{}).(*identity); id != nil {
+		method, subject = id.method, id.subject
+	}
+	sum := sha256.Sum256([]byte(method + "\x00" + subject + "\x00" + key))
+	return hex.EncodeToString(sum[:])
+}
+
+// errIdemReused is the problem for a key used before by the same caller for another request
+// (draft §2.7: 422).
+func errIdemReused() *Problem {
+	return newProblem(http.StatusUnprocessableEntity, ProblemIdempotencyKeyReused,
+		"this Idempotency-Key was already used for a different request; use a new key for a new request")
+}
 
 type idemEntry struct {
 	fingerprint [32]byte
@@ -144,8 +207,7 @@ func (st *idemStore) begin(key string, fp [32]byte, now time.Time) (*idemEntry, 
 	if e := st.entries[key]; e != nil && now.Before(e.expires) {
 		switch {
 		case e.fingerprint != fp:
-			return nil, newProblem(http.StatusUnprocessableEntity, ProblemIdempotencyKeyReused,
-				"this Idempotency-Key was already used for a different request; use a new key for a new request")
+			return nil, errIdemReused()
 		case !e.done:
 			return nil, newProblem(http.StatusConflict, ProblemIdempotencyInProgress,
 				"the request with this Idempotency-Key is still being processed; retry it later")
@@ -223,11 +285,20 @@ func (c *captureWriter) Write(b []byte) (int, error) {
 // replayHeaders are the response headers kept for a replay.
 var replayHeaders = []string{"Content-Type", "Location", headerETag}
 
-// writeCtx is what a write handler may tell serveWrite: a body to store for replay instead of the
-// one sent (a grant's token is shown once, so its replay leaves the token out).
+// writeCtx is what serveWrite and a write handler tell each other: the caller-scoped
+// Idempotency-Key of a durableIdem route (for the handler to look up in its own record), and a
+// body to store for replay instead of the one sent (a grant's token is shown once, so its replay
+// leaves the token out).
 type writeCtx struct {
+	idemKey    string
 	replayBody []byte
 }
+
+// durableIdem are the write routes whose own durable record is the stored result of an
+// Idempotency-Key: a pack job's record keeps the scoped key and the request's fingerprint for the
+// job's retention, across restarts (ADR-0024 §6, ADR-0023 §3). serveWrite parses and scopes the
+// key; the handler looks it up and answers a replay with the job's current state.
+var durableIdem = map[string]bool{"POST /api/v1/packs/jobs": true}
 
 type writeKey struct{}
 
@@ -237,8 +308,8 @@ func writeCtxFrom(r *http.Request) *writeCtx {
 }
 
 // serveWrite runs a write route's handler with CSRF, the fail-closed audit entry, the body limit
-// and idempotency keys.
-func (o *orgServer) serveWrite(w http.ResponseWriter, r *http.Request, h func(http.ResponseWriter, *http.Request) *Problem) {
+// and idempotency keys. durable: the route keeps its own idempotency record (durableIdem).
+func (o *orgServer) serveWrite(w http.ResponseWriter, r *http.Request, h func(http.ResponseWriter, *http.Request) *Problem, durable bool) {
 	if p := o.checkCSRF(r); p != nil {
 		writeProblem(w, p)
 		return
@@ -260,27 +331,23 @@ func (o *orgServer) serveWrite(w http.ResponseWriter, r *http.Request, h func(ht
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	wc := &writeCtx{}
 	r = r.WithContext(context.WithValue(r.Context(), writeKey{}, wc))
-	raw := r.Header.Values(headerIdempotencyKey)
-	if len(raw) == 0 {
+	k, p := idempotencyKey(r)
+	if p != nil {
+		writeProblem(w, p)
+		return
+	}
+	if k == "" || durable {
+		if k != "" {
+			wc.idemKey = idemScope(r, k)
+		}
 		if p := h(w, r); p != nil {
 			writeProblem(w, p)
 		}
 		return
 	}
-	m := idemKeyRE.FindStringSubmatch(strings.TrimSpace(raw[0]))
-	if len(raw) != 1 || m == nil {
-		writeProblem(w, badRequest(`Idempotency-Key must be one string of 1-255 printable characters, e.g. Idempotency-Key: "8e03978e-40d5-43e8-bc93-6894a57f9324"`))
-		return
-	}
-	k := m[1] + m[2]
-	id, _ := r.Context().Value(identityKey{}).(*identity)
-	subject := "(none)"
-	if id != nil {
-		subject = id.method + ":" + id.subject
-	}
-	// The key is scoped to the caller (one caller cannot replay another's response) and to the
-	// route; the fingerprint covers the method, the path and the exact body bytes.
-	key := subject + "\x00" + k
+	// The key is scoped to the caller (one caller cannot replay another's response); the
+	// fingerprint covers the method, the path and the exact body bytes.
+	key := idemScope(r, k)
 	fpIn := sha256.New()
 	fmt.Fprintf(fpIn, "%s %s\n", r.Method, r.URL.Path)
 	fpIn.Write(body)
@@ -386,21 +453,31 @@ func etagFromHash(h string) string { return `"` + strings.TrimPrefix(h, "sha256:
 // request must carry If-Match (428 otherwise, RFC 6585 §3), and it must name the current version
 // (412 otherwise). "*" matches any current version.
 func checkIfMatch(r *http.Request, current string) *Problem {
-	vs := r.Header.Values("If-Match")
-	if len(vs) == 0 {
+	if len(r.Header.Values("If-Match")) == 0 {
 		return newProblem(http.StatusPreconditionRequired, ProblemPreconditionRequired,
 			"this edit needs an If-Match header with the resource's ETag (read it with GET first), so that a concurrent change is not overwritten")
 	}
-	for _, line := range vs {
+	if !ifMatchHolds(r, current) {
+		return newProblem(http.StatusPreconditionFailed, ProblemPreconditionFailed,
+			"the resource has changed since you read it (If-Match does not name its current ETag); read it again and retry")
+	}
+	return nil
+}
+
+// ifMatchHolds reports whether the request's If-Match names current or is "*" (RFC 9110
+// §13.1.1, strong comparison: a weak tag W/"…" never matches). The one comparison every write
+// with If-Match uses: alert routes (required, checkIfMatch) and period-pack jobs (optional, the
+// preview's ETag, ADR-0024 §6).
+func ifMatchHolds(r *http.Request, current string) bool {
+	for _, line := range r.Header.Values("If-Match") {
 		for _, t := range strings.Split(line, ",") {
 			t = strings.TrimSpace(t)
 			if t == "*" || t == current {
-				return nil
+				return true
 			}
 		}
 	}
-	return newProblem(http.StatusPreconditionFailed, ProblemPreconditionFailed,
-		"the resource has changed since you read it (If-Match does not name its current ETag); read it again and retry")
+	return false
 }
 
 // setChange records a write's change for the request's audit entry.

@@ -1,6 +1,6 @@
 # EvidenceMesh — STATUS
 
-_Last updated: 2026-12-16 (session 1, later: seed verification)_
+_Last updated: 2026-12-18 (session 1, Wave 1: audit log, archive, recipes, CLI steps, feeds)_
 
 ## Current phase
 **M1–M4 and M6 done offline; M7 web app built read-only (pack preview included).** Done so far:
@@ -30,9 +30,10 @@ _Last updated: 2026-12-16 (session 1, later: seed verification)_
 2026-12-16 with `scripts/vercel-demo.sh --deploy` (ADR-0015).
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
-Next: the KMS signer client (needs an AWS account), live connector runs (need the founder's
-tenants), and generating period packs on the server (ADR-0012 slice 2: token scopes and roles
-are built (ADR-0013); the audit log comes next).
+Next (Wave 2, in progress): write endpoints with idempotency keys and the admin pages
+(ADR-0023), generating period packs on the server with a file or KMS key (ADR-0024), SAML SSO
+(ADR-0025), and signing the test plan before seeding with plan versioning (ADR-0026). Live
+connector runs need the founder's tenants; a live KMS run needs an AWS account.
 
 The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
@@ -460,6 +461,28 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
   request log; the query string is never logged); rows per page on Drift and Gaps; `GET
   /api/v1/runs?q=` server-side search; the web app loads pages on demand (main chunk 397 kB, was
   560 kB) with a bundle-size check in `npm run check`.
+- **Tamper-evident audit log** (ADR-0021, **provisional**: patent-attorney review pending,
+  OPEN_QUESTIONS 31; design-around 1 of `05-ip.md`): every API request, refused ones included, and
+  every sign-in, recorded per organisation in an RFC 6962 Merkle log (`internal/auditlog`, file or
+  PostgreSQL). Never recorded: bodies, query strings, cookies, tokens. Tree heads are signed only
+  when an export is made. `audit:read` permission, auditor grants with `--audit-log`, web Audit log
+  page with filters, JSON export checked offline by `emverify audit` (A01–A07).
+- **Long-term archive** (ADR-0022): `emctl archive renew` adds an RFC 3161 timestamp over the
+  previous one before a TSA certificate or algorithm weakens; checks V21 (run pack) and P12
+  (period pack). Older packs verify unchanged.
+- **Recipes and manifest completeness** (rule set **`rs-1.7.0`**): versioned recipe files
+  (`internal/recipe`, JSON Schema, 10 built-in recipes with pinned hashes, `emctl recipes`),
+  checked against each provider's documented page-size maxima and settle window before a plan is
+  committed. Request rows carry a SHA-256 of the page token (never the token) and the API version.
+  The manifest records the settle window, counts per container, the limitations registry version
+  (`lr-1.2.0`: API path, access date, first observed for every entry) and the drift transitions;
+  checks V22 and P13. Every plan and manifest field has clause tags (`report.FieldClauses`).
+  Pending: retention at seed and collection (#16, needs live tenants) and personnel (#18, founder).
+- **CLI steps**: `emctl seed`, `collect`, `reconcile` and `run` as separate steps sharing one set
+  directory; `emctl canary`; `emctl tenant list|reset` for the simulator.
+- **Feeds and alerts**: alert deep links into the web app; vendor feed preview (`feed:vendor`).
+- **Web evidence views**: raw provider JSON (before/after, request details, download) on drift
+  issues; drift list on run detail; signing key history page; virtualised gap tables (10,000 rows).
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).
@@ -481,12 +504,12 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    Incremental ledger verification is done (a locked append on 5,000 entries: about 5.5 ms,
    was about 470 ms).
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
-5. Pack builder slice 2 (ADR-0012): token scopes and roles are done (ADR-0013); next the
-   tamper-evident audit log (FR-ADM-03; its mechanism waits on the patent-attorney check), then an async generation
-   endpoint with server-side signing (KMS).
+5. Pack builder slice 2 (ADR-0012): token scopes, roles and the audit log (ADR-0021,
+   provisional) are done; the async generation endpoint with server-side signing is in progress
+   (ADR-0024).
 6. Seed verification for the real connectors is built against fakes (`rs-1.6.0`); next a live run
    per connector to measure the real settle time and replace the UNVERIFIED 30 s choice.
-7. Alerts: routes managed in the web app (needs write endpoints, so the audit log first) and a
+7. Alerts: routes managed in the web app (write endpoints in progress, ADR-0023) and a
    first live Slack, Teams or email delivery. Change watcher: an OpenAPI YAML differ if ever needed.
 
 ## Founder actions (things only you can do)
@@ -497,11 +520,11 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    (goal: 20 interviews, 3 pilots/LOIs in 30 days).
 3. Record the Find a Tender notice IDs for the Met Police order (research item marked partially verified).
 4. Ask a patent attorney to look at US8510566B1 (time-stamping commitments; flagged medium–high in
-   `docs/research/05-ip.md`) before public launch. The same attorney should give input on the
-   tamper-evident audit log (FR-ADM-03 requires it: "Mechanism chosen in an ADR with
-   patent-attorney input", design-around 1 in `05-ip.md`). The audit log is therefore not built;
-   sign-ins and token use are logged with slog meanwhile (ADR-0010), and write endpoints wait
-   for it.
+   `docs/research/05-ip.md`) before public launch. The same attorney should review the
+   tamper-evident audit log: it is now **built provisionally** (ADR-0021, RFC 6962 Merkle log,
+   tree heads signed only on export, design-around 1 of `05-ip.md`) because FR-ADM-03 requires
+   "Mechanism chosen in an ADR with patent-attorney input". If the attorney advises a change, the
+   mechanism is replaced before public launch (OPEN_QUESTIONS 31).
 5. Decide how releases are signed and where they are published (`docs/RELEASING.md` §4):
    Sigstore keyless from a release workflow, or a dedicated offline Ed25519 release key kept
    apart from the evidence key. Publishing needs the licence decision too.

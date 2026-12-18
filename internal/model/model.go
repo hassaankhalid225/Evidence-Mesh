@@ -151,7 +151,15 @@ type CountCap struct {
 	Unverified string `json:"unverified,omitempty"`
 	// Probe is the repository path of the fixture set that crosses the cap.
 	Probe string `json:"probe"`
+	// FirstObserved is when EvidenceMesh first observed the cap in a live test tenant (YYYY-MM-DD),
+	// or NotObserved (PRD FR-ENG-05). Since registry lr-1.2.0.
+	FirstObserved string `json:"firstObserved,omitempty"`
 }
+
+// NotObserved is the first-observed date of a known-limitations registry entry that EvidenceMesh
+// has not observed in a live test tenant (PRD FR-ENG-05): the entry rests on the provider's
+// documentation only. Every entry is NotObserved until live tenants exist (docs/STATUS.md).
+const NotObserved = "not-observed"
 
 // ExpectedCount is how many of n items in one container a collection returns if the provider
 // behaves exactly as the cap documents: all n for a page cap, at most Items for a listing cap.

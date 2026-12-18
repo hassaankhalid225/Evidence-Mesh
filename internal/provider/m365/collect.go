@@ -94,7 +94,10 @@ func (p *Provider) Collect(ctx context.Context, gt *provider.GroundTruth, r prov
 }
 
 // get performs a GET with bounded retries on 429 and 5xx and records every attempt.
-func (c *collector) get(ctx context.Context, rawURL, ck string, page int, prefer ...string) (*exchange, provider.RequestRecord, error) {
+//
+// token is the opaque page token the request continues from (PRD FR-REC-03): for Graph, the
+// @odata.nextLink the previous page returned, which rawURL then is; "" for a first page or a read.
+func (c *collector) get(ctx context.Context, rawURL, token, ck string, page int, prefer ...string) (*exchange, provider.RequestRecord, error) {
 	for attempt := 0; ; attempt++ {
 		ex, err := c.p.send(ctx, provider.RoleCollect, http.MethodGet, rawURL, nil, prefer...)
 		if err != nil {
@@ -106,7 +109,8 @@ func (c *collector) get(ctx context.Context, rawURL, ck string, page int, prefer
 		}
 		rec := provider.RequestRecord{Seq: c.seq, Method: ex.method, Endpoint: ex.endpoint, Status: ex.status, Container: ck, Page: page,
 			CaptureRef: ref, Retry: attempt > 0, StartedAt: ex.started.UTC().Format(time.RFC3339Nano),
-			DurationMillis: ex.elapsed.Milliseconds(), Headers: provider.SafeResponseHeaders(ex.header)}
+			DurationMillis: ex.elapsed.Milliseconds(), Headers: provider.SafeResponseHeaders(ex.header),
+			PageTokenHash: provider.PageTokenHash(token), APIVersion: graphVersion(ex.endpoint)}
 		c.seq++
 		switch {
 		case ex.status == http.StatusTooManyRequests:
@@ -140,7 +144,7 @@ func (c *collector) get(ctx context.Context, rawURL, ck string, page int, prefer
 // of their item types" (DocMailFolder), so a folder holding non-message items reports more than a
 // message listing returns; seeded folders hold only seeded messages.
 func (c *collector) folderTotal(ctx context.Context, ck, fid string) error {
-	ex, rec, err := c.get(ctx, c.p.userPath("mailFolders", fid)+"?$select=id,displayName,totalItemCount", ck, -1)
+	ex, rec, err := c.get(ctx, c.p.userPath("mailFolders", fid)+"?$select=id,displayName,totalItemCount", "", ck, -1)
 	if err != nil {
 		return err
 	}
@@ -169,7 +173,7 @@ func (c *collector) listFolder(ctx context.Context, ck, fid string) error {
 			return fmt.Errorf("m365 collect: %s: @odata.nextLink repeated on page %d (pagination loop)", ck, page)
 		}
 		seen[next] = true
-		ex, rec, err := c.get(ctx, next, ck, page, preferTextBody)
+		ex, rec, err := c.get(ctx, next, nextLinkToken(page, next), ck, page, preferTextBody)
 		if err != nil {
 			return err
 		}
@@ -279,7 +283,7 @@ func (c *collector) normalise(ctx context.Context, m gMessage, ck, ref string, p
 			return model.Item{}, fmt.Errorf("m365 collect: attachments of %s: @odata.nextLink repeated (pagination loop)", m.ID)
 		}
 		seen[next] = true
-		ex, rec, err := c.get(ctx, next, ck, -1)
+		ex, rec, err := c.get(ctx, next, nextLinkToken(page, next), ck, -1)
 		if err != nil {
 			return model.Item{}, err
 		}
@@ -324,7 +328,7 @@ func (c *collector) attachment(ctx context.Context, msgID string, a gAttachment,
 	var content []byte
 	switch {
 	case c.r.DownloadContent:
-		ex, rec, err := c.get(ctx, c.p.userPath("messages", msgID, "attachments", a.ID, "$value"), ck, -1)
+		ex, rec, err := c.get(ctx, c.p.userPath("messages", msgID, "attachments", a.ID, "$value"), "", ck, -1)
 		if err != nil {
 			return model.Item{}, err
 		}
@@ -342,4 +346,27 @@ func (c *collector) attachment(ctx context.Context, msgID string, a gAttachment,
 	ci.Fields["sha256"] = capture.Digest(content)
 	ci.Fields["size"] = strconv.Itoa(len(content))
 	return ci, nil
+}
+
+// nextLinkToken is the page token of page page of a Graph listing whose URL is link: from the
+// second page on the URL is the @odata.nextLink returned by the previous page, which Graph treats
+// as opaque (DocPaging: "apply the entire URL"), so the whole link is the token; the first page has
+// none.
+func nextLinkToken(page int, link string) string {
+	if page == 0 {
+		return ""
+	}
+	return link
+}
+
+// graphVersion is the Graph API version named by the first segment of a request path
+// ("/v1.0/users/..." gives "v1.0", the base path of DefaultBaseURL), or "" when the path names
+// none.
+func graphVersion(endpoint string) string {
+	for _, v := range []string{"v1.0", "beta"} {
+		if strings.HasPrefix(endpoint, "/"+v+"/") {
+			return v
+		}
+	}
+	return ""
 }

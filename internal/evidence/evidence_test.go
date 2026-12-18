@@ -105,6 +105,7 @@ func buildPackAfterSeed(t *testing.T, p sim.Profile, after *sim.Profile, baselin
 	b.out, err = campaign.Run(context.Background(), campaign.Config{
 		Provider: prov, GroundTruth: gt, Store: store, Signer: b.signer, TSA: tsa, TSARootPEM: tsa.RootPEM, KeyHistory: history,
 		PackDir: b.dir, Now: now, BaselineSchema: baseline, Build: setup.build, PathB: setup.pathB,
+		Registry: setup.registry, DriftPreview: setup.drift,
 		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: "sim-chat-core", Method: "list",
 			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
 	})
@@ -119,6 +120,9 @@ type packSetup struct {
 	tsa   *evidence.LocalTSA    // nil: a new development TSA
 	build *evidence.BuildRecord // nil: the test binary's own build (evidence.CurrentBuild)
 	pathB *provider.Recipe      // a second official path (dual-path run, ADR-0017); nil: none
+	// registry and drift are the run record's registry reference and drift preview (rs-1.7.0).
+	registry *evidence.RegistryRef
+	drift    func(string, *reconcile.Result) (*evidence.DriftRecord, error)
 }
 
 type packOption func(*packSetup)

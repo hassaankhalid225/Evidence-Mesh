@@ -1,8 +1,9 @@
 // Typed client for the EvidenceMesh API v1 (internal/api/openapi.yaml).
 // Same-origin, relative URLs only. No credentials, no caching of responses beyond TanStack Query's
 // in-memory cache. Errors are RFC 9457 problem documents and are surfaced as ApiError. The only
-// writes are the administration settings (ADR-0023): each sends the session's CSRF token (from
-// GET /api/v1/me) and its own Idempotency-Key.
+// writes are the pack jobs (ADR-0024: POST to create, DELETE to cancel) and the administration
+// settings (ADR-0023); every write sends the session's CSRF token (from GET /api/v1/me), and the
+// browser sends the session cookie and its Origin with it.
 import type { components, operations } from "./schema";
 
 export type Schemas = components["schemas"];
@@ -70,6 +71,10 @@ export type AuditorGrantList = Schemas["AuditorGrantList"];
 export type AuditorGrantInput = Schemas["AuditorGrantInput"];
 export type AuditorGrantCreated = Schemas["AuditorGrantCreated"];
 export type RolesView = Schemas["RolesView"];
+/** A server-side pack generation job (ADR-0024) and what creates one. */
+export type PackJob = Schemas["PackJob"];
+export type PackJobRequest = Schemas["PackJobRequest"];
+export type PackJobState = Schemas["PackJobState"];
 
 type QueryOf<Op extends keyof operations> = operations[Op] extends { parameters: { query?: infer Q } }
   ? NonNullable<Q>
@@ -203,34 +208,11 @@ async function errorOf(res: Response, url: string, method: string): Promise<ApiE
   return new ApiError(problem?.detail ?? `HTTP ${res.status}`, res.status, problem, url, id, method);
 }
 
-/** GETs JSON from the API. Throws ApiError for anything but a 2xx JSON response. */
-
-export async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: "GET",
-      headers: { Accept: "application/json, application/problem+json" },
-      credentials: "same-origin",
-      cache: "no-store",
-      redirect: "error",
-      ...(signal ? { signal } : {}),
-    });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") throw err;
-    throw new ApiError("The API could not be reached.", 0, null, url);
-  }
-  const contentType = res.headers.get("Content-Type") ?? "";
-  const requestId = requestIdOf(res);
-  if (!res.ok) throw await errorOf(res, url, "GET");
-  if (!contentType.includes("application/json")) {
-    throw new ApiError(`Unexpected response type "${contentType}".`, res.status, null, url, requestId);
-  }
-  try {
-    return (await res.json()) as T;
-  } catch {
-    throw new ApiError("The response is not valid JSON.", res.status, null, url, requestId);
-  }
+/** What request() sends besides the method and URL. */
+interface RequestOptions {
+  body?: unknown;
+  headers?: Record<string, string>;
+  signal?: AbortSignal | undefined;
 }
 
 // --- Writes (ADR-0023) ---------------------------------------------------------------------------
@@ -246,15 +228,79 @@ export function rememberCsrf(me: Me): void {
   csrfToken = me.method === "session" ? (me.csrfToken ?? null) : null;
 }
 
+/** The headers every write carries besides its own: the session's CSRF token, when there is one. */
+function writeHeaders(): Record<string, string> {
+  return csrfToken ? { "X-CSRF-Token": csrfToken } : {};
+}
+
+/** A JSON answer with its entity tag (the ETag header), when the server sent one. */
+export interface Tagged<T> {
+  data: T;
+  etag: string | null;
+}
+
 /**
- * A new Idempotency-Key. Each write gets its own; a network-level resend of the same request
- * carries the same key, and the pages disable a button while its write runs.
+ * Sends one request to the API and returns the JSON answer with its ETag. Throws ApiError for
+ * anything but a 2xx JSON response. A body is sent as application/json.
+ */
+async function request<T>(method: "GET" | "POST" | "DELETE", url: string, opts: RequestOptions = {}): Promise<Tagged<T>> {
+  let res: Response;
+  const headers: Record<string, string> = {
+    Accept: "application/json, application/problem+json",
+    ...(method === "GET" ? {} : writeHeaders()),
+    ...opts.headers,
+  };
+  if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+  try {
+    res = await fetch(url, {
+      method,
+      headers,
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    throw new ApiError("The API could not be reached.", 0, null, url, null, method);
+  }
+  const contentType = res.headers.get("Content-Type") ?? "";
+  const requestId = requestIdOf(res);
+  if (!res.ok) throw await errorOf(res, url, method);
+  if (!contentType.includes("application/json")) {
+    throw new ApiError(`Unexpected response type "${contentType}".`, res.status, null, url, requestId, method);
+  }
+  try {
+    return { data: (await res.json()) as T, etag: res.headers.get("ETag") };
+  } catch {
+    throw new ApiError("The response is not valid JSON.", res.status, null, url, requestId, method);
+  }
+}
+
+/** GETs JSON from the API. Throws ApiError for anything but a 2xx JSON response. */
+export async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
+  return (await request<T>("GET", url, { signal })).data;
+}
+
+/** How a pack job is created: an Idempotency-Key (draft-ietf-httpapi-idempotency-key-header) and If-Match. */
+export interface CreatePackJobOptions {
+  /** Sent as an RFC 9651 String; the same key and request return the same job. */
+  idempotencyKey?: string;
+  /** The ETag of the preview the person looked at: 412 when the preview has changed since. */
+  ifMatch?: string | null;
+}
+
+/**
+ * A new Idempotency-Key: printable ASCII without quotes or backslashes, so no escaping is needed.
+ * Each write gets its own; a network-level resend of the same request carries the same key, and
+ * the pages disable a button while its write runs.
  */
 export function newIdempotencyKey(): string {
-  const c = globalThis.crypto;
-  if (typeof c?.randomUUID === "function") return c.randomUUID();
+  const c = typeof crypto !== "undefined" ? crypto : undefined;
+  if (c?.randomUUID) return c.randomUUID();
   const b = new Uint8Array(16);
-  c.getRandomValues(b);
+  c?.getRandomValues(b);
   return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 }
 
@@ -279,9 +325,9 @@ export async function sendJSON<T>(
   const headers: Record<string, string> = {
     Accept: "application/json, application/problem+json",
     "Idempotency-Key": `"${opts.idempotencyKey ?? newIdempotencyKey()}"`,
+    ...writeHeaders(),
   };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
   if (opts.ifMatch) headers["If-Match"] = opts.ifMatch;
   let res: Response;
   try {
@@ -354,6 +400,20 @@ export const api = {
   audit: (q: AuditQuery, signal?: AbortSignal) => getJSON<AuditPage>(apiUrl("/audit", q), signal),
   rawItem: (q: RawItemQuery, signal?: AbortSignal) => getJSON<RawItem>(apiUrl("/drift/issues/raw", q), signal),
   keyHistory: (signal?: AbortSignal) => getJSON<KeyHistory>(apiUrl("/keys/history"), signal),
+  /** The pack preview with its ETag, which a pack job can send as If-Match. */
+  packPreviewTagged: (q: PackPreviewQuery, signal?: AbortSignal) =>
+    request<PackPreview>("GET", apiUrl("/packs/preview", q), { signal }),
+  /** Starts generating a pack on the server (202 Accepted: the job, not yet done). */
+  createPackJob: async (req: PackJobRequest, opts: CreatePackJobOptions = {}) => {
+    const headers: Record<string, string> = {};
+    if (opts.idempotencyKey) headers["Idempotency-Key"] = `"${opts.idempotencyKey}"`;
+    if (opts.ifMatch) headers["If-Match"] = opts.ifMatch;
+    return (await request<PackJob>("POST", apiUrl("/packs/jobs"), { body: req, headers })).data;
+  },
+  packJob: (jobId: string, signal?: AbortSignal) =>
+    getJSON<PackJob>(apiUrl(`/packs/jobs/${encodeURIComponent(jobId)}`), signal),
+  cancelPackJob: async (jobId: string) =>
+    (await request<PackJob>("DELETE", apiUrl(`/packs/jobs/${encodeURIComponent(jobId)}`))).data,
 };
 
 /** Links the app opens in a new tab or offers for subscription (never fetched by the app). */
@@ -361,6 +421,8 @@ export const reportUrl = (runId: string) => `${API_BASE}/runs/${encodeURICompone
 export const weeklyReportUrl = (week: string) => apiUrl("/weekly/report", { week });
 /** Downloads (attachments): plain links, so the browser sends the same-origin session cookie. */
 export const packUrl = (runId: string) => `${API_BASE}/runs/${encodeURIComponent(runId)}/pack`;
+/** The ZIP a succeeded pack job wrote (ADR-0024). */
+export const packJobDownloadUrl = (jobId: string) => `${API_BASE}/packs/jobs/${encodeURIComponent(jobId)}/download`;
 export const reportPdfUrl = (runId: string) => `${API_BASE}/runs/${encodeURIComponent(runId)}/report.pdf`;
 export const weeklyPdfUrl = (week: string) => apiUrl("/weekly/report.pdf", { week });
 /** The Change Event of one drift issue: change-event/v1 JSON, or the same data as an HTML page. */

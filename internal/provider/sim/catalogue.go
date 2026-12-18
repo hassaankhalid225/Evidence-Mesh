@@ -109,6 +109,6 @@ func Caps() []model.CountCap {
 			"across all its pages, with no next cursor and a total that agrees; the rest is not returned and nothing signals it. " +
 			"Each item not returned is a COMP-001 finding.",
 		Source: "internal/provider/sim/server.go",
-		Probe:  "fixtures/probes/sim/sim-chat-listing-cap.yaml",
+		Probe:  "fixtures/probes/sim/sim-chat-listing-cap.yaml", FirstObserved: model.NotObserved,
 	}}
 }

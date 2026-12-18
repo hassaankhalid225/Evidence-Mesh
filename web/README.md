@@ -3,10 +3,10 @@
 A single-page app over the EvidenceMesh API v1 (`internal/api/openapi.yaml`,
 `docs/architecture/API.md`). It shows exactly what the API returns: test results, drift detected,
 gaps, published ledger heads and provider changes. It never computes a verdict and never shows data
-the server did not serve on the current page visit. Its only writes are the Administration
-settings (ADR-0023): alert routes and auditor grants. Each write sends the session's CSRF token from
-`/api/v1/me` (`X-CSRF-Token`) and its own `Idempotency-Key`; deletes and revokes are confirmed in a
-dialog. Stack decision: ADR-0005.
+the server did not serve on the current page visit. Its only writes are "Generate pack" and its
+Cancel (ADR-0024) and the Administration settings (ADR-0023): alert routes and auditor grants. Each
+write sends the session's CSRF token from `/api/v1/me` (`X-CSRF-Token`) and its own
+`Idempotency-Key`; deletes and revokes are confirmed in a dialog. Stack decision: ADR-0005.
 
 ## Pages
 
@@ -194,9 +194,11 @@ browser's origin is :5173); test sign-out against the embedded build.
 3. starts `emserver` on a free loopback port with no authentication (read permission only), and a
    second `emserver` over the same store with only an External Auditor grants file
    (`--auditor-grants`; `emctl grants new --token` grants the ledger's first run), further servers
-   for the audit log and two organisations, and an admin server (ADR-0023) with an API token
-   holding `read` and `alerts:admin`, an alert routes file, plain-http webhooks to loopback allowed,
-   an audit log file and a local webhook receiver that checks each delivery's HMAC signature; runs
+   for the audit log and two organisations, a server over the same store that generates period
+   packs (ADR-0024: `--pack-key` with the store's file key, `--api-tokens` with one token scoped
+   `read` + `pack:generate`), and an admin server (ADR-0023) with an API token holding `read` and
+   `alerts:admin`, an alert routes file, plain-http webhooks to loopback allowed, an audit log file
+   and a local webhook receiver that checks each delivery's HMAC signature; runs
    `npx playwright test --trace off` and always stops every server.
 
 Run timestamps come from the machine's clock (only the scheduler clock is fixed), so the tests read
@@ -217,6 +219,7 @@ server address the script sets (`EM_E2E_BASE_URL`).
 | `keys.spec.ts` | F-EVD-10 | The signing-keys page against the store's emctl key history: "Verified by the server", the root key (active) and its event, the download of `history.jsonl` is byte-identical to `<store>/keys/history.jsonl` and its SHA-256 is the one the API reports; axe. |
 | `pages.spec.ts` | | Gaps (3 missed slots, reason in words); Weekly Drift Report for the week of the runs (status text and icon per stream, rules, PDF download); provider changes (candidate flag, filter, external links in a new tab); alert deliveries answer 403 on a server without sign-in and the page explains `alerts:admin`. |
 | `public.spec.ts` | F-WEB-08, F-EVD-10 | The public methodology, known-limitations and publisher key history pages (static files from `emctl public`, ADR-0016, opened from disk): one h1, scope note, navigation between them, no console or CSP errors, the style applied under the page's own CSP, axe in light and dark, skip link and visible focus, the methodology contents list, a source link with an access date for every limitation and provider cap, and on `keys.html` the store's key and event with the published `history.jsonl` byte-identical to the store's. |
+| `generate.spec.ts` | FR-WEB-04 (ADR-0012 slice 2, ADR-0024) | With a token holding `pack:generate`: preview a period, "Generate pack", the job finishes and the page shows the `Download bundle_….zip` link and the exact `emverify` command (axe); **the downloaded ZIP verifies with `emverify --key --tsa-root`**; a request with a stale `If-Match` answers 412. |
 | `auditor.spec.ts` | F-ADM-08, FR-ADM-05 (part) | A browser sending the grant token sees "Your auditor access" with the granted run and no main navigation (axe); the run page opens and the pack fetched with the token **verifies with `emverify`**; another run shows the 403 explanation; over the API the granted run's detail, report and pack answer 200, another run, the run list, the streams and the feed 403; without the token 401. The browser sends the token as a header (a real auditor browser uses a session cookie; OIDC is not exercised here). |
 | `admin.spec.ts` | F-WEB-05, F-WEB-06, FR-API-04 (part) | With an `alerts:admin` API token: the Administration area shows the Alert routes and Signing keys sections and hides Auditor grants and Roles, whose endpoints answer 403 to the token (axe); on the Alert routes page a webhook route is created from the form, test-sent after the confirmation dialog (the receiver gets a test alert whose HMAC signature verifies), edited (`If-Match`) and deleted after confirmation; the route's webhook URL is never shown in full; the server's audit log holds `alerts.route-create`, `-test`, `-update` and `-delete` for `alert-route:e2e-hook` by `token:e2e-admin` with before/after hashes and never the URL. Grants and the roles view need a signed-in Owner (no IdP here): covered by unit and Go tests. |
 | `shell.spec.ts` | FR-WEB-07 (part) | Command palette (Ctrl+K, part of a run ID, Enter opens the run, focus on the heading, Escape returns focus); `?` shortcuts and `g d`; the sidebar collapses and stays collapsed after a reload; on a 390 x 844 phone the navigation is a drawer (opened, page inert, Escape, focus back, a link closes it); Getting started and an inline help toggletip from the keyboard, axe in light and dark. |

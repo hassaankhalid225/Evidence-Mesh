@@ -72,6 +72,10 @@ func componentDetails(m *evidence.Manifest) map[string]any {
 	if m.PathB != nil {
 		d["pathB"] = m.PathB.Recipe
 	}
+	// The known-limitations registry version (rule set rs-1.7.0, PRD FR-ENG-05).
+	if v := m.Versions.LimitationsRegistry; v != "" {
+		d["limitationsRegistry"] = v
+	}
 	return d
 }
 

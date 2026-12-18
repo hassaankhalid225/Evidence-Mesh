@@ -60,7 +60,7 @@
 | Permission | Matrix row | Used by a route today |
 |---|---|---|
 | `read` | View overview, runs, drift | every API route except `health`, `openapi.yaml`, `me` and the alert delivery history |
-| `pack:generate` | Generate packs / export Change Events | no (reserved, ADR-0012 slice 2; the Change Event download is `read`, §7a) |
+| `pack:generate` | Generate packs / export Change Events | the four pack job routes `POST /api/v1/packs/jobs`, `GET`/`DELETE /api/v1/packs/jobs/{jobId}`, `GET /api/v1/packs/jobs/{jobId}/download` (added 2026-12-18, ADR-0024; the Change Event download stays `read`, §7a) |
 | `alerts:admin` | Manage subscriptions | `GET /api/v1/alerts/deliveries` (the alert delivery history; added 2026-12-16, see below); the alert routes, `GET`/`POST /api/v1/alerts/routes`, `GET`/`PUT`/`DELETE …/{name}`, `POST …/{name}/test` (added 2026-12-18, ADR-0023) |
 | `scenarios:request` | Request custom scenarios | `POST /api/v1/fixtures` (fixture registration, §7b; added 2026-12-18, ADR-0023) |
 | `auditors:grant` | Grant External Auditor access | `GET`/`POST /api/v1/grants`, `POST /api/v1/grants/{name}/revoke` (added 2026-12-18, ADR-0023; `emctl grants` on the server host still works, §4) |
@@ -341,6 +341,10 @@ server's operator to give you one".
 | `GET /api/v1/drift/issues/change-event` | `read` (§7a) |
 | `GET /api/v1/gaps` | `read` |
 | `GET /api/v1/packs/preview` | `read` |
+| `POST /api/v1/packs/jobs` | `pack:generate` (added 2026-12-18, ADR-0024; a write: recorded fail-closed before it runs, and a signed-in person's request must carry the session's CSRF token and come from this server's origin, ADR-0023 §1) |
+| `GET /api/v1/packs/jobs/{jobId}` | `pack:generate` (ADR-0024) |
+| `DELETE /api/v1/packs/jobs/{jobId}` | `pack:generate` (ADR-0024; a write, as for `POST`) |
+| `GET /api/v1/packs/jobs/{jobId}/download` | `pack:generate` (ADR-0024; not opened by an auditor grant) |
 | `GET /api/v1/heads` | `read` |
 | `GET /api/v1/keys/history`, `keys/history.jsonl` | `read` (added 2026-12-18: the publisher key history is trust material meant to be public; not opened by an auditor grant, like every route outside §4) |
 | `GET /api/v1/fixtures`, `GET /api/v1/fixtures/{name}/{version}` | `read` (§7b) |
@@ -494,9 +498,12 @@ order of the existing ones is unchanged):
   - its routes declare `pack:generate` (or `alerts:admin`);
   - Owner, Admin and Quality Reviewer and tokens with that scope pass;
   - everyone else, and every unauthenticated caller, gets 403.
-- **Write endpoints (built 2026-12-18, ADR-0023):** CSRF protection for session callers, the
-  tamper-evident audit log (ADR-0021) and idempotency keys exist; the first writes (alert routes,
-  grants, fixture registration) use the permissions already in §1, so the matrix is unchanged.
+- **Write endpoints (built 2026-12-18, ADR-0023 and ADR-0024):** CSRF protection for session
+  callers (the session's CSRF token and an own-origin check), the tamper-evident audit log
+  (ADR-0021, provisional pending patent-attorney review) and idempotency keys exist, shared by
+  every write: the pack job routes (ADR-0024) and the administration writes (alert routes,
+  grants, fixture registration). They use the permissions already in §1, so the matrix is
+  unchanged.
 - **Not built:**
   - managing roles and tokens from the web app (UJ-6; F-WEB-06): both files are edited on the
     server host, so whoever can write them holds every right, and they belong with the

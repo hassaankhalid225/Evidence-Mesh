@@ -20,11 +20,14 @@
 #    signs exports of with the store's signing key (ADR-0021), and the audit log test sends it. A third
 #    emserver serves two organisations (`--orgs`, ADR-0018): "alpha" over the same store and watch
 #    directory, "beta" over a second, smaller store, each with its own API token file; the
-#    organisations test sends each organisation's token. A fourth emserver manages alert routes
-#    (ADR-0023, F-WEB-05): an API token with read and alerts:admin, a routes file, plain-http
-#    webhooks to loopback allowed, an audit log file, and a local webhook receiver that checks
-#    each delivery's HMAC signature. Runs the Playwright tests in web/e2e against them. The
-#    servers are always stopped (trap).
+#    organisations test sends each organisation's token. A fourth emserver over the same store
+#    signs period packs it generates on request (ADR-0024) with the store's file key
+#    (`--pack-key`, the key `emctl schedule` created) and the store's development TSA; its API
+#    token file holds one token scoped read + pack:generate, which the generate test sends. A
+#    fifth emserver manages alert routes (ADR-0023, F-WEB-05): an API token with read and
+#    alerts:admin, a routes file, plain-http webhooks to loopback allowed, an audit log file, and
+#    a local webhook receiver that checks each delivery's HMAC signature. Runs the Playwright
+#    tests in web/e2e against them. The servers are always stopped (trap).
 #
 # Run timestamps are the wall clock of the machine (only the scheduler clock is fixed), so the
 # tests read dates and run IDs from the API instead of hard-coding them.
@@ -200,6 +203,15 @@ PIDS+=($!)
 ORGS_URL=$(wait_for_line "$WORK/emserver-orgs.log" 'addr=http://127\.0\.0\.1:[0-9]+' | cut -d= -f2)
 echo "two-organisation emserver at $ORGS_URL"
 
+echo "== pack generation emserver (ADR-0024): the store's file key, a token with pack:generate"
+mkdir -p "$WORK/gen"
+GEN_TOKEN=$("$EMCTL" tokens new --name e2e-generate --file "$WORK/gen/tokens.jsonl" --scope read --scope pack:generate 2>/dev/null)
+"$WORK/bin/emserver" --store "$S" --api-tokens "$WORK/gen/tokens.jsonl" --pack-key "$S/keys/signing-key.pem" \
+  --addr 127.0.0.1:0 >"$WORK/emserver-gen.log" 2>&1 &
+PIDS+=($!)
+GEN_URL=$(wait_for_line "$WORK/emserver-gen.log" 'addr=http://127\.0\.0\.1:[0-9]+' | cut -d= -f2)
+echo "pack generation emserver at $GEN_URL"
+
 echo "== admin emserver (ADR-0023): alert routes managed in the app, a signed test alert to a local receiver"
 ADMIN=$WORK/admin
 mkdir -p "$ADMIN"
@@ -245,7 +257,8 @@ echo "== Playwright tests"
   EM_E2E_BASE_URL=$BASE_URL EM_E2E_STORE=$S EM_E2E_EMVERIFY=$WORK/bin/emverify EM_E2E_PUBLIC_DIR=$WORK/public \
     EM_E2E_AUDITOR_URL=$AUDITOR_URL EM_E2E_AUDITOR_TOKEN=$AUDITOR_TOKEN EM_E2E_AUDITOR_RUN=${E2E_RUNS[0]} \
     EM_E2E_AUDITOR_OTHER_RUN=${E2E_RUNS[1]} EM_E2E_AUDIT_TOKEN=$AUDIT_TOKEN EM_E2E_ORGS_URL=$ORGS_URL EM_E2E_ALPHA_TOKEN=$ALPHA_TOKEN \
-    EM_E2E_BETA_TOKEN=$BETA_TOKEN EM_E2E_BETA_STORE=$BETA EM_E2E_ADMIN_URL=$ADMIN_URL EM_E2E_ADMIN_TOKEN=$ADMIN_TOKEN \
+    EM_E2E_BETA_TOKEN=$BETA_TOKEN EM_E2E_BETA_STORE=$BETA EM_E2E_GEN_URL=$GEN_URL EM_E2E_GEN_TOKEN=$GEN_TOKEN \
+    EM_E2E_ADMIN_URL=$ADMIN_URL EM_E2E_ADMIN_TOKEN=$ADMIN_TOKEN \
     EM_E2E_RECEIVER_URL=http://127.0.0.1:$RECEIVER_PORT EM_E2E_ADMIN_AUDIT_LOG=$ADMIN/audit.jsonl \
     npx playwright test --trace off "${PW_ARGS[@]}"
 )

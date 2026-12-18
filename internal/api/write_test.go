@@ -83,21 +83,6 @@ func writeSession(t *testing.T, s *Server, sub string) []string {
 	return []string{"Cookie", SessionCookie + "=" + id, headerCSRF, csrf, "Origin", testOrigin}
 }
 
-// send makes one request with a body.
-func send(t *testing.T, s *Server, method, target, body string, hdr ...string) *httptest.ResponseRecorder {
-	t.Helper()
-	req := httptest.NewRequest(method, target, strings.NewReader(body))
-	if body != "" {
-		req.Header.Set("Content-Type", mediaJSON)
-	}
-	for i := 0; i+1 < len(hdr); i += 2 {
-		req.Header.Set(hdr[i], hdr[i+1])
-	}
-	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, req)
-	return rec
-}
-
 func bearerHdr(tok string) []string { return []string{"Authorization", "Bearer " + tok} }
 
 func decodeStatus[T any](t *testing.T, rec *httptest.ResponseRecorder, status int) T {
@@ -242,10 +227,38 @@ func TestWriteCSRF(t *testing.T) {
 	}
 }
 
+// TestCSRFTokenForEverySession: startSession makes the token for every sign-in method that uses
+// it, and a session stored any other way (a future sign-in method) still gets one on its first
+// request, so it can never write without one; the token stays the same for the session.
+func TestCSRFTokenForEverySession(t *testing.T) {
+	e := newWriteEnv(t, nil)
+	s := e.s
+	r := httptest.NewRequest(http.MethodGet, "/auth/callback", nil)
+	id, p := s.startSession(r, &session{org: s.orgs[0].id, subject: "owner", created: fixedNow, lastSeen: fixedNow})
+	if p != nil {
+		t.Fatal(p)
+	}
+	viaStart := s.lookupSession(id)
+	if viaStart == nil || len(viaStart.csrf) != 43 {
+		t.Fatalf("startSession: %+v", viaStart)
+	}
+	// A session added without a token (as a sign-in path that bypasses startSession would).
+	cookie := []string{"Cookie", SessionCookie + "=" + addSession(t, s, "owner", "", "")}
+	first := decode[MeResponse](t, do(t, s, http.MethodGet, "/api/v1/me", cookie...)).CSRFToken
+	again := decode[MeResponse](t, do(t, s, http.MethodGet, "/api/v1/me", cookie...)).CSRFToken
+	if len(first) != 43 || first != again || first == viaStart.csrf {
+		t.Fatalf("lazy token %q then %q (startSession's %q)", first, again, viaStart.csrf)
+	}
+	problem(t, send(t, s, http.MethodPost, "/api/v1/alerts/routes", routeBody, append(cookie, "Origin", testOrigin)...), http.StatusForbidden, ProblemCSRF)
+	if rec := send(t, s, http.MethodPost, "/api/v1/alerts/routes", routeBody, append(cookie, "Origin", testOrigin, headerCSRF, first)...); rec.Code != http.StatusCreated {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestWriteIdempotency(t *testing.T) {
 	e := newWriteEnv(t, nil)
 	s := e.s
-	hdr := append(bearerHdr(e.adminTok), headerIdempotencyKey, `"8e03978e-40d5-43e8-bc93-6894a57f9324"`)
+	hdr := append(bearerHdr(e.adminTok), HeaderIdempotencyKey, `"8e03978e-40d5-43e8-bc93-6894a57f9324"`)
 	first := send(t, s, http.MethodPost, "/api/v1/alerts/routes", routeBody, hdr...)
 	if first.Code != http.StatusCreated {
 		t.Fatalf("%d %s", first.Code, first.Body.String())
@@ -268,12 +281,12 @@ func TestWriteIdempotency(t *testing.T) {
 	}
 	// Keys are per caller: another caller's identical key is its own.
 	qr := writeSession(t, s, "qr") // Quality Reviewer has alerts:admin
-	if rec := send(t, s, http.MethodPost, "/api/v1/alerts/routes", other, append(qr, headerIdempotencyKey, `"8e03978e-40d5-43e8-bc93-6894a57f9324"`)...); rec.Code != http.StatusCreated {
+	if rec := send(t, s, http.MethodPost, "/api/v1/alerts/routes", other, append(qr, HeaderIdempotencyKey, `"8e03978e-40d5-43e8-bc93-6894a57f9324"`)...); rec.Code != http.StatusCreated {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	// Malformed keys.
-	for _, k := range []string{`""`, `"a"b"`, strings.Repeat("k", 256), "with space"} {
-		problem(t, send(t, s, http.MethodPost, "/api/v1/alerts/routes", other, append(bearerHdr(e.adminTok), headerIdempotencyKey, k)...), http.StatusBadRequest, ProblemBadRequest)
+	// Malformed keys, an unquoted one included (one RFC 9651 sf-string only; ADR-0023 §3).
+	for _, k := range []string{`""`, `"a"b"`, strings.Repeat("k", 256), "with space", "unquoted-key", `"é"`} {
+		problem(t, send(t, s, http.MethodPost, "/api/v1/alerts/routes", other, append(bearerHdr(e.adminTok), HeaderIdempotencyKey, k)...), http.StatusBadRequest, ProblemBadRequest)
 	}
 	// A request still running: 409 (the draft's §2.7), simulated by claiming the key first.
 	o := s.orgs[0]
@@ -291,7 +304,7 @@ func TestWriteIdempotency(t *testing.T) {
 		t.Fatalf("expired key: %+v", p)
 	}
 	// A grant token is shown once: the replay of its creation has no token.
-	gh := append(writeSession(t, s, "owner"), headerIdempotencyKey, "grant-once")
+	gh := append(writeSession(t, s, "owner"), HeaderIdempotencyKey, `"grant-once"`)
 	body := `{"name":"once","token":true,"runs":["` + e.ts.chat[1] + `"]}`
 	created := decodeStatus[AuditorGrantCreated](t, send(t, s, http.MethodPost, "/api/v1/grants", body, gh...), http.StatusCreated)
 	replayed := decodeStatus[AuditorGrantCreated](t, send(t, s, http.MethodPost, "/api/v1/grants", body, gh...), http.StatusCreated)

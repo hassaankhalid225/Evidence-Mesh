@@ -140,6 +140,14 @@ function explain(err: ApiError): Explanation {
         body: <p>A registered fixture set version cannot change. Register the changed set under a new version.</p>,
       };
     case "precondition-failed":
+      // A pack job's If-Match is the preview's ETag (ADR-0024); elsewhere it is the resource's version.
+      if (err.path.includes("/packs/jobs")) {
+        return {
+          heading: "The preview has changed since you looked at it.",
+          tone: "warn",
+          body: <p>New results reached the ledger. Look at the preview again, then generate the pack from it.</p>,
+        };
+      }
       return {
         heading: "Someone changed this in the meantime.",
         tone: "warn",
@@ -152,6 +160,19 @@ function explain(err: ApiError): Explanation {
         tone: "warn",
         body: <p>Wait a moment and reload; nothing was applied twice.</p>,
       };
+    case "signing-unavailable":
+      return {
+        heading: "This server cannot sign a pack now.",
+        tone: "info",
+        body: (
+          <p>
+            Generating a period pack needs the server&apos;s pack signing key, valid in the publisher key history. The
+            preview and its <code className="font-mono">emctl bundle</code> command still work.
+          </p>
+        ),
+      };
+    case "too-many-jobs":
+      return { heading: "Too many packs are being generated.", tone: "warn", body: <p>Try again in a minute.</p> };
     case "host-not-allowed":
       return {
         heading: "The server refused this host name.",

@@ -272,7 +272,7 @@ needed. Milestones per brief §8.
 | F-ADM-03 | MFA for non-SSO accounts | Must | M7 | Not built (no local accounts; MFA left to the IdP) |
 | F-ADM-04 | RBAC (§9.11) | Must | M7 | Built (`internal/authz`, roles file) |
 | F-ADM-05 | Tamper-evident audit log of every user/API action | Must | M7 | Built (ADR-0021; provisional pending the founder's patent-attorney review before public launch): `internal/auditlog`, `GET /api/v1/audit` and `/export`, `emverify audit`, `emctl audit`, web Audit log page. Signed export is JSON; the page's CSV is unsigned |
-| F-ADM-06 | Multi-organisation isolation | Must | M7 | Not built |
+| F-ADM-06 | Multi-organisation isolation | Must | M7 | Built (ADR-0018): one run store, ledger, audit log and token set per organisation on one server; every route org-scoped |
 | F-ADM-07 | Billing-ready accounts: plans, seats, usage meters | Should | M7 | Not built |
 | F-ADM-08 | External Auditor role: time-boxed, pack-scoped read access | Should | M7 | Partly built: run-scoped, expiring grants (ADR-0013 §4) with an audit entry for every view, and `--audit-log` grants that open the audit log (ADR-0021); granting from the app built (ADR-0023); period-pack grants missing |
 | **Post-v1 (Won't in v1)** |||||

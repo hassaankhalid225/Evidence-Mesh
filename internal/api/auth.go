@@ -382,6 +382,13 @@ func (s *Server) lookupSession(cookieValue string) *identity {
 		return nil
 	}
 	ss.lastSeen = now
+	if ss.csrf == "" {
+		// A session stored by a path other than startSession still gets a CSRF token, so that no
+		// sign-in method can leave the web app unable to write (or writing without one).
+		if t, err := newCSRFToken(); err == nil {
+			ss.csrf = t
+		}
+	}
 	return &identity{org: ss.org, method: "session", subject: ss.subject, email: ss.email, emailVerified: ss.emailVerified, name: ss.name,
 		expiresAt: ss.expiry(), csrf: ss.csrf}
 }
@@ -580,40 +587,11 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 		writePage(w, http.StatusForbidden, "Not allowed", "This account is not allowed to use this EvidenceMesh server. Ask its operator for access.", false)
 		return nil
 	}
-	id, err := oidc.RandomString(32)
-	if err != nil {
-		s.log.Error("sign-in: random", "err", err)
-		return internalError()
+	id, p := s.startSession(r, &session{org: org, subject: claims.Subject, email: claims.Email, emailVerified: claims.EmailVerified,
+		name: claims.Name, created: now, lastSeen: now})
+	if p != nil {
+		return p
 	}
-	csrf, err := oidc.RandomString(32)
-	if err != nil {
-		s.log.Error("sign-in: random", "err", err)
-		return internalError()
-	}
-	key, _ := sessionKey(id)
-	a := s.auth
-	a.mu.Lock()
-	// A cookie from an earlier session in this browser is ended: one browser, one session.
-	if old, err := r.Cookie(SessionCookie); err == nil {
-		if k, ok := sessionKey(old.Value); ok {
-			delete(a.sessions, k)
-		}
-	}
-	if len(a.sessions) >= MaxSessions {
-		for k, ss := range a.sessions {
-			if !now.Before(ss.expiry()) {
-				delete(a.sessions, k)
-			}
-		}
-	}
-	if len(a.sessions) >= MaxSessions {
-		a.mu.Unlock()
-		s.log.Error("sign-in refused: session limit reached", "limit", MaxSessions)
-		return newProblem(http.StatusServiceUnavailable, ProblemBusy, "too many active sessions")
-	}
-	a.sessions[key] = &session{org: org, subject: claims.Subject, email: claims.Email, emailVerified: claims.EmailVerified, name: claims.Name,
-		created: now, lastSeen: now, csrf: csrf}
-	a.mu.Unlock()
 	s.log.Info("sign-in succeeded", "subject", claims.Subject, "email", claims.Email, "rule", rule, "org", org)
 	if rec != nil {
 		// Recorded in the organisation's log: the session belongs to it from now on.
@@ -625,6 +603,48 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 	w.WriteHeader(http.StatusSeeOther)
 	return nil
 }
+
+// startSession stores a new session for a person who has just signed in and returns its cookie
+// value. It makes the session's ID and its CSRF token (ADR-0023 §1), so every sign-in method that
+// goes through it gives the web app a token for its writes. A session cookie this browser sent
+// from an earlier session is ended (one browser, one session). The caller sets the cookie.
+func (s *Server) startSession(r *http.Request, ss *session) (string, *Problem) {
+	id, err := oidc.RandomString(32)
+	if err != nil {
+		s.log.Error("sign-in: random", "err", err)
+		return "", internalError()
+	}
+	if ss.csrf, err = newCSRFToken(); err != nil {
+		s.log.Error("sign-in: random", "err", err)
+		return "", internalError()
+	}
+	now := s.opts.Now()
+	key, _ := sessionKey(id)
+	a := s.auth
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if old, err := r.Cookie(SessionCookie); err == nil {
+		if k, ok := sessionKey(old.Value); ok {
+			delete(a.sessions, k)
+		}
+	}
+	if len(a.sessions) >= MaxSessions {
+		for k, old := range a.sessions {
+			if !now.Before(old.expiry()) {
+				delete(a.sessions, k)
+			}
+		}
+	}
+	if len(a.sessions) >= MaxSessions {
+		s.log.Error("sign-in refused: session limit reached", "limit", MaxSessions)
+		return "", newProblem(http.StatusServiceUnavailable, ProblemBusy, "too many active sessions")
+	}
+	a.sessions[key] = ss
+	return id, nil
+}
+
+// newCSRFToken is a session's CSRF token: 32 random bytes, base64url without padding.
+func newCSRFToken() (string, error) { return oidc.RandomString(32) }
 
 // handleLogout ends the session. Cross-site request forgery defence: the Origin header must be
 // one of the server's own origins (SameSite=Lax alone does not stop a same-site sibling).

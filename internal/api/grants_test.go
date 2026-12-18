@@ -55,7 +55,7 @@ func runPaths(run string) []string {
 
 // concretePath fills a route pattern's wildcard with run.
 func concretePath(pattern, run string) string {
-	return strings.NewReplacer("{runId}", run, "{name}", "x", "{version}", "1.0.0").Replace(pattern)
+	return strings.NewReplacer("{runId}", run, "{name}", "x", "{version}", "1.0.0", "{jobId}", "job_0123456789abcdef01234567").Replace(pattern)
 }
 
 // grantRoutes is pinned here: a change to what a grant opens must change this test, ADR-0013 §4

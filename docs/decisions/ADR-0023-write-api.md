@@ -45,8 +45,11 @@ does it, and it can reuse this ADR's machinery.
 A write (any method other than `GET`/`HEAD`) authenticated by the session cookie must pass two
 checks; otherwise the answer is `403` with problem type `csrf-refused`:
 1. **Token.** The request sends the session's CSRF token in `X-CSRF-Token`. The token is 32
-   random bytes, made at sign-in, stored with the server-side session and returned by
-   `GET /api/v1/me` as `csrfToken`. The comparison takes constant time.
+   random bytes, made when the session starts (`startSession`, the one place every sign-in
+   method stores a session), stored with the server-side session and returned by
+   `GET /api/v1/me` as `csrfToken`. A session stored any other way gets its token on its first
+   request, so no sign-in method can leave a session without one. The comparison takes constant
+   time.
 2. **Origin.** The request comes from one of the server's own origins: the OIDC redirect URL's
    origin and each `--allowed-host` entry as `https` (also `http` for loopback hosts). This is
    the same set `POST /auth/logout` uses:
@@ -67,6 +70,14 @@ accessed 2026-12-18):
   We do both, as a second layer.
 - **SameSite.** The session cookie is already `SameSite=Lax` (ADR-0010). The cheat sheet treats
   SameSite as defense in depth only.
+
+**One rule for every write** (amended 2026-12-18, merging ADR-0024). The pack job routes
+(`POST /api/v1/packs/jobs`, `DELETE /api/v1/packs/jobs/{jobId}`) had their own check: an
+`Origin` naming the server, `403 origin-not-allowed`. They now go through this rule like every
+other write. It is the stricter of the two (a token **and** the origin), so a session's pack job
+create or cancel without `X-CSRF-Token` is now refused with `403 csrf-refused`. ADR-0024 §6 is
+amended to match. `POST /auth/logout` keeps its `Origin` check (`origin-not-allowed`): it is a
+browser route outside the API and ends the session the token belongs to.
 
 ### 2. Bearer tokens need no CSRF token
 
@@ -93,7 +104,7 @@ paraphrased; **UNVERIFIED** against the exact draft text):
 
 | Draft | What it says | What we do |
 |---|---|---|
-| §2.1 | The value is a Structured Field String (RFC 9651). | Accept a quoted string of 1–255 printable ASCII characters. As a leniency we also accept the same characters unquoted. |
+| §2.1 | The value is a Structured Field String (RFC 9651). | Parse it as one RFC 9651 §3.3.3 sf-string (https://www.rfc-editor.org/rfc/rfc9651, accessed 2026-12-18): double quotes, printable ASCII, `\"` and `\\` the only escapes, 1–255 characters after unescaping. An unquoted, empty, repeated or longer value is `400`. (Until 2026-12-18 an unquoted value was accepted as a leniency; ADR-0024's stricter parser replaced it when the two were merged.) |
 | §2.2 | Keys are opaque to the server; UUIDs are suggested. | Treat keys as opaque. |
 | §2.3 | No expiry is mandated; the resource should publish its policy. | Keep keys for 24 hours (published here, in `openapi.yaml` and in API.md). |
 | §2.4 | The server may fingerprint the request payload. | Fingerprint = SHA-256 of the method, the path and the exact body bytes. |
@@ -103,8 +114,9 @@ The draft is an Internet-Draft, not an RFC, and may change. If it changes, the s
 the part to re-check.
 
 **Behaviour:**
-- **Scope.** A key belongs to one caller (authentication method and subject). One caller can
-  never replay another caller's response.
+- **Scope.** A key belongs to one caller: it is stored as the SHA-256 of the authentication
+  method, the subject and the key (the draft's composite key; never the key itself). One caller
+  can never replay another caller's response.
 - **Same key, same fingerprint.** The stored status, `Content-Type`, `Location`, `ETag` and body
   are replayed. The replay also carries `Idempotent-Replayed: true` (our own header, not from the
   draft) and changes nothing.
@@ -114,14 +126,23 @@ the part to re-check.
   token again.
 - **Storage.** Keys live in memory, per organisation, at most 10,000 each (oldest dropped first),
   and are lost on restart.
-- **Restart limit.** A retry after a restart is not deduplicated. For every write built so far,
-  repeating it is harmless:
+- **Restart limit.** A retry after a restart is not deduplicated. For every administration
+  write, repeating it is harmless:
   - a repeated create gives `409 conflict` (alert route, grant), or `200 unchanged` for a fixture;
   - a repeated revoke gives `409`;
   - a repeated delete gives `404`.
-
-  A durable store is needed before pack generation relies on keys ("same key returns the same
-  pack ID" across restarts). That is noted for that work, not built here.
+- **Pack jobs: the job record is the stored result** (ADR-0024 §6, merged 2026-12-18). A repeated
+  pack job create would build and sign a second pack, so it must be deduplicated across restarts.
+  For `POST /api/v1/packs/jobs` (`durableIdem` in the code) the same parser and caller-scoped hash
+  are used, but the result is not kept in memory: the job's record holds the key's hash and the
+  request's fingerprint for the job's retention (7 days by default). A retry with the same key
+  and request answers the job with its current state (`202`, `Idempotent-Replayed: true`); with
+  another request `422`. The fingerprint there is the normalised request (the same period and
+  streams however spelled), not the body bytes. The records lock serialises creates, so the
+  `409 in progress` case does not arise. This is the stricter of the two behaviours (durable),
+  kept rather than weakened to 24 h in memory. There is one parser, one key scope, one set of
+  problem types and one replay marker; the two places a result is kept are chosen by what the
+  write's result is.
 - **Audit.** A replay is audited as its own request. Its `change` names the same target with
   before = after.
 
@@ -140,6 +161,10 @@ the part to re-check.
   - **`*`** → matches any current route, as in RFC 9110.
 - The check and the change happen under the routes file's lock (§8), so two editors cannot both
   succeed against the same version.
+- **One comparison** (`ifMatchHolds`, strong, `*` matches, a weak `W/` tag never matches) is used
+  by every write that takes `If-Match`: here, where it is required, and by a period-pack job
+  create (ADR-0024 §6), where it is optional (a create, not an edit of the job) and carries the
+  preview's `ETag`.
 - Grants have no `If-Match`. Revoking is a one-way state change, and a second revoke is `409`.
   The fixture registry is append-only.
 

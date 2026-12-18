@@ -1,5 +1,7 @@
 // Command emserver serves the EvidenceMesh HTTP API over one run store, or over several
-// organisations' run stores (--orgs, ADR-0018).
+// organisations' run stores (--orgs, ADR-0018). It reads the stores; its writes are pack
+// generation jobs (ADR-0024) under <store>/jobs, the administration files of ADR-0023 (alert
+// routes, auditor grants, the fixture registry) and the audit log.
 //
 //	emserver (--store DIR | --orgs FILE) [--addr 127.0.0.1:8080] [--key root.pub.pem]... [--tsa-root root.pem]...
 //	         [--key-history history.jsonl] [--allowed-host host:port]... [--watch-dir DIR] [--public-url URL]
@@ -8,6 +10,8 @@
 //	         [--api-tokens FILE] [--roles FILE] [--auditor-grants FILE] [--no-auth-behind-proxy] [--no-web-app]
 //	         [--audit-log FILE | --audit-dsn-env NAME] [--audit-key KEY.pem | --audit-kms-key KEY]
 //	         [--vendor-feed] [--alert-routes FILE] [--alert-allow-loopback-webhooks]
+//	         [--pack-key KEY.pem | --kms-key KEY] [--pack-tsa-url URL]
+//	         [--pack-workers N] [--pack-max-jobs N] [--pack-max-bytes N] [--pack-retention DURATION]
 //
 // Authentication (ADR-0010) is optional: OpenID Connect sign-in for people (server-side session,
 // opaque cookie) and API tokens for automation (`emctl tokens`). OIDC needs at least one allow
@@ -36,6 +40,13 @@
 // Write endpoints (ADR-0023): alert routes (--alert-routes FILE, or each organisation's
 // "alertRoutes"), auditor grants (the --auditor-grants file) and the fixture registry (the store's
 // fixtures.jsonl), each for callers with the matching permission; every write is in the audit log.
+//
+// Pack generation (ADR-0024): POST /api/v1/packs/jobs builds period Validation Evidence Packs and
+// run-pack exports in a bounded worker pool, for callers with pack:generate. Period packs are
+// signed with --pack-key FILE or --kms-key KEY (mutually exclusive; never a key sent in a
+// request); without one, generation answers 503 and the preview keeps working. In-flight jobs are
+// marked failed when emserver restarts.
+//
 // Vendor feed preview (F-FEED-03): --vendor-feed serves GET /api/v1/vendor-feed.json to callers
 // with the permission feed:vendor (single store only).
 // When built with -tags webui (make build-full) it also serves the web app at /, unless --no-web-app.
@@ -171,6 +182,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	fs.StringVar(&audit.dsnEnv, "audit-dsn-env", "", "keep every audit log in PostgreSQL instead: name of the environment variable holding the connection string (never a flag, never printed)")
 	fs.StringVar(&audit.keyFile, "audit-key", "", "Ed25519 private key (PEM) that signs audit tree heads for GET /api/v1/audit/export")
 	fs.StringVar(&audit.kmsKey, "audit-kms-key", "", "sign audit tree heads with this AWS KMS Ed25519 key instead (key ID, ARN or alias; credentials from the standard AWS chain)")
+	var pack packConfig
+	fs.StringVar(&pack.keyFile, "pack-key", "", "Ed25519 private key (PEM) that signs period packs generated on the server (ADR-0024); must be valid now in the store's key history")
+	fs.StringVar(&pack.kmsKey, "kms-key", "", "sign generated period packs with this AWS KMS Ed25519 key instead (key ID, ARN or alias; credentials from the standard AWS chain)")
+	fs.StringVar(&pack.tsaURL, "pack-tsa-url", "", "RFC 3161 TSA that time-stamps generated packs. Default: the store's development TSA (keys/dev-tsa-*.pem) when present")
+	fs.IntVar(&pack.workers, "pack-workers", 0, fmt.Sprintf("pack jobs that run at once (default %d)", api.DefaultPackWorkers))
+	fs.IntVar(&pack.maxActive, "pack-max-jobs", 0, fmt.Sprintf("queued and running pack jobs per organisation; more is 429 (default %d)", api.DefaultMaxActiveJobs))
+	fs.Int64Var(&pack.maxBytes, "pack-max-bytes", 0, fmt.Sprintf("largest pack a job may write, in bytes (default %d)", api.DefaultMaxJobBytes))
+	fs.DurationVar(&pack.retention, "pack-retention", 0, fmt.Sprintf("how long a finished pack job and its result are kept (default %s)", api.DefaultPackJobRetention))
 	noWebApp := fs.Bool("no-web-app", false, "serve the API only, even when this binary embeds the web app")
 	behindProxy := fs.Bool("no-auth-behind-proxy", false, "allow a non-loopback --addr with no authentication, because an authenticating reverse proxy is in front")
 	showVersion := fs.Bool("version", false, "print version and exit")
@@ -180,6 +199,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--roles FILE] [--auditor-grants FILE] [--no-auth-behind-proxy] [--no-web-app] [--vendor-feed]")
 		fmt.Fprintln(stderr, "                [--audit-log FILE | --audit-dsn-env NAME] [--audit-key KEY.pem | --audit-kms-key KEY]")
 		fmt.Fprintln(stderr, "                [--alert-routes FILE] [--alert-allow-loopback-webhooks]")
+		fmt.Fprintln(stderr, "                [--pack-key KEY.pem | --kms-key KEY] [--pack-tsa-url URL] [--pack-workers N] [--pack-max-jobs N]")
+		fmt.Fprintln(stderr, "                [--pack-max-bytes N] [--pack-retention DURATION]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -275,6 +296,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	}
 	defer auditLogs.close()
 	auditLogs.apply(&opts)
+	packs, err := openPack(ctx, pack, logger)
+	if err != nil {
+		fmt.Fprintln(stderr, "emserver:", err)
+		return 2
+	}
+	packs.apply(&opts)
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		fmt.Fprintln(stderr, "emserver:", err)
@@ -328,10 +355,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 			ids[i] = o.ID
 		}
 		logger.Info("emserver listening", "addr", "http://"+bound, "auth", authMethods, "orgs", strings.Join(ids, ","),
-			"orgsFile", *orgsFile, "webApp", opts.SPA != nil, "auditLog", auditLogs.where, "auditKey", auditLogs.signerKeyID(), "version", version.Version)
+			"orgsFile", *orgsFile, "webApp", opts.SPA != nil, "auditLog", auditLogs.where, "auditKey", auditLogs.signerKeyID(),
+			"packKey", packs.keyID(), "version", version.Version)
 	} else {
 		logger.Info("emserver listening", "addr", "http://"+bound, "auth", authMethods, "roles", roles, "auditorGrants", grants,
-			"webApp", opts.SPA != nil, "store", *store, "auditLog", auditLogs.where, "auditKey", auditLogs.signerKeyID(), "version", version.Version)
+			"webApp", opts.SPA != nil, "store", *store, "auditLog", auditLogs.where, "auditKey", auditLogs.signerKeyID(),
+			"packKey", packs.keyID(), "version", version.Version)
 	}
 	if ready != nil {
 		ready <- bound
@@ -347,6 +376,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	defer cancel()
 	if err := hs.Shutdown(sctx); err != nil {
 		fmt.Fprintln(stderr, "emserver: shutdown:", err)
+		return 1
+	}
+	// Stop the pack jobs: a running job is recorded as failed (job-interrupted), as after a crash.
+	if err := srv.Close(sctx); err != nil {
+		fmt.Fprintln(stderr, "emserver: stopping pack jobs:", err)
 		return 1
 	}
 	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {

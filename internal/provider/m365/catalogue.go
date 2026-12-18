@@ -142,13 +142,15 @@ func Limitations() []reconcile.Limitation {
 			ID: "m365-mail-immutable-id-archive", Provider: Name, Rule: "ID-001", Kind: "mail.message",
 			Reason: "Immutable message IDs change when the item is moved to an archive mailbox or exported and re-imported; " +
 				"the item is still matched by its marker",
-			Source: DocImmutableID,
+			Source: DocImmutableID, AccessDate: CapsAccessDate,
+			APIPath:       `GET /users/{u}/mailFolders/{id}/messages (Prefer: IdType="ImmutableId")`,
+			FirstObserved: model.NotObserved,
 		},
 	}
 }
 
-// CapsAccessDate is when the sources of Caps were read (docs/research/02-provider-apis.md,
-// docs/providers/m365-mail.md).
+// CapsAccessDate is when the sources of Caps and Limitations were read
+// (docs/research/02-provider-apis.md, docs/providers/m365-mail.md).
 const CapsAccessDate = "2026-12-15"
 
 // Caps returns the documented Graph count caps for mail (registry entries of type cap, PRD
@@ -166,7 +168,7 @@ func Caps() []model.CountCap {
 			Description: `"Use $top to customize the page size, within the range of 1 and 1000"; further messages follow behind @odata.nextLink (paging).`,
 			Source:      DocListUserMessages, AccessDate: CapsAccessDate,
 			Unverified: "What the service does with a $top above 1000 (error, cap or ignore) is not documented; the collector never sends one.",
-			Probe:      "fixtures/probes/m365/m365-mail-cap-list-top.yaml",
+			Probe:      "fixtures/probes/m365/m365-mail-cap-list-top.yaml", FirstObserved: model.NotObserved,
 		},
 		{
 			ID: "m365-mail-delta-filter", Provider: Name, Kind: "mail.message", ContainerKind: "mail.folder",
@@ -176,7 +178,7 @@ func Caps() []model.CountCap {
 			Source:      DocDeltaMessages, AccessDate: CapsAccessDate,
 			Unverified: "That the cap is silent (no error, no signal in the response) is an inference, not a Microsoft statement. " +
 				"No collector uses delta yet, so the probe is defined but cannot run.",
-			Probe: "fixtures/probes/m365/m365-mail-cap-delta-filter.yaml",
+			Probe: "fixtures/probes/m365/m365-mail-cap-delta-filter.yaml", FirstObserved: model.NotObserved,
 		},
 		{
 			ID: "m365-mail-search", Provider: Name, Kind: "mail.message", ContainerKind: "mail.folder",
@@ -186,7 +188,7 @@ func Caps() []model.CountCap {
 			Source:      DocSearchParameter, AccessDate: CapsAccessDate,
 			Unverified: "A third-party vendor states 275 items per subfolder for Graph $search (research [V1]); the two numbers conflict " +
 				"and only a live probe can settle it. Silence is not documented. No collector uses $search yet, so the probe is defined but cannot run.",
-			Probe: "fixtures/probes/m365/m365-mail-cap-search.yaml",
+			Probe: "fixtures/probes/m365/m365-mail-cap-search.yaml", FirstObserved: model.NotObserved,
 		},
 	}
 }

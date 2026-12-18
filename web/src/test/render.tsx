@@ -26,7 +26,7 @@ export function mockApi(route: Route, delayMs = 0) {
       } as const);
     const contentType = r?.contentType ?? (status >= 400 ? "application/problem+json" : "application/json");
     if (status === 204) return new Response(null, { status, headers: r?.headers ?? {} });
-    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": contentType, ...(r?.headers ?? {}) } });
+    return new Response(JSON.stringify(body), { status, headers: { ...r?.headers, "Content-Type": contentType } });
   });
   vi.stubGlobal("fetch", fn);
   return fn;

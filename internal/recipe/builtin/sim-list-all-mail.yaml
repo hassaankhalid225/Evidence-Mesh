@@ -1,0 +1,18 @@
+# Built-in recipe (PRD F-REC-02, FR-REC-01): the simulator's paged listing, for evidence type mail.
+# Its canonical hash is pinned in internal/recipe/recipe_test.go.
+apiVersion: evidencemesh.io/v1
+kind: Recipe
+metadata:
+  name: sim-list-all
+  description: Page through every container of the simulated tenant with the listing endpoint, deleted items and edit history included, child content downloaded and hashed.
+spec:
+  provider: sim
+  evidenceType: mail
+  method: list
+  endpoint: GET /api/containers/{containerId}/items
+  pageSize: 10
+  idType: item-id
+  settleMillis: 2000
+  includeDeleted: true
+  includeHistory: true
+  downloadContent: true

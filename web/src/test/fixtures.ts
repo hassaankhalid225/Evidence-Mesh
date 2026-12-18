@@ -677,7 +677,7 @@ export function packPreview(): S["PackPreview"] {
         { name: "EM_STORE", meaning: "The run store on the machine that holds the signing key." },
         { name: "EM_PACK_DIR", meaning: "A new directory for the period pack." },
       ],
-      note: "Run the commands on a machine that holds the publisher's signing key (the server holds none).",
+      note: "To build the pack yourself instead, run the commands on a machine that holds the publisher's signing key.",
     },
     wording: "Objective test results for the listed test streams and period.",
   };

@@ -12,6 +12,8 @@ package provider
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"strings"
@@ -33,6 +35,126 @@ type Recipe struct {
 	IncludeHistory bool     `json:"includeHistory"`
 	// DownloadContent makes the collector fetch child content (attachments, versions) and hash it itself.
 	DownloadContent bool `json:"downloadContent"`
+
+	// The fields below are the rest of what PRD FR-REC-01 says a recipe declares. They are
+	// optional in the JSON (omitempty), so recipes recorded before they existed, and the plans
+	// and manifests that embed them, keep their exact canonical bytes. A recipe document
+	// (internal/recipe, schema recipe-v1.schema.json) must declare Endpoint, IDType and
+	// SettleMillis; CheckRecipe compares them with what the provider's collection method does.
+
+	// Endpoint is the official endpoint or export path the method reads, as "<HTTP method> <path
+	// template>" exactly as the provider's allow-list (PRD FR-REC-02) lists it, e.g.
+	// "GET /users/{mailbox}/mailFolders/{folderId}/messages".
+	Endpoint string `json:"endpoint,omitempty"`
+	// IDType is the identifier the method returns items under, e.g. "ImmutableId" (Microsoft
+	// Graph, requested with Prefer: IdType="ImmutableId"), as the provider's MethodSpec names it.
+	IDType string `json:"idType,omitempty"`
+	// Query is a provider query that narrows the listing (Graph $filter or $search, Gmail q).
+	// Empty: none. No collection method of this build supports one yet (CheckRecipe refuses a
+	// non-empty query): the reconciliation would have to restrict the ground truth to the query's
+	// documented semantics first.
+	Query string `json:"query,omitempty"`
+	// DateRange narrows the listing to items whose provider timestamp is in the range. Nil: no date
+	// restriction. Like Query, no collection method of this build supports one yet.
+	DateRange *DateRange `json:"dateRange,omitempty"`
+	// SettleMillis is the expected settle time in milliseconds: how long after seeding the
+	// provider may take before every seeded item is readable. It must equal the provider's
+	// pre-registered seed settle window (plan.seedSettle.windowMillis, PRD FR-SEED-02) when the
+	// provider declares one, and 0 when it declares none.
+	SettleMillis int64 `json:"settleMillis,omitempty"`
+}
+
+// DateRange bounds the provider timestamps of the items a recipe asks for: RFC 3339 UTC times,
+// inclusive; an empty bound is open.
+type DateRange struct {
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
+}
+
+// MethodSpec describes one collection method of a provider (Recipe.Method): what a recipe that
+// names it must declare (PRD FR-REC-01). Providers list theirs with Methods().
+type MethodSpec struct {
+	Method string `json:"method"`
+	// Endpoint is the official endpoint or export path the method lists items with, as
+	// "<HTTP method> <path template>"; it must be a collect entry of the provider's allow-list.
+	Endpoint string `json:"endpoint"`
+	// IDType names the identifier the method returns items under.
+	IDType string `json:"idType"`
+	// MaxPageSize is the documented maximum page size; 0 = the method does not page (an export),
+	// and a recipe must then request page size 0.
+	MaxPageSize int `json:"maxPageSize"`
+	// Doc is the documentation the endpoint, ID type and page-size bound come from.
+	Doc string `json:"doc"`
+}
+
+// MethodDescriber is implemented by providers that declare their collection methods.
+type MethodDescriber interface {
+	Methods() []MethodSpec
+}
+
+// CheckRecipe reports why recipe r cannot be run with the collection methods ms of its provider
+// and the provider's seed settle window settle (nil: none declared), or nil. Endpoint and IDType
+// are compared only when the recipe declares them (recipes built in code may leave them empty; a
+// recipe document must declare both); SettleMillis likewise, except that a recipe that declares
+// one for a provider without a settle window is refused. A query or a date range is always
+// refused: no method supports one yet (Recipe.Query).
+func CheckRecipe(r Recipe, ms []MethodSpec, settle *SeedSettle) error {
+	var why []string
+	var spec *MethodSpec
+	for i := range ms {
+		if ms[i].Method == r.Method {
+			spec = &ms[i]
+		}
+	}
+	if spec == nil {
+		names := make([]string, 0, len(ms))
+		for _, m := range ms {
+			names = append(names, m.Method)
+		}
+		why = append(why, fmt.Sprintf("method %q is not a collection method of provider %q (%s)", r.Method, r.Provider, strings.Join(names, ", ")))
+	} else {
+		if r.Endpoint != "" && r.Endpoint != spec.Endpoint {
+			why = append(why, fmt.Sprintf("endpoint %q is not the one method %q reads (%q)", r.Endpoint, r.Method, spec.Endpoint))
+		}
+		if r.IDType != "" && r.IDType != spec.IDType {
+			why = append(why, fmt.Sprintf("idType %q is not the one method %q returns (%q)", r.IDType, r.Method, spec.IDType))
+		}
+		switch {
+		case spec.MaxPageSize == 0 && r.PageSize != 0:
+			why = append(why, fmt.Sprintf("method %q does not page: pageSize must be 0, got %d", r.Method, r.PageSize))
+		case spec.MaxPageSize > 0 && (r.PageSize < 1 || r.PageSize > spec.MaxPageSize):
+			why = append(why, fmt.Sprintf("pageSize must be 1..%d (documented maximum of method %q), got %d", spec.MaxPageSize, r.Method, r.PageSize))
+		}
+	}
+	if r.Query != "" {
+		why = append(why, "a query is not supported by any collection method of this build (the ground truth would have to be restricted to its semantics first)")
+	}
+	if r.DateRange != nil {
+		why = append(why, "a date range is not supported by any collection method of this build (the ground truth would have to be restricted to it first)")
+	}
+	switch {
+	case r.SettleMillis < 0:
+		why = append(why, fmt.Sprintf("settleMillis must not be negative, got %d", r.SettleMillis))
+	case r.SettleMillis > 0 && settle == nil:
+		why = append(why, fmt.Sprintf("settleMillis %d, but provider %q declares no seed settle window", r.SettleMillis, r.Provider))
+	case r.SettleMillis > 0 && r.SettleMillis != settle.WindowMillis:
+		why = append(why, fmt.Sprintf("settleMillis %d is not the provider's seed settle window (%d ms)", r.SettleMillis, settle.WindowMillis))
+	}
+	if len(why) > 0 {
+		return fmt.Errorf("provider: recipe %q: %s", r.Name, strings.Join(why, "; "))
+	}
+	return nil
+}
+
+// PageTokenHash returns the lowercase hex SHA-256 of an opaque page token (a cursor, a page token
+// or a Graph @odata.nextLink) exactly as sent, for request rows (RequestRecord.PageTokenHash,
+// PRD FR-REC-03), or "" for no token.
+func PageTokenHash(token string) string {
+	if token == "" {
+		return ""
+	}
+	s := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(s[:])
 }
 
 // SeedLogEntry records one seeding call (for the ground-truth manifest).
@@ -82,6 +204,16 @@ type RequestRecord struct {
 	// Headers holds allow-listed response headers (SafeResponseHeaders). Request headers are
 	// never recorded, so credentials cannot leak into a pack.
 	Headers map[string]string `json:"headers,omitempty"`
+	// PageTokenHash is PageTokenHash of the opaque page token the request sent to continue a
+	// listing (PRD FR-REC-03): the cursor, page token or Graph @odata.nextLink that the previous
+	// page's response returned. Omitted for a request that sent none (a first page, a read by ID).
+	// The hash, not the token, is the request row's link to the response that issued it; the
+	// token itself is in that earlier response's raw capture.
+	PageTokenHash string `json:"pageTokenHash,omitempty"`
+	// APIVersion is the provider API version of the request when it is known from the request
+	// path (Graph "v1.0", Gmail "v1") or from a response header (the simulator's
+	// X-Sim-Api-Version). Omitted when the API has none (Slack Web API) or it is not known.
+	APIVersion string `json:"apiVersion,omitempty"`
 }
 
 // safeHeaderPrefixes are response headers worth keeping as evidence: content metadata, request

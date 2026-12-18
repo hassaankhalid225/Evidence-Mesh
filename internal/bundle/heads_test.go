@@ -81,8 +81,10 @@ func TestRebuiltLedgerFailsPublishedHead(t *testing.T) {
 	}
 	dir, _ := e.Build(t, bundletest.T0.Add(-time.Hour), bundletest.T0.Add(4*time.Hour))
 	rep := bundle.Verify(dir, e.Strict())
-	if !rep.OK {
-		t.Fatalf("rebuilt pack should pass P01–P09 on its own:\n%s", rep.Text())
+	// P01–P09 pass on their own; P13 fails, because later runs' signed manifests name the removed
+	// runs as their stream's previous run (rs-1.7.0).
+	if f := failedChecks(rep); len(f) != 1 || f[0] != "P13" {
+		t.Fatalf("rebuilt pack should pass P01–P09 on its own and fail only P13:\n%s", rep.Text())
 	}
 	data, _ := os.ReadFile(heads)
 	rep.CheckPublishedHeads(dir, data, e.Strict())
