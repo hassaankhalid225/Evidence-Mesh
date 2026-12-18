@@ -73,11 +73,16 @@ type packRefusal struct{ detail string }
 
 func (e *packRefusal) Error() string { return e.detail }
 
-// readPack reads every file of the pack directory once, through an os.Root so that nothing outside
-// the directory can be opened. Only regular files at paths of the pack layout are accepted: a
+// readPack reads every file of a run's pack directory once (readTree with the run pack layout).
+func readPack(dir string, maxBytes int64) ([]packFile, error) {
+	return readTree(dir, maxBytes, evidence.PackPathAllowed)
+}
+
+// readTree reads every file of the pack directory once, through an os.Root so that nothing outside
+// the directory can be opened. Only regular files at paths the layout allows are accepted: a
 // symbolic link, a device, a socket or any other file is a refusal, not something to skip, because
 // the archive must hold exactly the pack. The result is sorted by path.
-func readPack(dir string, maxBytes int64) ([]packFile, error) {
+func readTree(dir string, maxBytes int64, allowed func(string) bool) ([]packFile, error) {
 	st, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, &packRefusal{"the ledger records this run but its pack is missing from the store"}
@@ -107,7 +112,7 @@ func readPack(dir string, maxBytes int64) ([]packFile, error) {
 		if !d.Type().IsRegular() {
 			return &packRefusal{fmt.Sprintf("the pack holds %s, which is not a regular file; it is not served", rel)}
 		}
-		if !evidence.PackPathAllowed(rel) {
+		if !allowed(rel) {
 			return &packRefusal{fmt.Sprintf("the pack holds %s, which is not part of the evidence pack layout; it is not served", rel)}
 		}
 		if len(files) == maxPackEntries {

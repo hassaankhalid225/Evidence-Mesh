@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -102,6 +103,8 @@ func newServer(t *testing.T, root string, opts Options) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Stop pack jobs and release the store's jobs lock (ADR-0024) when the test ends.
+	t.Cleanup(func() { _ = s.Close(context.Background()) })
 	return s
 }
 

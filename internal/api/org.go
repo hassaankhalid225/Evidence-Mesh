@@ -83,6 +83,8 @@ type orgServer struct {
 	creds    orgCreds
 	mux      *http.ServeMux
 	audit    *auditlog.Log // this organisation's audit log, and no other's (ADR-0021)
+	jobs     *orgJobs      // this organisation's pack jobs, in its own store (ADR-0024)
+	runner   *jobRunner    // the server's worker pool
 
 	mu    sync.Mutex
 	cache *snapshot // last verified ledger, keyed by the SHA-256 of the file bytes
@@ -113,7 +115,8 @@ func newOrgServer(oo OrgOptions, opts Options, multi, authOn bool, verify chan s
 	opts.TrustedKeysPEM, opts.TSARootsPEM, opts.KeyHistory, opts.WatchDir = oo.TrustedKeysPEM, oo.TSARootsPEM, oo.KeyHistory, oo.WatchDir
 	opts.APITokensFile, opts.RolesFile, opts.AuditorGrantsFile = oo.APITokensFile, oo.RolesFile, oo.AuditorGrantsFile
 	o := &orgServer{id: oo.ID, name: oo.Name, multi: multi, authOn: authOn, store: bundle.Store{Root: filepath.Clean(oo.Store)},
-		opts: opts, log: opts.Logger, verify: verify, audit: oo.AuditLog}
+		opts: opts, log: opts.Logger, verify: verify, audit: oo.AuditLog,
+		jobs: &orgJobs{dir: filepath.Join(filepath.Clean(oo.Store), DirStoreJobs)}}
 	if o.audit == nil {
 		o.audit = memoryAuditLog(oo.ID)
 	}
