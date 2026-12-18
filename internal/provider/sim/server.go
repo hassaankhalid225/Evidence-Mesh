@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -97,10 +98,15 @@ type Server struct {
 	conts   map[string]*container
 	items   map[string]*item
 	blobs   map[string][]byte
+	// namespace is the seed namespace new containers get (SetNamespace); namespaces lists every
+	// namespace used, in the order each was first used (snapshot.go, PRD F-SEED-07).
+	namespace  string
+	namespaces []string
 }
 
 type container struct {
 	ID, Name, Kind string
+	Namespace      string   // seed namespace the container was created in (SetNamespace)
 	order          []string // item IDs in creation order
 	created        int      // items ever created in this container
 }
@@ -250,8 +256,11 @@ func (s *Server) createContainer(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	c := &container{ID: s.newID("c"), Name: req.Name, Kind: req.Kind}
+	c := &container{ID: s.newID("c"), Name: req.Name, Kind: req.Kind, Namespace: s.namespace}
 	s.conts[c.ID] = c
+	if c.Namespace != "" && !slices.Contains(s.namespaces, c.Namespace) {
+		s.namespaces = append(s.namespaces, c.Namespace)
+	}
 	s.tick()
 	_ = json.NewEncoder(w).Encode(map[string]string{"id": c.ID})
 }
