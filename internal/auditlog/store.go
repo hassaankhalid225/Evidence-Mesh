@@ -132,5 +132,9 @@ func cloneEntry(e Entry) Entry {
 		}
 		e.Resources = r
 	}
+	if e.Change != nil {
+		c := *e.Change
+		e.Change = &c
+	}
 	return e
 }
