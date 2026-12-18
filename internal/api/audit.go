@@ -68,6 +68,7 @@ type auditRecord struct {
 	subject, email string
 	authMethod     string
 	outcome        string // overrides the outcome derived from the status
+	reason         string // a refused or failed sign-in's reason category (ADR-0025)
 	authOrg        *orgServer
 }
 
@@ -172,6 +173,7 @@ func (rec *auditRecord) entry(status int) auditlog.Entry {
 	if rec.outcome != "" {
 		e.Outcome = rec.outcome
 	}
+	e.Reason = rec.reason
 	return e
 }
 

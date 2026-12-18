@@ -40,16 +40,26 @@ the authentication flags below, `--no-web-app`, `--version`. SIGINT/SIGTERM shut
 | `--oidc-client-secret-env NAME` | Environment variable holding the client secret (default `EVIDENCEMESH_OIDC_CLIENT_SECRET`). The secret is never a flag value and never logged. |
 | `--oidc-allow-email E` | Allow this email (exact, ASCII case-insensitive, needs `email_verified: true`). Repeatable. |
 | `--oidc-allow-domain D` | Allow emails whose domain (after the last `@`) is exactly `D` (needs `email_verified: true`; subdomains do not match). Repeatable. |
-| `--oidc-allow-subject S` | Allow this `sub` claim, exactly. Repeatable. Use this for Microsoft Entra ID, whose tokens normally carry no `email_verified`. |
+| `--oidc-allow-subject S` | Allow this `sub` claim, exactly. Repeatable. Use this for Microsoft Entra ID, whose tokens normally carry no `email_verified`. A value starting with `saml:` is refused: that prefix names SAML sign-ins (ADR-0025 §5), and an OIDC sign-in whose `sub` starts with `saml:` is refused (403). |
 | `--api-tokens FILE` | Enable `Authorization: Bearer emt_…`. The file is JSON Lines `{"name","sha256","created","expires","scopes"}` written by `emctl tokens` (`expires` and `scopes` optional; a line without `scopes` has `read`, ADR-0013); it is re-read when it changes. |
-| `--roles FILE` | Give signed-in people their roles (ADR-0013): strict JSON `{"version":1,"people":[{"subject"|"email","role"}]}`, re-read when it changes. Needs `--oidc-issuer`. Without it every allowed person has `read`. See "Authorisation" below. |
+| `--roles FILE` | Give signed-in people their roles (ADR-0013): strict JSON `{"version":1,"people":[{"subject"|"email","role"}]}`, re-read when it changes. Needs `--oidc-issuer` or `--saml-idp-metadata`. Without it every OIDC-allowed person has `read`; SAML requires it. See "Authorisation" below. |
+| `--saml-idp-metadata FILE\|URL` | SAML 2.0 sign-in (ADR-0025): the identity provider's metadata, a file or an https URL (http on loopback only) fetched once at start. Enables `/auth/saml/*`. Needs `--roles` (or `--orgs` with roles files): a person may sign in only when a roles file names them. |
+| `--saml-acs-url URL` | This server's assertion consumer service URL as the IdP reaches it; path exactly `/auth/saml/acs`; https unless loopback. |
+| `--saml-entity-id ID` | This SP's entity ID (the audience of every assertion). Default: the ACS URL's origin + `/auth/saml/metadata`. |
+| `--saml-sp-key KEY.pem`, `--saml-sp-cert CERT.pem` | RSA key (≥ 2048 bits, PKCS #1 or #8) that signs AuthnRequests, and its certificate (published in the SP metadata). The key is never logged; a key file readable by others is warned about. |
+| `--saml-email-attribute NAME` | The assertion attribute holding the person's email (for `email` entries of the roles file); trusted as verified, so name an attribute only the IdP's administrators control. |
+| `--saml-name-attribute NAME` | The attribute holding the display name (optional; shown by `/me`). |
 | `--auditor-grants FILE` | Enable External Auditor grants (ADR-0013 §4): JSON Lines `{"name","subject"|"email"|"sha256","runs","created","expires","revoked"}` written by `emctl grants`, re-read when it changes. Enables `Authorization: Bearer ema_…` grant tokens without OIDC; a grant held by a person needs `--roles` to give them `External Auditor`. See "External Auditor grants" below. |
 | `--no-auth-behind-proxy` | Allow a non-loopback `--addr` with no authentication because an authenticating reverse proxy is in front. |
+| `--trusted-proxy ADDR\|CIDR` | A reverse proxy whose `X-Forwarded-For` is believed, for the sign-in start limits only (ADR-0025 §9): when the TCP peer is a trusted proxy, the client is the rightmost `X-Forwarded-For` entry that is not itself trusted. Repeatable; an address is a /32 or /128. Without it the client is the TCP peer, so behind a proxy every client shares one limit. The audit log still records the TCP peer. |
 
 Rules checked at start (exit 2 on failure): OIDC needs a client ID, a redirect URL, a non-empty
 secret variable and **at least one allow rule** (there is no "any signed-in user" default); a
 malformed token file, a duplicate name or a duplicate hash is refused; a malformed or missing roles
-file, or `--roles` without `--oidc-issuer`, is refused; a malformed or missing grants file is
+file, or `--roles` without `--oidc-issuer` or `--saml-idp-metadata`, is refused; SAML needs the
+ACS URL, the SP key and certificate, IdP metadata with an RSA ≥ 2048 signing certificate and an
+HTTP-Redirect SSO endpoint, and a roles file; `--saml-*` flags without `--saml-idp-metadata` are
+refused; a malformed or missing grants file is
 refused; a **non-loopback `--addr`
 with no authentication is refused** unless `--no-auth-behind-proxy` is given (which cannot be
 combined with an auth method). OIDC discovery is tried at start; a failure is logged and retried
@@ -77,7 +87,9 @@ looks like a file (it has an extension) is a 404 problem, never the HTML shell. 
 carry their own CSP (`default-src 'self'`, no inline script or style, no framing, no form
 posts); hashed files under `/assets/` are cached for a year, everything else is `no-store`. The
 app's files hold no data, so they are served without authentication; every API call it makes is
-authenticated as usual, and a 401 sends the browser to `/auth/login`. `--no-web-app` serves the
+authenticated as usual, and a 401 sends the browser to the app's sign-in page `/sign-in`, which
+lists the server's sign-in methods (`GET /api/v1/auth/methods`) and links to `/auth/login` (OIDC)
+or `/auth/saml/login` (SAML) with the page to return to. `--no-web-app` serves the
 API only. A plain `go build` has no web app and needs no Node toolchain.
 
 ## Authorisation (ADR-0013)
@@ -87,7 +99,7 @@ after authentication and before the handler. `api.New` refuses a route without a
 
 | Route | Permission |
 |---|---|
-| `GET /api/v1/health`, `GET /api/v1/openapi.yaml`, `/auth/*`, web app files | public |
+| `GET /api/v1/health`, `GET /api/v1/openapi.yaml`, `GET /api/v1/auth/methods`, `/auth/*`, web app files | public |
 | `GET /api/v1/me` | any authenticated caller |
 | `GET /api/v1/alerts/deliveries` | `alerts:admin` |
 | `GET /api/v1/audit`, `GET /api/v1/audit/export` | `audit:read` |
@@ -238,14 +250,18 @@ public launch**.
   organisation, who (`authMethod` session/token/grant/none, `subject`, `email`, `role`), what
   (`action` such as `run.read`, `audit.export`, `auth.sign-in`; `method`; the route template;
   `resources`, the run ID in the path), from where (the peer address the server saw, and a
-  truncated, sanitised User-Agent), the result (`status`, `outcome`) and the request ID.
+  truncated, sanitised User-Agent), the result (`status`, `outcome`, and for a refused or failed
+  SAML sign-in `reason`, a category such as `signature`, `audience` or `replay`, ADR-0025) and the
+  request ID. `reason` is omitted when empty, so entries written before it existed keep their
+  canonical form.
 - **Never recorded:** request bodies, query strings, headers other than the sanitised
   User-Agent, cookies, tokens, codes or secrets. A filter in a query string is therefore not in
   the entry; the route and the outcome are.
 - **What is recorded:** every API request, refused ones included (401 with the route and run
   ID, 403, 400, 404/405 as `not-found`, 429, the Host check's 403 as `request.host-refused`),
-  sign-in (`auth.sign-in`: `ok`, `refused` by the allow-list or roles, `failed`), the start of a
-  sign-in (`auth.login`) and sign-out. Not recorded: `GET /api/v1/health` and the web app's
+  sign-in (`auth.sign-in`: `ok`, `refused` by the allow-list or roles, `failed`), SAML sign-in
+  (`auth.saml-sign-in`, the same outcomes with `reason`), the start of a sign-in (`auth.login`,
+  `auth.saml-login`) and sign-out. Not recorded: `GET /api/v1/health` and the web app's
   static files.
 - **Outcomes:** `ok`, `unauthenticated`, `denied`, `not-found`, `rate-limited`,
   `client-error`, `error`, `started`, `refused`, `failed`.
@@ -300,6 +316,7 @@ Auditor grant made with `--audit-log`. API tokens cannot have it.
 | Method and path | What it returns |
 |---|---|
 | `GET /api/v1/health` | `{status, version, api}`. Does not read the store. |
+| `GET /api/v1/auth/methods` | Public: how people sign in here, `{methods: [{method: "oidc"\|"saml", loginPath, entityId?, metadataUrl?, acsUrl?}]}` (empty with no sign-in for people). The SAML entry carries the SP entity ID, metadata URL and ACS URL, all public in the SP metadata anyway. The web app's sign-in page and Settings read it (ADR-0025). |
 | `GET /api/v1/openapi.yaml` | The OpenAPI document (`application/yaml`). |
 | `GET /api/v1/me` | The caller: `{method: "session", subject, email?, name?, expiresAt, role?, permissions, grants?}` for a signed-in person (`role` from the roles file; `grants` for an External Auditor on a server with a grants file), `{method: "token", subject: "token:<name>", tokenName, scopes, permissions}` for an API token, `{method: "grant", subject: "grant:<name>", grantName, expiresAt, grants, permissions: []}` for an External Auditor grant token, `{method: "none", permissions: ["read", "feed:read"]}` when the server has no authentication configured. Each `grants` entry is `{name, runs, expiresAt}`. Needs no permission, so a caller refused elsewhere can see why. |
 | `GET /api/v1/streams` | Per stream: run count, PASS/WARN/FAIL/INCONCLUSIVE counts (SEED_INCOMPLETE runs are counted as inconclusive), first run time, last run (ID, time, verdict), last PASS run (`lastPass`, null when the stream never passed), open drift issues, gap slots. Sorted by stream. |
@@ -335,13 +352,17 @@ Auditor grant made with `--audit-log`. API tokens cannot have it.
 | `GET /api/v1/feed.atom` | The Atom drift feed (`application/atom+xml`): confirmed, flaky and resolved drift events from the verified ledger, with recorded links, plus provider drift candidates when `--watch-dir` is set. With `--public-url` and the web app served, each drift item links to its issue page (FR-ALR-02). Deterministic: the same bytes for the same inputs. Needs `feed:read`. |
 | `GET /api/v1/vendor-feed.json?provider=&suspected=&limit=` | The vendor feed **product preview** (F-FEED-03): per drift issue, the signature and rule, transitions, runs and findings, affected items before/after, configuration comparison, change links, reproduction fixture and the signed manifests (DSSE) of the baseline, first-seen and last-seen runs. Only with `--vendor-feed` (404 otherwise; single store only); needs `feed:vendor`. Suspected issues only with `suspected=true`; `limit` 1–50, default 10. `docs/architecture/FEEDS.md` §4. |
 
-Sign-in routes (browser flow, not part of the JSON contract in `openapi.yaml`; only with
-`--oidc-issuer`):
+Sign-in routes (browser flow, not part of the JSON contract in `openapi.yaml`; the first two only
+with `--oidc-issuer`, the `/auth/saml/*` ones only with `--saml-idp-metadata`, sign-out with
+either):
 
 | Method and path | What it does |
 |---|---|
-| `GET /auth/login?next=/path` | Starts the authorization code flow (PKCE S256, state, nonce kept server-side) and redirects (302) to the identity provider. Sets the short-lived `__Host-em_login` cookie that binds the flow to this browser. `next` must be a local path, else `/`. At most 1000 sign-ins in progress (503 `busy`); 503 `idp-unavailable` if discovery fails. With `--orgs` it also accepts `org=<id>` (at most once; a malformed ID is 400): the organisation the session should bind to (see "Organisations"). A single-store server answers `org` with 400. |
+| `GET /auth/login?next=/path` | Starts the authorization code flow (PKCE S256, state, nonce kept server-side) and redirects (302) to the identity provider. Sets the short-lived `__Host-em_login` cookie that binds the flow to this browser. `next` must be a local path, else `/`. At most 1000 sign-ins in progress (503 `busy`); per client (the TCP peer, IPv6 by /64, or the `X-Forwarded-For` address behind a `--trusted-proxy`) at most 20 starts at once then one every 3 s, and at most 50 sign-ins in progress, OIDC and SAML together (429 `rate-limited` with `Retry-After`); 503 `idp-unavailable` if discovery fails. With `--orgs` it also accepts `org=<id>` (at most once; a malformed ID is 400): the organisation the session should bind to (see "Organisations"). A single-store server answers `org` with 400. |
 | `GET /auth/callback` | Checks state (single use, ≤ 10 min, bound to the browser) and `iss`, redeems the code, validates the ID token and the allow-list, starts a session and redirects (303) to `next`. With `--orgs` it binds the session to an organisation that names the person, or answers "Not allowed". Failures render a fixed HTML page: 403 "Not allowed" for the allow-list (and, with `--orgs`, for no matching organisation), 400/502 "Sign-in failed" otherwise. Reasons go to the server log only. |
+| `GET /auth/saml/metadata` | The SP metadata (`application/samlmetadata+xml`): entity ID, `AuthnRequestsSigned` and `WantAssertionsSigned` true, the signing certificate, the HTTP-POST ACS. Deterministic. No query. |
+| `GET /auth/saml/login?next=/path` | SP-initiated SAML sign-in (ADR-0025): a signed AuthnRequest (RSA-SHA256, HTTP-Redirect binding) and a 302 to the IdP. Sets `__Host-em_saml` (Secure, HttpOnly, SameSite=None, 10 min): a random value that maps, server-side and once, to the request ID, `next` and `org`. `next` and `org` as for `/auth/login`. At most 1000 SAML sign-ins in progress (503 `busy`); the per-client limits of `/auth/login`, shared with it (429 `rate-limited`). |
+| `POST /auth/saml/acs` | The IdP's HTTP-POST of `SAMLResponse` (form, ≤ 512 KiB). Takes this browser's pending sign-in (single use, ≤ 10 min) and checks the Response: the assertion signed by an IdP metadata certificate (always required), structure (one assertion; signature wrapping refused), issuer, audience, recipient, destination, `InResponseTo` = the pending request ID, times (2 min skew), replay. Then the roles file (and with `--orgs` the organisation) must name `saml:<NameID>` or the email attribute; starts a session and redirects (303) to `next`. Failures: 400 "Sign-in failed" (or 415 for a body that is not a form), 403 "Not allowed"; the reason category goes to the audit entry (`reason`) and the log, never the assertion. IdP-initiated (unsolicited) responses are refused (`no-request`). |
 | `POST /auth/logout` | Needs an `Origin` header naming this server (the redirect URL's origin or an allowed Host); otherwise 403 `origin-not-allowed`. Ends the session, clears the cookie, answers 204. Does not sign out of the identity provider. |
 
 Every ledger-backed response carries a `ledger` object (`verified: true`, entry count, head hash,
@@ -477,7 +498,8 @@ under `https://evidencemesh.io/problems/` (the same convention as the schema IDs
 | 503 | `heads-unverified` | A line of `<store>/heads.jsonl` does not verify. A head that verifies but is missing from the ledger is not an error; it is reported as data. |
 | 503 | `fixture-registry-unverified` | `<store>/fixtures.jsonl` does not read as valid entries with unique (name, version). Nothing of it is served; the detail names neither the path nor an entry (the reason is in the server log). |
 | 503 | `watch-log-unverified` | The change watcher's change or link log does not verify. No entries are served. |
-| 503 | `busy` | The client went away while waiting for a verification slot; or too many sign-ins in progress or sessions active. |
+| 429 | `rate-limited` | `GET /auth/login` or `GET /auth/saml/login`: too many sign-in starts, or sign-ins in progress, from one client (ADR-0025 §9). Sent with `Retry-After` (seconds). |
+| 503 | `busy` | The client went away while waiting for a verification slot; or too many sign-ins in progress, clients starting sign-ins (more than 10 000 tracked), or sessions active. |
 | 503 | `idp-unavailable` | `GET /auth/login` could not fetch the identity provider's discovery document. |
 | 500 | `internal` | Unexpected error (details only in the server log). |
 

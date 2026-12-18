@@ -192,3 +192,16 @@ func flipByte(t *testing.T, path string, needle string) {
 		t.Fatal(err)
 	}
 }
+
+// getFrom is get with the request's TCP peer address set (sign-in start limits count per client).
+func getFrom(t *testing.T, s *Server, target, remoteAddr string, hdr ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.RemoteAddr = remoteAddr
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Add(hdr[i], hdr[i+1])
+	}
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	return rec
+}
