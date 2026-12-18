@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hassaankhalid225/evidence-mesh/internal/auditlog"
 	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 	"github.com/hassaankhalid225/evidence-mesh/internal/grant"
 	"github.com/hassaankhalid225/evidence-mesh/internal/oidc"
@@ -332,7 +333,9 @@ func (s *Server) authenticateGrant(r *http.Request, tok string) (*orgServer, *id
 		s.log.Warn("auditor grant token rejected", "reason", reason, "path", r.URL.Path)
 		return nil, nil, unauthenticated("the bearer token is not valid")
 	}
-	return o, &identity{org: o.id, method: "grant", subject: "grant:" + g.Name, expiresAt: g.ExpiresAt(), grants: []grant.Grant{g}}, nil
+	id := &identity{org: o.id, method: "grant", subject: "grant:" + g.Name, expiresAt: g.ExpiresAt(), grants: []grant.Grant{g}}
+	o.resolvePermissions(id)
+	return o, id, nil
 }
 
 func (s *Server) authHint() string {
@@ -479,8 +482,12 @@ func (s *Server) takePending(state string) *pendingLogin {
 // and starts a session with a fresh ID.
 func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem {
 	// fail ends the flow with a fixed page; the reason goes to the log only.
+	rec := auditFrom(r.Context()) // the sign-in's audit entry (ADR-0021)
 	fail := func(status int, reason string, attrs ...any) {
 		s.log.Warn("sign-in failed", append([]any{"reason", reason}, attrs...)...)
+		if rec != nil {
+			rec.outcome = auditlog.OutcomeFailed
+		}
 		clearCookie(w, loginCookie)
 		writePage(w, status, "Sign-in failed", "Sign-in did not complete. Please start again.", true)
 	}
@@ -540,8 +547,15 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 		fail(http.StatusBadRequest, "ID token rejected", "err", err)
 		return nil
 	}
+	if rec != nil {
+		// Who tried to sign in, for the entries below (refused or succeeded).
+		rec.authMethod, rec.subject, rec.email = auditlog.AuthNone, claims.Subject, claims.Email
+	}
 	rule, refusal := s.auth.allow.match(claims)
 	if rule == "" {
+		if rec != nil {
+			rec.outcome = auditlog.OutcomeRefused
+		}
 		s.log.Warn("sign-in refused", "reason", refusal, "subject", claims.Subject, "email", claims.Email)
 		clearCookie(w, loginCookie)
 		writePage(w, http.StatusForbidden, "Not allowed", "This account is not allowed to use this EvidenceMesh server. Ask its operator for access.", false)
@@ -551,6 +565,9 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 	// one asked for, or the first, whose roles file names the person.
 	org := s.sessionOrg(claims.Subject, claims.Email, claims.EmailVerified, pending.org)
 	if org == "" {
+		if rec != nil {
+			rec.outcome = auditlog.OutcomeRefused
+		}
 		s.log.Warn("sign-in refused", "reason", "no organisation's roles file names this person, or not the one asked for",
 			"subject", claims.Subject, "email", claims.Email, "requestedOrg", pending.org)
 		clearCookie(w, loginCookie)
@@ -586,6 +603,10 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 	a.sessions[key] = &session{org: org, subject: claims.Subject, email: claims.Email, emailVerified: claims.EmailVerified, name: claims.Name, created: now, lastSeen: now}
 	a.mu.Unlock()
 	s.log.Info("sign-in succeeded", "subject", claims.Subject, "email", claims.Email, "rule", rule, "org", org)
+	if rec != nil {
+		// Recorded in the organisation's log: the session belongs to it from now on.
+		rec.authMethod, rec.authOrg = auditlog.AuthSession, s.byID[org]
+	}
 	clearCookie(w, loginCookie)
 	setCookie(w, SessionCookie, id, SessionAbsoluteTimeout)
 	w.Header().Set("Location", pending.next)
@@ -611,6 +632,9 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) *Problem {
 			a.mu.Unlock()
 			if ss != nil {
 				s.log.Info("signed out", "subject", ss.subject)
+				if rec := auditFrom(r.Context()); rec != nil {
+					rec.authMethod, rec.subject, rec.email, rec.authOrg = auditlog.AuthSession, ss.subject, ss.email, s.byID[ss.org]
+				}
 			}
 		}
 	}
@@ -636,7 +660,7 @@ func (s *orgServer) handleMe(w http.ResponseWriter, r *http.Request) *Problem {
 		// Only the caller's own active grants: what it may read, and until when.
 		gs := []MeGrant{}
 		for _, g := range id.grants {
-			gs = append(gs, MeGrant{Name: g.Name, Runs: append([]string{}, g.Runs...), ExpiresAt: g.Expires})
+			gs = append(gs, MeGrant{Name: g.Name, Runs: append([]string{}, g.Runs...), AuditLog: g.AuditLog, ExpiresAt: g.Expires})
 		}
 		out.Grants = &gs
 		if id.method == "grant" {

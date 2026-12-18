@@ -399,11 +399,11 @@ func TestMemoryFull(t *testing.T) {
 func TestSanitize(t *testing.T) {
 	for in, want := range map[string]string{
 		"Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0": "Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0",
-		"curl/8.5 emt_" + strings.Repeat("a", 43):        "curl/8.5 [redacted]",
-		"x ema_short":                                    "x [redacted]",
-		"Bearer abc.def":                                 "[redacted]",
-		"tab\there\nnewline é":                           "tab?here?newline ??",
-		strings.Repeat("Z", 40):                          "[redacted]",
+		"curl/8.5 emt_" + strings.Repeat("a", 43):      "curl/8.5 [redacted]",
+		"x ema_short":           "x [redacted]",
+		"Bearer abc.def":        "[redacted]",
+		"tab\there\nnewline é":  "tab?here?newline ??",
+		strings.Repeat("Z", 40): "[redacted]",
 	} {
 		if got := auditlog.SanitizeUserAgent(in); got != want {
 			t.Errorf("SanitizeUserAgent(%q) = %q, want %q", in, got, want)

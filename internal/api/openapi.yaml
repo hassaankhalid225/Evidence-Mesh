@@ -22,8 +22,9 @@ info:
     should navigate to `/auth/login?next=<current path>`.
 
     **Authorisation (ADR-0013).** Every operation needs a permission. All operations here except
-    `health`, `openapi.yaml`, `me` and the alert delivery history need `read`; `me` needs only an
-    authenticated caller; `GET /api/v1/alerts/deliveries` needs `alerts:admin`. An
+    `health`, `openapi.yaml`, `me`, the alert delivery history and the audit log need `read`;
+    `me` needs only an authenticated caller; `GET /api/v1/alerts/deliveries` needs
+    `alerts:admin`; `GET /api/v1/audit` and `/api/v1/audit/export` need `audit:read`. An
     API token has the permissions of its scopes (`read`, `pack:generate`, `alerts:admin`; a
     token created before scopes existed has `read`). A signed-in person has the permissions of
     their role in the server's roles file (`emserver --roles`), after the PRD's RBAC matrix
@@ -41,7 +42,14 @@ info:
     `getRun`, `getRunReport`, `getRunReportPDF` and `getRunPack`, and only for a `runId` the
     grant names. Every other operation, and every other run, answers `403`. An expired or revoked
     grant token answers `401`; a signed-in auditor whose grants expired gets `403`. Expiry is
-    checked on every request. `GET /api/v1/me` lists the caller's active grants.
+    checked on every request. `GET /api/v1/me` lists the caller's active grants. A grant made
+    with `emctl grants new --audit-log` also gives `audit:read` (the organisation's audit log).
+
+    **Audit log (ADR-0021).** Every request (refused ones included, except the health check),
+    sign-in and sign-out is recorded in the organisation's tamper-evident audit log: who, what,
+    when, from where and the result, never a body, query string, cookie or token. A request
+    other than `GET`/`HEAD`, and every audit log request, is recorded before it is served and is
+    refused with `503 audit-unavailable` when it cannot be recorded.
 
     **Other protections.** The server checks the `Host` header against an allow-list
     (DNS-rebinding protection), sends no CORS headers, and sets `Content-Security-Policy`,
@@ -100,6 +108,7 @@ tags:
   - name: watch
   - name: alerts
   - name: fixtures
+  - name: audit
 paths:
   /api/v1/health:
     get:
@@ -1139,6 +1148,94 @@ paths:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/audit:
+    get:
+      operationId: listAuditEntries
+      tags: [audit]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: The organisation's tamper-evident audit log, newest first (ADR-0021)
+      description: |
+        Every API request (refused ones included: 401, 403, 404, 429), sign-in and sign-out of the
+        caller's organisation, one entry each: who (authentication method, subject, email, role),
+        what (action, HTTP method, route template, run ID in the path), when, from where (the peer
+        address the server saw and a sanitised, truncated user agent) and the result (status and
+        outcome), with the request ID. Never a request body, query string, cookie, token or other
+        header. Entries are numbered from 0 (`seq`) in the order they were written; `treeSize` is
+        the number of entries when the page was read. Needs `audit:read` (Owner, Admin, Quality
+        Reviewer, or an External Auditor grant made with `--audit-log`). The request itself is
+        recorded before it is served (fail closed: `503 audit-unavailable` when it cannot be), so
+        every view of the log is on the log. `GET /api/v1/audit/export` gives the whole log with a
+        signed tree head for offline verification.
+      parameters:
+        - name: subject
+          in: query
+          description: Only entries of this subject (exact), e.g. `token:ci` or an OIDC `sub`.
+          schema: {type: string, maxLength: 256}
+        - name: action
+          in: query
+          description: Only this action, or every action starting with a prefix that ends in `.` (e.g. `run.`).
+          schema: {type: string, pattern: "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*\\.?$"}
+        - name: outcome
+          in: query
+          schema: {$ref: "#/components/schemas/AuditOutcome"}
+        - name: from
+          in: query
+          description: Only entries at or after this time.
+          schema: {type: string, format: date-time}
+        - name: to
+          in: query
+          description: Only entries at or before this time.
+          schema: {type: string, format: date-time}
+        - name: cursor
+          in: query
+          description: The `nextCursor` of the previous page (older entries).
+          schema: {type: string, pattern: "^[1-9][0-9]*$"}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+      responses:
+        "200":
+          description: One page of entries, newest first.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuditPage"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/AuditUnavailable"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/audit/export:
+    get:
+      operationId: exportAuditLog
+      tags: [audit]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Export the whole audit log with a signed tree head (ADR-0021)
+      description: |
+        Every entry of the caller's organisation's log, oldest first, with a tree head signed now
+        (on demand) over exactly those entries: the RFC 6962 Merkle Tree Hash of their RFC 8785
+        canonical JSON, the number of entries and the organisation, in a DSSE envelope signed by
+        the server's audit key (`keyId`). `emverify audit FILE` checks it offline: an edited,
+        removed, added or reordered entry, a truncated log or a wrong key is detected, and with
+        `--previous` an earlier export or head is proven to be a prefix of this one (RFC 6962
+        consistency proof). The export includes its own request's `started` entry. Needs
+        `audit:read`; `503 audit-unavailable` when the server has no audit signing key.
+      responses:
+        "200":
+          description: The export (also offered as a download, `audit-<organisation>-<entries>.json`).
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            Content-Disposition:
+              schema: {type: string, pattern: "^attachment; filename=\"audit-[a-z0-9_-]+-[0-9]+\\.json\"$"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuditExport"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/AuditUnavailable"}
+        default: {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
     sessionCookie:
@@ -1325,7 +1422,94 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+    AuditUnavailable:
+      description: |
+        The audit log cannot record this request (so it was not carried out), cannot be read, or
+        (export) the server has no key to sign audit tree heads. Problem type `audit-unavailable`.
+      headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
   schemas:
+    AuditOutcome:
+      type: string
+      description: |
+        `ok` (1xx-3xx), `unauthenticated` (401), `denied` (403), `not-found` (404, 405),
+        `rate-limited` (429), `client-error` (other 4xx), `error` (5xx); `started` (written before a
+        fail-closed request runs; its result follows with the same `requestId`); `refused` and
+        `failed` (sign-in).
+      enum: [ok, unauthenticated, denied, not-found, rate-limited, client-error, error, started, refused, failed]
+    AuditEntry:
+      description: One audit entry. Its RFC 8785 canonical JSON is a leaf of the log's RFC 6962 Merkle tree.
+      type: object
+      additionalProperties: false
+      required: [seq, time, org, authMethod, action, method, status, outcome]
+      properties:
+        seq: {type: integer, minimum: 0, description: "Position in the organisation's log, from 0."}
+        time: {type: string, pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$", description: "When the request arrived (UTC, milliseconds)."}
+        org: {type: string, pattern: "^([a-z0-9][a-z0-9-]{0,62}|_server)$"}
+        authMethod: {type: string, enum: [none, session, token, grant]}
+        subject: {type: string, maxLength: 256, description: "OIDC sub, token:NAME or grant:NAME."}
+        email: {type: string, maxLength: 256}
+        role: {type: string}
+        action: {type: string, pattern: "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$"}
+        method: {type: string, pattern: "^[A-Z]{1,10}$"}
+        route: {type: string, description: "The route template, e.g. /api/v1/runs/{runId}; absent when no route matched."}
+        resources:
+          type: object
+          description: The IDs the path named, by wildcard name (`runId`); a value of the wrong form is `(invalid)`.
+          additionalProperties: {type: string}
+        clientIp: {type: string, description: "The peer address the server saw (no forwarding header is trusted)."}
+        userAgent: {type: string, maxLength: 200}
+        status: {type: integer, description: "HTTP status; 0 for a started entry."}
+        outcome: {$ref: "#/components/schemas/AuditOutcome"}
+        requestId: {type: string, pattern: "^[0-9a-f]{32}$"}
+    AuditPage:
+      type: object
+      additionalProperties: false
+      required: [organisation, treeSize, entries, signing]
+      properties:
+        organisation: {type: string}
+        treeSize: {type: integer, minimum: 0}
+        entries:
+          type: array
+          items: {$ref: "#/components/schemas/AuditEntry"}
+        nextCursor: {type: string, description: "Pass as cursor for the next, older page; absent on the last page."}
+        signing: {type: boolean, description: "Whether this server can sign a tree head (GET /api/v1/audit/export)."}
+    DSSEEnvelope:
+      type: object
+      additionalProperties: false
+      required: [payloadType, payload, signatures]
+      properties:
+        payloadType: {type: string}
+        payload: {type: string, description: "Base64 (standard, padded)."}
+        signatures:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [keyid, sig]
+            properties:
+              keyid: {type: string}
+              sig: {type: string, description: "Base64 (standard, padded) Ed25519 signature over the DSSE pre-authentication encoding."}
+    AuditExport:
+      description: |
+        `https://evidencemesh.io/schemas/audit-export/v1`. The tree head payload (DSSE payload type
+        `application/vnd.evidencemesh.audit-tree-head+json; version=1`) is the canonical JSON of
+        `{schema, organisation, treeSize, rootHash, issuedAt}`.
+      type: object
+      additionalProperties: false
+      required: [schema, organisation, keyId, treeHead, entries]
+      properties:
+        schema: {type: string, enum: ["https://evidencemesh.io/schemas/audit-export/v1"]}
+        organisation: {type: string}
+        keyId: {type: string, pattern: "^[0-9a-f]{64}$", description: "The key that signed the tree head (SHA-256 of the raw Ed25519 public key)."}
+        treeHead: {$ref: "#/components/schemas/DSSEEnvelope"}
+        entries:
+          type: array
+          items: {$ref: "#/components/schemas/AuditEntry"}
     Problem:
       description: RFC 9457 problem details.
       type: object
@@ -1354,6 +1538,7 @@ components:
             - https://evidencemesh.io/problems/ledger-changed
             - https://evidencemesh.io/problems/pack-too-large
             - https://evidencemesh.io/problems/fixture-registry-unverified
+            - https://evidencemesh.io/problems/audit-unavailable
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
@@ -1492,7 +1677,9 @@ components:
             permissions: {$ref: "#/components/schemas/Permissions"}
             organisation: {$ref: "#/components/schemas/MeOrganisation"}
         - type: object
-          description: An External Auditor grant token (ADR-0013 §4). It has no permission; it reads only the runs its grant names.
+          description: |
+            An External Auditor grant token (ADR-0013 §4). It reads only the runs its grant names, and has
+            no permission except `audit:read` when its grant includes the audit log (ADR-0021).
           additionalProperties: false
           required: [method, subject, grantName, expiresAt, grants, permissions]
           properties:
@@ -1507,10 +1694,10 @@ components:
               maxItems: 1
               items: {$ref: "#/components/schemas/MeGrant"}
             permissions:
-              description: Always empty.
+              description: Empty, or `audit:read` alone when the grant includes the audit log.
               type: array
-              maxItems: 0
-              items: {type: string}
+              maxItems: 1
+              items: {type: string, enum: ["audit:read"]}
             organisation: {$ref: "#/components/schemas/MeOrganisation"}
         - type: object
           description: The server has no authentication configured; such a caller has `read` only.
@@ -1542,10 +1729,13 @@ components:
       properties:
         name: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
         runs:
-          description: The runs the grant opens (detail, report, PDF and pack), sorted.
+          description: The runs the grant opens (detail, report, PDF and pack), sorted. Empty only for a grant that opens the audit log alone.
           type: array
-          minItems: 1
           items: {$ref: "#/components/schemas/RunId"}
+        auditLog:
+          description: The grant also opens the organisation's audit log (`audit:read`, ADR-0021). Absent when false.
+          type: boolean
+          enum: [true]
         expiresAt: {type: string, format: date-time, description: "From this time the grant is refused."}
     Verdict:
       type: string

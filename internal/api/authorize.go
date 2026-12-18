@@ -57,6 +57,8 @@ func checkRoutePerm(rt route) error {
 	switch {
 	case rt.Perm == "":
 		return fmt.Errorf("api: route %s %s declares no permission", rt.Method, rt.Pattern)
+	case !actionRE.MatchString(rt.Action):
+		return fmt.Errorf("api: route %s %s declares no audit action (ADR-0021)", rt.Method, rt.Pattern)
 	case rt.Perm != permPublic && rt.Perm != permAuthenticated && !authz.Known(rt.Perm):
 		return fmt.Errorf("api: route %s %s declares the unknown permission %q", rt.Method, rt.Pattern, rt.Perm)
 	case (rt.Perm == permPublic) != isPublic(rt.Pattern):
@@ -79,7 +81,9 @@ func (s *orgServer) resolvePermissions(id *identity) {
 	case "token":
 		id.perms = id.scopes
 	case "grant":
-		id.perms = nil // a grant gives no permission; authorize checks its runs
+		// A grant gives no permission (authorize checks its runs), except audit:read when it
+		// includes the audit log (ADR-0021).
+		id.perms = auditPermissions(nil, id)
 	case "session":
 		if s.creds.roles == nil {
 			// A single store without a roles file: every allowed person reads (ADR-0013 §6). With
@@ -101,6 +105,8 @@ func (s *orgServer) resolvePermissions(id *identity) {
 		// another role, and a person the roles file does not name gets nothing from a grant.
 		if id.role == authz.ExternalAuditor && s.creds.grants != nil {
 			id.grants, id.grantErr = s.creds.grants.ForPerson(id.subject, id.email, id.emailVerified, s.opts.Now())
+			// A grant that includes the audit log adds audit:read (ADR-0021), and nothing else.
+			id.perms = auditPermissions(id.perms, id)
 		}
 	}
 }
@@ -176,8 +182,7 @@ func (s *orgServer) authorizeGrant(w http.ResponseWriter, r *http.Request, id *i
 	if runScoped && perm == authz.Read && id.grantErr == nil {
 		for _, g := range id.grants {
 			if g.Covers(run) {
-				// Recorded in the server log only: the tamper-evident audit entry for each view
-				// (FR-ADM-05) waits for the audit log (FR-ADM-03).
+				// Each view is also an audit entry (ADR-0021), written by the server for every request.
 				s.log.Info("auditor grant used", "grant", g.Name, "subject", id.subject, "run", run, "method", r.Method, "path", r.URL.Path)
 				return nil
 			}

@@ -123,7 +123,9 @@ func refusesInvalid(t *testing.T, open func(string) auditlog.Store) {
 		func(e *auditlog.Entry) { e.Outcome = "maybe" },
 		func(e *auditlog.Entry) { e.ClientIP = "not-an-ip" },
 		func(e *auditlog.Entry) { e.UserAgent = "curl\n/8" },
-		func(e *auditlog.Entry) { e.Resources = map[string]string{"runId": "emt_" + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"} },
+		func(e *auditlog.Entry) {
+			e.Resources = map[string]string{"runId": "emt_" + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+		},
 		func(e *auditlog.Entry) { e.Status, e.Outcome = 0, auditlog.OutcomeOK },
 	}
 	for i, f := range bad {

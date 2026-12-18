@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
+	"github.com/hassaankhalid225/evidence-mesh/internal/auditlog"
 	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle/bundletest"
 	"github.com/hassaankhalid225/evidence-mesh/internal/grant"
@@ -209,6 +210,8 @@ func routeTargets(t *testing.T, s *Server, a, b *testOrg) []string {
 		"/api/v1/feed.rss":                  {"x=1"},
 		"/api/v1/health":                    {"x=1"},
 		"/api/v1/openapi.yaml":              {"x=1"},
+		"/api/v1/audit":                     {"limit=1", "outcome=started&limit=2", "subject=" + a.owner, "subject=" + b.owner},
+		"/api/v1/audit/export":              {"x=1"},
 	}
 	var out []string
 	for _, rt := range s.routes {
@@ -241,6 +244,7 @@ type answer struct {
 	status int
 	header map[string]string
 	body   []byte
+	audit  bool // an audit page, checked by answerOf (the body is a constant)
 }
 
 func answerOf(t *testing.T, rec *httptest.ResponseRecorder, target string) answer {
@@ -253,6 +257,28 @@ func answerOf(t *testing.T, rec *httptest.ResponseRecorder, target string) answe
 	// problem documents without theirs (the X-Request-Id header is not compared either).
 	if rid := rec.Header().Get(headerRequestID); rid != "" && strings.HasPrefix(rec.Header().Get("Content-Type"), "application/problem+json") {
 		a.body = bytes.Replace(a.body, []byte(`,"requestId":"`+rid+`"`), nil, 1)
+	}
+	if strings.HasPrefix(target, "/api/v1/audit") && rec.Code == http.StatusOK {
+		// Audit pages differ between the two servers by design (request IDs, and a single-store
+		// server's log also holds the unauthenticated requests a multi-organisation server keeps
+		// in its server log), and an organisation's log rightly names the run IDs its own callers
+		// asked about, whatever organisation they belong to. What must hold: every entry is of
+		// the organisation whose log it is. Then the body is compared as a constant.
+		var page struct {
+			Organisation string           `json:"organisation"`
+			Entries      []auditlog.Entry `json:"entries"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || page.Organisation == "" {
+			t.Fatalf("GET %s: audit answer %v %.200s", target, err, rec.Body.Bytes())
+		}
+		for _, e := range page.Entries {
+			if e.Org != page.Organisation {
+				t.Fatalf("GET %s: the audit log of %s holds an entry of %s", target, page.Organisation, e.Org)
+			}
+		}
+		a.body = []byte("an audit page of one organisation")
+		a.header["Content-Disposition"], a.header["ETag"] = "", ""
+		a.audit = true
 	}
 	if strings.HasPrefix(target, "/api/v1/me") && rec.Code == http.StatusOK {
 		// The only difference allowed: /me names the organisation on a multi-organisation server.

@@ -22,6 +22,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/apitoken"
+	"github.com/hassaankhalid225/evidence-mesh/internal/auditlog"
 	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
@@ -625,6 +626,52 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 	} {
 		withHeaders[op] = append(withHeaders[op], list...)
 	}
+	// The audit log (ADR-0021): a Quality Reviewer (audit:read) and an auditor grant token made
+	// with the audit log, on a server with an audit signing key; the same reviewer on a server
+	// without one (export 503); a server whose audit store fails (fail closed, 503); callers
+	// without audit:read (403).
+	auditGrants := filepath.Join(t.TempDir(), "grants.jsonl")
+	auditGrantTok := addGrant(t, auditGrants, grant.Request{Name: "audit-firm", Token: true, AuditLog: true})
+	withAudit, _, _ := oidcServer(t, ts.root, func(o *Options) {
+		o.RolesFile = writeRoles(t, `{"version":1,"people":[{"subject":"qr","role":"Quality Reviewer"}]}`)
+		o.AuditorGrantsFile = auditGrants
+		o.AuditSigner = testAuditSigner(t)
+	})
+	auditReviewer := []string{"Cookie", SessionCookie + "=" + addSession(t, withAudit, "qr", "", "")}
+	auditBearer := []string{"Authorization", "Bearer " + auditGrantTok}
+	failingAudit, _, _ := oidcServer(t, ts.root, func(o *Options) {
+		o.RolesFile = writeRoles(t, `{"version":1,"people":[{"subject":"qr","role":"Quality Reviewer"}]}`)
+		o.AuditLog = auditlog.New(failingStore{org: "default"})
+		o.AuditSigner = testAuditSigner(t)
+	})
+	failingReviewer := []string{"Cookie", SessionCookie + "=" + addSession(t, failingAudit, "qr", "", "")}
+	for _, h := range [][]string{auditReviewer, auditBearer} { // some history to list
+		do(t, withAudit, http.MethodGet, "/api/v1/streams", h...)
+		do(t, withAudit, http.MethodGet, "/api/v1/nope", h...)
+	}
+	for op, list := range map[string][]hsample{
+		"GET /api/v1/audit": {{sample{withAudit, "/api/v1/audit", 200}, auditReviewer}, {sample{withAudit, "/api/v1/audit", 200}, auditBearer},
+			{sample{withAudit, "/api/v1/audit?limit=1", 200}, auditReviewer},
+			{sample{withAudit, "/api/v1/audit?limit=1&cursor=2", 200}, auditReviewer},
+			{sample{withAudit, "/api/v1/audit?outcome=denied&action=run.&subject=qr&from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z", 200}, auditReviewer},
+			{sample{withAudit, "/api/v1/audit?outcome=maybe", 400}, auditReviewer},
+			{sample{withAudit, "/api/v1/audit?cursor=0", 400}, auditReviewer},
+			{sample{withAudit, "/api/v1/audit?from=yesterday", 400}, auditReviewer},
+			{sample{withAudit, "/api/v1/audit?action=Run", 400}, auditReviewer},
+			{sample{withAudit, "/api/v1/audit?limit=501", 400}, auditReviewer},
+			{sample{withRoles, "/api/v1/audit", 200}, reviewer}, {sample{withRoles, "/api/v1/audit", 403}, auditor},
+			{sample{withGrants, "/api/v1/audit", 403}, grantBearer}, {sample{authed, "/api/v1/audit", 403}, bearer},
+			{sample{failingAudit, "/api/v1/audit", 503}, failingReviewer}},
+		"GET /api/v1/audit/export": {{sample{withAudit, "/api/v1/audit/export", 200}, auditReviewer},
+			{sample{withAudit, "/api/v1/audit/export", 200}, auditBearer},
+			{sample{withAudit, "/api/v1/audit/export?x=1", 400}, auditReviewer},
+			{sample{withRoles, "/api/v1/audit/export", 503}, reviewer},
+			{sample{withGrants, "/api/v1/audit/export", 403}, grantAuditor},
+			{sample{failingAudit, "/api/v1/audit/export", 503}, failingReviewer}},
+		"GET /api/v1/me": {{sample{withAudit, "/api/v1/me", 200}, auditBearer}},
+	} {
+		withHeaders[op] = append(withHeaders[op], list...)
+	}
 	// Several organisations (ADR-0018): /me names the caller's organisation, and a person's.
 	multi, orgA, orgB := twoOrgs(t, nil)
 	for op, list := range map[string][]hsample{
@@ -653,9 +700,12 @@ func TestContractResponsesMatchSchemas(t *testing.T) {
 		"GET /api/v1/me": {{good, "/api/v1/me", 200}, {withOIDC, "/api/v1/me", 401}},
 		// Without authentication a caller has read only, so the delivery history is refused.
 		"GET /api/v1/alerts/deliveries": {{good, deliveries, 403}},
-		"GET /api/v1/health":            {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
-		"GET /api/v1/openapi.yaml":      {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},
-		"GET /api/v1/streams":           {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}, {seeded, "/api/v1/streams", 200}},
+		// The same for the audit log (audit:read).
+		"GET /api/v1/audit":        {{good, "/api/v1/audit", 403}},
+		"GET /api/v1/audit/export": {{good, "/api/v1/audit/export", 403}},
+		"GET /api/v1/health":       {{good, "/api/v1/health", 200}, {bad, "/api/v1/health", 200}, {good, "/api/v1/health?x=1", 400}},
+		"GET /api/v1/openapi.yaml": {{good, "/api/v1/openapi.yaml", 200}, {good, "/api/v1/openapi.yaml?x=1", 400}},
+		"GET /api/v1/streams":      {{good, "/api/v1/streams", 200}, {gapped, "/api/v1/streams", 200}, {bad, "/api/v1/streams", 503}, {good, "/api/v1/streams?x=1", 400}, {seeded, "/api/v1/streams", 200}},
 		"GET /api/v1/runs": {{good, "/api/v1/runs", 200}, {good, "/api/v1/runs?limit=2", 200}, {good, "/api/v1/runs?verdict=FAIL&limit=1", 200},
 			{seeded, "/api/v1/runs?verdict=SEED_INCOMPLETE", 200}, {good, "/api/v1/runs?q=CHAT+run_&limit=1", 200},
 			{good, "/api/v1/runs?q=no-such-run", 200}, {good, "/api/v1/runs?q=" + strings.Repeat("a", 201), 400},
