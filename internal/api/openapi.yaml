@@ -1697,7 +1697,7 @@ components:
               description: Empty, or `audit:read` alone when the grant includes the audit log.
               type: array
               maxItems: 1
-              items: {type: string, enum: ["audit:read"]}
+              items: {type: string}
             organisation: {$ref: "#/components/schemas/MeOrganisation"}
         - type: object
           description: The server has no authentication configured; such a caller has `read` only.

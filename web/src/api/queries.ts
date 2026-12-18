@@ -6,6 +6,7 @@ import {
   ApiError,
   api,
   type AlertDeliveriesQuery,
+  type AuditQuery,
   type ChangesQuery,
   type DriftEventsQuery,
   type DriftIssueQuery,
@@ -33,6 +34,8 @@ export const keys = {
   packPreview: (q: PackPreviewQuery) => ["ledger", "packs", "preview", q] as const,
   // Not computed from the drift ledger: the alert delivery history is operational data.
   alertDeliveries: (q: AlertDeliveriesQuery) => ["alerts", "deliveries", q] as const,
+  // Not computed from the drift ledger: the audit log is the server's own record (ADR-0021).
+  audit: (q: PageFilters<AuditQuery>) => ["audit", q] as const,
 };
 
 export const healthQuery = () => queryOptions({ queryKey: keys.health, queryFn: ({ signal }) => api.health(signal) });
@@ -88,6 +91,19 @@ export const packPreviewQuery = (q: PackPreviewQuery) =>
 /** The alert delivery history (read only; needs alerts:admin, so 403 is an expected answer). */
 export const alertDeliveriesQuery = (q: AlertDeliveriesQuery) =>
   queryOptions({ queryKey: keys.alertDeliveries(q), queryFn: ({ signal }) => api.alertDeliveries(q, signal) });
+
+/**
+ * The audit log, newest first (needs audit:read, so 403 is an expected answer). Each page's
+ * nextCursor (absent on the last page) is the next, older page's cursor. Every load of a page is
+ * itself recorded in the log, so a refetch shows the views that came after.
+ */
+export const auditQuery = (q: PageFilters<AuditQuery>) =>
+  infiniteQueryOptions({
+    queryKey: keys.audit(q),
+    queryFn: ({ signal, pageParam }) => api.audit(withCursor(q, pageParam), signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.nextCursor ?? null,
+  });
 
 /** Problems after which no response computed from the drift ledger may be shown any more. */
 const LEDGER_FATAL = new Set(["ledger-unverified"]);

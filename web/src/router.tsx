@@ -17,6 +17,19 @@ import type { PageSize } from "./lib/prefs";
 export const VERDICTS = ["PASS", "WARN", "FAIL", "INCONCLUSIVE", "SEED_INCOMPLETE"] as const;
 export const ISSUE_STATUSES = ["open", "all", "suspected", "confirmed", "flaky", "resolved"] as const;
 export const DELIVERY_STATES = ["delivered", "pending", "failed"] as const;
+/** Audit outcomes (openapi AuditOutcome), for the audit log filter. */
+export const AUDIT_OUTCOMES = [
+  "ok",
+  "unauthenticated",
+  "denied",
+  "not-found",
+  "rate-limited",
+  "client-error",
+  "error",
+  "started",
+  "refused",
+  "failed",
+] as const;
 
 /** Client-side search and sort of a list table (see src/lib/listParams.ts). */
 export interface TableSearch {
@@ -88,6 +101,16 @@ export interface AlertDeliveriesSearch extends TableSearch {
   state?: (typeof DELIVERY_STATES)[number] | undefined;
 }
 
+/** Audit log page: the server-side filters (days are UTC dates, YYYY-MM-DD) and page size. */
+export interface AuditSearch extends TableSearch {
+  subject?: string | undefined;
+  action?: string | undefined;
+  outcome?: (typeof AUDIT_OUTCOMES)[number] | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+  limit?: PageSize | undefined;
+}
+
 // Every page is its own chunk, loaded with a dynamic import the first time it is opened, so the
 // main bundle holds only the shell (layout, navigation, command palette), the libraries and the
 // API client. lazyRouteComponent (the router's dynamic-import wrapper, no extra dependency) lets
@@ -108,6 +131,7 @@ const WeeklyPage = lazyRouteComponent(() => import("./routes/Weekly"), "WeeklyPa
 const PacksPage = lazyRouteComponent(() => import("./routes/Packs"), "PacksPage");
 const AlertDeliveriesPage = lazyRouteComponent(() => import("./routes/AlertDeliveries"), "AlertDeliveriesPage");
 const AlertDeliveryPage = lazyRouteComponent(() => import("./routes/AlertDeliveries"), "AlertDeliveryPage");
+const AuditLogPage = lazyRouteComponent(() => import("./routes/AuditLog"), "AuditLogPage");
 const SettingsPage = lazyRouteComponent(() => import("./routes/Settings"), "SettingsPage");
 const HelpPage = lazyRouteComponent(() => import("./routes/Help"), "HelpPage");
 
@@ -241,6 +265,22 @@ const alertDeliveryRoute = createRoute({
   component: AlertDeliveryPage,
 });
 
+const auditRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/audit",
+  validateSearch: (s: Record<string, unknown>): AuditSearch => ({
+    subject: str(s["subject"], 256),
+    action: str(s["action"], 128),
+    outcome: oneOf(s["outcome"], AUDIT_OUTCOMES),
+    from: dayParam(s["from"]),
+    to: dayParam(s["to"]),
+    limit: limitParam(s["limit"]),
+    q: qParam(s["q"]),
+    sort: sortParam(s["sort"]),
+  }),
+  component: AuditLogPage,
+});
+
 const helpRoute = createRoute({ getParentRoute: () => rootRoute, path: "/help", component: HelpPage });
 
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/settings", component: SettingsPage });
@@ -259,6 +299,7 @@ const routeTree = rootRoute.addChildren([
   alertDeliveriesRoute,
   alertDeliveryRoute,
   helpRoute,
+  auditRoute,
   settingsRoute,
 ]);
 

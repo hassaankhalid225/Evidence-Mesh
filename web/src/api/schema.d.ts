@@ -660,17 +660,144 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The organisation's tamper-evident audit log, newest first (ADR-0021)
+         * @description Every API request (refused ones included: 401, 403, 404, 429), sign-in and sign-out of the
+         *     caller's organisation, one entry each: who (authentication method, subject, email, role),
+         *     what (action, HTTP method, route template, run ID in the path), when, from where (the peer
+         *     address the server saw and a sanitised, truncated user agent) and the result (status and
+         *     outcome), with the request ID. Never a request body, query string, cookie, token or other
+         *     header. Entries are numbered from 0 (`seq`) in the order they were written; `treeSize` is
+         *     the number of entries when the page was read. Needs `audit:read` (Owner, Admin, Quality
+         *     Reviewer, or an External Auditor grant made with `--audit-log`). The request itself is
+         *     recorded before it is served (fail closed: `503 audit-unavailable` when it cannot be), so
+         *     every view of the log is on the log. `GET /api/v1/audit/export` gives the whole log with a
+         *     signed tree head for offline verification.
+         */
+        get: operations["listAuditEntries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export the whole audit log with a signed tree head (ADR-0021)
+         * @description Every entry of the caller's organisation's log, oldest first, with a tree head signed now
+         *     (on demand) over exactly those entries: the RFC 6962 Merkle Tree Hash of their RFC 8785
+         *     canonical JSON, the number of entries and the organisation, in a DSSE envelope signed by
+         *     the server's audit key (`keyId`). `emverify audit FILE` checks it offline: an edited,
+         *     removed, added or reordered entry, a truncated log or a wrong key is detected, and with
+         *     `--previous` an earlier export or head is proven to be a prefix of this one (RFC 6962
+         *     consistency proof). The export includes its own request's `started` entry. Needs
+         *     `audit:read`; `503 audit-unavailable` when the server has no audit signing key.
+         */
+        get: operations["exportAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description `ok` (1xx-3xx), `unauthenticated` (401), `denied` (403), `not-found` (404, 405),
+         *     `rate-limited` (429), `client-error` (other 4xx), `error` (5xx); `started` (written before a
+         *     fail-closed request runs; its result follows with the same `requestId`); `refused` and
+         *     `failed` (sign-in).
+         * @enum {string}
+         */
+        AuditOutcome: "ok" | "unauthenticated" | "denied" | "not-found" | "rate-limited" | "client-error" | "error" | "started" | "refused" | "failed";
+        /** @description One audit entry. Its RFC 8785 canonical JSON is a leaf of the log's RFC 6962 Merkle tree. */
+        AuditEntry: {
+            /** @description Position in the organisation's log, from 0. */
+            seq: number;
+            /** @description When the request arrived (UTC, milliseconds). */
+            time: string;
+            org: string;
+            /** @enum {string} */
+            authMethod: "none" | "session" | "token" | "grant";
+            /** @description OIDC sub, token:NAME or grant:NAME. */
+            subject?: string;
+            email?: string;
+            role?: string;
+            action: string;
+            method: string;
+            /** @description The route template, e.g. /api/v1/runs/{runId}; absent when no route matched. */
+            route?: string;
+            /** @description The IDs the path named, by wildcard name (`runId`); a value of the wrong form is `(invalid)`. */
+            resources?: {
+                [key: string]: string;
+            };
+            /** @description The peer address the server saw (no forwarding header is trusted). */
+            clientIp?: string;
+            userAgent?: string;
+            /** @description HTTP status; 0 for a started entry. */
+            status: number;
+            outcome: components["schemas"]["AuditOutcome"];
+            requestId?: string;
+        };
+        AuditPage: {
+            organisation: string;
+            treeSize: number;
+            entries: components["schemas"]["AuditEntry"][];
+            /** @description Pass as cursor for the next, older page; absent on the last page. */
+            nextCursor?: string;
+            /** @description Whether this server can sign a tree head (GET /api/v1/audit/export). */
+            signing: boolean;
+        };
+        DSSEEnvelope: {
+            payloadType: string;
+            /** @description Base64 (standard, padded). */
+            payload: string;
+            signatures: {
+                keyid: string;
+                /** @description Base64 (standard, padded) Ed25519 signature over the DSSE pre-authentication encoding. */
+                sig: string;
+            }[];
+        };
+        /**
+         * @description `https://evidencemesh.io/schemas/audit-export/v1`. The tree head payload (DSSE payload type
+         *     `application/vnd.evidencemesh.audit-tree-head+json; version=1`) is the canonical JSON of
+         *     `{schema, organisation, treeSize, rootHash, issuedAt}`.
+         */
+        AuditExport: {
+            /** @enum {string} */
+            schema: "https://evidencemesh.io/schemas/audit-export/v1";
+            organisation: string;
+            /** @description The key that signed the tree head (SHA-256 of the raw Ed25519 public key). */
+            keyId: string;
+            treeHead: components["schemas"]["DSSEEnvelope"];
+            entries: components["schemas"]["AuditEntry"][];
+        };
         /** @description RFC 9457 problem details. */
         Problem: {
             /**
              * Format: uri
              * @enum {string}
              */
-            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/forbidden" | "https://evidencemesh.io/problems/ledger-changed" | "https://evidencemesh.io/problems/pack-too-large" | "https://evidencemesh.io/problems/fixture-registry-unverified";
+            type: "https://evidencemesh.io/problems/not-found" | "https://evidencemesh.io/problems/method-not-allowed" | "https://evidencemesh.io/problems/bad-request" | "https://evidencemesh.io/problems/host-not-allowed" | "https://evidencemesh.io/problems/ledger-unverified" | "https://evidencemesh.io/problems/trust-unavailable" | "https://evidencemesh.io/problems/pack-not-verified" | "https://evidencemesh.io/problems/busy" | "https://evidencemesh.io/problems/internal" | "https://evidencemesh.io/problems/watch-log-unverified" | "https://evidencemesh.io/problems/heads-unverified" | "https://evidencemesh.io/problems/unauthenticated" | "https://evidencemesh.io/problems/origin-not-allowed" | "https://evidencemesh.io/problems/idp-unavailable" | "https://evidencemesh.io/problems/forbidden" | "https://evidencemesh.io/problems/ledger-changed" | "https://evidencemesh.io/problems/pack-too-large" | "https://evidencemesh.io/problems/fixture-registry-unverified" | "https://evidencemesh.io/problems/audit-unavailable";
             title: string;
             status: number;
             detail: string;
@@ -799,7 +926,7 @@ export interface components {
             expiresAt: string;
             /** @description Exactly the token's own grant. */
             grants: components["schemas"]["MeGrant"][];
-            /** @description Always empty. */
+            /** @description Empty, or `audit:read` alone when the grant includes the audit log. */
             permissions: string[];
             organisation?: components["schemas"]["MeOrganisation"];
         } | {
@@ -822,8 +949,13 @@ export interface components {
         /** @description One active External Auditor grant of the caller (ADR-0013 §4). */
         MeGrant: {
             name: string;
-            /** @description The runs the grant opens (detail, report, PDF and pack), sorted. */
+            /** @description The runs the grant opens (detail, report, PDF and pack), sorted. Empty only for a grant that opens the audit log alone. */
             runs: components["schemas"]["RunId"][];
+            /**
+             * @description The grant also opens the organisation's audit log (`audit:read`, ADR-0021). Absent when false.
+             * @enum {boolean}
+             */
+            auditLog?: true;
             /**
              * Format: date-time
              * @description From this time the grant is refused.
@@ -2288,6 +2420,19 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /**
+         * @description The audit log cannot record this request (so it was not carried out), cannot be read, or
+         *     (export) the server has no key to sign audit tree heads. Problem type `audit-unavailable`.
+         */
+        AuditUnavailable: {
+            headers: {
+                "X-Request-Id": components["headers"]["XRequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         /** @description A run ID as written by the evidence sealer. */
@@ -3418,6 +3563,72 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAuditEntries: {
+        parameters: {
+            query?: {
+                /** @description Only entries of this subject (exact), e.g. `token:ci` or an OIDC `sub`. */
+                subject?: string;
+                /** @description Only this action, or every action starting with a prefix that ends in `.` (e.g. `run.`). */
+                action?: string;
+                outcome?: components["schemas"]["AuditOutcome"];
+                /** @description Only entries at or after this time. */
+                from?: string;
+                /** @description Only entries at or before this time. */
+                to?: string;
+                /** @description The `nextCursor` of the previous page (older entries). */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of entries, newest first. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["AuditUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    exportAuditLog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The export (also offered as a download, `audit-<organisation>-<entries>.json`). */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditExport"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["AuditUnavailable"];
             default: components["responses"]["Error"];
         };
     };

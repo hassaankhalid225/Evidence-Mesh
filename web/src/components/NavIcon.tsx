@@ -7,6 +7,7 @@ import {
   DriftIcon,
   GapIcon,
   HelpIcon,
+  LockIcon,
   OverviewIcon,
   PackIcon,
   ReportIcon,
@@ -25,6 +26,7 @@ const icons: Record<NavIconName, (p: { className?: string }) => JSX.Element> = {
   changes: ChangesIcon,
   alerts: BellIcon,
   help: HelpIcon,
+  audit: LockIcon,
   settings: SettingsIcon,
 };
 
