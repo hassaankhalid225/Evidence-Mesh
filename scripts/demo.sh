@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Offline end-to-end demo and CI acceptance check:
-#   seed -> pre-registered signed plan -> collect -> reconcile -> signed, timestamped pack -> verify
+#   pre-registered signed plan -> seed -> signed seed record -> collect -> reconcile -> signed,
+#   timestamped pack -> verify
 # then proves three things a reviewer cares about:
 #   1. a clean run PASSes and verifies with independently supplied trust,
 #   2. a single changed byte in a pack is detected, and one collected message is proven part of the
@@ -63,6 +64,9 @@ ROOT="$WORK/clean/dev-tsa-root.pem"
 for pack in "$WORK"/clean/sim-*; do
   "$BIN/emverify" --key "$KEY" --tsa-root "$ROOT" "$pack" | tail -1
 done
+# The plan was pre-registered (signed and time-stamped) before the first seed request (V23, ADR-0026).
+"$BIN/emverify" --key "$KEY" --tsa-root "$ROOT" "$WORK/clean/sim-mail-core" | grep -E '^\[PASS\] V23' \
+  || fail "V23: the plan was not shown to precede seeding"
 
 step "4. Tamper with one byte of a collected record: verification must fail"
 cp -r "$WORK/clean/sim-mail-core" "$WORK/tampered"
