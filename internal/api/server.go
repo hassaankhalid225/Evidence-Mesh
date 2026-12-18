@@ -13,7 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hassaankhalid225/evidence-mesh/internal/auditlog"
 	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
+	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
 	"github.com/hassaankhalid225/evidence-mesh/internal/orgs"
 	"github.com/hassaankhalid225/evidence-mesh/internal/watch"
 )
@@ -103,6 +105,15 @@ type Options struct {
 	// SPA is the built web app (index.html and assets/), served without authentication for every
 	// path outside /api/ and /auth/. Nil = no web app (emserver built without the webui tag).
 	SPA fs.FS
+	// AuditLog is the tamper-evident audit log (ADR-0021). For New, the store's organisation's log
+	// (its organisation must be orgs.DefaultID); it also receives the entries of requests refused
+	// before authentication. For NewMulti, the server's own log (organisation auditlog.ServerOrg)
+	// for requests that belong to no organisation; each organisation's log is in OrgOptions. Nil:
+	// an in-memory log (entries are lost when the process ends; emserver warns at start).
+	AuditLog *auditlog.Log
+	// AuditSigner signs audit tree heads on demand (GET /api/v1/audit/export). Nil: the export
+	// answers 503 audit-unavailable; listing still works.
+	AuditSigner evidence.Signer
 }
 
 // Server is the read-only HTTP API over one run store, or over several organisations' run stores
@@ -121,6 +132,9 @@ type Server struct {
 	multi  bool           // built by NewMulti
 	routes []route        // the route table, bound to the first organisation (the same for every one)
 	public *http.ServeMux // the public routes: health, the OpenAPI document and /auth/*
+	// audit receives the entries of requests that reach no organisation (ADR-0021): the
+	// organisation's log on a single-store server, the server's own log with several.
+	audit *auditlog.Log
 }
 
 type route struct {
@@ -130,6 +144,9 @@ type route struct {
 	// authz.Permissions. New refuses a route without one, so no route can skip the check.
 	Perm    authz.Permission
 	Handler func(w http.ResponseWriter, r *http.Request) *Problem
+	// Action names what the route does in the audit log (ADR-0021), e.g. "run.read". New refuses
+	// a route without one.
+	Action string
 }
 
 // New returns a server for the run store at storeDir. The directory must exist. Operator-supplied
@@ -143,9 +160,15 @@ func New(storeDir string, opts Options) (*Server, error) {
 	if opts.RolesFile != "" && opts.OIDC == nil {
 		return nil, errors.New("api: a roles file needs OIDC sign-in (roles are for people; API tokens have scopes)")
 	}
+	if opts.AuditLog == nil {
+		opts.AuditLog = memoryAuditLog(orgs.DefaultID)
+	}
+	if opts.AuditLog.Org() != orgs.DefaultID {
+		return nil, fmt.Errorf("api: the audit log is organisation %q's; a single store's is %q", opts.AuditLog.Org(), orgs.DefaultID)
+	}
 	org := OrgOptions{ID: orgs.DefaultID, Store: storeDir, TrustedKeysPEM: opts.TrustedKeysPEM, TSARootsPEM: opts.TSARootsPEM,
 		KeyHistory: opts.KeyHistory, WatchDir: opts.WatchDir, APITokensFile: opts.APITokensFile, RolesFile: opts.RolesFile,
-		AuditorGrantsFile: opts.AuditorGrantsFile}
+		AuditorGrantsFile: opts.AuditorGrantsFile, AuditLog: opts.AuditLog}
 	return build([]OrgOptions{org}, opts, false)
 }
 
@@ -176,10 +199,16 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 			return nil, fmt.Errorf("api: web app has no index.html: %w", err)
 		}
 	}
-	s := &Server{opts: opts, log: opts.Logger, multi: multi, byID: map[string]*orgServer{}}
+	s := &Server{opts: opts, log: opts.Logger, multi: multi, byID: map[string]*orgServer{}, audit: opts.AuditLog}
 	if multi {
 		if err := checkOrgs(list, opts); err != nil {
 			return nil, err
+		}
+		if s.audit == nil {
+			s.audit = memoryAuditLog(auditlog.ServerOrg)
+		}
+		if s.audit.Org() != auditlog.ServerOrg {
+			return nil, fmt.Errorf("api: the server's own audit log must be organisation %q's, not %q's", auditlog.ServerOrg, s.audit.Org())
 		}
 	}
 	credentials := false
@@ -214,17 +243,18 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 	if s.auth != nil && s.auth.provider != nil {
 		// The sign-in flow is not part of the JSON API contract (openapi.yaml); see API.md.
 		public = append(public,
-			route{http.MethodGet, PathLogin, permPublic, s.handleLogin},
-			route{http.MethodGet, PathCallback, permPublic, s.handleCallback},
-			route{http.MethodPost, PathLogout, permPublic, s.handleLogout})
+			route{http.MethodGet, PathLogin, permPublic, s.handleLogin, "auth.login"},
+			route{http.MethodGet, PathCallback, permPublic, s.handleCallback, "auth.sign-in"},
+			route{http.MethodPost, PathLogout, permPublic, s.handleLogout, "auth.sign-out"})
 	}
 	s.public = http.NewServeMux()
 	for _, rt := range public {
 		if err := checkRoutePerm(rt); err != nil {
 			return nil, err
 		}
-		h := rt.Handler
+		h, pattern, action := rt.Handler, rt.Pattern, rt.Action
 		s.public.HandleFunc(rt.Method+" "+rt.Pattern, func(w http.ResponseWriter, r *http.Request) {
+			auditFrom(r.Context()).matched(r, pattern, action)
 			if p := h(w, r); p != nil {
 				writeProblem(w, p)
 			}
@@ -240,12 +270,21 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 				continue // served by the front, with no organisation
 			}
 			h, perm, runScoped := rt.Handler, rt.Perm, grantRoutes[rt.Pattern]
+			pattern, action, closed := rt.Pattern, rt.Action, failClosed(rt.Method, rt.Pattern)
 			// The one place permissions are enforced (ADR-0013): every route goes through authorize
-			// before its handler runs.
+			// before its handler runs. The audit record learns the route first, so a refusal is
+			// recorded with it (ADR-0021).
 			o.mux.HandleFunc(rt.Method+" "+rt.Pattern, func(w http.ResponseWriter, r *http.Request) {
+				auditFrom(r.Context()).matched(r, pattern, action)
 				if p := o.authorize(w, r, perm, runScoped); p != nil {
 					writeProblem(w, p)
 					return
+				}
+				if closed {
+					if p := o.auditBefore(r); p != nil {
+						writeProblem(w, p)
+						return
+					}
 				}
 				if p := h(w, r); p != nil {
 					writeProblem(w, p)
@@ -260,45 +299,50 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 // handlers belong to the front and see no organisation.
 func (s *Server) routeTable(o *orgServer) []route {
 	return []route{
-		{http.MethodGet, "/api/v1/health", permPublic, s.handleHealth},
-		{http.MethodGet, "/api/v1/openapi.yaml", permPublic, s.handleOpenAPI},
-		{http.MethodGet, "/api/v1/me", permAuthenticated, o.handleMe},
-		{http.MethodGet, "/api/v1/streams", authz.Read, o.handleStreams},
-		{http.MethodGet, "/api/v1/runs", authz.Read, o.handleRuns},
-		{http.MethodGet, "/api/v1/runs/{runId}", authz.Read, o.handleRun},
-		{http.MethodGet, "/api/v1/runs/{runId}/report", authz.Read, o.handleReport},
-		{http.MethodGet, "/api/v1/runs/{runId}/report.pdf", authz.Read, o.handleReportPDF},
-		{http.MethodGet, "/api/v1/runs/{runId}/pack", authz.Read, o.handlePack},
-		{http.MethodGet, "/api/v1/drift/events", authz.Read, o.handleDriftEvents},
-		{http.MethodGet, "/api/v1/drift/issues", authz.Read, o.handleDriftIssues},
-		{http.MethodGet, "/api/v1/drift/issues/detail", authz.Read, o.handleDriftIssueDetail},
+		{http.MethodGet, "/api/v1/health", permPublic, s.handleHealth, "health.read"},
+		{http.MethodGet, "/api/v1/openapi.yaml", permPublic, s.handleOpenAPI, "openapi.read"},
+		{http.MethodGet, "/api/v1/me", permAuthenticated, o.handleMe, "me.read"},
+		{http.MethodGet, "/api/v1/streams", authz.Read, o.handleStreams, "streams.list"},
+		{http.MethodGet, "/api/v1/runs", authz.Read, o.handleRuns, "runs.list"},
+		{http.MethodGet, "/api/v1/runs/{runId}", authz.Read, o.handleRun, "run.read"},
+		{http.MethodGet, "/api/v1/runs/{runId}/report", authz.Read, o.handleReport, "run.report"},
+		{http.MethodGet, "/api/v1/runs/{runId}/report.pdf", authz.Read, o.handleReportPDF, "run.report-pdf"},
+		{http.MethodGet, "/api/v1/runs/{runId}/pack", authz.Read, o.handlePack, "run.pack-download"},
+		{http.MethodGet, "/api/v1/drift/events", authz.Read, o.handleDriftEvents, "drift.events-list"},
+		{http.MethodGet, "/api/v1/drift/issues", authz.Read, o.handleDriftIssues, "drift.issues-list"},
+		{http.MethodGet, "/api/v1/drift/issues/detail", authz.Read, o.handleDriftIssueDetail, "drift.issue-read"},
 		// The raw JSON of an item the detail already compares, read from the same verified packs.
-		{http.MethodGet, "/api/v1/drift/issues/raw", authz.Read, o.handleDriftIssueRaw},
+		{http.MethodGet, "/api/v1/drift/issues/raw", authz.Read, o.handleDriftIssueRaw, "drift.issue-raw-read"},
 		// Change Event export renders data a reader already sees; it signs and stores nothing
 		// (ADR-0013 §7, "Change Event export").
-		{http.MethodGet, "/api/v1/drift/issues/change-event", authz.Read, o.handleChangeEvent},
-		{http.MethodGet, "/api/v1/gaps", authz.Read, o.handleGaps},
-		{http.MethodGet, "/api/v1/packs/preview", authz.Read, o.handlePackPreview},
-		{http.MethodGet, "/api/v1/heads", authz.Read, o.handleHeads},
+		{http.MethodGet, "/api/v1/drift/issues/change-event", authz.Read, o.handleChangeEvent, "drift.change-event-export"},
+		{http.MethodGet, "/api/v1/gaps", authz.Read, o.handleGaps, "gaps.list"},
+		{http.MethodGet, "/api/v1/packs/preview", authz.Read, o.handlePackPreview, "packs.preview"},
+		{http.MethodGet, "/api/v1/heads", authz.Read, o.handleHeads, "heads.read"},
 		// The publisher key history is public trust material (F-EVD-10): any reader may see it.
-		{http.MethodGet, "/api/v1/keys/history", authz.Read, o.handleKeyHistory},
-		{http.MethodGet, "/api/v1/keys/history.jsonl", authz.Read, o.handleKeyHistoryFile},
+		{http.MethodGet, "/api/v1/keys/history", authz.Read, o.handleKeyHistory, "keys.history-read"},
+		{http.MethodGet, "/api/v1/keys/history.jsonl", authz.Read, o.handleKeyHistoryFile, "keys.history-download"},
 		// The fixture registry lists names, versions and hashes of the fixture sets runs used:
 		// part of what a reader of the results already sees in each run's manifest.
-		{http.MethodGet, "/api/v1/fixtures", authz.Read, o.handleFixtures},
-		{http.MethodGet, "/api/v1/changes", authz.Read, o.handleChanges},
-		{http.MethodGet, "/api/v1/feed.atom", authz.FeedRead, o.handleFeed},
-		{http.MethodGet, "/api/v1/feed.json", authz.FeedRead, o.handleJSONFeed},
-		{http.MethodGet, "/api/v1/feed.rss", authz.FeedRead, o.handleRSSFeed},
+		{http.MethodGet, "/api/v1/fixtures", authz.Read, o.handleFixtures, "fixtures.list"},
+		{http.MethodGet, "/api/v1/changes", authz.Read, o.handleChanges, "changes.list"},
+		{http.MethodGet, "/api/v1/feed.atom", authz.FeedRead, o.handleFeed, "feed.atom"},
+		{http.MethodGet, "/api/v1/feed.json", authz.FeedRead, o.handleJSONFeed, "feed.json"},
+		{http.MethodGet, "/api/v1/feed.rss", authz.FeedRead, o.handleRSSFeed, "feed.rss"},
 		// The vendor feed preview (F-FEED-03): full issue detail, signed manifests and the
 		// reproduction fixture, for a vendor given the feed:vendor permission.
-		{http.MethodGet, "/api/v1/vendor-feed.json", authz.FeedVendor, o.handleVendorFeed},
-		{http.MethodGet, "/api/v1/weekly", authz.Read, o.handleWeekly},
-		{http.MethodGet, "/api/v1/weekly/report", authz.Read, o.handleWeeklyReport},
-		{http.MethodGet, "/api/v1/weekly/report.pdf", authz.Read, o.handleWeeklyReportPDF},
+		{http.MethodGet, "/api/v1/vendor-feed.json", authz.FeedVendor, o.handleVendorFeed, "vendor-feed.read"},
+		{http.MethodGet, "/api/v1/weekly", authz.Read, o.handleWeekly, "weekly.read"},
+		{http.MethodGet, "/api/v1/weekly/report", authz.Read, o.handleWeeklyReport, "weekly.report"},
+		{http.MethodGet, "/api/v1/weekly/report.pdf", authz.Read, o.handleWeeklyReportPDF, "weekly.report-pdf"},
 		// The alert delivery history names the configured destinations and how they answer:
 		// subscription management (ADR-0013 §1, "Manage subscriptions"), not a test result.
-		{http.MethodGet, "/api/v1/alerts/deliveries", authz.AlertsAdmin, o.handleAlertDeliveries},
+		{http.MethodGet, "/api/v1/alerts/deliveries", authz.AlertsAdmin, o.handleAlertDeliveries, "alerts.deliveries-list"},
+		// The tamper-evident audit log of this organisation (ADR-0021): "View/export audit log" in
+		// the PRD §9.11 matrix. Both routes are fail-closed: each view is itself recorded before
+		// it is served (F-ADM-08).
+		{http.MethodGet, "/api/v1/audit", authz.AuditRead, o.handleAudit, "audit.list"},
+		{http.MethodGet, "/api/v1/audit/export", authz.AuditRead, o.handleAuditExport, "audit.export"},
 	}
 }
 
@@ -345,6 +389,11 @@ func (s *Server) serveHTTP(rw http.ResponseWriter, r *http.Request) {
 	// log line, written when this function returns, after any recovered panic's 500.
 	w, r, logRequest := s.withRequestID(rw, r)
 	defer logRequest()
+	// Then the audit record (ADR-0021), written after the response (and after a recovered panic's
+	// 500, deferred below), so writing it can never change the response.
+	rec := s.newAuditRecord(r)
+	r = r.WithContext(context.WithValue(r.Context(), auditKey{}, rec))
+	defer s.writeAudit(rec, w)
 	h := w.Header()
 	h.Set(headerContentSecurityPolicy, cspJSON)
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -363,6 +412,7 @@ func (s *Server) serveHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	if len(s.opts.AllowedHosts) > 0 && !s.hostAllowed(r.Host) {
+		rec.action = "request.host-refused"
 		writeProblem(w, newProblem(http.StatusForbidden, ProblemHostNotAllowed,
 			"the Host header is not one this server answers to (DNS-rebinding protection); see --allowed-host"))
 		return
@@ -374,8 +424,12 @@ func (s *Server) serveHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.opts.SPA != nil && isSPAPath(r.URL.Path) {
+		rec.skip = true  // static files, not API actions
 		s.serveSPA(w, r) // the app's files hold no data; its API calls are authenticated
 		return
+	}
+	if r.URL.Path == "/api/v1/health" {
+		rec.skip = true // no data, no identity; polled by load balancers (ADR-0021)
 	}
 	if isPublic(r.URL.Path) {
 		serveRoute(w, r, s.public) // no organisation: health, the OpenAPI document, sign-in
@@ -387,13 +441,16 @@ func (s *Server) serveHTTP(rw http.ResponseWriter, r *http.Request) {
 	if s.auth != nil {
 		o, id, p := s.authenticate(w, r)
 		if p != nil {
+			s.auditUnauthenticated(rec, r)
 			h.Set("WWW-Authenticate", "Bearer")
 			writeProblem(w, p)
 			return
 		}
 		org = o
 		r = r.WithContext(context.WithValue(r.Context(), identityKey{}, id))
+		rec.id = id
 	}
+	rec.org = org
 	serveRoute(w, r, org.mux)
 }
 

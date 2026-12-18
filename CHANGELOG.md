@@ -5,6 +5,49 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Tamper-evident audit log** (ADR-0021; PRD F-ADM-05, FR-ADM-03, FR-ADM-05; provisional pending
+  the founder's patent-attorney review before public launch). `emserver` records every request
+  (refused ones included: 401, 403, 400, 404/405, 429, the Host check), sign-in, sign-in start and
+  sign-out as one append-only entry per organisation: who, what (action, method, route template,
+  run ID), when, from where (peer address, sanitised User-Agent), the result and the request ID.
+  Never request bodies, query strings, cookies, tokens or secrets. Not recorded: the health check
+  and the web app's files.
+  - **Mechanism:** each entry's RFC 8785 canonical JSON is a leaf of an RFC 6962 Merkle tree; tree
+    heads are signed (DSSE) **on demand only** (export, `emctl audit head`); inclusion and
+    consistency proofs per RFC 6962 / RFC 9162. No fixed-interval commitments, no chain of heads,
+    no blockchain (design-around 1 of `docs/research/05-ip.md`).
+  - **Fail closed:** write methods and the audit routes are recorded before they run and refused
+    with `503 audit-unavailable` when they cannot be; sign-out is never refused.
+  - **Stores** (`internal/auditlog`): in memory (default, 100 000 entries, warned at start),
+    `emserver --audit-log FILE` (JSON Lines, fsync, file lock, checked on open), or
+    `--audit-dsn-env NAME` (PostgreSQL, `internal/auditlog/pgaudit`, triggers refuse UPDATE,
+    DELETE and TRUNCATE). `--audit-key KEY.pem` or `--audit-kms-key KEY` signs heads. With
+    `--orgs`, each organisation's `auditLog` file, and a separate `_server` log for requests
+    refused before an organisation is known.
+  - **API:** `GET /api/v1/audit` (newest first; `subject`, `action` or `action.` prefix,
+    `outcome`, `from`, `to`, `limit` 1–500, `cursor`) and `GET /api/v1/audit/export` (the whole
+    log with a signed tree head), both needing `audit:read` (now in use: Owner, Admin, Quality
+    Reviewer). OpenAPI and `web/src/api/schema.d.ts` updated.
+  - **CLIs:** `emverify audit [--key] [--key-history] [--previous EARLIER] [--json] FILE` (checks
+    A01–A07: format, entries, signature, key validity, root, inclusion proofs, consistency with an
+    earlier head); `emctl audit head|export|verify|consistency`.
+  - **External Auditor grants:** `emctl grants new --audit-log` gives the grant `audit:read`; a
+    grant with it may name no run. Every view by a grant holder is now an audit entry.
+  - **Web app:** an Audit log page (filters, table with search, sort and CSV, load more, Export
+    button), shown in the navigation and command palette only with `audit:read`.
+  - `internal/merkle`: RFC 6962 consistency proofs (`ConsistencyProof`, `VerifyConsistency`),
+    tested against the transparency-dev/merkle test vectors (Apache-2.0).
+  - Tests: tamper cases (edited, deleted, reordered, inserted, truncated entries; wrong key;
+    wrong organisation), consistency proofs, store conformance (memory, file, PostgreSQL),
+    cross-organisation isolation, no secrets in entries (including a fuzz test), fail-closed
+    behaviour, emserver restart persistence, CLI exit codes, web unit tests and an e2e test.
+  - Docs: ADR-0021, GATE-LOG entry, `docs/architecture/API.md` "Audit log",
+    `THREAT_MODEL.md` §3.8e and R22–R23, `docs/user-guide/ACCESS.md` "The audit log",
+    `docs/legal/OPEN_QUESTIONS.md` items 30–31 (personal data in an append-only log; patent
+    position).
+  - **Not built:** RFC 3161 time stamps on heads (the head's time is the signer's clock),
+    retention and erasure, recording query-string parameters, and recording a read whose entry
+    failed after the response was sent (logged as an error instead).
 - **Long-term archive and re-timestamping** (PRD F-EVD-13, NFR-LTV-02, ADR-0022). `emctl archive
   renew PACK (--tsa-url URL | --dev-tsa DIR)` adds an RFC 3161 archive timestamp to a run pack or
   period pack directory: `archive-timestamps/NNNN.json`, a canonical statement over the pack digest

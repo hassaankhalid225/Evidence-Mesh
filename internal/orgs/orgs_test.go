@@ -16,7 +16,8 @@ func TestParseValid(t *testing.T) {
 	base := filepath.FromSlash("/srv/em")
 	list, err := Parse([]byte(`{"version":1,"organisations":[
 	  {"id":"acme","name":"Acme Forensics","store":"acme/store","apiTokens":"acme/tokens.jsonl","roles":"/etc/em/acme-roles.json",
-	   "auditorGrants":"acme/grants.jsonl","watchDir":"acme/watch","keys":["shared/root.pub.pem"],"tsaRoots":["shared/tsa.pem"],"keyHistory":"acme/history.jsonl"},
+	   "auditorGrants":"acme/grants.jsonl","watchDir":"acme/watch","keys":["shared/root.pub.pem"],"tsaRoots":["shared/tsa.pem"],"keyHistory":"acme/history.jsonl",
+	   "auditLog":"acme/audit.jsonl"},
 	  {"id":"b-2","name":"Beta","store":"beta/store","apiTokens":"beta/tokens.jsonl","keys":["shared/root.pub.pem"]}]}`), base)
 	if err != nil {
 		t.Fatal(err)
@@ -26,10 +27,11 @@ func TestParseValid(t *testing.T) {
 	}
 	a := list[0]
 	if a.Store != filepath.Join(base, "acme", "store") || a.Roles != filepath.FromSlash("/etc/em/acme-roles.json") ||
-		a.Keys[0] != filepath.Join(base, "shared", "root.pub.pem") || a.KeyHistory != filepath.Join(base, "acme", "history.jsonl") {
+		a.Keys[0] != filepath.Join(base, "shared", "root.pub.pem") || a.KeyHistory != filepath.Join(base, "acme", "history.jsonl") ||
+		a.AuditLog != filepath.Join(base, "acme", "audit.jsonl") {
 		t.Fatalf("paths not resolved: %+v", a)
 	}
-	if list[1].Roles != "" || list[1].WatchDir != "" {
+	if list[1].Roles != "" || list[1].WatchDir != "" || list[1].AuditLog != "" {
 		t.Fatalf("empty optional fields must stay empty: %+v", list[1])
 	}
 }
@@ -42,36 +44,38 @@ func TestParseRefusals(t *testing.T) {
 		return `{"version":1,"organisations":[` + strings.Join(orgs, ",") + `]}`
 	}
 	for name, tc := range map[string]struct{ in, want string }{
-		"not JSON":           {`{`, "malformed"},
-		"unknown field":      {`{"version":1,"organisations":[],"extra":1}`, "malformed"},
-		"unknown org field":  {file(org("a", "A", "a", `,"tenant":"x"`)), "malformed"},
-		"trailing data":      {file(org("a", "A", "a", "")) + `{}`, "trailing data"},
-		"version":            {`{"version":2,"organisations":[]}`, "version must be 1"},
-		"no organisations":   {`{"version":1,"organisations":[]}`, "at least one"},
-		"bad id upper":       {file(org("Acme", "A", "a", "")), "id"},
-		"bad id slash":       {file(org("a/b", "A", "a", "")), "id"},
-		"bad id dots":        {file(org("..", "A", "a", "")), "id"},
-		"empty id":           {file(org("", "A", "a", "")), "id"},
-		"duplicate id":       {file(org("a", "A", "a", ""), `{"id":"a","name":"B","store":"b","apiTokens":"b.jsonl"}`), "listed twice"},
-		"no name":            {file(org("a", "", "a", "")), "name is required"},
-		"name with spaces":   {file(org("a", " A", "a", "")), "name is required"},
-		"name control char":  {file(org("a", `A\u0007`, "a", "")), "not printable"},
-		"duplicate name":     {file(org("a", "Same", "a", ""), org("b", "Same", "b", "")), "name"},
-		"no store":           {file(org("a", "A", "", "")), "store is required"},
-		"no credential":      {file(`{"id":"a","name":"A","store":"a"}`), "nobody could reach"},
-		"shared store":       {file(org("a", "A", "s", ""), org("b", "B", "s", "")), "already"},
-		"shared store spelt": {file(org("a", "A", "s", ""), org("b", "B", "x/../s", "")), "already"},
-		"shared tokens":      {file(org("a", "A", "a", ""), `{"id":"b","name":"B","store":"b","apiTokens":"a.jsonl"}`), "already"},
-		"shared roles":       {file(org("a", "A", "a", `,"roles":"r.json"`), org("b", "B", "b", `,"roles":"r.json"`)), "already"},
-		"shared grants":      {file(org("a", "A", "a", `,"auditorGrants":"g"`), org("b", "B", "b", `,"auditorGrants":"g"`)), "already"},
-		"shared watch":       {file(org("a", "A", "a", `,"watchDir":"w"`), org("b", "B", "b", `,"watchDir":"w"`)), "already"},
-		"shared history":     {file(org("a", "A", "a", `,"keyHistory":"h"`), org("b", "B", "b", `,"keyHistory":"h"`)), "already"},
-		"store is a file":    {file(org("a", "A", "a", ""), org("b", "B", "b", `,"roles":"a"`)), "already"},
-		"store in store":     {file(org("a", "A", "a", ""), org("b", "B", "a/inner", "")), "lies inside"},
-		"watch in store":     {file(org("a", "A", "a", ""), org("b", "B", "b", `,"watchDir":"a/watch"`)), "lies inside"},
-		"store in watch":     {file(org("a", "A", "a", `,"watchDir":"w"`), org("b", "B", "w/store", "")), "lies inside"},
-		"empty key path":     {file(org("a", "A", "a", `,"keys":[""]`)), "empty path"},
-		"empty tsa path":     {file(org("a", "A", "a", `,"tsaRoots":[""]`)), "empty path"},
+		"not JSON":            {`{`, "malformed"},
+		"unknown field":       {`{"version":1,"organisations":[],"extra":1}`, "malformed"},
+		"unknown org field":   {file(org("a", "A", "a", `,"tenant":"x"`)), "malformed"},
+		"trailing data":       {file(org("a", "A", "a", "")) + `{}`, "trailing data"},
+		"version":             {`{"version":2,"organisations":[]}`, "version must be 1"},
+		"no organisations":    {`{"version":1,"organisations":[]}`, "at least one"},
+		"bad id upper":        {file(org("Acme", "A", "a", "")), "id"},
+		"bad id slash":        {file(org("a/b", "A", "a", "")), "id"},
+		"bad id dots":         {file(org("..", "A", "a", "")), "id"},
+		"empty id":            {file(org("", "A", "a", "")), "id"},
+		"duplicate id":        {file(org("a", "A", "a", ""), `{"id":"a","name":"B","store":"b","apiTokens":"b.jsonl"}`), "listed twice"},
+		"no name":             {file(org("a", "", "a", "")), "name is required"},
+		"name with spaces":    {file(org("a", " A", "a", "")), "name is required"},
+		"name control char":   {file(org("a", `A\u0007`, "a", "")), "not printable"},
+		"duplicate name":      {file(org("a", "Same", "a", ""), org("b", "Same", "b", "")), "name"},
+		"no store":            {file(org("a", "A", "", "")), "store is required"},
+		"no credential":       {file(`{"id":"a","name":"A","store":"a"}`), "nobody could reach"},
+		"shared store":        {file(org("a", "A", "s", ""), org("b", "B", "s", "")), "already"},
+		"shared store spelt":  {file(org("a", "A", "s", ""), org("b", "B", "x/../s", "")), "already"},
+		"shared tokens":       {file(org("a", "A", "a", ""), `{"id":"b","name":"B","store":"b","apiTokens":"a.jsonl"}`), "already"},
+		"shared roles":        {file(org("a", "A", "a", `,"roles":"r.json"`), org("b", "B", "b", `,"roles":"r.json"`)), "already"},
+		"shared grants":       {file(org("a", "A", "a", `,"auditorGrants":"g"`), org("b", "B", "b", `,"auditorGrants":"g"`)), "already"},
+		"shared watch":        {file(org("a", "A", "a", `,"watchDir":"w"`), org("b", "B", "b", `,"watchDir":"w"`)), "already"},
+		"shared history":      {file(org("a", "A", "a", `,"keyHistory":"h"`), org("b", "B", "b", `,"keyHistory":"h"`)), "already"},
+		"shared audit log":    {file(org("a", "A", "a", `,"auditLog":"l"`), org("b", "B", "b", `,"auditLog":"x/../l"`)), "already"},
+		"audit log is tokens": {file(org("a", "A", "a", `,"auditLog":"b.jsonl"`), org("b", "B", "b", "")), "already"},
+		"store is a file":     {file(org("a", "A", "a", ""), org("b", "B", "b", `,"roles":"a"`)), "already"},
+		"store in store":      {file(org("a", "A", "a", ""), org("b", "B", "a/inner", "")), "lies inside"},
+		"watch in store":      {file(org("a", "A", "a", ""), org("b", "B", "b", `,"watchDir":"a/watch"`)), "lies inside"},
+		"store in watch":      {file(org("a", "A", "a", `,"watchDir":"w"`), org("b", "B", "w/store", "")), "lies inside"},
+		"empty key path":      {file(org("a", "A", "a", `,"keys":[""]`)), "empty path"},
+		"empty tsa path":      {file(org("a", "A", "a", `,"tsaRoots":[""]`)), "empty path"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse([]byte(tc.in), "/srv")

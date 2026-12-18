@@ -47,6 +47,9 @@ export type PackStreamSummary = Schemas["PackStreamSummary"];
 export type AlertDeliveryList = Schemas["AlertDeliveryList"];
 export type AlertDelivery = Schemas["AlertDelivery"];
 export type AlertDeliveryAttempt = Schemas["AlertDeliveryAttempt"];
+export type AuditPage = Schemas["AuditPage"];
+export type AuditEntry = Schemas["AuditEntry"];
+export type AuditOutcome = Schemas["AuditOutcome"];
 /** Raw provider JSON of one affected item in one run (GET /api/v1/drift/issues/raw). */
 export type RawItem = Schemas["RawItem"];
 export type RawRequest = Schemas["RawRequest"];
@@ -75,6 +78,7 @@ export type ChangesQuery = QueryOf<"listChanges">;
 export type WeeklyQuery = QueryOf<"getWeeklyReport">;
 export type PackPreviewQuery = QueryOf<"previewPeriodPack">;
 export type AlertDeliveriesQuery = QueryOf<"listAlertDeliveries">;
+export type AuditQuery = QueryOf<"listAuditEntries">;
 
 export const API_BASE = "/api/v1";
 
@@ -228,6 +232,7 @@ export const api = {
   packPreview: (q: PackPreviewQuery, signal?: AbortSignal) => getJSON<PackPreview>(apiUrl("/packs/preview", q), signal),
   alertDeliveries: (q: AlertDeliveriesQuery, signal?: AbortSignal) =>
     getJSON<AlertDeliveryList>(apiUrl("/alerts/deliveries", q), signal),
+  audit: (q: AuditQuery, signal?: AbortSignal) => getJSON<AuditPage>(apiUrl("/audit", q), signal),
   rawItem: (q: RawItemQuery, signal?: AbortSignal) => getJSON<RawItem>(apiUrl("/drift/issues/raw", q), signal),
   keyHistory: (signal?: AbortSignal) => getJSON<KeyHistory>(apiUrl("/keys/history"), signal),
 };
@@ -247,3 +252,5 @@ export const FEED_URL = `${API_BASE}/feed.atom`;
 /** The same drift feed items as JSON Feed 1.1 (application/feed+json). */
 export const JSON_FEED_URL = `${API_BASE}/feed.json`;
 export const OPENAPI_URL = `${API_BASE}/openapi.yaml`;
+/** The whole audit log with a tree head signed now (ADR-0021), for `emverify audit`. */
+export const AUDIT_EXPORT_URL = `${API_BASE}/audit/export`;

@@ -65,7 +65,7 @@
 | `scenarios:request` | Request custom scenarios | no (reserved) |
 | `auditors:grant` | Grant External Auditor access | no (reserved for an HTTP route; grants are written with `emctl grants` on the server host, §4) |
 | `users:admin` | Manage users, SSO, API keys | no (reserved) |
-| `audit:read` | View/export audit log | no (reserved) |
+| `audit:read` | View/export audit log | `GET /api/v1/audit`, `GET /api/v1/audit/export` (added 2026-12-18, ADR-0021); also given by an External Auditor grant made with `emctl grants new --audit-log` |
 | `billing:admin` | Billing | no (reserved) |
 
 Permissions are not hierarchical: `pack:generate` does not include `read`.
@@ -221,9 +221,9 @@ permission. An active **grant** lets one auditor read the runs it names, and not
     or `malformed grant token`.
   - Token values are never logged (tested).
 - **Not built, and why:**
-  - **An audit entry for every view** (FR-ADM-05 acceptance). It needs the tamper-evident audit
-    log (FR-ADM-03), which waits on a founder decision. The `auditor grant used` slog line
-    records each view, but it is not tamper-evident.
+  - ~~**An audit entry for every view**~~ **Built 2026-12-18 (ADR-0021):** every request of a
+    grant holder, opened or refused, is an entry in the organisation's tamper-evident audit log,
+    and a grant made with `--audit-log` also gives `audit:read`.
   - **Granting from the web app or the API** (`auditors:grant`): a write endpoint (see above).
   - **Period-pack grants:** no server-side packs.
   - Telling the auditor that access was granted, or will expire soon.
@@ -347,6 +347,7 @@ server's operator to give you one".
 | `GET /api/v1/feed.atom`, `feed.json`, `feed.rss` | `feed:read`, implied by `read` (§7c; `read` until 2026-12-18) |
 | `GET /api/v1/vendor-feed.json` | `feed:vendor` (§7c), and only with `emserver --vendor-feed` |
 | `GET /api/v1/weekly`, `weekly/report`, `weekly/report.pdf` | `read` |
+| `GET /api/v1/audit`, `audit/export` | `audit:read` (added 2026-12-18, ADR-0021), or an active auditor grant made with `--audit-log`; both are recorded before they are served |
 | Web app files (outside `/api/` and `/auth/`) | public (they hold no data; ADR-0010) |
 
 With `emserver --orgs` (ADR-0018) the table is the same for every organisation. No route takes an

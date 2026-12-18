@@ -131,3 +131,92 @@ func VerifyInclusion(leafHash Hash, index, treeSize int, proof []Hash, root Hash
 	}
 	return nil
 }
+
+// ConsistencyProof returns the RFC 6962 §2.1.2 consistency proof that the tree of the first m
+// leaf hashes is a prefix of the tree of all of hashes: the PROOF(m, D[n]) of the RFC, built with
+// its SUBPROOF recursion. It needs 0 < m <= len(hashes); for m == len(hashes) the proof is empty.
+// A tree of size 0 has no consistency proof (RFC 6962 defines proofs for 0 < m < n only; every
+// tree trivially extends the empty one, and callers handle that case themselves).
+func ConsistencyProof(hashes []Hash, m int) ([]Hash, error) {
+	if m <= 0 || m > len(hashes) {
+		return nil, fmt.Errorf("merkle: consistency proof needs 0 < m <= n (m=%d, n=%d)", m, len(hashes))
+	}
+	return subproof(m, hashes, true), nil
+}
+
+// subproof is SUBPROOF(m, D[n], b) of RFC 6962 §2.1.2. b says whether the subtree D[0:m] is the
+// one whose root the verifier already holds (then its hash is not repeated in the proof).
+func subproof(m int, d []Hash, b bool) []Hash {
+	n := len(d)
+	if m == n {
+		if b {
+			return nil
+		}
+		return []Hash{mth(d)}
+	}
+	k := splitPoint(n)
+	if m <= k {
+		return append(subproof(m, d[:k], b), mth(d[k:]))
+	}
+	return append(subproof(m-k, d[k:], false), mth(d[:k]))
+}
+
+// ErrConsistencyInvalid is returned when a consistency proof does not link the two roots.
+var ErrConsistencyInvalid = errors.New("merkle: consistency proof does not link the two tree heads")
+
+// VerifyConsistency checks that a tree of size first with root firstRoot is a prefix of the tree
+// of size second with root secondRoot, using the verification algorithm of RFC 9162 §2.1.4.2
+// (which checks RFC 6962 consistency proofs). It needs 0 < first <= second; equal sizes need an
+// empty proof and equal roots. Following the transparency-dev/merkle reference implementation, a
+// first size of 0 is refused: such a "proof" would prove nothing.
+func VerifyConsistency(first, second int, proof []Hash, firstRoot, secondRoot Hash) error {
+	switch {
+	case first <= 0 || second < first:
+		return fmt.Errorf("merkle: consistency needs 0 < first <= second (first=%d, second=%d)", first, second)
+	case first == second:
+		if len(proof) != 0 || firstRoot != secondRoot {
+			return ErrConsistencyInvalid
+		}
+		return nil
+	case len(proof) == 0:
+		return ErrConsistencyInvalid // RFC 9162 §2.1.4.2 step 1
+	}
+	// Step 2: when first is an exact power of two, the old root is the first node of the path.
+	path := proof
+	if first&(first-1) == 0 {
+		path = append([]Hash{firstRoot}, proof...)
+	}
+	// Steps 3-4.
+	fn, sn := first-1, second-1
+	for fn&1 == 1 {
+		fn >>= 1
+		sn >>= 1
+	}
+	// Step 5.
+	fr, sr := path[0], path[0]
+	// Step 6.
+	for _, c := range path[1:] {
+		if sn == 0 {
+			return ErrConsistencyInvalid // proof longer than the path
+		}
+		if fn&1 == 1 || fn == sn {
+			fr = nodeHash(c, fr)
+			sr = nodeHash(c, sr)
+			if fn&1 == 0 {
+				for fn&1 == 0 && fn != 0 {
+					fn >>= 1
+					sn >>= 1
+				}
+			}
+		} else {
+			sr = nodeHash(sr, c)
+		}
+		fn >>= 1
+		sn >>= 1
+	}
+	// Step 7.
+	if sn != 0 || fr != firstRoot || sr != secondRoot {
+		return ErrConsistencyInvalid
+	}
+	return nil
+}

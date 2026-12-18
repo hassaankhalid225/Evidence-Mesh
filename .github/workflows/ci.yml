@@ -192,11 +192,11 @@ jobs:
           go-version-file: go.mod
       - name: wait for PostgreSQL
         run: timeout 60 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/5432) 2>/dev/null; do sleep 1; done'
-      - name: queue and fixture registry conformance, emctl against PostgreSQL 16
+      - name: queue, fixture registry and audit log conformance, emctl against PostgreSQL 16
         env:
           EVIDENCEMESH_TEST_POSTGRES_REQUIRED: "1" # fail instead of skipping without a database
         run: |
-          go test -race -count=1 ./internal/queue/... ./internal/fixture/registry/...
+          go test -race -count=1 ./internal/queue/... ./internal/fixture/registry/... ./internal/auditlog/...
           go test -race -count=1 -run Postgres ./cmd/emctl/
   reproducible:
     # FR-CLI-02: every release binary (6 platforms) is built twice, from copies of the commit at

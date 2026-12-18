@@ -271,10 +271,10 @@ needed. Milestones per brief §8.
 | F-ADM-02 | SAML SSO | Should | M8 | Not built |
 | F-ADM-03 | MFA for non-SSO accounts | Must | M7 | Not built (no local accounts; MFA left to the IdP) |
 | F-ADM-04 | RBAC (§9.11) | Must | M7 | Built (`internal/authz`, roles file) |
-| F-ADM-05 | Tamper-evident audit log of every user/API action | Must | M7 | Blocked: patent-attorney input (FR-ADM-03) |
+| F-ADM-05 | Tamper-evident audit log of every user/API action | Must | M7 | Built (ADR-0021; provisional pending the founder's patent-attorney review before public launch): `internal/auditlog`, `GET /api/v1/audit` and `/export`, `emverify audit`, `emctl audit`, web Audit log page. Signed export is JSON; the page's CSV is unsigned |
 | F-ADM-06 | Multi-organisation isolation | Must | M7 | Not built |
 | F-ADM-07 | Billing-ready accounts: plans, seats, usage meters | Should | M7 | Not built |
-| F-ADM-08 | External Auditor role: time-boxed, pack-scoped read access | Should | M7 | Partly built (role defined with no permissions; pack-scoped grants missing) |
+| F-ADM-08 | External Auditor role: time-boxed, pack-scoped read access | Should | M7 | Partly built: run-scoped, expiring grants (ADR-0013 §4) with an audit entry for every view, and `--audit-log` grants that open the audit log (ADR-0021); period-pack grants and granting from the app missing |
 | **Post-v1 (Won't in v1)** |||||
 | F-ATC-01 | At-time-of-collection check / Collection-Time Test Record (UJ-8) | Won't (v1.x) | v1.x | Not built (out of v1 scope) |
 | F-FPM-01 | Configuration-fingerprint matching against customer-declared setup | Won't (v1.x) | v1.x | Not built (out of v1 scope) |
@@ -451,7 +451,7 @@ The signed run manifest (JCS canonical JSON, DSSE, Ed25519; ADR-0004) MUST conta
 |---|---|---|
 | FR-ADM-01 | OIDC SSO MUST be supported; SAML SHOULD be; non-SSO accounts MUST use MFA (TOTP or WebAuthn). | Login E2E with a test IdP; MFA enforced on local accounts. |
 | FR-ADM-02 | RBAC per matrix below, enforced server-side. | Authorisation tests per role × endpoint; UI hides disallowed actions. |
-| FR-ADM-03 | Every user and API action MUST be written to a tamper-evident, append-only audit log (who, what, when, from where, result). Mechanism chosen in an ADR with patent-attorney input (05 design-around 1). | Audit export verifies; deleting or editing an entry is detectable. |
+| FR-ADM-03 | Every user and API action MUST be written to a tamper-evident, append-only audit log (who, what, when, from where, result). Mechanism chosen in an ADR with patent-attorney input (05 design-around 1). **Status:** mechanism chosen in ADR-0021 under founder delegation (RFC 6962 Merkle tree, heads signed on demand only), provisional until the founder's patent-attorney review before public launch. | Audit export verifies; deleting or editing an entry is detectable. |
 | FR-ADM-04 | Organisations MUST be isolated: no cross-org reads of packs, subscriptions or audit logs. | Multi-tenant authorisation fuzz tests. |
 | FR-ADM-05 | External Auditor access MUST be pack-scoped and expire automatically (default 30 days). | Access denied after expiry; audit entries for every view. |
 
@@ -463,7 +463,7 @@ The signed run manifest (JCS canonical JSON, DSSE, Ed25519; ADR-0004) MUST conta
 | Request custom scenarios | ✓ | ✓ | ✓ | ✓ | — | — | — |
 | Grant External Auditor access | ✓ | ✓ | ✓ | — | — | — | — |
 | Manage users, SSO, API keys | ✓ | ✓ | — | — | — | — | — |
-| View/export audit log | ✓ | ✓ | ✓ | — | — | — | — |
+| View/export audit log | ✓ | ✓ | ✓ | — | — | grant with `--audit-log` (ADR-0021) | — |
 | Billing | ✓ | — | — | — | — | — | — |
 | Read authenticated drift feeds | ✓ | ✓ | ✓ | ✓ | ✓ | — | scoped |
 | Read vendor feed (preview) | ✓ | ✓ | — | — | — | — | scoped |

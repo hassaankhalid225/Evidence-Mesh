@@ -3,6 +3,10 @@
 //	emverify [--key publisher.pub.pem]... [--tsa-root root.pem] [--json] <pack-dir | period-pack-dir | pack.zip>
 //	emverify [--key publisher.pub.pem]... [--tsa-root root.pem] [--json] --proof item.proof.json [--item KEY] [--run RUNID]
 //	emverify --rule-sets
+//	emverify audit --key PUB.pem [--key-history history.jsonl] [--previous EARLIER] [--json] EXPORT
+//
+// `emverify audit` verifies an audit log export or signed tree head from emserver's
+// tamper-evident audit log (ADR-0021; checks A01–A07): see auditUsage.
 //
 // A run pack's results are recomputed under the rule set the pack names (plan.ruleSet), which
 // must be one of the released rule sets this build keeps (--rule-sets lists them); a pack naming
@@ -54,6 +58,9 @@ func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "audit" {
+		return runAudit(args[1:], stdout, stderr)
+	}
 	flags := flag.NewFlagSet("emverify", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var keys, roots multi
@@ -71,6 +78,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "usage: emverify [--key root.pub.pem]... [--tsa-root root.pem]... [--key-history history.jsonl] [--json] [--previous earlier-period-pack] [--heads heads.jsonl] <pack-dir | period-pack-dir | pack.zip>")
 		fmt.Fprintln(stderr, "       emverify [--key root.pub.pem]... [--tsa-root root.pem]... [--key-history history.jsonl] [--json] --proof item.proof.json [--item KEY] [--run RUNID]")
+		fmt.Fprintln(stderr, "       emverify audit --key PUB.pem [--key-history history.jsonl] [--previous EARLIER] [--json] EXPORT   (emverify audit -h)")
 		fmt.Fprintf(stderr, `
 A pack is a directory or a ZIP archive of one (a run pack or a period pack). An archive is
 recognised by its ZIP signature and verified in memory. It is refused, with exit status 2 and

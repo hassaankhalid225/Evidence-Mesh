@@ -649,6 +649,44 @@ without `..` or a leading `/`. Unzip into a new, empty directory. The checks sti
 unzipped directory: V13 and P09 refuse files outside the layout, and every file is hashed. But
 `emverify` reads a symbolic link in a directory as the file it points to.
 
+## Verifying an audit log export
+
+`emserver` keeps a tamper-evident audit log of who did what in the service (ADR-0021). It is not
+validation evidence about a provider; it shows how the service and its evidence were used. An
+export (`GET /api/v1/audit/export`, `emctl audit export`) is a JSON file with the schema
+`https://evidencemesh.io/schemas/audit-export/v1`: the organisation, the key ID, a DSSE tree head
+(payload type `application/vnd.evidencemesh.audit-tree-head+json; version=1`: organisation,
+`treeSize`, `rootHash`, `issuedAt`) and every entry. A head alone (`emctl audit head`) has the
+schema `…/audit-head/v1`.
+
+To check one independently:
+
+1. Check the DSSE signature over the tree head with the audit public key (as for a pack's plan).
+2. Encode each entry as RFC 8785 canonical JSON. Its leaf hash is `SHA-256(0x00 ‖ bytes)`.
+3. Check that the entries' `seq` are 0, 1, 2, … and that every entry names the export's
+   organisation.
+4. Compute the RFC 6962 Merkle Tree Hash of the leaves (interior nodes
+   `SHA-256(0x01 ‖ left ‖ right)`) and compare it with `rootHash`; `treeSize` must equal the
+   number of entries.
+5. With an earlier head of the same organisation, check that the later export extends it: an
+   RFC 6962 consistency proof (RFC 9162 §2.1.4.2 gives the verification algorithm) from the
+   earlier size and root to the later ones.
+
+```
+emverify audit --key audit.pub.pem audit-default-42.json
+emverify audit --key audit.pub.pem --previous head-earlier.json audit-default-42.json
+emctl audit consistency --key audit.pub.pem head-earlier.json audit-default-42.json
+```
+
+Checks: A01 format, A02 entries well formed and in order, A03 tree head signature, A04 key valid
+at the issue time (with `--key-history`), A05 entries hash to the signed root, A06 every
+entry's inclusion proof, A07 consistency with `--previous`. Exit status as for packs.
+
+What it does not prove: that the log is complete. Whoever runs the server holds the store and the
+key, so they could rewrite the log and sign a new head; only an earlier head kept elsewhere and
+checked with `--previous` shows that. The head's `issuedAt` is the signer's clock: there is no
+RFC 3161 time stamp on it.
+
 ## Using the reference tool
 
 ```
