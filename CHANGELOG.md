@@ -5,6 +5,31 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Server-side pack generation** (ADR-0024, ADR-0012 slice 2; PRD UJ-4 steps 4–6, F-WEB-04 /
+  FR-WEB-04). `POST /api/v1/packs/jobs` (`202` + `Location`), `GET`/`DELETE
+  /api/v1/packs/jobs/{jobId}`, `GET /api/v1/packs/jobs/{jobId}/download`, all `pack:generate`.
+  A job builds, signs, time-stamps and verifies a period pack (exactly `emctl bundle`'s
+  selection; no run can be excluded) or exports one run's evidence pack as a ZIP. The server
+  verifies every generated ZIP as `emverify` reads it before offering it, and the result carries
+  the exact `emverify` command.
+  - **Signing key:** `emserver --pack-key FILE` or `--kms-key KEY` (AWS KMS, ADR-0020), mutually
+    exclusive, never from a request; it must be valid now in the key history. Without one,
+    generating a period pack answers `503 signing-unavailable`; the preview still works.
+    `--pack-tsa-url` names the RFC 3161 TSA.
+  - **Safety:** `Idempotency-Key` (draft-ietf-httpapi-idempotency-key-header-09; `422` on reuse
+    with another request), `If-Match` with the preview's ETag (`412` when the ledger moved),
+    `Origin` check for sessions, fail-closed audit entries for create and cancel, audit entries for
+    reads and downloads.
+  - **Limits:** `--pack-workers`, `--pack-max-jobs` (`429 too-many-jobs`), `--pack-max-bytes`
+    (`pack-too-large`), `--pack-retention` (7 days). Jobs persist in `<store>/jobs/`; one process
+    per store runs them; a restart marks unfinished jobs `failed` (`job-interrupted`).
+  - **Web app:** "Generate pack" on the Packs preview with progress, Cancel, download, SHA-256 and
+    the `emverify` command. Playwright test `web/e2e/generate.spec.ts` verifies the download with
+    `emverify`.
+- **`emctl schedule --kms-key`** signs scheduled runs with an AWS KMS key (ADR-0020 follow-up).
+- **`emctl keys retire-file-key --kms-key`** retires the store's file key with an ADR-0007
+  `retire` event signed by the KMS key, then moves the key files to `keys/retired/`. Packs the
+  file key signed before stay verifiable; anything it signs afterwards fails `emverify`.
 - **Tamper-evident audit log** (ADR-0021; PRD F-ADM-05, FR-ADM-03, FR-ADM-05; provisional pending
   the founder's patent-attorney review before public launch). `emserver` records every request
   (refused ones included: 401, 403, 400, 404/405, 429, the Host check), sign-in, sign-in start and

@@ -1,10 +1,13 @@
 # EvidenceMesh HTTP API (first slice)
 
-_Status: built, read-only, optional authentication (ADR-0010) and authorisation (ADR-0013). 2026-12-16._
+_Status: built, optional authentication (ADR-0010) and authorisation (ADR-0013). 2026-12-16.
+Read-only except pack generation jobs (ADR-0024, 2026-12-18; see "Pack generation jobs")._
 
 The API is the foundation the web app (ADR-0005) will use. This first slice serves **one run
 store** read-only: test results, drift history, gaps, and the offline verifier's checks for each
-run. It does not run tests, sign anything or change the store. With `--orgs` one server serves
+run. It does not run tests or change recorded evidence; the only thing it writes is pack
+generation jobs (`<store>/jobs/`), and it signs only a period pack a `pack:generate` caller asks
+for, with a key the operator named (ADR-0024). With `--orgs` one server serves
 several organisations, each from its own run store (see "Organisations" below, ADR-0018).
 
 - Contract: [`internal/api/openapi.yaml`](../../internal/api/openapi.yaml) (OpenAPI 3.1,
@@ -312,6 +315,10 @@ Auditor grant made with `--audit-log`. API tokens cannot have it.
 | `GET /api/v1/drift/issues/change-event?stream=&signature=&format=json\|html` | The Change Event of one drift issue (PRD FR-DRF-08), as the canonical `change-event/v1` JSON or the same data as an HTML page, for the customer's own impact assessment. Attachment. Built only from verified input: `409 pack-not-verified` when a pack of a run that recorded a transition does not verify, `503 watch-log-unverified` when the change watcher's logs do not. The same bytes as `emctl changeevent --store`. See "Change Event export" below. |
 | `GET /api/v1/gaps?stream=&limit=&cursor=` | Ledger gap entries (scheduled slots with no run: `missed`, `skipped`, `failed`), in ledger order. Gaps are never listed as runs. Paginated (see below). |
 | `GET /api/v1/packs/preview?from=&to=&streams=` | What `emctl bundle` would put into a period pack for this period and these streams, from the verified ledger: the runs (every verdict, flaky marked), per-stream counts, gaps, drift events, issues open at the period end, plan versions, configuration fingerprints, the limitations registry, blockers, and the exact `emctl bundle` and `emverify` commands. Builds, signs and stores nothing. No parameter excludes a run (ADR-0012). See "Period pack preview" below. |
+| `POST /api/v1/packs/jobs` | Create a pack generation job (ADR-0024): `{"kind":"period-pack","from","to"[,"streams"]}` or `{"kind":"run-pack","runId"}`. `202` + `Location` + the job. Needs `pack:generate`. Optional `Idempotency-Key`, `If-Match` (the preview's ETag). See "Pack generation jobs". |
+| `GET /api/v1/packs/jobs/{jobId}` | The job: state, step, progress, creator, error or result. Needs `pack:generate`. |
+| `DELETE /api/v1/packs/jobs/{jobId}` | Cancel a queued or running job (`409 job-finished` after). Needs `pack:generate`. |
+| `GET /api/v1/packs/jobs/{jobId}/download` | The job's result ZIP once succeeded (`409 job-not-finished` before). Attachment. Needs `pack:generate`. |
 | `GET /api/v1/heads` | Published ledger heads (ADR-0009) from `<store>/heads.jsonl`, each verified (signature, RFC 3161 time, key valid at that time). Trust is the operator's keys and TSA roots, else the store's `keys/` files; without both, 503 `trust-unavailable`. For each head, `inLedger` says whether the served ledger contains it. `consistent: false` means the ledger was rebuilt or truncated after a head was published. |
 | `GET /api/v1/keys/history` | The publisher key history this server verifies packs with (PRD F-EVD-10, ADR-0007), checked on this request with the verifier's own code: keys (status as of the last event), every add / retire / revoke event with its signer, RFC 3161 time and payload hash, and `state` `verified`, `integrity-only`, `unverified` or `not-configured`. See "Publisher key history" below. |
 | `GET /api/v1/keys/history.jsonl` | The same history file's exact bytes (attachment `history.jsonl`, `application/octet-stream`, `ETag`, `Repr-Digest`) for offline checking with `emverify --key-history`. 404 without a history; 503 `trust-unavailable` when it does not verify. |
@@ -696,9 +703,10 @@ embedding, not downloads. An API token client sends `Authorization: Bearer` as u
 checks the pack again on every download, so a pack that changed after the page was loaded is
 refused with a problem document instead of the file.
 
-**Not built.** Period packs (`emctl bundle`) are not built, stored or served: the server only
-previews one (`GET /api/v1/packs/preview`, below; ADR-0012). No ZIP of the period pack is
-served; `emverify` verifies a period pack zipped by hand (`zip -r`, VERIFYING_EVIDENCE.md).
+**Period packs** are built on the server only by a pack generation job (ADR-0024, "Pack
+generation jobs" above), which serves the generated ZIP from `/api/v1/packs/jobs/{jobId}/download`
+with the same headers; a pack built by `emctl bundle` elsewhere is not served. `emverify` also
+verifies a period pack zipped by hand (`zip -r`, VERIFYING_EVIDENCE.md).
 
 ## Period pack preview
 
@@ -757,6 +765,54 @@ the built pack by `emverify` P08).
 
 Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for the lists.
 
+## Pack generation jobs
+
+ADR-0024 (ADR-0012 slice 2). The server builds, signs, time-stamps and verifies a period pack, or
+zips one run's evidence pack, in a background job. Every route needs `pack:generate` (Owner,
+Admin, Quality Reviewer; tokens created with `--scope pack:generate`).
+
+```
+emserver --store S --api-tokens T --pack-key S/keys/signing-key.pem     # development
+emserver --store S --api-tokens T --kms-key alias/evidencemesh-pack     # production (ADR-0020)
+curl -si -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: "3f6c…"' -H "If-Match: $PREVIEW_ETAG" \
+  -d '{"kind":"period-pack","from":"2026-12-01T00:00:00Z","to":"2026-12-08T00:00:00Z"}' \
+  http://127.0.0.1:8080/api/v1/packs/jobs                    # 202, Location: /api/v1/packs/jobs/job_…
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/packs/jobs/job_…
+curl -sOJ -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/packs/jobs/job_…/download
+emverify --key "$EM_PUBLISHER_KEY" --tsa-root "$EM_TSA_ROOT" bundle_….zip
+```
+
+- **Signing key:** `--pack-key FILE` or `--kms-key KEY`, mutually exclusive, never from a
+  request. Without one, a period-pack create is `503 signing-unavailable` (the preview and
+  run-pack exports still work). The key must be valid now in the store's key history.
+  `--pack-tsa-url URL` names the RFC 3161 TSA (default: the store's development TSA).
+- **Request:** `application/json` (`415` otherwise), no unknown field (there is still no way to
+  exclude a run), the same period and stream rules as the preview. Checked against the verified
+  ledger before `202`: unknown stream `400`, nothing to pack `409`, unknown run `404`.
+- **`Idempotency-Key`** (draft-ietf-httpapi-idempotency-key-header-09): an RFC 9651 String; the
+  same key and request from the same caller returns the same job; a different request is
+  `422 idempotency-key-reused`; a malformed key `400`.
+- **`If-Match`** with the preview's `ETag` (period packs): `412 precondition-failed` when the
+  ledger moved since the preview.
+- **Sessions** must send an `Origin` naming this server on `POST` and `DELETE`
+  (`403 origin-not-allowed`); Bearer tokens need none.
+- **Limits:** `--pack-workers` (2), `--pack-max-jobs` per organisation (4; `429 too-many-jobs`
+  beyond it, also beyond 200 kept jobs), `--pack-max-bytes` (512 MiB; the job fails
+  `pack-too-large`), `--pack-retention` (7 days; then `404`).
+- **States:** `queued` → `running` (steps `checking`, `building`/`reading`, `archiving`,
+  `verifying`) → `succeeded` | `failed` | `cancelled`. A period pack is verified as `emverify`
+  reads it before it is offered; one that fails is never published (`pack-not-verified`). A job
+  left running by a stopped server is `failed` with `job-interrupted`; jobs never resume.
+- **Several processes over one store:** one owns `<store>/jobs/` (lock file) and runs jobs; others
+  show jobs and serve results and answer `503 jobs-unavailable` to create and cancel.
+- **Audit:** `packs.job-create`, `packs.job-read`, `packs.job-cancel`, `packs.job-download`;
+  create and cancel are recorded before they run and refused (`503 audit-unavailable`) if they
+  cannot be.
+- **Result:** `{filename, bytes, sha256, download, bundleId|runId, runs, signingKeyId, verify}`,
+  `verify` holding the exact `emverify` command. Downloads serve the stored bytes (SHA-256
+  re-checked), with `ETag` and `Repr-Digest`.
+
 ## Verified data only
 
 - **Ledger.** Each request reads `ledger.jsonl` in full and hashes it. If the SHA-256 equals the
@@ -810,10 +866,10 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
 - **DNS-rebinding protection.** For a loopback address, only `localhost`, `127.0.0.1` and
   `[::1]` with the bound port are accepted as Host. Other Hosts get 403. Checked before
   authentication.
-- **Read-only.** There are no write endpoints (the reserved permissions are not used by any
-  route), and other methods get 405 (401 first when
-  authentication is configured and the request has none). No CORS headers are sent. The only
-  state-changing route is `POST /auth/logout`, which checks `Origin`.
+- **Read-only except pack jobs.** The only write routes are `POST` and `DELETE` on
+  `/api/v1/packs/jobs` (ADR-0024: `pack:generate`, fail-closed audit, `Origin` check for
+  sessions) and `POST /auth/logout`, which checks `Origin`. Other methods get 405 (401 first
+  when authentication is configured and the request has none). No CORS headers are sent.
 - **Headers on every response:** `Content-Security-Policy` (JSON: `default-src 'none';
   frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox`), `X-Content-Type-Options:
   nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`,
@@ -975,6 +1031,13 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
   `Content-Disposition` and the report CSP; a tampered link log is `503`, a tampered pack of a run
   that recorded a transition `409`; the `ChangeEvent*` components of `openapi.yaml` equal the JSON
   Schema file. The contract test adds `200`, `304`, `400`, `403`, `404`, `409` and `503` samples.
+- **Pack generation jobs** (`packjobs_test.go`, `cmd/emserver/pack_test.go`,
+  `cmd/emverify/generate_test.go`, `web/e2e/generate.spec.ts`; ADR-0024 "Tests"): lifecycle and
+  progress, the generated period pack and run-pack ZIP verify with `emverify`, request errors,
+  signing unavailable (no key, key outside the history, no TSA), permissions, `Origin`,
+  fail-closed audit, idempotent replay and `422`, `If-Match` `412`, cancel, limits and size cap,
+  retention, restart recovery, a second process over the same store, determinism apart from the
+  RFC 3161 token, organisation isolation; `--pack-key` and `--kms-key` (against `kmsfake`).
 - **Pack preview** (`packs_test.go`, `cmd/emctl/packpreview_test.go`): the preview equals
   `bundle.Build`'s signed index for all streams, named streams and narrow periods; contents
   (counts, left-out streams, plan versions, configurations, commands, shell quoting); every
@@ -999,16 +1062,15 @@ Strong `ETag`, `304`, `503 ledger-unverified`, no clock in the response: as for 
      on one server, each with its own store, are built: ADR-0018);
    - per-organisation OIDC issuers and allow-lists, and organisation administration over HTTP
      (ADR-0018).
-2. **Write endpoints**: trigger a run, acknowledge an issue, build a period pack (ADR-0012
-   slice 2 lists the open questions), register a fixture set version (`POST /api/v1/fixtures`,
+2. **Write endpoints**: trigger a run, acknowledge an issue (building a period pack is built:
+   ADR-0024, "Pack generation jobs"), register a fixture set version (`POST /api/v1/fixtures`,
    answering `409 immutable` for a registered version with other content, PRD FR-FIX-04; the
    registry logic it would call is built and tested, ADR-0013 §7b). Each declares its permission
    (`pack:generate`, `alerts:admin`, `scenarios:request`, …; ADR-0013) and still needs CSRF
    protection for browser sessions first (the audit log they need is built, ADR-0021, and
    records them fail-closed).
-3. Period packs and their report over the API (the read-only preview is built:
-   `GET /api/v1/packs/preview`) (`bundle.Verify`, `report.BuildPeriod`), including
-   a period-pack ZIP download like the run pack's. (Published ledger heads: built, `GET /api/v1/heads`;
+3. The period report over the API (`report.BuildPeriod`; the preview and generated period-pack
+   ZIPs are built: `GET /api/v1/packs/preview`, ADR-0024 jobs). (Published ledger heads: built, `GET /api/v1/heads`;
    the key history: built, `GET /api/v1/keys/history`.)
 4. Rate limiting; streaming of large ledgers; caching of per-pack verification keyed on pack
    content. (Pagination of drift events, issues and gaps, and `ETag` / `If-None-Match`: built,
