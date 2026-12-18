@@ -79,8 +79,13 @@ func TestMatrixMatchesPRD(t *testing.T) {
 				}
 				continue
 			}
-			if cell != "✓" && cell != "—" && cell != "pack-scoped" {
-				t.Errorf("%s / %s: unexpected cell %q (ADR-0013 must say how to read it)", capability, col, cell)
+			// "pack-scoped" (ADR-0013 §4) and the audit log grant cell (ADR-0021) are opened by an
+			// explicit, expiring grant, never by the role: the role itself must not hold p.
+			if cell != "✓" && cell != "—" && cell != "pack-scoped" && cell != auditLogGrantCell {
+				t.Errorf("%s / %s: unexpected cell %q (ADR-0013 or ADR-0021 must say how to read it)", capability, col, cell)
+			}
+			if cell == auditLogGrantCell && (p != AuditRead || col != string(ExternalAuditor)) {
+				t.Errorf("%s / %s: %q is only for the External Auditor's audit:read", capability, col, cell)
 			}
 			if got := Grants(Role(col), p); got != (cell == "✓") {
 				t.Errorf("%s / %s %q: granted = %v", capability, col, cell, got)
@@ -88,6 +93,10 @@ func TestMatrixMatchesPRD(t *testing.T) {
 		}
 	}
 }
+
+// auditLogGrantCell is the PRD matrix cell for an External Auditor reading the audit log: only
+// through a grant made with `emctl grants new --audit-log` (ADR-0021).
+const auditLogGrantCell = "grant with `--audit-log` (ADR-0021)"
 
 func splitRow(line string) []string {
 	line = strings.TrimSpace(line)
