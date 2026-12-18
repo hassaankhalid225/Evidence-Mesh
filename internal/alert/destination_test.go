@@ -195,7 +195,11 @@ func TestDestinationsRedirectToBlocked(t *testing.T) {
 	}
 	// And had it been followed, the dial to the redirect's host would be refused.
 	req, _ := http.NewRequest(http.MethodGet, "http://internal.example:"+mustPort(t, inner.URL)+"/steal", nil)
-	if _, err := (Destinations{AllowLoopback: true, Lookup: dns}).Client().Do(req); !errors.Is(err, ErrDestinationRefused) {
+	resp, err := (Destinations{AllowLoopback: true, Lookup: dns}).Client().Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if !errors.Is(err, ErrDestinationRefused) {
 		t.Fatalf("direct request to the redirect target: %v", err)
 	}
 	if innerHits.Load() != 0 {
