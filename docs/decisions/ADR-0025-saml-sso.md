@@ -126,7 +126,11 @@ refused; `--no-auth-behind-proxy` cannot be combined with it.
    goxmldsig verifies it against the IdP metadata's certificates only (no certificate in the
    message is trusted), with the certificate validity checked at the current time. A signed
    Response is verified first; the Assertion is then taken from the verified Response, detached
-   with every in-scope namespace, and verified itself. **Only the returned verified element is
+   with every in-scope namespace, and verified itself. An Assertion of more than **900
+   elements** is refused (`malformed`) before that step: goxmldsig v1.6.1 resolves namespaces
+   with a 1000-node traversal limit (`etreeutils.NewDefaultNSContext`), so a larger one would
+   fail there with an unclear error (§9). An attribute may have at most 800 values and an
+   assertion at most 256 attributes. **Only the returned verified element is
    read.**
 6. **Assertion checks** (core §2, profiles §4.1.4.2–4.1.4.3): Version 2.0; `Issuer` = the IdP
    entity ID; `IssueInstant` not in the future and not before the request; a `NameID`; every
@@ -153,7 +157,7 @@ refused; `--no-auth-behind-proxy` cannot be combined with it.
 separate random value. The value goes into a cookie `__Host-em_saml` (Secure, HttpOnly, Path=/,
 **SameSite=None** because the IdP's POST is a cross-site navigation, Max-Age 600 s); the server
 keeps `{requestID, next, org, created}` under the SHA-256 of that value (at most 1 000 waiting, 10
-minutes). The ACS **takes** the pending sign-in first (single use: any failure also uses it up),
+minutes; per client at most 50, and starts are rate-limited, §9). The ACS **takes** the pending sign-in first (single use: any failure also uses it up),
 and passes its request ID to `ParseResponse` as the only acceptable `InResponseTo`. A Response
 without the browser's cookie (unsolicited, replayed, or posted into another browser) fails with
 `no-request` or `in-response-to`. `next` is never taken from `RelayState` (none is sent; one of more
@@ -162,7 +166,9 @@ than 80 bytes is refused, bindings §3.5.3).
 ### 5. Who the person is, and roles (ADR-0013) and organisations (ADR-0018)
 
 - **Subject** = `saml:` + NameID. The prefix keeps a SAML NameID from ever equalling an OIDC `sub`
-  in the same roles file. Use a NameID that does not change for a person (Persistent, or an email
+  in the same roles file: OIDC sign-ins whose `sub` starts with `saml:` are refused, and so is
+  `--oidc-allow-subject saml:…` (§9). The NameID's `Format` is neither requested nor checked
+  (the AuthnRequest's `NameIDPolicy` sets only `AllowCreate`); the operator chooses it at the IdP. Use a NameID that does not change for a person (Persistent, or an email
   address the IdP controls); a Transient NameID would give a new subject at every sign-in.
 - **Email** = the value of `--saml-email-attribute`, treated as verified (the IdP signed it), so
   `email` entries of the roles file work. Configure only an attribute the IdP's administrators
@@ -189,7 +195,8 @@ category only (`malformed`, `unsupported`, `status`, `destination`, `issuer`, `u
 when empty, so the canonical JSON of earlier entries, and their Merkle leaves, are unchanged.
 **Never recorded or logged:** the SAMLResponse, assertion XML, signature values, attribute
 values other than the email used as `email`, the request ID, cookies, the SP key
-(`TestSAMLNothingSecretLogged`). The server log gets a fixed-text detail per failure.
+(`TestSAMLNothingSecretLogged`). The server log gets a fixed-text detail per failure, at most 200
+printable ASCII bytes, naming no element, attribute or prefix taken from the Response (§9).
 
 ### 7. Web app
 
@@ -215,16 +222,19 @@ organisation goes there too. Settings shows the SP entity ID, metadata URL and A
   signature placed deeper, a forged unsigned assertion alone); a comment inside the NameID;
   DOCTYPE; encrypted assertion; a foreign-namespace NameID (the GO-2026-6909 pattern); malformed
   input (not base64, too long, two roots, Latin-1, processing instruction, nesting depth,
-  duplicate attribute, duplicate ID); replay; metadata (weak IdP key, expired `validUntil`, no
+  duplicate attribute, duplicate ID, an assertion over 900 elements: `TestAssertionElementLimit`);
+  bounded error details (`TestErrorDetailBounded`); replay; metadata (weak IdP key, expired `validUntil`, no
   signing key, no HTTP-Redirect endpoint, http SSO URL, an EntitiesDescriptor); the replay cache
   bound.
 - `internal/api`: `TestSAMLSignIn`, `TestSAMLEmailRole`, `TestSAMLRefusals` (unsigned, other key,
   wrong audience, expired, recipient, issuer, request ID, unknown person, signature wrapping, no
   cookie, another browser's cookie, after 10 minutes, not a form), `TestSAMLReplay`,
   `TestSAMLSessionNotOnOrAfter`, `TestSAMLNothingSecretLogged`, `TestSAMLMetadataAndMethods`,
-  `TestSAMLConfigErrors`, `TestSAMLOrganisations`, `TestSAMLLoginLimits`; route table, contract
+  `TestSAMLConfigErrors`, `TestSAMLOrganisations`, `TestSAMLLoginLimits`,
+  `TestSAMLLogDetailBounded`, `TestLoginStartLimits`, `TestPendingPerClient`, `TestLoginClient`,
+  `TestLoginBucketTableBound`, `TestOIDCSubjectSAMLPrefixRefused`; route table, contract
   and organisation-isolation tests include the new routes.
-- `cmd/emserver`: `TestSAMLFlagErrors`, `TestServeWithSAML` (metadata from a file and from a
+- `cmd/emserver`: `TestSAMLFlagErrors`, `TestTrustedProxyFlag`, `TestServeWithSAML` (metadata from a file and from a
   loopback URL, PKCS #1 and #8 keys, key-permission warning, nothing secret logged).
 - Browser E2E (`web/e2e/saml.spec.ts`, `scripts/e2e.sh`): sign-in through `emtestidp` on another
   site (`localhost` vs `127.0.0.1`), cookies' attributes, Settings, sign-out; an unsigned
@@ -232,6 +242,67 @@ organisation goes there too. Settings shows the SP entity ID, metadata URL and A
 - `emtestidp` lives under `internal/` (`internal/samlsp/samltest/emtestidp`), so `make build`
   (`./cmd/...`), `make release`, `make release-check` and `scripts/release.sh` never build it; it
   listens on loopback only and makes a fresh key at each start.
+
+### 9. Hardening after the security review (2026-12-18)
+
+An internal review of the first implementation found four issues; each is fixed with a test.
+
+1. **Anonymous lockout through the login-start routes (medium).** `GET /auth/saml/login` and the
+   OIDC `GET /auth/login` (ADR-0010, same design) needed no credential, so about 1000 cookieless
+   requests filled the pending-sign-in table and nobody could sign in for 10 minutes; each SAML
+   start also costs an RSA signature. **Both routes now share one limiter**
+   (`internal/api/loginlimit.go`), checked before anything is signed or stored:
+   - a **token bucket per client**: 20 starts at once, then one every 3 s (OIDC and SAML draw from
+     the same bucket);
+   - at most **50 pending sign-ins per client**, OIDC and SAML counted together;
+   - beyond either: `429` problem `rate-limited` with `Retry-After` (seconds), an audit entry with
+     outcome `rate-limited` (`auth.login` / `auth.saml-login`), and a warning in the server log;
+   - at most 10 000 clients tracked; full, idle buckets are dropped to make room, and if none can
+     be, `503 busy` (the table never grows without bound and is never emptied to make room).
+   **Which client.** The audit log uses the TCP peer address (`auditlog.ClientIP`) and there was
+   no trusted-proxy setting. Behind a TLS-terminating proxy every request has the proxy's
+   address, which would turn a per-client limit into one global limit. So: the client is the TCP
+   peer by default; IPv6 addresses are grouped by /64 (one host usually holds a whole /64);
+   IPv4-mapped IPv6 is unmapped. A new repeatable `emserver --trusted-proxy ADDR|CIDR` names
+   proxies; when the peer is one, the client is the **rightmost** `X-Forwarded-For` entry that is
+   not itself a trusted proxy (all header lines read in order; a malformed entry stops the walk
+   and the last trusted hop is used). Leftmost entries are never believed, because a client can
+   write them. Only the sign-in limits use this; the audit log still records the TCP peer (making
+   the audit log proxy-aware is a separate change). Residual: an attacker with more than 20
+   addresses or /64s can still fill the 1000 pending sign-ins (THREAT_MODEL R25); rate-limit at
+   the proxy as well.
+2. **Attacker bytes in the server log (low).** The log detail of a failed sign-in could carry
+   element and attribute names from the Response (prescan), `encoding/xml` and etree parser
+   messages, and goxmldsig / etreeutils errors that quote prefixes. Now every detail is at most
+   200 printable ASCII bytes (`samlsp.MaxDetailBytes`, longer ones cut with `...`); the prescan
+   names element positions (“element number 12 repeats an attribute”) and, for a syntax error,
+   only the line; element names are echoed only when they are the expected SAML names; namespace
+   errors are a fixed text; goxmldsig messages pass only from an allow-list of its fixed texts
+   (otherwise “XML signature library error not shown”).
+3. **Subject collision (low).** SAML subjects are `saml:` + NameID, but OIDC used `sub` unchanged,
+   so an IdP issuing `sub` `saml:alice@example.com` could match a roles-file or grant entry meant
+   for a SAML user. **Choice:** refuse OIDC subjects that start with `saml:` (403 "Not allowed",
+   audited `refused`) and refuse `--oidc-allow-subject saml:…` at start. Alternatives rejected:
+   prefixing OIDC subjects (`oidc:`) would break every existing roles file, grant and allow rule
+   that names a bare `sub`; a separate subject field per method would change the roles-file
+   format. We expect no OIDC provider to issue subjects with this prefix (**UNVERIFIED**; not
+   checked against provider documentation); one that did would be refused, never confused with
+   a SAML user.
+4. **Recorded limits (informational).**
+   - **Certificate rollover.** With **two or more** signing certificates in the metadata (an IdP
+     rollover), goxmldsig v1.6.1 needs the signature's `KeyInfo` to pick one; without it the
+     sign-in fails with `signature` and the detail `Missing x509 Element` (`validate.go`,
+     `verifyCertificate`). This fails closed. The `KeyInfo` certificate must equal one of the
+     metadata's; any other is refused (“Could not verify certificate against trusted certs”).
+   - **Element limits.** etreeutils caps namespace traversal at 1000 nodes
+     (`etreeutils/namespace.go`, `NewDefaultNSContext`); measured: an assertion of about 1000
+     elements failed there. The SP now refuses assertions over 900 elements by name and lowers
+     the per-attribute value limit from 1000 to 800 so the documented limits are reachable; the
+     20 000-element prescan limit applies to the whole document.
+   - **Email** from `--saml-email-attribute` is trusted as verified (§5).
+   - **NameID format** is not restricted (§5).
+   - **Metadata `validUntil`** is checked only at start; a server that keeps running past it keeps
+     the certificates until restarted (metadata is never refreshed, §1).
 
 ## Consequences
 
@@ -266,5 +337,9 @@ OIDC subject or email entry.
   and replay, §4.1.5 unsolicited responses); Metadata
   https://docs.oasis-open.org/security/saml/v2.0/saml-metadata-2.0-os.pdf.
 - Go vulnerability database entries and GitHub advisories linked in the options table.
+- goxmldsig v1.6.1 source read from the module cache: `validate.go` (`verifyCertificate`,
+  “Missing x509 Element” when there is no `KeyInfo` and more than one root) and
+  `etreeutils/namespace.go` (`NewDefaultNSContext`, `defaultLimit := 1000`);
+  https://github.com/russellhaering/goxmldsig/tree/v1.6.1.
 - Module versions and `go` directives: https://proxy.golang.org (`/@v/list` and `/@v/<v>.mod` of
   each module named above).

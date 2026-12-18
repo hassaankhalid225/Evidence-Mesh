@@ -2037,6 +2037,7 @@ components:
             - https://evidencemesh.io/problems/precondition-failed
             - https://evidencemesh.io/problems/unsupported-media-type
             - https://evidencemesh.io/problems/jobs-unavailable
+            - https://evidencemesh.io/problems/rate-limited
         title: {type: string}
         status: {type: integer}
         detail: {type: string}

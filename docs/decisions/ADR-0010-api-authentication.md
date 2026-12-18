@@ -205,3 +205,16 @@ reuses this ADR's server-side sessions and `__Host-em_session` cookie, `next` ha
 limits and sign-out; only the exchange with the identity provider differs (SP-initiated, signed
 AuthnRequest, signed assertion required). The web app's 401 now goes to its `/sign-in` page,
 which lists the configured methods.
+
+## Note (2026-12-18): sign-in start limits and the `saml:` subject prefix
+A security review of the SAML change found that `GET /auth/login` (and `GET /auth/saml/login`)
+could be called without any credential until the 1000 pending logins of item 7 were taken,
+locking everyone out for up to 10 minutes. Both routes now share one limiter (ADR-0025 §9): a
+token bucket per client (20 starts, then one every 3 s) and at most 50 pending sign-ins per client;
+beyond either, `429` problem `rate-limited` with `Retry-After`, audited with outcome
+`rate-limited`. The client is the TCP peer address (IPv6 grouped by /64). Behind a reverse proxy
+every client has the proxy's address, so `emserver --trusted-proxy ADDR|CIDR` (repeatable) names
+proxies whose rightmost untrusted `X-Forwarded-For` entry is used instead, for these limits only.
+OIDC subjects that start with `saml:` are refused at the callback (403, `refused`) and in
+`--oidc-allow-subject`, so they can never match a roles-file entry meant for a SAML NameID
+(ADR-0025 §5); all other OIDC subjects are used unchanged, as before.

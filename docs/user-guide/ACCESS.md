@@ -225,6 +225,12 @@ tile, point it at `https://<server>/auth/saml/login`. The identity provider must
 - send the response to the ACS URL by HTTP POST, with the audience set to EvidenceMesh's entity ID;
 - give each person a NameID that does not change between sign-ins (persistent, or an email
   address the IdP controls). The person's subject is `saml:` followed by the NameID.
+  EvidenceMesh does not ask for or check a NameID format (the request only sets
+  `AllowCreate="true"`): whatever the IdP sends is used, so choose the format at the IdP. A
+  transient NameID gives a new subject at every sign-in, so such people can only be matched by
+  email.
+- keep each assertion under 900 elements (an assertion with, say, a thousand group values is
+  refused as `malformed`; EvidenceMesh does not read groups, so send only the attributes below).
 
 ### 1. Make the SP key and certificate
 
@@ -326,8 +332,29 @@ emserver --store /srv/store --addr 0.0.0.0:8080 --allowed-host em.example.com \
   --saml-email-attribute email
 ```
 
-- `--saml-idp-metadata` may be an https URL instead of a file; it is read once at start. When the
-  IdP's signing certificate changes, update the metadata and restart.
+- `--saml-idp-metadata` may be an https URL instead of a file; it is read once at start, and its
+  `validUntil` is checked only then (a server that keeps running past it keeps accepting the
+  certificates; restart with fresh metadata). When the IdP's signing certificate changes, update
+  the metadata and restart.
+- **Certificate rollover.** If the metadata lists two signing certificates (old and new, during a
+  rollover), the IdP must include its certificate in each signature (`KeyInfo`); a signature
+  without it is refused with reason `signature` and the log detail `Missing x509 Element`,
+  because EvidenceMesh will not guess which certificate signed. Most IdPs include it by default
+  (**UNVERIFIED** for Entra ID, Okta and Google). With one certificate, `KeyInfo` is optional. The
+  certificate in `KeyInfo` is only used to pick one of the metadata's certificates; any other is
+  refused.
+- **The email attribute is trusted as verified.** `--saml-email-attribute` must name an attribute
+  only the IdP's administrators can set (for example the directory's primary email), never one a
+  user can edit in their own profile; otherwise a person could claim another person's `email`
+  role entry.
+- **Behind a reverse proxy, name it.** Starting a sign-in (`/auth/saml/login` and `/auth/login`)
+  is limited per client: 20 starts at once, then one every 3 seconds, and at most 50 unfinished
+  sign-ins per client; beyond that the browser gets `429` and the audit log an `auth.login` or
+  `auth.saml-login` entry with outcome `rate-limited`. EvidenceMesh tells clients apart by their
+  network address; behind a proxy every request comes from the proxy, so pass
+  `--trusted-proxy 10.0.0.5` (an address or CIDR range, repeatable) and the limits use the
+  address the proxy appends to `X-Forwarded-For` instead. Name only proxies you run: a trusted
+  proxy's `X-Forwarded-For` is believed. The audit log still records the proxy's address.
 - Put a TLS-terminating proxy in front (the ACS URL must be https except on loopback; the cookies
   are `Secure`).
 - The log line `SAML sign-in enabled` shows the entity ID, SP metadata URL and ACS URL.

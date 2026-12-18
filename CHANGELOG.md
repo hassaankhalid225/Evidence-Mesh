@@ -1147,6 +1147,22 @@ versioning: [SemVer](https://semver.org/).
   `capture.FS`); `evidence.Verify(dir)` and `bundle.Verify(dir)` are unchanged wrappers.
 
 ### Security
+- **Sign-in start limits** (security review of the SAML change, ADR-0025 §9; ADR-0010 note).
+  `GET /auth/login` and `GET /auth/saml/login` could be called without credentials until the
+  1000 pending sign-ins were taken, locking everyone out for 10 minutes. Both now share a
+  per-client limit: 20 starts at once then one every 3 s, and at most 50 sign-ins in progress per
+  client; beyond that `429 rate-limited` with `Retry-After`, audited as `rate-limited`. Clients are
+  told apart by TCP peer (IPv6 by /64); new `emserver --trusted-proxy ADDR|CIDR` (repeatable) uses
+  the rightmost untrusted `X-Forwarded-For` entry behind a named proxy, for these limits only.
+- SAML: a failed sign-in's server-log detail is at most 200 printable ASCII bytes and no longer
+  repeats element or attribute names, parser messages or XML-signature library errors taken from
+  the posted response.
+- OIDC sign-ins whose subject starts with `saml:` are refused (and `--oidc-allow-subject saml:…`
+  is a start-up error), so an OIDC subject can never match a roles-file entry meant for a SAML
+  user. Bare OIDC subjects are unchanged.
+- SAML: an assertion of more than 900 elements is refused as `malformed` with that limit named
+  (goxmldsig's namespace traversal stops at 1000 nodes); an attribute may have at most 800
+  values (was 1000, which could not be reached).
 - The M365, Slack and Gmail HTTP clients never follow redirects, so credentials go only to the
   origin they were checked against.
 - CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.
