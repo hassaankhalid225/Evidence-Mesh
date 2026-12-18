@@ -7,6 +7,7 @@
 //	          [--oidc-client-secret-env NAME] (--oidc-allow-email E | --oidc-allow-domain D | --oidc-allow-subject S)...]
 //	         [--api-tokens FILE] [--roles FILE] [--auditor-grants FILE] [--no-auth-behind-proxy] [--no-web-app]
 //	         [--audit-log FILE | --audit-dsn-env NAME] [--audit-key KEY.pem | --audit-kms-key KEY]
+//	         [--vendor-feed]
 //
 // Authentication (ADR-0010) is optional: OpenID Connect sign-in for people (server-side session,
 // opaque cookie) and API tokens for automation (`emctl tokens`). OIDC needs at least one allow
@@ -31,6 +32,9 @@
 // --orgs: the server's own log; each organisation's is its "auditLog" file), in PostgreSQL with
 // --audit-dsn-env NAME, or else in memory (a warning at start). --audit-key or --audit-kms-key
 // signs tree heads on demand for GET /api/v1/audit/export, which `emverify audit` checks offline.
+//
+// Vendor feed preview (F-FEED-03): --vendor-feed serves GET /api/v1/vendor-feed.json to callers
+// with the permission feed:vendor (single store only).
 // When built with -tags webui (make build-full) it also serves the web app at /, unless --no-web-app.
 // The API contract is internal/api/openapi.yaml, also served at /api/v1/openapi.yaml.
 // SIGINT or SIGTERM shuts the server down gracefully.
@@ -144,6 +148,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	keyHistory := fs.String("key-history", "", "independently obtained key history (history.jsonl). Default: <store>/keys/history.jsonl if present")
 	fs.Var(&hosts, "allowed-host", "Host header value to accept (host:port); repeatable. Default for a loopback --addr: localhost, 127.0.0.1 and [::1] with its port")
 	publicURL := fs.String("public-url", "", "the server's absolute public base URL (https://host[/prefix]); enables /api/v1/feed.rss and names the site in the JSON feed")
+	vendorFeed := fs.Bool("vendor-feed", false, "serve the vendor feed preview (F-FEED-03) at /api/v1/vendor-feed.json to callers with the permission feed:vendor; single store only")
 	watchDir := fs.String("watch-dir", "", "change watcher directory (emctl watch --dir); serves /api/v1/changes and adds provider changes to the drift feed")
 	issuer := fs.String("oidc-issuer", "", "OpenID Connect issuer URL (exact, as in its discovery document); enables sign-in")
 	clientID := fs.String("oidc-client-id", "", "OIDC client ID")
@@ -167,7 +172,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: emserver (--store DIR | --orgs FILE) [--addr 127.0.0.1:8080] [--key PUB.pem]... [--tsa-root ROOT.pem]... [--key-history FILE] [--allowed-host HOST:PORT]... [--watch-dir DIR] [--public-url URL]")
 		fmt.Fprintln(stderr, "                [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL [--oidc-client-secret-env NAME] --oidc-allow-email|--oidc-allow-domain|--oidc-allow-subject ...]")
-		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--roles FILE] [--auditor-grants FILE] [--no-auth-behind-proxy] [--no-web-app]")
+		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--roles FILE] [--auditor-grants FILE] [--no-auth-behind-proxy] [--no-web-app] [--vendor-feed]")
 		fmt.Fprintln(stderr, "                [--audit-log FILE | --audit-dsn-env NAME] [--audit-key KEY.pem | --audit-kms-key KEY]")
 		fs.PrintDefaults()
 	}
@@ -187,7 +192,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		var stray []string
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "key", "tsa-root", "key-history", "watch-dir", "api-tokens", "roles", "auditor-grants", "no-auth-behind-proxy":
+			case "key", "tsa-root", "key-history", "watch-dir", "api-tokens", "roles", "auditor-grants", "no-auth-behind-proxy", "vendor-feed":
 				stray = append(stray, "--"+f.Name)
 			}
 		})
@@ -203,7 +208,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
 	opts := api.Options{Logger: logger, AllowedHosts: hosts, WatchDir: *watchDir, APITokensFile: *tokensFile, RolesFile: *rolesFile,
-		AuditorGrantsFile: *grantsFile, PublicURL: *publicURL}
+		AuditorGrantsFile: *grantsFile, PublicURL: *publicURL, VendorFeed: *vendorFeed}
 	if !*noWebApp {
 		opts.SPA = webui.FS // nil unless built with -tags webui (make build-full)
 	}

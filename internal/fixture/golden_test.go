@@ -97,6 +97,9 @@ var goldenSets = map[string]golden{
 	"sim-chat-core":  {"1.0.0", "ae843708e55c82a12ab6a19b797172c381fe6ccbeab5e913df6c9e6eb0bb9258", "1b70f8fa9b420ec560afbc4af8867c59125354a28262345e08b7dc3e8c87b233", 65, 75},
 	"sim-files-core": {"1.0.0", "faf778c7844697cf6f8d4280252288bae3caeed374cda5b4307f447e00bd0602", "6e8305cec0d31387d53955fb1afad467840e39024c6a26e91ad7565503df6dcf", 5, 13},
 	"sim-mail-core":  {"1.0.0", "443e47cbb836a4e5e63d8fc5f8094f9c58e575c775e3ac388df4a5fe219caa83", "0f2877c2abd43e3afa95f2707d817052f73770a14f94b6668de1c8ebfdcfb1b2", 209, 219},
+	// Canary sets (fixtures/canary, PRD F-DRF-06): small sets run more often than the full ones.
+	"sim-chat-canary": {"1.0.0", "1e6820c142fa087f487e52a97705bbfd9cef775f4b1b3b91264491e1490467de", "77709fee4438b97cb1631e9d37ba36decfc8293f80eb59cf166c4c7dccdf1f79", 5, 11},
+	"sim-mail-canary": {"1.0.0", "e49b11507dc1a2d2191e217f504507a422ac810d0b15cea2a89b0e155b48939e", "8e341df1e88dcdfc245ed12cedaed5e49d5ed25f859eda4edbd523d7fe23ca29", 13, 18},
 	// Provider sets (fixtures/m365, fixtures/slack, fixtures/gmail).
 	"m365-mail-core":      {"1.0.0", "5742715aee4de012005b712d24c4b39af324d84fc2d5cfeafd2c1c61fe7d1e6a", "0d25a54080f6c3fa0afdaf50477fe806c0354434067b2972cb612251c530d272", 22, 31},
 	"slack-messages-core": {"1.0.0", "d1aa93fb90f66c390111ec57dca8b31f9b8e85e3b3858e0261fc9d7555f8a050", "c574d486fb5514d81e4c5f3589584fb8d57bbd583ab8c8e6f992f48567949254", 27, 37},

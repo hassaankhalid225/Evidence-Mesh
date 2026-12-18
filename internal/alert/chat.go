@@ -153,6 +153,10 @@ func TeamsMessage(a Alert) map[string]any {
 			map[string]any{"type": "TextBlock", "text": a.Note, "isSubtle": true, "size": "small", "wrap": true},
 		},
 	}
+	if a.Link != "" {
+		// Action.OpenUrl is part of Adaptive Cards 1.2 (https://adaptivecards.io/explorer/Action.OpenUrl.html).
+		card["actions"] = []any{map[string]any{"type": "Action.OpenUrl", "title": "Open in EvidenceMesh", "url": a.Link}}
+	}
 	return map[string]any{
 		"type": "message",
 		"attachments": []any{map[string]any{
@@ -182,11 +186,18 @@ func facts(a Alert) [][2]string {
 	if sd := a.Seed; sd != nil {
 		out = append(out, [2]string{"Run", sd.RunID}, [2]string{"Seeded items not proven present", clip(strings.Join(sd.Items, ", "))})
 	}
+	if w := a.Watch; w != nil {
+		out = append(out, watchFacts(w)...)
+	}
 	out = append(out, [2]string{"Alert ID", a.ID})
-	if a.LedgerSeq >= 0 { // a delivery test comes from no ledger entry
+	if a.LedgerSeq >= 0 { // a delivery test and a watch-source alert come from no ledger entry
 		out = append(out, [2]string{"Ledger entry", strconv.Itoa(a.LedgerSeq)})
 	}
-	return append(out, [2]string{"At", a.At})
+	out = append(out, [2]string{"At", a.At})
+	if a.Link != "" {
+		out = append(out, [2]string{"Open in EvidenceMesh", a.Link})
+	}
+	return out
 }
 
 // slackEscape replaces Slack's control characters with HTML entities.

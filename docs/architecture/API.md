@@ -88,7 +88,15 @@ after authentication and before the handler. `api.New` refuses a route without a
 | `GET /api/v1/me` | any authenticated caller |
 | `GET /api/v1/alerts/deliveries` | `alerts:admin` |
 | `GET /api/v1/audit`, `GET /api/v1/audit/export` | `audit:read` |
+| `GET /api/v1/feed.atom`, `/feed.json`, `/feed.rss` | `feed:read` (implied by `read`) |
+| `GET /api/v1/vendor-feed.json` | `feed:vendor` (and `emserver --vendor-feed`) |
 | every other route in the table below | `read` |
+
+The drift feeds need `feed:read`, which `read` implies (`authz.Expand`): every caller that reads
+drift reads the feeds, and a token with only `feed:read` reads the feeds and nothing else (the
+token for a feed reader). The vendor feed preview needs `feed:vendor`, never implied and never
+held by an unauthenticated caller; `docs/architecture/FEEDS.md` lists every field of the public,
+authenticated and vendor feeds.
 
 `GET /api/v1/drift/issues/change-event` needs `read`, not `pack:generate`, although the PRD
 matrix row is "Generate packs / export Change Events": the export renders data a reader already
@@ -101,14 +109,16 @@ without authentication (callers have `read` only) answers it with 403; use
 `emctl alerts history` there.
 
 The permissions are fixed, one per row of the PRD's RBAC matrix (§9.11):
-- `read`, `alerts:admin` and `audit:read` are in use;
+- `read`, `alerts:admin`, `audit:read`, `feed:read` and `feed:vendor` are in use;
 - `pack:generate`, `scenarios:request`, `auditors:grant`, `users:admin` and `billing:admin` are
   reserved for the write endpoints to come.
 
 Who has what:
-- **API token:** its scopes, a subset of `read`, `pack:generate` and `alerts:admin`, set with
-  `emctl tokens new --scope` (repeatable). A token without `--scope`, and every token line written
-  before scopes existed, has exactly `read`.
+- **API token:** its scopes, a subset of `read`, `pack:generate`, `alerts:admin`, `feed:read` and
+  `feed:vendor`, set with `emctl tokens new --scope` (repeatable), plus what they imply (`read`
+  implies `feed:read`). A token without `--scope`, and every token line written before scopes
+  existed, has `read` (and so `feed:read`).
+- **No authentication configured (loopback):** `read` and `feed:read`.
 - **Signed-in person with `--roles`:** the permissions of their role (Owner, Admin, Quality
   Reviewer, Analyst, Viewer, External Auditor; the table is in ADR-0013 §2).
   - A person the roles file does not name has none.
@@ -288,7 +298,7 @@ Auditor grant made with `--audit-log`. API tokens cannot have it.
 |---|---|
 | `GET /api/v1/health` | `{status, version, api}`. Does not read the store. |
 | `GET /api/v1/openapi.yaml` | The OpenAPI document (`application/yaml`). |
-| `GET /api/v1/me` | The caller: `{method: "session", subject, email?, name?, expiresAt, role?, permissions, grants?}` for a signed-in person (`role` from the roles file; `grants` for an External Auditor on a server with a grants file), `{method: "token", subject: "token:<name>", tokenName, scopes, permissions}` for an API token, `{method: "grant", subject: "grant:<name>", grantName, expiresAt, grants, permissions: []}` for an External Auditor grant token, `{method: "none", permissions: ["read"]}` when the server has no authentication configured. Each `grants` entry is `{name, runs, expiresAt}`. Needs no permission, so a caller refused elsewhere can see why. |
+| `GET /api/v1/me` | The caller: `{method: "session", subject, email?, name?, expiresAt, role?, permissions, grants?}` for a signed-in person (`role` from the roles file; `grants` for an External Auditor on a server with a grants file), `{method: "token", subject: "token:<name>", tokenName, scopes, permissions}` for an API token, `{method: "grant", subject: "grant:<name>", grantName, expiresAt, grants, permissions: []}` for an External Auditor grant token, `{method: "none", permissions: ["read", "feed:read"]}` when the server has no authentication configured. Each `grants` entry is `{name, runs, expiresAt}`. Needs no permission, so a caller refused elsewhere can see why. |
 | `GET /api/v1/streams` | Per stream: run count, PASS/WARN/FAIL/INCONCLUSIVE counts (SEED_INCOMPLETE runs are counted as inconclusive), first run time, last run (ID, time, verdict), last PASS run (`lastPass`, null when the stream never passed), open drift issues, gap slots. Sorted by stream. |
 | `GET /api/v1/runs?stream=&verdict=&from=&to=&q=&limit=&cursor=` | Runs from the ledger, newest first; `verdict` is one of PASS, WARN, FAIL, INCONCLUSIVE, SEED_INCOMPLETE (manifest time, then run ID, descending). `q` searches every run in the ledger, not one page: a run matches when each whitespace-separated word of `q` is a substring of its run ID or its stream, ignoring case (the web app's table search rule); at most 200 bytes, blank = no search; it combines with the other filters and with the cursor and leaves the order unchanged. The handler already scans the verified ledger's runs for the other filters, so the search needs no index. `limit` 1–200, default 50. Opaque cursor (base64url of the last run's time and ID); a page starts strictly after it, so runs recorded later never shift a page. |
 | `GET /api/v1/runs/{runId}` | The ledger record, the pack on disk compared with the ledger's manifest hash, a summary of the signed manifest (including `seedCheck`: seeded items read back, verified, and the keys of those missing or mismatched; null when no seed verification was performed; `criteriaAssessment`: the outcome, counts and IDs of the per-assertion acceptance criteria not met, null when the plan pre-registers none; `build`: the sealing binary's module, Go version, build settings, executable SHA-256 and dependency modules; `tsaIdentity`: the TSA signing certificate and policy seen in `plan.tsr`, both null for packs sealed before they were recorded; `dualPath`: for a dual official-path run (ADR-0017, rule set `rs-1.5.0`), each path's recipe, method, verdict, counts, findings by rule and drift signatures outside documented limitations, and the cross-path comparison (items in both, only in A, only in B, values compared, disagreements, verdict, XPATH signatures), null for a single-path run; and `configurationComponents`: every configuration fingerprint component (PRD FR-EVD-04) with its SHA-256 and, when `described` is true, the readable value it hashes (`detail`, shown only when its canonical JSON hashes to the recorded component hash; a component this server does not know is listed by name and hash with `described: false`), in the engine's order and then by name), and the verifier's full check list (same checks as `emverify`), computed on this request. The web app compares two runs from these (`/runs/compare`). |
@@ -312,7 +322,8 @@ Auditor grant made with `--audit-log`. API tokens cannot have it.
 | `GET /api/v1/alerts/deliveries?state=&deliveryId=&limit=` | The alert delivery history (PRD FR-ALR-03; `<store>/alerts.deliveries.jsonl`, written by `emctl alerts` and `emctl schedule`, `docs/architecture/ALERTS.md` §2): one entry per delivery (alert × destination), newest last attempt first, with its state (`delivered`, `pending`, `failed`), attempt count, first and last attempt times and the last attempt (outcome, HTTP status, error class, redacted error, retry wait or `notBefore`), plus totals by state. `state` filters; `deliveryId` returns one delivery with every attempt in `attempts` (404 if unknown); `limit` 1–500, default 100 (`truncated` when more match). Destinations are named by host only; no URL path or query, secret or payload is recorded. Needs `alerts:admin`. |
 | `GET /api/v1/audit?…` | The organisation's audit log, newest first, filtered and paged. Needs `audit:read`. See "Audit log". |
 | `GET /api/v1/audit/export` | The whole audit log with a tree head signed now; `emverify audit` checks it offline. Needs `audit:read`. See "Audit log". |
-| `GET /api/v1/feed.atom` | The Atom drift feed (`application/atom+xml`): confirmed, flaky and resolved drift events from the verified ledger, with recorded links, plus provider drift candidates when `--watch-dir` is set. Deterministic: the same bytes for the same inputs. |
+| `GET /api/v1/feed.atom` | The Atom drift feed (`application/atom+xml`): confirmed, flaky and resolved drift events from the verified ledger, with recorded links, plus provider drift candidates when `--watch-dir` is set. With `--public-url` and the web app served, each drift item links to its issue page (FR-ALR-02). Deterministic: the same bytes for the same inputs. Needs `feed:read`. |
+| `GET /api/v1/vendor-feed.json?provider=&suspected=&limit=` | The vendor feed **product preview** (F-FEED-03): per drift issue, the signature and rule, transitions, runs and findings, affected items before/after, configuration comparison, change links, reproduction fixture and the signed manifests (DSSE) of the baseline, first-seen and last-seen runs. Only with `--vendor-feed` (404 otherwise; single store only); needs `feed:vendor`. Suspected issues only with `suspected=true`; `limit` 1–50, default 10. `docs/architecture/FEEDS.md` §4. |
 
 Sign-in routes (browser flow, not part of the JSON contract in `openapi.yaml`; only with
 `--oidc-issuer`):

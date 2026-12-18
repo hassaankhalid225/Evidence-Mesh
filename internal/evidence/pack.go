@@ -1,9 +1,12 @@
 package evidence
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -204,6 +207,55 @@ func (w *Writer) CommitPlan(ctx context.Context, p *Plan) (string, error) {
 		return "", fmt.Errorf("evidence: TSA identity of the plan's time-stamp: %w", err)
 	}
 	return h, nil
+}
+
+// LoadCommittedPlan reopens the plan an earlier CommitPlan wrote into w.Dir, so that collection
+// and sealing can run in a later process (`emctl collect`, `emctl reconcile`; PRD F-CLI-01). The
+// plan's envelope must verify with w.Signer's public key and carry exactly plan.json's bytes, and
+// plan.json must be canonical JSON: a plan edited or re-signed with another key after it was
+// committed is refused. It returns the plan and the SHA-256 of its payload, and records the TSA
+// identity of plan.tsr for Seal, as CommitPlan does. The full pack check (time-stamp chain and
+// all) is still evidence.Verify on the sealed pack.
+func (w *Writer) LoadCommittedPlan() (*Plan, string, error) {
+	read := func(name string) ([]byte, error) {
+		b, err := os.ReadFile(filepath.Join(w.Dir, filepath.FromSlash(name)))
+		if err != nil {
+			return nil, fmt.Errorf("evidence: no committed plan in %s: %w", w.Dir, err)
+		}
+		return b, nil
+	}
+	payload, err := read(FilePlan)
+	if err != nil {
+		return nil, "", err
+	}
+	envJSON, err := read(FilePlanEnvelope)
+	if err != nil {
+		return nil, "", err
+	}
+	tok, err := read(FilePlanTimestamp)
+	if err != nil {
+		return nil, "", err
+	}
+	env, err := UnmarshalEnvelope(envJSON)
+	if err != nil {
+		return nil, "", err
+	}
+	trusted := map[string]ed25519.PublicKey{w.Signer.KeyID(): w.Signer.Public()}
+	signed, _, err := VerifyEnvelopeResolved(env, PayloadTypePlan, trusted, DirResolver(w.Dir))
+	if err != nil {
+		return nil, "", fmt.Errorf("evidence: the committed plan's signature does not verify with signing key %s: %w", w.Signer.KeyID(), err)
+	}
+	if !bytes.Equal(signed, payload) || !isCanonical(payload) {
+		return nil, "", fmt.Errorf("evidence: %s is not the payload its signature covers (edited after it was committed?)", FilePlan)
+	}
+	var p Plan
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return nil, "", fmt.Errorf("evidence: %s: %w", FilePlan, err)
+	}
+	if w.planTSA, err = TSAIdentityFromToken(w.TSA.Name(), tok); err != nil {
+		return nil, "", fmt.Errorf("evidence: TSA identity of the plan's time-stamp: %w", err)
+	}
+	return &p, sha256Hex(payload), nil
 }
 
 // SealInput is everything needed to finish a pack after collection and reconciliation.

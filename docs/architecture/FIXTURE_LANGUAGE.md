@@ -239,7 +239,8 @@ After seeding, the seeder emits the **ground-truth manifest**: `expectedHash`, e
 fields (provider IDs, server times), content hashes, and the seeding log. In evidence packs,
 `groundTruthRoot` is the RFC 6962 Merkle root over the items' canonical JSON leaves, and
 `groundTruthSha256` is the hash of the whole ground-truth file (`docs/architecture/EVIDENCE_PACK_SPEC.md`). Re-expanding the same set version must reproduce
-`expectedHash` exactly (CI test).
+`expectedHash` exactly (CI test). `emctl fixtures expand FILE` prints the expansion as canonical
+JSON (items with markers, seeding steps, both hashes) without seeding anything.
 
 ## 5. Pagination edge generators
 

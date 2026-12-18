@@ -102,7 +102,7 @@ with `--audit-log`. Details: `docs/decisions/ADR-0021-audit-log.md`.
 
 **Founder should re-check:** **with the patent attorney, before public launch**: the status of
 US8510566B1 and Guardtime's KSI family and whether option A reads on any live claim (ADR-0021
-"Founder must re-check"; `docs/legal/OPEN_QUESTIONS.md` items 28–29). Also: the default in-memory
+"Founder must re-check"; `docs/legal/OPEN_QUESTIONS.md` items 30–31). Also: the default in-memory
 log must not be used in production (`--audit-log` or `--audit-dsn-env`).
 
 **How to reverse:** to B — remove the signed heads, the export and `emverify audit`; keep the

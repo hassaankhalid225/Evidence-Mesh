@@ -62,6 +62,7 @@ const kindText: Record<AlertDelivery["kind"], string> = {
   gap: "gap",
   "seed-incomplete": "seed incomplete",
   test: "delivery test",
+  "watch-source": "change watcher source",
 };
 
 function StateBadge({ state }: { state: State }) {
@@ -434,7 +435,11 @@ function DeliveryBody({ data }: { data: AlertDeliveryList }) {
         <Field label="Alert">
           <span>{kindText[d.kind] ?? d.kind}</span> <code className="font-mono text-xs break-all">{d.alertId}</code>
           <span className="text-muted">
-            {d.ledgerSeq < 0 ? " (a delivery test; no ledger entry)" : ` (ledger entry ${d.ledgerSeq})`}
+            {d.ledgerSeq < 0
+              ? d.kind === "test"
+                ? " (a delivery test; no ledger entry)"
+                : " (no ledger entry)"
+              : ` (ledger entry ${d.ledgerSeq})`}
           </span>
         </Field>
         <Field label="Attempts">{d.attempts}</Field>

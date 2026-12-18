@@ -26,7 +26,7 @@ var Channels = []string{ChannelJSON, ChatSlack, ChatTeams, ChannelEmail, Channel
 const verbatimPlaceholder = "(verbatim detail)"
 
 // lintProbe returns a copy of a with the text that is not EvidenceMesh's own replaced by a
-// placeholder: a gap's detail, which is recorded verbatim (for example the last error of a failed
+// placeholder: a gap's detail and a watch-source alert's error and source URL, which are recorded verbatim (for example the last error of a failed
 // run, as the provider or the system worded it). The wording rules allow verbatim quotation
 // (PRD "Wording rules"); everything else in an alert is EvidenceMesh-authored or an identifier.
 func lintProbe(a Alert) Alert {
@@ -36,6 +36,17 @@ func lintProbe(a Alert) Alert {
 		gc.Detail = verbatimPlaceholder
 		p.Gap = &gc
 		p.Summary = strings.ReplaceAll(a.Summary, g.Detail, verbatimPlaceholder)
+	}
+	// A watch-source alert's error is the fetch or parse error as the HTTP client or the source
+	// worded it, and its URL is the provider's: verbatim too.
+	if w := a.Watch; w != nil {
+		wc := *w
+		if w.Error != "" {
+			wc.Error = verbatimPlaceholder
+			p.Summary = strings.ReplaceAll(p.Summary, w.Error, verbatimPlaceholder)
+		}
+		wc.URL = verbatimPlaceholder
+		p.Watch = &wc
 	}
 	return p
 }

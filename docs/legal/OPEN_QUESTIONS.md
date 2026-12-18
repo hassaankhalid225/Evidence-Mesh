@@ -167,9 +167,26 @@ Source details are in `docs/research/02-provider-apis.md`. All sources were acce
     documentation we give customers? The same notices file covers the embedded sRGB ICC profile
     (sRGB2014.icc, International Color Consortium; terms in that file).
 
+### Added 2026-12-18 with the msgraph-metadata and Admin SDK watcher sources and the feeds
+
+28. **Excerpts of Google Discovery documents as test fixtures.** The watcher's tests keep a small
+    trimmed excerpt of the Admin SDK Reports API Discovery document
+    (`internal/watch/testdata/sources/admin-reports-v1.excerpt.json`, fetched 2026-12-18 from
+    `https://www.googleapis.com/discovery/v1/apis/admin/reports_v1/rest`). The document itself
+    states no licence, and we did not find the terms that cover Discovery documents (UNVERIFIED).
+    Is keeping such an excerpt in a public repository allowed, or must it be replaced by a
+    synthetic document of the same shape? (The msgraph-metadata excerpts are under the MIT
+    licence of `microsoftgraph/msgraph-metadata`.)
+29. **Vendor feed to a third party.** The vendor feed preview (F-FEED-03,
+    `docs/architecture/FEEDS.md` §4) gives a tool vendor signed manifests that name test tenants,
+    and records collected from them. Over simulator data there is nothing to protect. Before it
+    carries runs against real test tenants: does sharing those records with a vendor need terms
+    with the vendor (confidentiality, use limits), and do any provider terms restrict passing on
+    data read through their APIs, even test data?
+
 ### Added 2026-12-18 with the tamper-evident audit log (ADR-0021)
 
-28. **Personal data in an append-only audit log.** Each audit entry records the caller's OIDC
+30. **Personal data in an append-only audit log.** Each audit entry records the caller's OIDC
     subject, e-mail address, role, client IP address and a truncated user agent, and the log is
     append-only by design (deleting an entry is what it must detect). Open: what lawful basis and
     retention period apply (NFR-PRIV-02 lists audit logs as personal data); how a data-subject
@@ -177,7 +194,7 @@ Source details are in `docs/research/02-provider-apis.md`. All sources were acce
     entry, record the request, or pseudonymise identifiers before they are logged, which would
     change the log format); whether customers' auditors may see other users' IP addresses through
     an External Auditor grant that includes the audit log; and what the privacy notice must say.
-29. **Patent position of the audit log mechanism.** ADR-0021 chose an RFC 6962 Merkle tree over the
+31. **Patent position of the audit log mechanism.** ADR-0021 chose an RFC 6962 Merkle tree over the
     entries with tree heads signed on demand, following 05-ip.md design-around 1, *provisionally*.
     The founder must have a patent attorney check US8510566B1 (status and claims) and Guardtime's
     KSI family before public launch; ADR-0021 "How to reverse" lists the fallback designs.

@@ -146,6 +146,11 @@ func TestAuditRecordsRequests(t *testing.T) {
 		{"no credential, bad run", "GET", "/api/v1/runs/x/pack", nil, 401, auditlog.OutcomeUnauthenticated, "run.pack-download", "/api/v1/runs/{runId}/pack", "none", "", "(invalid)"},
 		{"no credential, unmatched", "GET", "/api/v1/nope", nil, 401, auditlog.OutcomeUnauthenticated, "request.unmatched", "", "none", "", ""},
 		{"bad query", "GET", "/api/v1/streams?x=1", f.qr, 400, auditlog.OutcomeClientError, "streams.list", "/api/v1/streams", "session", "qr", ""},
+		// The drift feed (feed:read, implied by read) and the vendor feed (feed:vendor, which a
+		// Quality Reviewer does not hold) are recorded like every other route.
+		{"feed", "GET", "/api/v1/feed.atom", f.qr, 200, auditlog.OutcomeOK, "feed.atom", "/api/v1/feed.atom", "session", "qr", ""},
+		{"feed, no credential", "GET", "/api/v1/feed.json", nil, 401, auditlog.OutcomeUnauthenticated, "feed.json", "/api/v1/feed.json", "none", "", ""},
+		{"vendor feed refused", "GET", "/api/v1/vendor-feed.json", f.qr, 403, auditlog.OutcomeDenied, "vendor-feed.read", "/api/v1/vendor-feed.json", "session", "qr", ""},
 	}
 	for _, c := range cases {
 		before := entriesOf(t, f.log())

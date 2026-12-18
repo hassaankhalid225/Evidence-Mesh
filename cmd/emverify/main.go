@@ -12,6 +12,10 @@
 // must be one of the released rule sets this build keeps (--rule-sets lists them); a pack naming
 // any other rule set fails check V10 with the reason.
 //
+// A pack renewed with `emctl archive renew` also gets check V21 (run pack) or P12 (period pack):
+// its archive timestamp chain (ADR-0022). Supply the root of every TSA used, original and
+// renewals, with --tsa-root.
+//
 // With --proof it verifies an item inclusion proof (from `emctl proof`): one item record of a run
 // shown to be committed to by that run's signed manifest, without the rest of the pack (checks
 // I01–I12).
@@ -37,6 +41,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/bundle"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
@@ -108,7 +113,9 @@ Exit status: 0 verified, 1 verification failed, 2 usage or I/O error or archive 
 		flags.Usage()
 		return 2
 	}
-	opts := evidence.VerifyOptions{}
+	// Now is used only by the archive timestamp check (V21, P12) of a renewed pack, to warn when
+	// its newest renewal's TSA certificate has expired (ADR-0022).
+	opts := evidence.VerifyOptions{Now: time.Now()}
 	for _, k := range keys {
 		b, err := os.ReadFile(filepath.Clean(k))
 		if err != nil {

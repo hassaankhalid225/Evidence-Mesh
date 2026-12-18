@@ -1,6 +1,6 @@
 # Scheduler and run history (M4)
 
-_Status: v1 (one scheduler process per store and schedule, plus `--worker` processes with the PostgreSQL queue, ADR-0014; queue in the state file or in PostgreSQL) · 2026-12-16 · Owner: engine_
+_Status: v1 + canary streams (§4.1) (one scheduler process per store and schedule, plus `--worker` processes with the PostgreSQL queue, ADR-0014; queue in the state file or in PostgreSQL) · 2026-12-18 · Owner: engine_
 
 Test streams must run on a cadence without anyone typing `emctl demo`, and a drift that is first
 seen as **suspected** must be re-tested soon, not a whole interval later. This document describes
@@ -49,7 +49,19 @@ spec:
       interval: 24h            # Go duration, at least 1m
       lockKey: sim-tenant      # the tenant: runs with the same key never overlap
       maxAttempts: 3           # optional, 1..10, default 3
+    - name: sim-chat-canary
+      fixture: ../canary/sim-chat-canary.yaml
+      provider: sim
+      interval: 1h
+      lockKey: sim-tenant
+      canaryFor: [sim-chat-core]   # optional: this stream is a canary for these streams (§4.1)
 ```
+
+`canaryFor` (PRD F-DRF-06) names the streams a canary guards. Each must exist in the schedule,
+not be a canary itself or the canary, have the same provider, and run less often than the
+canary (a longer `interval`). `emctl schedule` also checks, when it loads the fixture sets, that
+a canary's set has at most 25 expanded items (`scheduler.MaxCanaryItems`) and the evidence type
+of every stream it guards. Sample: `fixtures/schedules/sim-daily-canary.yaml`.
 
 `emctl schedule` also rejects two streams that use the same fixture set (they would share one
 drift stream in the ledger and mix their histories), and a fixture written for another provider.
@@ -123,6 +135,50 @@ operation takes `now` or a `Clock`; tests use `scheduler.FakeClock`.
 - **Lease lost while running** (the run outlived `leaseTTL`, default 30m): the run's pack and
   ledger entry are kept, the queue hands the job out again, and the stream's state keeps the job
   as unfinished. The re-run is a new, separately recorded run, never a silent overwrite.
+
+### 4.1 Canary streams (PRD F-DRF-06)
+
+A **canary** is a small fixture set (`fixtures/canary/`, golden-pinned like every shipped set)
+that runs more often than the full set it guards: in the sample, hourly instead of daily. It
+exists to notice a provider change hours earlier; the full set remains the test of record.
+
+How a canary relates to drift confirmation (nothing in `internal/drift` or `internal/reconcile`
+changed; verdicts stay deterministic and per run):
+
+- A canary is its own drift stream: its fixture set differs from the full set's, so its runs
+  are a different ledger stream (`bundle.StreamID` includes the fixture name). Its drift issues
+  are confirmed or resolved **by the canary's own runs**, under the same rules as any stream
+  (policy `Confirmations: 2`, flaky detection, stability re-read). The canary gets its own
+  confirmation job, as above.
+- A canary **never** changes the drift status of the streams it guards, and never confirms
+  their drift. A full stream's issue is suspected, confirmed or resolved only by runs of the
+  full stream.
+- What a canary does change is **when** the full stream is next tested: when a regular canary
+  run raises a suspected drift, the scheduler enqueues one job of kind `early` for every stream
+  in `canaryFor`, at `now + confirmDelay` (ID `early:<stream>:<time>`, payload naming the canary
+  run). It is skipped while that stream has an unfinished run, confirmation or early run (any of
+  them tests the stream soon enough); so each guarded stream has at most one pending early run.
+- An early run is an ordinary run of the full stream (same runner, same pack, same ledger).
+  If it raises a suspected drift itself, the full stream gets its confirmation job as after a
+  regular run; the full stream's drift is then confirmed by the full stream's next run.
+  It is not a scheduled slot: it does not move the stream's `nextRun`, and if it fails for good
+  no gap is recorded (the slot grid is unchanged). Stream state counts it in `earlyRuns`.
+- Canary confirmation runs and early runs never trigger further early runs, which bounds the
+  extra load on a tenant.
+
+**Coverage of the shipped canaries** (pinned by `TestCanaryCoverage`, which runs every simulated
+behaviour profile against the canaries and against the full chat and mail sets): the canaries
+give a non-PASS verdict for every profile the full sets do, and for none they do not, with one
+documented gap:
+
+| Profile | Full sets | Canaries | Why |
+|---|---|---|---|
+| `silent-listing-cap` | FAIL (mail) | PASS | The cap is 25 items per listing; no canary container holds more than 10, so the canary cannot cross it. The cap probe `fixtures/probes/sim/sim-chat-listing-cap.yaml` covers it. |
+
+`page-off-by-one` is caught by the mail canary (one container of exactly one full page), not
+by the chat canary; edit, history and reaction changes by the chat canary only (mail has no
+edits). A new profile the canaries miss fails the test until a canary item is added or the gap
+is documented here.
 
 ## 5. State and restarts
 
@@ -280,7 +336,9 @@ a failure is printed and retried later, and never stops test collection.
   does not take over when it stops. Several hosts on one store (network filesystem) are not
   supported.
 - **Checkpointed, resumable campaign steps** (deferred, ADR-0014). A retried or re-leased job
-  re-runs the whole fixture set (fresh seeding, new run ID). Revisit when live tenants are
+  re-runs the whole fixture set (fresh seeding, new run ID). Operators can run the steps
+  separately with `emctl seed` / `collect` / `reconcile` (`docs/user-guide/RUN_STEPS.md`), but
+  the scheduler does not use them. Revisit when live tenants are
   scheduled and a re-run after a crash becomes costly.
 - **Pruning.** Finished jobs stay in the state file (or in `queue_jobs`). At a daily cadence this
   is a few hundred small records a year; pruning can be added when it matters.

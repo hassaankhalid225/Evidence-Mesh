@@ -200,7 +200,7 @@ reads on any live claim is a legal question this ADR cannot answer.
 2. Whether Guardtime's KSI family (US 8,719,576 and related) is in force and relevant.
 3. Whether the "who / what / when / from where" fields are enough for the customers' audit
    expectations, and whether recording client IP and e-mail needs a privacy notice (NFR-PRIV-02;
-   see `docs/legal/OPEN_QUESTIONS.md` item 28 on erasure versus an append-only log).
+   see `docs/legal/OPEN_QUESTIONS.md` item 30 on erasure versus an append-only log).
 4. Until then, keep the server's README and marketing silent on "tamper-proof"; say
    "tamper-evident" only, and never "court-approved" or "admissible".
 
@@ -231,6 +231,6 @@ depend on it.
 - Negative: the default in-memory log loses everything on restart (warning at start; production
   must set `--audit-log` or `--audit-dsn-env`). Read failures are served unrecorded (logged).
   Query-string identifiers are not recorded. The append-only design conflicts with data-subject
-  erasure requests (legal question 28). Detecting a rewritten log needs an earlier head or export
+  erasure requests (legal question 30). Detecting a rewritten log needs an earlier head or export
   kept by someone other than the server's operator — the log is tamper-**evident**, not
   tamper-proof.

@@ -35,6 +35,27 @@ still present says so in its summary (`drift.stabilityVerified`). Other runs wit
 `id` is the first 16 bytes (hex) of SHA-256 of `"<entry hash>:<index>"`, where index is the
 transition's position in the entry. The same ledger always gives the same alerts with the same IDs.
 
+### Second source: change-watcher source events (FR-WAT-01)
+
+A change-watcher source that cannot be fetched is an operations problem. The watcher records one
+event per failure episode in its hash-chained `source-events.jsonl` (CHANGE_WATCHER.md §2), and
+each event becomes one alert:
+
+| Source event | Alert kind | Severity |
+|---|---|---|
+| `failing` (first failed poll of an episode) | `watch-source` | medium |
+| `recovered` (first successful poll after it, with the number of failed polls) | `watch-source` | info |
+
+`emctl alerts --watch-dir DIR` (default `<store>/watch` when it exists) dispatches them after the
+ledger's alerts, under the same lock, with their own cursor `<store>/alerts.watch.state.json`
+(same form and the same replaced-history check: `ErrSourceEventsReplaced`). `emctl schedule`
+dispatches them after each watcher poll when alerts are on. So a source that fails on every
+retry gives one alert, not one per poll. `id` is the first 16 bytes (hex) of SHA-256 of
+`"watch:<event hash>:0"`; `ledgerSeq` is `-1` and `entryHash` is the source event's hash. The
+alert's `stream` is the fixed text `(change watcher)`. In routes, a `watch-source` alert matches
+a `providers` filter through the source's providers and never matches an `evidenceTypes`,
+`streams` or `states` filter. `emctl alerts redeliver --delivery ID --watch-dir DIR` can redeliver one.
+
 ## 2. Delivery: at least once, retried, recorded (PRD FR-ALR-03)
 
 ### Cursor
@@ -212,7 +233,7 @@ routes:
     match:
       providers: [m365]                # first part of the stream ID
       evidenceTypes: [mail]            # second part
-      kinds: [drift]                   # drift, gap, seed-incomplete
+      kinds: [drift]                   # drift, gap, seed-incomplete, watch-source
       states: [confirmed, flaky]       # drift alerts only; gap alerts have no state
       minSeverity: medium              # info, low, medium, high
     email: {to: [dfir@lab.example]}    # SMTP server and sender from --smtp-addr, --email-from
@@ -324,14 +345,43 @@ def verify(secret: bytes, ts: str, sig: str, body: bytes, tolerance=300) -> bool
 
 | Field | Meaning |
 |---|---|
-| `schema`, `id`, `kind` (`drift` / `gap` / `seed-incomplete` / `test`), `severity` | as above |
+| `schema`, `id`, `kind` (`drift` / `gap` / `seed-incomplete` / `test` / `watch-source`), `severity` | as above |
 | `stream` | `provider/evidenceType/fixture/recipe` |
 | `summary` | one plain-English line |
 | `ledgerSeq`, `entryHash`, `at` | the source ledger entry and its time |
 | `drift` | the `drift.Event` (rule, signature, from, to, run, configChanged) for `drift` alerts |
 | `gap` | the `drift.Gap` (from, to, slots, reason, detail) for `gap` alerts |
 | `seed` | `{runId, items, tenantInstability?}` for `seed-incomplete` alerts: the run, the sorted keys of the seeded items not proven present, and (optional) those of them the stability re-read did not find after collection |
+| `watch` | `{seq, source, providers, url, state, failingSince, error?, failures}` for `watch-source` alerts: the source event's sequence number, the source's ID, providers and public URL, `failing` or `recovered`, when the episode began, the fetch error (control characters removed, at most 300 characters; quoted verbatim) and the number of failed polls (on `recovered`) |
+| `link` | optional: the alert's page in the web app (below); absent when no web app URL is configured |
 | `note` | fixed scope statement |
+
+### Deep links to the web app (FR-ALR-02)
+
+With `emctl alerts --app-url URL` (`--alert-app-url` in `emctl schedule`), every alert carries
+`link`, the page in the web app where a person acts on it. The URL must be `http(s)` without
+credentials, query or fragment; a trailing `/` is dropped. Without the flag there is no link.
+
+| Kind | Page |
+|---|---|
+| `drift` | `URL/drift/issue?stream=…&signature=…` (the issue's detail page) |
+| `seed-incomplete` | `URL/runs/<runId>` |
+| `gap` | `URL/gaps?stream=…` |
+| `watch-source` | `URL/changes?source=<source>` |
+| `test` | `URL/alerts` (the delivery history) |
+
+The link is part of the payload, so the signed webhook signs it. Chat messages add an "Open in
+EvidenceMesh" line (and a Teams `Action.OpenUrl` button); email adds the same line. The link
+never changes an alert's ID: IDs come from the ledger or source event only, so turning links on
+or off does not resend anything.
+
+### Payload versioning
+
+`alert/v1` grows only by **optional** fields and **new kinds**: a receiver must ignore fields it
+does not know and must not fail on a kind it does not know (it may drop the alert). `link`,
+`watch` and the kind `watch-source` were added this way (2026-12-18), so the schema URL stays
+`https://evidencemesh.io/schemas/alert/v1`. Removing or renaming a field, changing a field's
+meaning or type, or making a new field required needs `alert/v2`, announced in the CHANGELOG.
 
 Alerts contain stream names, rule IDs and fixture item signatures from the synthetic test data,
 never customer data (there is none in v1) and never credentials.
