@@ -244,6 +244,14 @@ export function runDetail(ok = true): S["RunDetail"] {
       ],
     },
     trust: { publisherKey: "store", tsaRoot: "store", keyHistory: "pack" },
+    drift: [
+      {
+        signature: "COMP-004|general|m-reacted|r-thumbs|",
+        rule: "COMP-004",
+        seen: true,
+        transition: { from: "", to: "suspected" },
+      },
+    ],
   };
 }
 
@@ -775,3 +783,100 @@ export const alertDeliveryFailed: S["AlertDeliveryList"] = {
     failedDelivery.lastAttempt,
   ],
 };
+
+/** GET /api/v1/drift/issues/raw for the issue above's item m-edited (FR-WEB-02). */
+export function rawItem(side: "before" | "after", state: S["RawItem"]["state"] = "located"): S["RawItem"] {
+  const raw =
+    side === "before"
+      ? '{"id":"sim-msg-0001","text":"hello <b>x</b>","edited":true}'
+      : '{"id":"sim-msg-0001","text":"hello <b>x</b>","edited":false}';
+  const located = state === "located";
+  const run = side === "before" ? RUN_BASE : RUN_FAIL;
+  return {
+    ledger,
+    stream: STREAM,
+    signature: SIG,
+    side,
+    state,
+    detail: located ? "" : "the item's ID is not in the captured page",
+    run: { runId: run, seq: side === "before" ? 11 : 12, at: "2026-12-15T21:51:59Z", verdict: side === "before" ? "PASS" : "FAIL", pack: verifiedPack },
+    key: "m-edited",
+    providerId: "sim-msg-0001",
+    matches: 1,
+    request: {
+      seq: 1,
+      method: "GET",
+      pathTemplate: "/api/containers/{containerId}/items",
+      origin: "http://sim.invalid",
+      status: 200,
+      page: 1,
+      pageTokenParam: side === "after" ? "cursor" : null,
+      pageTokenSha256: side === "after" ? "ab".repeat(32) : null,
+      startedAt: "2026-12-15T21:52:01Z",
+      durationMillis: 1,
+      retry: false,
+    },
+    capture: { sha256: "ca".repeat(32), bytes: 512 },
+    location: located ? { pointer: "/items/0", matchedBy: "id", matches: 1 } : null,
+    raw: located ? raw : null,
+    rawBytes: located ? raw.length : 0,
+    rawSha256: located ? "fe".repeat(32) : "",
+    limits: { pageBytes: 16 << 20, itemBytes: 1 << 20 },
+  };
+}
+
+/** GET /api/v1/keys/history: a root key that added a second key and was then retired (F-EVD-10). */
+export function keyHistory(state: S["KeyHistory"]["state"] = "verified"): S["KeyHistory"] {
+  const root = "1a".repeat(32);
+  const second = "2b".repeat(32);
+  const shown = state === "verified" || state === "integrity-only";
+  return {
+    state,
+    detail:
+      state === "verified"
+        ? "3 events verify against the root key and the TSA root."
+        : state === "not-configured"
+          ? "no key history is configured"
+          : state === "unverified"
+            ? "key history line 2: signature does not verify"
+            : "the hash chain and signatures verify; no independently obtained root key to anchor it",
+    source: state === "not-configured" ? "none" : "store",
+    trust: { publisherKey: "store", tsaRoot: "store" },
+    sha256: state === "not-configured" ? "" : "5e".repeat(32),
+    bytes: state === "not-configured" ? 0 : 4096,
+    root: shown ? root : "",
+    head: shown ? "9d".repeat(32) : "",
+    events: shown ? 3 : 0,
+    keys: shown
+      ? [
+          {
+            keyId: root,
+            publicKey: "AAAA",
+            root: true,
+            status: "retired",
+            addedAt: "2026-12-01T00:00:00Z",
+            addedBy: root,
+            retiredAt: "2026-12-10T00:00:00Z",
+            compromisedSince: null,
+          },
+          {
+            keyId: second,
+            publicKey: "BBBB",
+            root: false,
+            status: "active",
+            addedAt: "2026-12-05T00:00:00Z",
+            addedBy: root,
+            retiredAt: null,
+            compromisedSince: null,
+          },
+        ]
+      : [],
+    log: shown
+      ? [
+          { seq: 0, type: "add", keyId: root, signer: root, at: "2026-12-01T00:00:00Z", reason: "", compromisedSince: null, payloadSha256: "01".repeat(32), counted: true },
+          { seq: 1, type: "add", keyId: second, signer: root, at: "2026-12-05T00:00:00Z", reason: "rotation", compromisedSince: null, payloadSha256: "02".repeat(32), counted: true },
+          { seq: 2, type: "retire", keyId: root, signer: second, at: "2026-12-10T00:00:00Z", reason: "rotation done", compromisedSince: null, payloadSha256: "9d".repeat(32), counted: true },
+        ]
+      : [],
+  };
+}

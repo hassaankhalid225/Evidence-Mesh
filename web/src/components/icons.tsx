@@ -129,6 +129,12 @@ export const PackIcon = ({ className }: IconProps) => (
     <path d="M3.5 7.5L12 12l8.5-4.5M12 12v9" />
   </Svg>
 );
+export const KeyIcon = ({ className }: IconProps) => (
+  <Svg {...(className ? { className } : {})}>
+    <circle cx="8" cy="12" r="4" />
+    <path d="M12 12h9M18 12v3M21 12v2" />
+  </Svg>
+);
 export const ChangesIcon = ({ className }: IconProps) => (
   <Svg {...(className ? { className } : {})}>
     <path d="M4 10v4h3l6 4V6L7 10z" />
