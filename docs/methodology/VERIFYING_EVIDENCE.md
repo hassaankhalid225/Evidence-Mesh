@@ -607,7 +607,12 @@ emverify --rule-sets
 ```
 
 `--rule-sets` lists the released rule sets this `emverify` recomputes results under. A pack
-sealed under any of them verifies with this binary; a pack naming another fails V10.
+sealed under any of them verifies with this binary; a pack naming another fails V10 with the
+reason (newer than this verifier, or not a released rule set) and is not recomputed (V14 fails).
+The tests of `emverify` itself run it on the committed test pack of every released rule set
+(`internal/evidence/testdata/rulesets/`, including the extra listing-cap and dual-path packs):
+each verifies, recomputed under its own rule set, and each fails when a collected record, the
+displayed verdict or the plan timestamp is changed (PRD F-ENG-07).
 
 Exit status: `0` verified, `1` verification failed, `2` usage or I/O error, or a ZIP archive
 refused under the rules above (nothing was verified).
