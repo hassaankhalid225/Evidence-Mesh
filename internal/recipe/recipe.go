@@ -14,7 +14,7 @@
 // (provider.MethodSpec), its endpoint allow-list (PRD FR-REC-02) and its seed settle window.
 //
 // The built-in recipes (Builtin) are committed files under builtin/, embedded in the binary;
-// builtin_test.go pins each one's canonical hash.
+// recipe_test.go pins each one's canonical hash.
 package recipe
 
 import (

@@ -1,6 +1,6 @@
 # Built-in recipe (PRD F-REC-02, FR-REC-01): Slack channel messages through the Web API.
 # docs/providers/slack-messages.md describes the method; its canonical hash is pinned in
-# internal/recipe/builtin_test.go. Not run against a live workspace yet (none exists).
+# internal/recipe/recipe_test.go. Not run against a live workspace yet (none exists).
 apiVersion: evidencemesh.io/v1
 kind: Recipe
 metadata:

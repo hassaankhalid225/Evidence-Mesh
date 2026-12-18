@@ -70,6 +70,7 @@ func commands() []command {
 		{"report", "render an HTML validation report from a verified run pack (--pack) or period pack (--period); --pdf also writes it as PDF; --format json writes a period report as JSON", cmdReport},
 		{"proof", "export the inclusion proof of one item of a verified run pack, for `emverify --proof` (the other items are not disclosed)", cmdProof},
 		{"rules", "print the reconciliation rule catalogue (--write FILE updates RULES.md)", cmdRules},
+		{"recipes", "list, show or validate collection recipe documents (recipe/v1), or print their JSON Schema", cmdRecipes},
 		{"limitations", "print the known-limitations registry (--json, or --write FILE updates LIMITATIONS.md)", cmdLimitations},
 		{"probe", "silent-cap probes: run the simulator's (probe caps), or check that every registry cap has a probe (probe caps --coverage)", cmdProbe},
 		{"changelog", "write the public provider changelog (HTML, JSON and its JSON Feed / RSS feeds): confirmed, person-attributed drift after a publication delay", cmdChangelog},

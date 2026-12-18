@@ -1,6 +1,6 @@
 # Built-in recipe (PRD F-REC-02, FR-REC-01): the simulator's export path, for evidence type files;
 # the second official path of a dual-path run (ADR-0017). Its canonical hash is pinned in
-# internal/recipe/builtin_test.go.
+# internal/recipe/recipe_test.go.
 apiVersion: evidencemesh.io/v1
 kind: Recipe
 metadata:

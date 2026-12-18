@@ -429,8 +429,7 @@ func (r *storeRunner) run(ctx context.Context, st scheduler.StreamSpec) (schedul
 // streamID is the ledger stream of a schedule stream's runs (bundle.StreamOf of their manifests).
 func (r *storeRunner) streamID(st scheduler.StreamSpec) string {
 	set := r.sets[st.Name]
-	rec := simRecipe(set)
-	return bundle.StreamID(rec.Provider, set.Metadata.EvidenceType, set.Metadata.Name, rec.Name)
+	return bundle.StreamID(simRecipeOwner, set.Metadata.EvidenceType, set.Metadata.Name, simRecipeName)
 }
 
 // recordGap appends a scheduler gap to the store's ledger and saves it before returning, so a

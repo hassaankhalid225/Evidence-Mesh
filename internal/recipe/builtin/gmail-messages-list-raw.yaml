@@ -1,6 +1,6 @@
 # Built-in recipe (PRD F-REC-02, FR-REC-01): Gmail messages, read with format=raw (the whole
 # RFC 2822 message, parsed by EvidenceMesh). docs/providers/gmail-messages.md describes the method;
-# its canonical hash is pinned in internal/recipe/builtin_test.go. Not run against a live tenant
+# its canonical hash is pinned in internal/recipe/recipe_test.go. Not run against a live tenant
 # yet (none exists).
 apiVersion: evidencemesh.io/v1
 kind: Recipe
