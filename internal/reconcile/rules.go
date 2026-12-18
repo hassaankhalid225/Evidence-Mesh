@@ -80,8 +80,9 @@ type Rule struct {
 // rs-1.4.0. rs-1.5.0 adds dual official-path reconciliation (F-REC-04, FR-REC-05, ADR-0017) and
 // the cross-path rules XPATH-001 and XPATH-002. rs-1.6.0 stops requiring a seed read-back of a
 // deleted seeded item whose kind the provider's catalogue declares deleted items not visible for
-// (seedCheck.notObservable); the catalogue and the 22 rules are unchanged.
-const RuleSetVersion = "rs-1.6.0"
+// (seedCheck.notObservable); the catalogue and the 22 rules are unchanged. rs-1.7.0 adds the
+// complete run record checked by V21 (RuleSet.RunRecord); results are computed as under rs-1.6.0.
+const RuleSetVersion = "rs-1.7.0"
 
 // rulesRS1 is the 20-rule catalogue of rs-1.0.0 to rs-1.4.0, frozen: packs sealed under those
 // rule sets commit to its hash (catalogueRS1SHA256). Never edit it.

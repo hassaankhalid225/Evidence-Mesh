@@ -252,7 +252,9 @@ func TestWrongKeyRejected(t *testing.T) {
 }
 
 // P10: a later pack whose ledger extends the earlier one passes; a ledger rebuilt without a run
-// (re-signed by the key holder, so P01–P09 all pass) is caught against the earlier pack.
+// (re-signed by the key holder, so P01–P09 all pass) is caught against the earlier pack. Since
+// rs-1.7.0 the pack alone also fails P12: a later run's signed manifest names the removed run as
+// the stream's previous run (manifest.drift.previousRun).
 func TestContinuityAcrossPacks(t *testing.T) {
 	e := bundletest.Standard(t)
 	first, _ := e.Build(t, bundletest.T0.Add(-time.Hour), bundletest.T0.Add(4*time.Hour))
@@ -276,8 +278,9 @@ func TestContinuityAcrossPacks(t *testing.T) {
 	must(t, rebuilt.SaveFile(e.Store.LedgerPath()))
 	must(t, os.RemoveAll(e.Store.RunDir(e.Runs[1])))
 	forged, _ := e.Build(t, bundletest.T0.Add(-time.Hour), bundletest.T0.Add(6*time.Hour))
-	if rep := bundle.Verify(forged, e.Strict()); !rep.OK {
-		t.Fatalf("re-signed pack should pass P01–P09 on its own:\n%s", rep.Text())
+	if rep := bundle.Verify(forged, e.Strict()); rep.OK || strings.Join(failedChecks(rep), ",") != "P12" ||
+		!strings.Contains(rep.Text(), e.Runs[1]) {
+		t.Fatalf("re-signed pack should pass P01–P09 on its own and fail only P12, naming the removed run:\n%s", rep.Text())
 	}
 	rep := bundle.VerifyAfter(forged, first, e.Strict())
 	if rep.OK || !contains(failedChecks(rep), "P10") {

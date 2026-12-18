@@ -63,6 +63,18 @@ type RuleSet struct {
 	// only count as missing, so every run of such a provider with a deleted fixture item would be
 	// SEED_INCOMPLETE. Since rs-1.6.0.
 	DeletedNotObservable bool
+	// RunRecord: the pack carries the complete run record of PRD FR-EVD-01, FR-REC-01, FR-REC-03
+	// and FR-ENG-05, which a verifier must check rather than ignore: the recipe's declared
+	// endpoint, ID type, query, date range and settle time (plan.recipe), the known-limitations
+	// registry version (plan.limitationsRegistry, manifest.versions.limitationsRegistry), the
+	// registry entries' API path and first-observed date (plan.limitations[].apiPath,
+	// .firstObserved), request rows' page-token hash and API version, and in the manifest the seed
+	// settle window followed (manifest.seedSettle), expected and retrieved counts per container
+	// (manifest.countsByContainer) and the drift transitions the run caused (manifest.drift),
+	// checked by V21. Results, verdicts and the catalogue are computed exactly as under rs-1.6.0;
+	// the rule set is the version a verifier selects these checks by (V10), so a verifier that
+	// predates them stops at V10 instead of accepting fields it cannot check. Since rs-1.7.0.
+	RunRecord bool
 	// Summary says, in one sentence, what the rule set is or what it changed.
 	Summary string
 
@@ -107,7 +119,7 @@ func CatalogueSHA256(catalogue []Rule) (string, error) {
 // the plan.ruleCatalogueHash of packs sealed by the builds that used those rule sets.
 const catalogueRS1SHA256 = "36431f61edcd9ad511b896fa8ad06652af0da68e29ed58615a94cdc7b03f226d"
 
-// catalogueRS15SHA256 is the hash of the 22-rule catalogue of rs-1.5.0 and rs-1.6.0 (rulesRS1
+// catalogueRS15SHA256 is the hash of the 22-rule catalogue of rs-1.5.0 to rs-1.7.0 (rulesRS1
 // plus XPATH-001 and XPATH-002).
 const catalogueRS15SHA256 = "72b00a14ef93b72e5e97d33c61a9569c41dd43676019461abd9b0df0cd75f7a1"
 
@@ -170,6 +182,15 @@ var released = []RuleSet{
 		Summary: "rs-1.5.0 plus seed verification of providers that do not show deleted items: a deleted seeded item whose " +
 			"kind the provider's catalogue declares deleted items not visible for is not required to read back " +
 			"(seedCheck.notObservable) instead of counting as missing. Same 22 rules and catalogue hash as rs-1.5.0.",
+	},
+	{
+		ID: "rs-1.7.0", CatalogueSHA256: catalogueRS15SHA256, catalogue: rules,
+		verdicts: []Verdict{Pass, Warn, Fail, Inconclusive, SeedIncomplete}, SeedCheck: true, SettleWindow: true, StabilityReRead: true,
+		FindingTrace: true, ListingCaps: true, DualPath: true, DeletedNotObservable: true, RunRecord: true,
+		Summary: "rs-1.6.0 plus the complete run record, checked by V21: recipe declarations (endpoint, ID type, query, " +
+			"date range, settle time), the known-limitations registry version, page-token hashes on request rows, and in the " +
+			"manifest the seed settle window, counts per container and the drift transitions the run caused. Results and " +
+			"verdicts are computed exactly as under rs-1.6.0. Same 22 rules and catalogue hash.",
 	},
 }
 

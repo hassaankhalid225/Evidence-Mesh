@@ -61,6 +61,14 @@ type Config struct {
 	// dependency versions). Nil: this process's own build (evidence.CurrentBuild). Tests set a
 	// fixed one to compare builds.
 	Build *evidence.BuildRecord
+	// Registry names the known-limitations registry Limitations come from (PRD FR-ENG-05; plan
+	// limitationsRegistry, rule sets from rs-1.7.0). Nil: the plan names none.
+	Registry *evidence.RegistryRef
+	// DriftPreview, when set, computes the drift-state transitions the run will cause in the drift
+	// ledger it is recorded in (PRD FR-EVD-01 #17; drift.Ledger.Preview). It is called after
+	// reconciliation and before sealing, with the run's stream (evidence.StreamID) and result, and
+	// its record is sealed into the manifest. Nil: the manifest records no transitions.
+	DriftPreview func(stream string, res *reconcile.Result) (*evidence.DriftRecord, error)
 }
 
 func (c *Config) build() *evidence.BuildRecord {
@@ -98,6 +106,16 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 		return nil, err
 	}
 	plan.BaselineSchema = c.BaselineSchema
+	if c.Registry != nil {
+		r := *c.Registry
+		plan.LimitationsRegistry = &r
+	}
+	// A recipe's declared parameters (endpoint, ID type, page size, query, date range, settle
+	// window; PRD FR-REC-01) must be ones the provider's method supports, checked before anything
+	// is committed.
+	if err := checkRecipes(c); err != nil {
+		return nil, err
+	}
 	if c.PathB != nil {
 		if err := plan.SetPathB(*c.PathB); err != nil {
 			return nil, fmt.Errorf("campaign: second path: %w", err)
@@ -180,15 +198,45 @@ func Run(ctx context.Context, c Config) (*Outcome, error) {
 			return nil, fmt.Errorf("campaign: scope manifest: %w", err)
 		}
 	}
+	var driftRec *evidence.DriftRecord
+	if c.DriftPreview != nil {
+		stream := evidence.StreamID(plan.Provider, plan.EvidenceType, plan.Fixture.Name, plan.Recipe.Name)
+		if driftRec, err = c.DriftPreview(stream, res); err != nil {
+			return nil, fmt.Errorf("campaign: drift preview: %w", err)
+		}
+	}
 	m, err := w.Seal(ctx, evidence.SealInput{
 		Plan: plan, PlanPayloadSHA256: planHash, GroundTruth: c.GroundTruth, Collection: col, Result: res,
 		Store: c.Store, EngineVersion: version.Version, CollectorVersion: c.Provider.Name() + "/" + version.Version,
 		TenantSettings: c.TenantSettings, Scopes: scopes, Build: c.build(), CollectionStarted: started, CollectionEnded: ended,
+		Drift: driftRec,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("campaign: seal: %w", err)
 	}
 	return &Outcome{Manifest: m, Result: res, Schema: schema, PackDir: c.PackDir, Collection: col}, nil
+}
+
+// checkRecipes checks the run's recipes against the methods the provider declares
+// (provider.MethodDescriber), when it declares them, and its seed settle window.
+func checkRecipes(c Config) error {
+	md, ok := c.Provider.(provider.MethodDescriber)
+	if !ok {
+		return nil
+	}
+	var settle *provider.SeedSettle
+	if st, ok := c.Provider.(provider.SeedSettler); ok {
+		settle = st.SeedSettleWindow()
+	}
+	for _, r := range []*provider.Recipe{&c.Recipe, c.PathB} {
+		if r == nil {
+			continue
+		}
+		if err := provider.CheckRecipe(*r, md.Methods(), settle); err != nil {
+			return fmt.Errorf("campaign: recipe %s: %w", r.Name, err)
+		}
+	}
+	return nil
 }
 
 // schemaIf returns cur only when a baseline exists (so STRUCT-001 compares like with like).

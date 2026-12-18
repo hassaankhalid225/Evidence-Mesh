@@ -181,6 +181,7 @@ func VerifyFS(fsys fs.FS, opts evidence.VerifyOptions) *Report {
 	}
 	rep.add("P08", "Every run pack verifies and matches the ledger", len(bad) == 0,
 		fmt.Sprintf("%d run packs, %d failed%s", len(idx.Runs), len(bad), listOrNone(bad)))
+	checkDriftRecords(rep, l)
 
 	unexpected := unexpectedTop(fsys, idx)
 	rep.add("P09", "No unlisted files or runs", len(unexpected) == 0, "unexpected:"+orNone(unexpected))

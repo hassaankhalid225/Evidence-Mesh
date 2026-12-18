@@ -448,7 +448,7 @@ func StreamOf(m *evidence.Manifest) string {
 // StreamID is the drift-ledger stream of runs with these coordinates. Gap recorders use it to
 // file gaps under the same stream as the runs (StreamOf) before any run exists.
 func StreamID(provider, evidenceType, fixture, recipe string) string {
-	return strings.Join([]string{provider, evidenceType, fixture, recipe}, "/")
+	return evidence.StreamID(provider, evidenceType, fixture, recipe)
 }
 
 // Observation builds the drift-ledger observation for a sealed and verified run. at must be the
