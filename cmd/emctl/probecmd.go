@@ -157,7 +157,10 @@ func runSimCapProbe(ctx context.Context, root string, c model.CountCap, profile 
 		return limits.ProbeResult{}, err
 	}
 	env.srv.SetProfile(profile)
-	r := simRecipe(s)
+	r, err := simRecipe(s)
+	if err != nil {
+		return limits.ProbeResult{}, err
+	}
 	if ps := c.ProbePageSize(); ps > 0 {
 		r.PageSize = ps
 	}

@@ -5,6 +5,44 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Rule set `rs-1.7.0`: the run record** (PRD FR-EVD-01 #7, #8, #10, #17; FR-REC-01, FR-REC-03;
+  FR-ENG-05). New packs record, in the signed plan and manifest: the known-limitations registry
+  they used (`plan.limitationsRegistry` `{version, hash}`, `versions.limitationsRegistry`, new
+  fingerprint component `limitationsRegistry`); the recipe's declared `endpoint`, `idType` and
+  `settleMillis`; the seed settle record (`manifest.seedSettle`); expected and retrieved counts
+  per container (`manifest.countsByContainer`, also for path B); and the drift-state transitions
+  the run causes (`manifest.drift`), previewed against the drift ledger before sealing
+  (`drift.Ledger.Preview`; `emctl demo`, `schedule` and `reconcile` with a ledger or store).
+  Findings, verdicts and `resultHash` are those of `rs-1.6.0`. Check numbers: V21 and P12 are the
+  archive timestamp chain, so the run record is **V22** and its ledger check **P13**.
+  - New check **V22** (run record) in `emverify` and the in-repo verifier; **V10** rejects the run
+    record in packs of earlier rule sets; older packs verify as before (V22 "not applicable").
+  - New period-pack check **P13**: each run's drift transitions equal its ledger entry's events,
+    with a warning when another run of the same stream was recorded between preview and append.
+    P13 also fails a period pack whose ledger was rebuilt without a run that a later run's
+    manifest names as its previous run.
+  - Committed test packs `internal/evidence/testdata/rulesets/rs-1.7.0/` (and `drift-record/`).
+- **Page-token hashes on request rows** (PRD FR-REC-03): every request row of the simulator, M365,
+  Gmail and Slack collectors carries `pageTokenHash`, the SHA-256 of the opaque page token or
+  cursor it sent (never the token), and `apiVersion` when known (simulator header, Graph
+  `v1.0`/`beta`, Gmail `v1`). V22 checks the form under every rule set.
+- **Recipe documents** (PRD F-REC-02, FR-REC-01): versioned YAML/JSON recipe files
+  (`apiVersion: evidencemesh.io/v1`, `kind: Recipe`) with a JSON Schema
+  (`internal/recipe/recipe-v1.schema.json`), strict parsing and validation against each
+  provider's declared methods (endpoint, ID type, page-size bound, settle window) and endpoint
+  allow-list. The ten recipes the product ships are committed files with golden hashes
+  (`internal/recipe/builtin/`); `emctl demo` and `emctl schedule` run them. New
+  `emctl recipes list|show|validate|schema` and `emctl demo --recipe FILE`. `query` and
+  `dateRange` are declared but refused by every method of this build. See
+  `docs/architecture/RECIPES.md`.
+- **Known-limitations registry `lr-1.2.0`** (PRD FR-ENG-05): every entry has an API path, an
+  access date and a first-observed date (`not-observed` until a live tenant shows it);
+  `LIMITATIONS.md` regenerated.
+- **Finding links contract test** (PRD FR-ENG-06): every finding of every simulated behaviour
+  profile, on both official paths, carries its rule and category, and its fixture key, request
+  rows and raw capture unless a documented exception applies.
+- **Per-field clause tags** (PRD FR-EVD-06, partial): `report.FieldClauses` tags every field of
+  `plan.json` and `manifest.json`, with a reflection lint; the report layout is unchanged.
 - **Tamper-evident audit log** (ADR-0021; PRD F-ADM-05, FR-ADM-03, FR-ADM-05; provisional pending
   the founder's patent-attorney review before public launch). `emserver` records every request
   (refused ones included: 401, 403, 400, 404/405, 429, the Host check), sign-in, sign-in start and

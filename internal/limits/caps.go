@@ -100,6 +100,11 @@ func checkCaps(caps []model.CountCap, cats map[string]model.Catalogue, taken map
 		if want := "fixtures/probes/" + c.Provider + "/"; !strings.HasPrefix(c.Probe, want) || filepath.Ext(c.Probe) != ".yaml" || strings.Contains(c.Probe, "..") {
 			bad("probe %q must be a .yaml file under %s", c.Probe, want)
 		}
+		// PRD FR-ENG-05: every entry says when the behaviour was first observed in a live tenant, or
+		// that it was not (a simulator cap is specified by us, never observed in a tenant).
+		if !validFirstObserved(c.FirstObserved) {
+			bad("first-observed %q is not YYYY-MM-DD or %q (PRD FR-ENG-05)", c.FirstObserved, model.NotObserved)
+		}
 		if c.Provider == simName {
 			if strings.Contains(c.Source, "://") || c.Source == "" || strings.Contains(c.Source, "..") {
 				bad("a simulator cap's source must be the repository file that specifies it")

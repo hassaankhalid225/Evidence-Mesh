@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/canon"
 	"github.com/hassaankhalid225/evidence-mesh/internal/model"
@@ -33,8 +34,10 @@ import (
 )
 
 // Version is the registry version. Bump it whenever an entry is added, removed or changed; the
-// generated document and a test pin it together with the content hash.
-const Version = "lr-1.1.0"
+// generated document and a test pin it together with the content hash. lr-1.2.0 added each
+// entry's API path, access date and first-observed date (PRD FR-ENG-05). A run's signed plan
+// records the version and hash it used (plan.limitationsRegistry, rule set rs-1.7.0).
+const Version = "lr-1.2.0"
 
 // Provider is one provider's part of the registry.
 type Provider struct {
@@ -148,9 +151,29 @@ func check(ps []Provider) error {
 			if u, err := url.Parse(l.Source); err != nil || u.Scheme != "https" || u.Host == "" || strings.HasSuffix(u.Host, "evidencemesh.io") {
 				bad("source %q must be the provider's https documentation", l.Source)
 			}
+			// PRD FR-ENG-05: every entry names the API path it is about, when its source was read
+			// and when the behaviour was first observed in a live tenant (or that it was not).
+			if strings.TrimSpace(l.APIPath) == "" {
+				bad("no API path")
+			}
+			if _, err := time.Parse(time.DateOnly, l.AccessDate); err != nil {
+				bad("access date %q is not YYYY-MM-DD", l.AccessDate)
+			}
+			if !validFirstObserved(l.FirstObserved) {
+				bad("first-observed %q is not YYYY-MM-DD or %q", l.FirstObserved, model.NotObserved)
+			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// validFirstObserved reports whether s is a first-observed value: a date or model.NotObserved.
+func validFirstObserved(s string) bool {
+	if s == model.NotObserved {
+		return true
+	}
+	_, err := time.Parse(time.DateOnly, s)
+	return err == nil
 }
 
 func hasField(spec model.KindSpec, name string) bool {

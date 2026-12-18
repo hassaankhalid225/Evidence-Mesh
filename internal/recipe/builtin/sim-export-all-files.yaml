@@ -1,0 +1,19 @@
+# Built-in recipe (PRD F-REC-02, FR-REC-01): the simulator's export path, for evidence type files;
+# the second official path of a dual-path run (ADR-0017). Its canonical hash is pinned in
+# internal/recipe/recipe_test.go.
+apiVersion: evidencemesh.io/v1
+kind: Recipe
+metadata:
+  name: sim-export-all
+  description: Export every container of the simulated tenant in one response each (no paging), deleted items and edit history included, child content downloaded and hashed.
+spec:
+  provider: sim
+  evidenceType: files
+  method: export
+  endpoint: GET /api/containers/{containerId}/export
+  pageSize: 0
+  idType: item-id
+  settleMillis: 2000
+  includeDeleted: true
+  includeHistory: true
+  downloadContent: true

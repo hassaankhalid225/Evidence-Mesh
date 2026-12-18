@@ -84,6 +84,7 @@ func commands() []command {
 		{"archive", "long-term archive: add an RFC 3161 archive timestamp over a pack and its earlier timestamps (renew), or check the chain and when renewal is due (status)", cmdArchive},
 		{"proof", "export the inclusion proof of one item of a verified run pack, for `emverify --proof` (the other items are not disclosed)", cmdProof},
 		{"rules", "print the reconciliation rule catalogue (--write FILE updates RULES.md)", cmdRules},
+		{"recipes", "list, show or validate collection recipe documents (recipe/v1), or print their JSON Schema", cmdRecipes},
 		{"limitations", "print the known-limitations registry (--json, or --write FILE updates LIMITATIONS.md)", cmdLimitations},
 		{"probe", "silent-cap probes: run the simulator's (probe caps), or check that every registry cap has a probe (probe caps --coverage)", cmdProbe},
 		{"changelog", "write the public provider changelog (HTML, JSON and its JSON Feed / RSS feeds): confirmed, person-attributed drift after a publication delay", cmdChangelog},

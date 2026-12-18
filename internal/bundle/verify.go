@@ -43,8 +43,9 @@ func (r *Report) warn(id, title, detail string) {
 	r.Checks = append(r.Checks, evidence.Check{ID: id, Title: title, OK: true, Warning: true, Detail: detail})
 }
 
-// Verify checks a bundle completely and offline. Checks P01–P09 cover the bundle; each run pack
-// is verified with evidence.Verify (V01–V16) using the same trust options.
+// Verify checks a bundle completely and offline. Checks P01–P09 cover the bundle (with P12 for a
+// renewed pack and P13 for the run records' drift transitions); each run pack is verified with
+// evidence.Verify (V01–V22) using the same trust options.
 func Verify(dir string, opts evidence.VerifyOptions) *Report { return VerifyFS(os.DirFS(dir), opts) }
 
 // VerifyFS is Verify for a period pack held by fsys: a directory (os.DirFS), or the in-memory copy
@@ -186,6 +187,7 @@ func VerifyFS(fsys fs.FS, opts evidence.VerifyOptions) *Report {
 	}
 	rep.add("P08", "Every run pack verifies and matches the ledger", len(bad) == 0,
 		fmt.Sprintf("%d run packs, %d failed%s", len(idx.Runs), len(bad), listOrNone(bad)))
+	checkDriftRecords(rep, l)
 
 	unexpected := unexpectedTop(fsys, idx)
 	rep.add("P09", "No unlisted files or runs", len(unexpected) == 0, "unexpected:"+orNone(unexpected))

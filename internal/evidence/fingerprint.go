@@ -27,8 +27,12 @@ type ConfigFingerprint struct {
 //
 // "pathB" (ADR-0017, rule set rs-1.5.0) is the recipe of the second path of a dual-path run
 // (manifest.pathB.recipe), present only in dual-path runs.
+//
+// "limitationsRegistry" (rule set rs-1.7.0) is the known-limitations registry version
+// (manifest.versions.limitationsRegistry), present only when the manifest records one: a new
+// registry can reclassify findings as expected, so it is our change in drift attribution.
 var FingerprintComponents = []string{"engine", "ruleSet", "collector", "normalizers", "fixture", "recipe", "api", "tenant", "environment",
-	"scopes", "build", "dependencies", "tsa", "pathB"}
+	"scopes", "build", "dependencies", "tsa", "pathB", "limitationsRegistry"}
 
 // NotAttributableComponents are fingerprint components that describe the run but cannot change
 // what it collects or how its results are computed, so drift attribution (PRD FR-DRF-06: "the
@@ -77,6 +81,9 @@ func ComputeFingerprint(m *Manifest) (ConfigFingerprint, error) {
 	}
 	if m.PathB != nil {
 		parts["pathB"] = m.PathB.Recipe
+	}
+	if v := m.Versions.LimitationsRegistry; v != "" {
+		parts["limitationsRegistry"] = v
 	}
 	fp := ConfigFingerprint{Components: map[string]string{}}
 	for _, name := range FingerprintComponents {

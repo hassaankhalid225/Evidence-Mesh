@@ -275,6 +275,10 @@ type SealInput struct {
 	Build             *BuildRecord
 	CollectionStarted time.Time
 	CollectionEnded   time.Time
+	// Drift is the drift-state transitions the run causes, computed against the drift ledger before
+	// sealing (PRD FR-EVD-01 #17); nil when the run is not recorded in a ledger. Sealed only under a
+	// rule set with RunRecord (rs-1.7.0).
+	Drift *DriftRecord
 }
 
 // Seal writes ground truth, collection, captures and public key, then signs and timestamps the
@@ -374,6 +378,23 @@ func (w *Writer) Seal(ctx context.Context, in SealInput) (*Manifest, error) {
 			return nil, err
 		}
 		m.PathB = &PathBRecord{Recipe: b.Recipe, CollectionRoot: root, CollectionItems: len(b.Items), Requests: len(b.Telemetry.Requests)}
+	}
+	// The complete run record of PRD FR-EVD-01 (rule set rs-1.7.0 and later; checked by V22).
+	if rs, err := reconcile.LookupRuleSet(in.Plan.RuleSet); err == nil && rs.RunRecord {
+		if r := in.Plan.LimitationsRegistry; r != nil {
+			m.Versions.LimitationsRegistry = r.Version
+		}
+		if rb := in.Collection.SeedReadBack; rb != nil && rb.Settle != nil {
+			cp := *rb.Settle
+			m.SeedSettle = &cp
+		}
+		m.CountsByContainer = ContainerCounts(in.GroundTruth, in.Collection)
+		if m.PathB != nil {
+			m.PathB.CountsByContainer = ContainerCounts(in.GroundTruth, in.Collection.PathB)
+		}
+		m.Drift = in.Drift
+	} else if in.Drift != nil || in.Plan.LimitationsRegistry != nil {
+		return nil, fmt.Errorf("evidence: rule set %s does not record drift transitions or a registry version (from rs-1.7.0)", in.Plan.RuleSet)
 	}
 	if m.CriteriaAssessment, err = AssessCriteria(in.Plan.AssertionCriteria, in.Result, rh, in.GroundTruth); err != nil {
 		return nil, err

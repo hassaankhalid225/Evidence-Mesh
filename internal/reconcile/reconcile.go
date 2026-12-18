@@ -184,6 +184,12 @@ type Limitation struct {
 	// documented listing order of its container. An item missing before that position is never
 	// covered. Under an earlier rule set a listing-cap limitation covers nothing.
 	BeyondListingPosition int `json:"beyondListingPosition,omitempty"`
+	// APIPath is the documented request the limitation is about (HTTP method and path, with the
+	// relevant parameter), and FirstObserved when EvidenceMesh first observed the behaviour in a
+	// live test tenant (YYYY-MM-DD) or model.NotObserved (PRD FR-ENG-05). Registry metadata only:
+	// no rule reads them, so they change no finding. From rs-1.7.0 (RunRecord); empty before.
+	APIPath       string `json:"apiPath,omitempty"`
+	FirstObserved string `json:"firstObserved,omitempty"`
 }
 
 // ListingCap reports whether l is a listing-cap limitation (BeyondListingPosition set).

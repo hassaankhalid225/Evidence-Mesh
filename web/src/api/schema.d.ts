@@ -1216,7 +1216,7 @@ export interface components {
             /** @description Null on the last page. */
             nextCursor: string | null;
         };
-        /** @description One check of the offline verifier (V01-V20, see docs/methodology/VERIFYING_EVIDENCE.md). */
+        /** @description One check of the offline verifier (V01-V20; V21 archive timestamp chain, only for a renewed pack; V22 run record, rule set rs-1.7.0 and later; see docs/methodology/VERIFYING_EVIDENCE.md). */
         Check: {
             id: string;
             title: string;

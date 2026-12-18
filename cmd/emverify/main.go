@@ -14,7 +14,8 @@
 //
 // A pack renewed with `emctl archive renew` also gets check V21 (run pack) or P12 (period pack):
 // its archive timestamp chain (ADR-0022). Supply the root of every TSA used, original and
-// renewals, with --tsa-root.
+// renewals, with --tsa-root. A run pack of rule set rs-1.7.0 or later also gets V22 (its run
+// record), and a period pack P13 (its runs' drift transitions against the ledger).
 //
 // With --proof it verifies an item inclusion proof (from `emctl proof`): one item record of a run
 // shown to be committed to by that run's signed manifest, without the rest of the pack (checks
