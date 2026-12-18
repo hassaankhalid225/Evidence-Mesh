@@ -356,7 +356,7 @@ func TestContractSpecSelfConsistent(t *testing.T) {
 		// (the pack jobs, ADR-0024).
 		_, ok200 := op["responses"].(map[string]any)["200"]
 		_, ok202 := op["responses"].(map[string]any)["202"]
-		if !ok200 && !(ok202 && strings.HasPrefix(k, "POST ")) {
+		if !ok200 && (!ok202 || !strings.HasPrefix(k, "POST ")) {
 			t.Errorf("%s: no 200 response", k)
 		}
 		// security is declared on every operation and matches what the server enforces: public

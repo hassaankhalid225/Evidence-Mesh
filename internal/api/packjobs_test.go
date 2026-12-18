@@ -165,18 +165,6 @@ func waitJob(t *testing.T, s *Server, id string, hdr ...string) PackJob {
 	}
 }
 
-// waitState polls until the job reaches state.
-func waitState(t *testing.T, s *Server, id, state string, hdr ...string) {
-	t.Helper()
-	deadline := time.Now().Add(time.Minute)
-	for getJob(t, s, id, hdr...).State != state {
-		if time.Now().After(deadline) {
-			t.Fatalf("job %s never reached %s", id, state)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
 // verifyZip verifies a downloaded period or run pack as emverify does (packzip + the verifier),
 // with the store's key and TSA root supplied independently.
 func verifyZip(t *testing.T, ts *testStore, body []byte) (packzip.Kind, bool, string) {
