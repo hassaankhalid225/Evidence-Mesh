@@ -193,7 +193,7 @@ service, **E**levation of privilege. Impact: H/M/L.
 | I/E | Alert routes file used to leak credentials or send alerts to an attacker's receiver | M | **Built** (`alert.LoadRoutes`): the file holds environment variable names, never URLs with tokens or secrets; strict YAML (unknown fields refused); every destination passes the same checks as the flag-configured sinks (https only, no redirects, TLS for email); `--dry-run` shows where each alert would go. Whoever can edit the file can add a receiver, so it belongs with the rest of the operator's configuration |
 | I | API keys leaked | M | **Built:** shown once, stored as SHA-256 only, revocable without restart, expire after 90 days by default (`emctl tokens --expires`, §3.8b); scoped (`read` by default; `pack:generate` and `alerts:admin` only when asked for, ADR-0013), so a leaked read token will not be able to generate packs |
 | T/I | Script injection or framing of the web app | H | **Built:** the embedded app is served under `default-src 'self'` with no inline script or style, `frame-ancestors 'none'`, `form-action 'none'`; no `dangerouslySetInnerHTML`; external links only for http(s), with `noopener noreferrer`. The app's files are public (no data); every API call is authenticated (`docs/architecture/API.md`, "Web app") |
-| D | Abuse of pack generation | L | Idempotency keys (FR-API-03), rate limits |
+| D | Abuse of pack generation | L | Idempotency keys (FR-API-03; built for writes, ADR-0023 §3), rate limits |
 | T | Back-filling drift history | H | `internal/drift` ledger: hash-chained entries, replay on load, observations older than the stream's latest run rejected (`ErrOutOfOrder`); each entry names a signed, RFC 3161 time-stamped manifest; slots without a run are recorded as gap entries; daily signed ledger heads (ADR-0009, P11) |
 
 ### 3.8a Change watcher — fetches public provider documentation (built)
@@ -303,6 +303,26 @@ proofs), `internal/api/audit.go`, `cmd/emserver/audit.go`, `cmd/emctl/auditcmd.g
 | R | **A forged head time** | L | The head's time is the signer's clock | Planned: an RFC 3161 time stamp on heads (as on run packs) |
 | D | **The log fills memory or disk** | M | Memory store capped at 100 000 entries (then writes fail, so write requests get 503); File and PostgreSQL grow without bound | No retention or rotation yet |
 
+### 3.8f Write API — alert routes, auditor grants, fixture registration — TB6 (built, ADR-0023)
+
+Code: `internal/api/write.go` (CSRF, idempotency keys, If-Match, body limits), `internal/api/admin.go`,
+`internal/api/fixtures.go`, `internal/alert/routestore.go`, `internal/grant`. Tests:
+`internal/api/write_test.go`, `internal/api/contract_test.go`, `internal/api/orgs_test.go`,
+`internal/alert/routestore_test.go`, `internal/grant/grant_test.go`, `web/e2e/admin.spec.ts`.
+
+| STRIDE | Threat | Impact | Mitigation in code | Residual / planned |
+|---|---|---|---|---|
+| S/E | **Cross-site request forgery**: another site makes a signed-in browser create a route to the attacker's receiver or grant access | H | Writes authenticated by the session cookie need the session's CSRF token in `X-CSRF-Token` (synchronizer token from `/me`, constant-time compare) **and** an own-origin `Origin` (or `Sec-Fetch-Site: same-origin`); cookie `SameSite=Lax`; no CORS. Bearer tokens are exempt (never ambient). `TestWriteCSRF` | — |
+| I | **A secret is echoed**: a webhook URL (often a bearer credential) or a grant token in a response, log line, audit entry or error text | H | URLs are write-only (fingerprint and last four characters only), removed from validation errors; grant tokens shown once in the `201` and never in an idempotent replay; audit entries hold only SHA-256 state hashes; `TestWriteAuditAndSecrets`, `TestGrantsAPI` | — |
+| E/I | **A route points at another server secret**: `alerts:admin` names `EVIDENCEMESH_OIDC_CLIENT_SECRET` as a chat URL or signing secret and has it sent to a receiver | H | Through the API, environment variable names must start with `EVIDENCEMESH_ALERT_`; `TestAlertRouteValidation` | The routes file itself (edited on the host) is not restricted, as before (§3.8) |
+| I/E | **SSRF**: a webhook to an internal https service, reached from the server | M | https only; plain http only to loopback and only with `--alert-allow-loopback-webhooks`; redirects not followed; the answer is a status and a redacted error class | **Residual (R24):** private address ranges are not refused (needs a resolver-level check against DNS rebinding) |
+| T | **Lost update**: two admins edit the same route | L | `If-Match` required (428 without, 412 on a stale version), checked under the file lock; `TestAlertRouteIfMatch` | — |
+| T | **Duplicate effects on retry** | L | `Idempotency-Key` (FR-API-03): same key and body replays, another body 422, in flight 409; `TestWriteIdempotency` | Keys are in memory and lost on restart; every write built so far is harmless to repeat (ADR-0023 §3) |
+| T | **Concurrent writers corrupt a file** (web app and `emctl` at once) | M | Routes and grants files changed under `<file>.lock` with a temporary file, `fsync` and rename; `TestRoutesStoreConcurrent`, `TestAddConcurrent` | R18 (network filesystems) applies |
+| E/I | **A write reaches another organisation's files** | H | Each organisation's handlers read and write only its own routes, grants and registry files (ADR-0018); the organisations file refuses shared paths; `TestOrgWritesIsolated`, `TestOrgIsolationRouteTable` | — |
+| R | **A write is denied later** | M | Fail-closed audit entry before the write; the final entry names the target and before/after hashes (ADR-0023 §6) | ADR-0021 is provisional (OPEN_QUESTIONS 31) |
+| T | **A fixture version is silently replaced** | M | Append-only registry; the same version with other hashes is `409 immutable` and changes nothing; `TestFixtureRegisterImmutable` | The server cannot recompute hashes (it does not see the set); the signed manifest is the evidence |
+
 ### 3.9 Supply chain and CI — TB7
 
 | STRIDE | Threat | Impact | Mitigation in code / repo | Planned |
@@ -391,6 +411,7 @@ inspection. That is the claim; no stronger claim may be made in sales or packs.
 | R20 | With `emserver --orgs` (ADR-0018), organisations share one process, one operating-system user, the OIDC client and allow-list, and the verification slots: a bug in shared code, or the host account, reaches every store, and one organisation can slow the others | Low | High | Operator | Separate stores, credential files and handler sets per organisation, the organisation from the credential only, route-table and fuzz tests (§3.8d); where a customer needs operating-system isolation, one `emserver` per organisation under its own user |
 | R22 | The audit log's operator (store and signing key) can rewrite the whole log and sign a new head; heads are signed on demand only, with the signer's clock | Low | High | Operator / Customer | Customers and auditors keep exported heads and check later exports with `emverify audit --previous`; PostgreSQL triggers and the File store's checks stop accidental rewrites; RFC 3161 on heads planned (ADR-0021) |
 | R23 | Audit gaps: a read whose entry fails after the response is not on the log; the default in-memory log is lost on restart | Medium | Medium | Operator | Use `--audit-log FILE` or `--audit-dsn-env`; write requests fail closed (503); failures are logged as errors |
+| R24 | A caller with `alerts:admin` can create an https webhook route to a private address, and the test-send reaches it from the server (SSRF) | Low | Medium | Operator | `alerts:admin` is trusted with destinations (as with the routes file); answers show only a status and a redacted error class; refuse private ranges with a resolver-level check later (ADR-0023) |
 
 ## 6. Review
 

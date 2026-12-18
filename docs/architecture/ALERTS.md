@@ -258,6 +258,17 @@ routes:
 - `emctl alerts --routes FILE --dry-run` prints each pending alert with the routes it would go to
   (or `(no route)`), sends nothing and leaves the cursor where it is.
 
+**Managed from the web app (ADR-0023).** With `emserver --alert-routes FILE` (or `alertRoutes`
+per organisation), the Settings → Alert routes page and `/api/v1/alerts/routes` create, edit,
+delete and test-send routes in the same file. The server writes it atomically under
+`<file>.lock`. It applies rules stricter than the file's own:
+- webhooks are `https` only (plain `http` to loopback only with `--alert-allow-loopback-webhooks`);
+- named environment variables must start with `EVIDENCEMESH_ALERT_`;
+- webhook URLs are write-only (the API shows a fingerprint and the last four characters).
+
+Comments in the file are not kept when the server rewrites it. `emctl alerts` and
+`emctl schedule` read the file when they start, so restart a running scheduler after a change.
+
 ### Delivery test
 
 `emctl alerts --test` (with the same destination flags and `--routes`) sends one alert of kind
@@ -403,8 +414,9 @@ breaks the rules.
 
 ## 5. Not built yet
 
-Alert digests and routes managed from the web app (the web app's Alert deliveries page shows the
-delivery history, read only; nothing is configured or sent from it). Forwarding a failed
+Alert digests. Feed subscription settings in the web app (routes are managed there, ADR-0023;
+test-send from the server covers webhooks and chats, not email, which needs SMTP settings
+`emserver` does not have). Forwarding a failed
 delivery to another destination, and rotating the delivery history.
 The weekly summary of the same ledger is the Weekly Drift Report (`WEEKLY_REPORT.md`); it can be
 emailed (`WEEKLY_REPORT.md` §6). Delivery from `emserver` (when the scheduler role moves there) will use the same cursor.

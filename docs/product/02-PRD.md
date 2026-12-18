@@ -254,8 +254,8 @@ needed. Milestones per brief §8.
 | F-WEB-02 | Drift detail with JSON diff viewer (UJ-2) | Must | M7 | Built (raw provider JSON and request metadata added 2026-12-18; "from an alert link" waits for alerts that link to the app) |
 | F-WEB-03 | Run explorer (UJ-3) | Must | M7 | Built (Runs, Run, pack ZIP download) |
 | F-WEB-04 | Pack builder (UJ-4) | Must | M7 | Partly built (preview only; generation waits on audit log and KMS) |
-| F-WEB-05 | Alerts and feed settings (UJ-5) | Must | M7 | Partly built (read-only delivery history; no subscription editing or test-send) |
-| F-WEB-06 | Admin (UJ-6) | Must | M7 | Not built (CLI and roles file only) |
+| F-WEB-05 | Alerts and feed settings (UJ-5) | Must | M7 | Partly built: alert routes editable in the app with test-send and the delivery history (ADR-0023); feed subscription settings missing |
+| F-WEB-06 | Admin (UJ-6) | Must | M7 | Partly built: Administration area with auditor grants, alert routes, signing keys link, audit log export and a read-only roles view (ADR-0023); SSO, user, role and API key management still CLI or files |
 | F-WEB-07 | Light/dark themes, keyboard navigation, WCAG 2.2 AA | Must | M7 | Partly built (themes, axe in tests, windowed tables; UJ-5 keyboard journey waits for the alert subscription UI) |
 | F-WEB-08 | Public limitations registry and methodology pages | Should | M6 | Partly built (Markdown docs only; no public pages) |
 | **Alerts and feed** |||||
@@ -274,7 +274,7 @@ needed. Milestones per brief §8.
 | F-ADM-05 | Tamper-evident audit log of every user/API action | Must | M7 | Built (ADR-0021; provisional pending the founder's patent-attorney review before public launch): `internal/auditlog`, `GET /api/v1/audit` and `/export`, `emverify audit`, `emctl audit`, web Audit log page. Signed export is JSON; the page's CSV is unsigned |
 | F-ADM-06 | Multi-organisation isolation | Must | M7 | Not built |
 | F-ADM-07 | Billing-ready accounts: plans, seats, usage meters | Should | M7 | Not built |
-| F-ADM-08 | External Auditor role: time-boxed, pack-scoped read access | Should | M7 | Partly built: run-scoped, expiring grants (ADR-0013 §4) with an audit entry for every view, and `--audit-log` grants that open the audit log (ADR-0021); period-pack grants and granting from the app missing |
+| F-ADM-08 | External Auditor role: time-boxed, pack-scoped read access | Should | M7 | Partly built: run-scoped, expiring grants (ADR-0013 §4) with an audit entry for every view, and `--audit-log` grants that open the audit log (ADR-0021); granting from the app built (ADR-0023); period-pack grants missing |
 | **Post-v1 (Won't in v1)** |||||
 | F-ATC-01 | At-time-of-collection check / Collection-Time Test Record (UJ-8) | Won't (v1.x) | v1.x | Not built (out of v1 scope) |
 | F-FPM-01 | Configuration-fingerprint matching against customer-declared setup | Won't (v1.x) | v1.x | Not built (out of v1 scope) |

@@ -5,6 +5,33 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Write API and administration endpoints** (ADR-0023; PRD FR-API-03, F-WEB-05, F-WEB-06,
+  F-ADM-08, FR-FIX-04). The API's first writes, each audited fail-closed in the ADR-0021 log
+  (provisional, OPEN_QUESTIONS 31) with a new optional `change` field: target and SHA-256 of
+  its secret-free state before and after, never a body, URL or secret.
+  - **Protections:** CSRF synchronizer token for session writes (`csrfToken` in `GET /api/v1/me`,
+    sent as `X-CSRF-Token`) plus an own-origin `Origin`/`Sec-Fetch-Site` check (`403
+    csrf-refused`); bearer tokens exempt. Optional `Idempotency-Key`
+    (draft-ietf-httpapi-idempotency-key-header-09): replay, `422` for another body, `409` in
+    flight; 24 h, in memory. JSON bodies only (415), 64 KiB (413), strict decoding.
+  - **Alert routes** (`alerts:admin`): `GET`/`POST /api/v1/alerts/routes`,
+    `GET`/`PUT`/`DELETE /api/v1/alerts/routes/{name}` (`If-Match` required: 428/412),
+    `POST …/{name}/test` (a clearly marked, signed delivery-test alert). Webhook URLs are
+    write-only (fingerprint and last four characters); routes may name only
+    `EVIDENCEMESH_ALERT_*` environment variables. Stored in the existing YAML routes file,
+    written atomically under a file lock (`emserver --alert-routes FILE`, `alertRoutes` per
+    organisation, `--alert-allow-loopback-webhooks` for tests).
+  - **Auditor grants** (`auditors:grant`): `GET`/`POST /api/v1/grants`,
+    `POST /api/v1/grants/{name}/revoke`; a new grant token is shown once (not in a replay).
+    `grant.Add`/`Revoke` now take a file lock, so `emctl grants` and the app can write together.
+  - **Fixture registry:** `POST /api/v1/fixtures` (`scenarios:request`; 201 new, 200 unchanged,
+    `409 immutable`) and `GET /api/v1/fixtures/{name}/{version}`.
+  - **Roles view:** `GET /api/v1/admin/roles` (`users:admin`, read only).
+  - No new permission: each route uses the PRD matrix row that already describes it.
+  - Routes: 31 → 43. OpenAPI, API.md, ADR-0013 tables, THREAT_MODEL §3.8f and R24 updated. The
+    contract test now sends writes with bodies; a write may declare 201/204 instead of 200.
+  - **Compatibility:** audit entries with `change` need this `emverify`; an older `emverify`
+    rejects them as an unknown field. Older logs and exports still verify.
 - **Tamper-evident audit log** (ADR-0021; PRD F-ADM-05, FR-ADM-03, FR-ADM-05; provisional pending
   the founder's patent-attorney review before public launch). `emserver` records every request
   (refused ones included: 401, 403, 400, 404/405, 429, the Host check), sign-in, sign-in start and
