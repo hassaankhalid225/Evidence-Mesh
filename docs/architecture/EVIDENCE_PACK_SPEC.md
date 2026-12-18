@@ -856,8 +856,8 @@ Rules:
    `510c03c`) are added by commit `6a98370`; `rs-1.6.0` is introduced by commit `36d58ce`, and its
    test pack (sealed by a `make build` binary of that commit; a simulator run, so it shows no
    `notObservable`, which the simulator's catalogue never produces) is added by commit `906fcd1`.
-   `rs-1.7.0` is introduced, with its test packs (sealed by a `make build` binary of the
-   introducing commit), by the commits of the run-record change (`git log -- internal/evidence/testdata/rulesets/rs-1.7.0`).
+   `rs-1.7.0` is introduced by commit `ce3bf91`, and its test packs (sealed by a `make build`
+   binary of commit `67feb13`; the standard run and `drift-record/`) are added by commit `c57ed88`.
    A pack contradicting
    its rule set fails V10: for example a settle window, settle rounds or a stability re-read in
    an `rs-1.1.0` pack, a finding `category` or `requests` in an `rs-1.2.0` pack, a plan
