@@ -1103,6 +1103,9 @@ versioning: [SemVer](https://semver.org/).
     server's request ID when it sends one), clearer empty states, print styles for report pages.
 
 ### Changed
+- `make test` / `make check` and the CI `go` job's test step run `go test` with
+  `-timeout 30m` (Go's default is 10 minutes per test binary; `internal/api` under `-race` on a
+  loaded machine needed about 7 minutes alone).
 - The alert delivery history API and web page know the alert kind `watch-source`.
 - `GET /api/v1/me` now lists `feed:read` among the permissions of every caller that has `read`.
 - Report PDFs: header `%PDF-1.7`, Producer `EvidenceMesh internal/report/pdf v2`; text widths

@@ -20,7 +20,7 @@ lint: ## Static analysis
 
 .PHONY: test
 test: ## Unit, property and golden tests (no network)
-	$(GO) test -race -count=1 ./...
+	$(GO) test -race -count=1 -timeout 30m ./...
 
 .PHONY: cover
 cover: ## Tests with coverage report
