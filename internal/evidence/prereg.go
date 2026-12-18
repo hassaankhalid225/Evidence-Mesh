@@ -581,10 +581,9 @@ func planProblems(pre *PreRegistration, p *Plan) []string {
 	diff("seedSettle", reflect.DeepEqual(p.SeedSettle, j.SeedSettle))
 	diff("stabilityReRead", p.StabilityReRead == j.StabilityReRead)
 	diff("baselineSchema", reflect.DeepEqual(nilIfEmpty(p.BaselineSchema), nilIfEmpty(pre.BaselineSchema)))
-	switch ac := p.AssertionCriteria; {
-	case ac == nil:
+	if ac := p.AssertionCriteria; ac == nil {
 		out = append(out, "assertionCriteria absent")
-	default:
+	} else {
 		diff("assertionCriteria.version", ac.Version == j.CriteriaVersion)
 		diff("assertionCriteria.profile", reflect.DeepEqual(ac.Profile, j.RequirementProfile))
 	}
