@@ -10,6 +10,7 @@ const NAV = [
   ["Gaps", "/gaps", "Gaps"],
   ["Weekly report", "/weekly", "Weekly Drift Report"],
   ["Period packs", "/packs", "Period Validation Evidence Pack"],
+  ["Signing keys", "/keys", "Signing keys"],
   ["Provider changes", "/changes", "Provider changes"],
   ["Alert deliveries", "/alerts", "Alert deliveries"],
   ["Getting started", "/help", "Getting started"],
