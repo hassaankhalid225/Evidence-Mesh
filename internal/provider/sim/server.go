@@ -165,6 +165,9 @@ func (s *Server) SetProfile(p Profile) {
 	s.profile = p
 }
 
+// Tenant returns the tenant's name.
+func (s *Server) Tenant() string { return s.tenant }
+
 // Profile returns the current behaviour profile.
 func (s *Server) Profile() Profile {
 	s.mu.Lock()
