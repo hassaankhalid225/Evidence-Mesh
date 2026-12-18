@@ -16,6 +16,9 @@ type Preview struct {
 	PreviousRun string
 	// Events are the transitions Append would record for the observation.
 	Events []Event
+	// PlanChanged is the plan change the tracker treats the observation as (Tracker.PlanChangeFor,
+	// ADR-0026): the transitions are not a comparison under one test plan. Nil: none.
+	PlanChanged *PlanChange
 }
 
 // Preview computes the transitions recording o would cause, on a copy of the tracker: l is not
@@ -29,7 +32,9 @@ func (l *Ledger) Preview(o Observation) Preview {
 			break
 		}
 	}
-	p.Events = l.Tracker.Clone().Observe(o)
+	t := l.Tracker.Clone()
+	p.PlanChanged = t.PlanChangeFor(o)
+	p.Events = t.Observe(o)
 	return p
 }
 
@@ -50,6 +55,9 @@ func (p Preview) Record(stream string, pol Policy) *evidence.DriftRecord {
 		Transitions: []evidence.DriftTransition{}}
 	for _, e := range p.Events {
 		d.Transitions = append(d.Transitions, TransitionOf(e))
+	}
+	if c := p.PlanChanged; c != nil {
+		d.PlanChanged = &evidence.DriftPlanChange{From: c.From, To: c.To}
 	}
 	return d
 }

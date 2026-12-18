@@ -443,13 +443,10 @@ func (r *storeRunner) run(ctx context.Context, st scheduler.StreamSpec) (schedul
 	}
 	defer env.stop()
 	captures := capture.NewMemory()
-	gt, err := seedSet(ctx, env.prov, set, captures, r.stdout)
-	if err != nil {
-		return scheduler.RunOutcome{}, err
-	}
-	switchBehaviour(env, profile, r.stdout)
-	res, err := runSet(ctx, setRun{Prov: env.prov, Set: set, GroundTruth: gt, Captures: captures,
-		Pub: r.pub, Store: r.store, Ledger: r.ledger, SimProfile: profile.Name}, r.stdout)
+	// The plan is pre-registered and the fixture seeded against a correctly behaving tenant
+	// (ADR-0026); the stream's behaviour applies from collection on.
+	res, err := runSet(ctx, setRun{Prov: env.prov, Set: set, Captures: captures,
+		Pub: r.pub, Store: r.store, Ledger: r.ledger, SimProfile: profile.Name}, func() { switchBehaviour(env, profile, r.stdout) }, r.stdout)
 	if err != nil {
 		return scheduler.RunOutcome{}, err
 	}

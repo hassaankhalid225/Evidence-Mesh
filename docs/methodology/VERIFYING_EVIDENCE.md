@@ -33,6 +33,10 @@ A pack that verifies proves:
 4. When the plan pre-registers per-assertion acceptance criteria, the recorded met / not-met
    assessment of each criterion is exactly what the published assessment rules give for those
    criteria and the recomputed results (V20).
+5. Under rule set `rs-1.8.0` and later: the test definition, including the expected ground truth
+   and the rules results are judged by, was **signed and time-stamped before the first seed
+   request**, and the seeded ground truth is the one it expected (V23, ADR-0026). The first seed
+   request time is the publisher's own clock; see the V23 limits below.
 
 It does **not** prove that a method is valid or fit for a particular case. That judgement belongs
 to the recipient's own validation or verification process. FSR-G-218 §8.2.1 says: "A statement
@@ -59,8 +63,9 @@ mitigations are a public methodology, independent time-stamping and the raw seed
 ## Procedure
 
 Run every check. Do not stop at the first failure, and report each check's outcome. The check IDs
-match `emverify` output: V01–V20, V21 (archive timestamp chain, only for a renewed pack) and
-V22 (run record, rule set `rs-1.7.0` and later; earlier packs show it as "not applicable").
+match `emverify` output: V01–V20, V21 (archive timestamp chain, only for a renewed pack), V22
+(run record, rule set `rs-1.7.0` and later; earlier packs show it as "not applicable") and V23 (plan
+precedes seed, rule set `rs-1.8.0` and later).
 
 **V01 Publisher key.** Each file `keys/<id>.pub.pem` must be a PEM `PUBLIC KEY` (PKIX) holding
 an Ed25519 key, and `<id>` must equal the lowercase hex SHA-256 of the raw 32-byte public key. If
@@ -146,6 +151,8 @@ Check that:
   `dateRange` or `settleMillis`. A request row's `pageTokenHash` or `apiVersion`, and a
   limitation's `apiPath` or `firstObserved`, are allowed under any rule set: they are collector
   telemetry and registry metadata and change no result.
+  Under a rule set without plan-before-seed (before `rs-1.8.0`) there are no `preregistration.*`
+  files, no `plan.seedRecord` and no `manifest.planVersion`.
 
 | Rule set | Catalogue hash (`plan.ruleCatalogueHash`) | Verdicts | Semantics |
 |---|---|---|---|
@@ -157,10 +164,11 @@ Check that:
 | `rs-1.5.0` | `72b00a14ef93b72e5e97d33c61a9569c41dd43676019461abd9b0df0cd75f7a1` | as `rs-1.1.0` | `rs-1.4.0` plus dual official-path reconciliation (PRD F-REC-04, FR-REC-05; ADR-0017): when the plan pre-registers a second path (`plan.pathB`), both collections are reconciled against the same ground truth by the same rules (findings tagged `path` `A` or `B`), then compared with each other by the new rules XPATH-001 (presence) and XPATH-002 (values). The verdict is the worst, in the order FAIL, INCONCLUSIVE, WARN, PASS, of path A's, path B's and the cross-path verdict; SEED_INCOMPLETE still takes precedence. A single-path run is computed exactly as under `rs-1.4.0`. |
 | `rs-1.6.0` | same as `rs-1.5.0` | as `rs-1.1.0` | `rs-1.5.0` plus seed verification of providers that do not show deleted items: a seeded item that is deleted and of a kind whose catalogue entry (in `ground-truth.json` → `catalogue`) declares deleted items not visible (`observability.deletedVisible: false`) is not required by the seed check or the stability check; it is listed in `notObservable` instead of `missing`. Every other item is checked exactly as under `rs-1.5.0`. |
 | `rs-1.7.0` | same as `rs-1.5.0` | as `rs-1.1.0` | `rs-1.6.0` plus the run record (PRD FR-EVD-01 #7, #8, #10, #17; FR-REC-01; FR-ENG-05): the known-limitations registry version, the recipe's declared endpoint, ID type and settle window, the seed settle record and counts per container in the manifest, and the run's drift transitions, checked by V22. Findings, verdicts and `resultHash` are computed exactly as under `rs-1.6.0`. |
+| `rs-1.8.0` | same as `rs-1.5.0` | as `rs-1.1.0` | `rs-1.7.0` plus the plan pre-registered before seeding (PRD FR-EVD-02; ADR-0026): the pack carries `preregistration.json`, `.dsse.json` and `.tsr`, `plan.seedRecord` and `manifest.planVersion`, checked by V23. Results and verdicts are computed exactly as under `rs-1.6.0`; the run record is kept (V22). |
 
 The catalogue (the list in `docs/architecture/RULES.md`, generated from
 `internal/reconcile/rules.go`) is the same 20 rules for the first five; `rs-1.5.0` adds XPATH-001
-and XPATH-002 (22 rules), so its catalogue hash differs; `rs-1.6.0` and `rs-1.7.0` keep the `rs-1.5.0` catalogue.
+and XPATH-002 (22 rules), so its catalogue hash differs; `rs-1.6.0`, `rs-1.7.0` and `rs-1.8.0` keep the `rs-1.5.0` catalogue.
 
 **V11 Ground truth.** `ground-truth.json` must be canonical JSON. Its SHA-256 must equal
 `manifest.groundTruthSha256`. The RFC 6962 root over `items` (leaf = canonical JSON of each item,
@@ -432,7 +440,59 @@ already failed if the pack carries any of it), but still checks the form of the 
    transition to `resolved` must name a signature the run does not show. With no `previousRun`,
    every `from` must be `""`. An `INCONCLUSIVE` or `SEED_INCOMPLETE` run has no transitions.
    Whether the transitions follow from the ledger's history cannot be checked from one run pack:
-   a period pack checks it against the ledger (P13).
+   a period pack checks it against the ledger (P13). If `manifest.drift.planChanged` is present
+   (rule set `rs-1.8.0` and later; V10 fails it under an earlier rule set), its `from` and `to`
+   differ, `to` equals `manifest.planVersion.version` (empty when the manifest has none),
+   `previousRun` is present and the verdict is neither `INCONCLUSIVE` nor `SEED_INCOMPLETE`: the
+   run is the first one compared under a new plan version. P13 checks it against the ledger.
+**V23 Plan precedes seed** (rule set `rs-1.8.0` and later; packs under an older rule set have no
+V23; ADR-0026, EVIDENCE_PACK_SPEC.md §5.2, §5.3). The test plan is in two signed, time-stamped
+documents: the **pre-registration** (`preregistration.json`), made before seeding, and `plan.json`,
+made after seeding, which is its **seed record**. Check that:
+
+1. `preregistration.json`, `preregistration.dsse.json` and `preregistration.tsr` are present.
+   The envelope has payload type
+   `application/vnd.evidencemesh.pre-registration+json; version=1`, is signed by the same key as
+   `plan.dsse.json` (as V02), and its payload is canonical and byte-identical to
+   `preregistration.json`. `preregistration.tsr` verifies against its signature (as V05); call its
+   time T_pre.
+2. `schema` is `https://evidencemesh.io/schemas/pre-registration/v1`. Recompute
+   `planVersion.definitionSha256` = SHA-256(JCS(`definition`)), `planVersion.subjectSha256` =
+   SHA-256(JCS(`definition.subject`)) and `planVersion.stream` =
+   `provider/evidenceType/fixture.name/recipe.name` of the subject. `planVersion.version` is
+   `MAJOR.MINOR.PATCH`, and `supersedes` (when present) is 64 hex characters.
+3. `plan.seedRecord.preRegistrationSha256` is the SHA-256 of `preregistration.json`, and its
+   `preRegistrationId` and `planVersion` equal the pre-registration's; `logEntries` equals the
+   number of entries in `ground-truth.json` → `log`.
+4. The plan's method and judgement are the pre-registered ones: `provider`, `evidenceType`,
+   `fixture`, `recipe`, `pathB`, `ruleSet`, `ruleCatalogueHash`, `limitations`,
+   `acceptanceCriteria`, `seedVerification`, `seedSettle`, `stabilityReRead`, `baselineSchema`,
+   `limitationsRegistry` (when pre-registered),
+   and `assertionCriteria.version` and `.profile` (against `criteriaVersion` and
+   `requirementProfile`).
+5. The seeded ground truth is the expected one: its catalogue hashes to `catalogueSha256`, it has
+   `expectedItems` items, and `expectedGroundTruthSha256` recomputes from its items: for each
+   item, drop `providerId`, `rawRef`, `position` and every field the catalogue marks `captured` or
+   does not declare; sort by key then marker; SHA-256 of the canonical JSON of the list.
+6. `manifest.planVersion` equals the pre-registered `planVersion`.
+7. **Order:** T_pre ≤ `seedRecord.firstRequestAt` ≤ `seedRecord.endedAt`, and T_pre ≤ the time of
+   `plan.tsr`. If not, the plan was not pre-registered before seeding (`emverify` says
+   `PLAN AFTER SEED`).
+
+What V23 proves: the definition (expected ground truth, method, rule set, limitations, criteria
+rules) existed before T_pre (RFC 3161 §1: a time-stamp supports "proof that a datum existed before
+a particular time"), T_pre is not after the seed record's time-stamp, which was made after
+seeding ended, and the seeded ground truth is what was expected. What it does **not** prove with a
+trusted time: that no seed request was sent before T_pre. `firstRequestAt` is the publisher's
+clock, so a publisher could have seeded, discarded the result and seeded again; because the
+expectations were fixed in advance, this cannot change what the run is judged against. Provider
+creation times in the raw seeding responses (`captures/`) are independent corroboration where a
+provider records them.
+
+**Plan versions across runs.** `planVersion` identifies the plan within its stream. The same
+definition keeps its version; a changed subject is the next MAJOR, a changed judgement alone the
+next MINOR, and `supersedes` names the definition it replaces. One pack cannot show that its
+predecessor exists; the drift ledger and period packs do (P06, P08 below).
 
 The pack **verifies** if and only if no check failed. Warnings (V01, V04, V17, V19, V21) must be
 shown to the reader.
@@ -481,15 +541,21 @@ EVIDENCE_PACK_SPEC §12.5). The list of gaps recorded in the period must equal t
 and the per-stream count of their slots its `gapSlots`.
 
 **P06 Derived content.** Recompute the per-stream summary (runs and verdict counts), the drift
-events in the period, and the open drift issues at the period end (by replaying the ledger up to
-the period end). All three must equal the index. Gap entries change no drift state: the runs on
+events in the period, the open drift issues at the period end (by replaying the ledger up to
+the period end), and the plan changes in the period (runs whose plan version differs from the
+stream's previous run, gaps skipped; ADR-0026). All four must equal the index. Replaying the
+ledger also checks each stream's plan-version chain: a run's plan either repeats the previous
+plan's record exactly or supersedes it with the exact next MAJOR or MINOR version. Gap entries change no drift state: the runs on
 either side of a gap still count as consecutive.
 
 **P07 Order.** The index time-stamp is not earlier than the last run in the period.
 
 **P08 Run packs.** Every run listed in the index is present in `runs/<runId>/` and passes
-V01–V20 on its own, V21 if that run pack was renewed before bundling, and V22. Its `manifest.json` hashes to the value recorded in the ledger, its verified
-manifest time equals the ledger time, and its run ID and verdict equal the ledger's.
+V01–V20 on its own, V21 if that run pack was renewed before bundling, V22, and V23 under
+`rs-1.8.0` and later. Its `manifest.json` hashes to the value recorded in the ledger, its verified
+manifest time equals the ledger time, its run ID and verdict equal the ledger's, and its
+`manifest.planVersion` equals the plan version the ledger records for the run (both absent for runs
+without one).
 
 **P09 Nothing unlisted.** No file or run directory exists in the pack beyond those the format
 defines and the index lists.
@@ -535,7 +601,10 @@ entry's stream; `drift.policy` is the entry's policy; `drift.ledgerEntries` is n
 number of entries before it; `drift.previousRun`, when present, is a run of the same stream
 recorded before the entry. Then find the stream's run recorded right before the entry (gap entries
 are not runs). If it is `drift.previousRun` (or both are none), `drift.transitions` must equal the
-entry's `events` exactly (signature, rule, from, to, in order); otherwise another run of the
+entry's `events` exactly (signature, rule, from, to, in order), and `drift.planChanged` must equal
+the plan change the ledger shows for that entry when it is replayed (rule set `rs-1.8.0`: the
+stream's last conclusive run, gaps excluded, had another plan version; both absent otherwise);
+otherwise another run of the
 stream was recorded between the preview and this run's entry, and P13 passes **with a warning**
 naming the run: its manifest describes the state it was previewed against, and the ledger's events
 are the ones that count. Run packs without a drift record are not checked; if none has one, P13
@@ -549,7 +618,7 @@ drift history are recomputed from that ledger rather than written by hand.
 
 On its own it does **not** prove that the ledger was never rebuilt. A key holder could rebuild the
 whole ledger without an awkward run and sign a new pack that passes P01–P09. (With run packs of
-rule set `rs-1.7.0`, P13 fails such a pack when a later run of the same stream recorded the removed
+rule set `rs-1.7.0` and later, P13 fails such a pack when a later run of the same stream recorded the removed
 run as its previous run in its signed manifest; a key holder who also removes every later run of
 that stream escapes P13, so it narrows the attack rather than closing it.) Keep every period
 pack you receive and verify each new one with `--previous`: P10 then fails if any run recorded in
@@ -790,7 +859,9 @@ refused under the rules above (nothing was verified).
   external RFC 3161 TSA (`emctl demo --tsa-url …`), whose root the verifier obtains independently.
 - V07 bounds the plan against the signed results, not against the start of collection. A plan
   time-stamped during collection would pass V07. The manifest's `collectionStarted` is the
-  publisher's own clock, so it is not independent evidence.
+  publisher's own clock, so it is not independent evidence. Under `rs-1.8.0` and later V23 bounds
+  the pre-registration against the seed record's time-stamp, and against the first seed request
+  by the publisher's clock (see V23).
 - Long-term renewal (V21, P12) covers TSA certificate expiry and a weakening TSA algorithm. It
   cannot yet carry a migration away from SHA-256 (only `hashAlgorithm` `SHA-256` is known), and
   it does not check revocation (ADR-0022).

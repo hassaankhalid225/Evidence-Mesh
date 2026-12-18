@@ -61,6 +61,13 @@ type Report struct {
 	PlanTime     time.Time         `json:"planTime"`
 	ManifestTime time.Time         `json:"manifestTime"`
 	Recomputed   *reconcile.Result `json:"-"`
+	// PreRegistration is the pack's pre-registration as read by V23 (rule sets with
+	// PlanBeforeSeed, ADR-0026), and PreRegistrationTime the RFC 3161 time of its token; nil when
+	// the pack has none or it cannot be read.
+	PreRegistration     *PreRegistration `json:"preRegistration,omitempty"`
+	PreRegistrationTime *time.Time       `json:"preRegistrationTime,omitempty"`
+	// SeedRecord is plan.seedRecord (ADR-0026), nil when absent.
+	SeedRecord *SeedRecord `json:"seedRecord,omitempty"`
 }
 
 func (r *Report) add(id, title string, ok bool, detail string) {
@@ -153,7 +160,8 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 	var col provider.Collection
 	gtBytes := read(FileGroundTruth)
 	colBytes := read(FileCollection)
-	if gtBytes != nil && json.Unmarshal(gtBytes, &gt) != nil {
+	gtOK := gtBytes != nil && json.Unmarshal(gtBytes, &gt) == nil
+	if gtBytes != nil && !gtOK {
 		rep.add("V11", "Ground truth integrity", false, "ground-truth.json is not valid JSON")
 	} else if gtBytes != nil {
 		root, _ := ItemsRoot(gt.Items)
@@ -185,10 +193,23 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 	// V10: the rule set the pack names is a released one this verifier has, and nothing in the
 	// pack contradicts it. Results are recomputed under it (V14), never under a newer one.
 	rs, rsErr := reconcile.LookupRuleSet(plan.RuleSet)
+	rep.SeedRecord = plan.SeedRecord
+	// V23: the plan was pre-registered before seeding (ADR-0026). Only rule sets with
+	// PlanBeforeSeed have the check; V10 rejects any trace of a pre-registration under the others,
+	// and their reports are unchanged.
+	if rsErr == nil && rs.PlanBeforeSeed {
+		pc := checkPlanBeforeSeed(fsys, sc, &plan, &man, &gt, gtOK, rep.PlanTime)
+		rep.PreRegistration = pc.pre
+		if !pc.preTime.IsZero() {
+			t := pc.preTime
+			rep.PreRegistrationTime = &t
+		}
+		rep.add("V23", v23Title, pc.ok, pc.detail)
+	}
 	if rsErr != nil {
 		rep.add("V10", v10Title, false, rsErr.Error())
 	} else {
-		problems := ruleSetProblems(rs, &plan, &man, &col)
+		problems := ruleSetProblems(rs, &plan, &man, &col, hasPreRegistrationFiles(fsys))
 		rep.add("V10", v10Title, len(problems) == 0, ruleSetDetail(rs, &plan, problems))
 	}
 
@@ -276,12 +297,38 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 
 const v10Title = "Rule set released and known to this verifier"
 
+// v23Title is the title of check V23 (ADR-0026).
+const v23Title = "Plan precedes seed"
+
+// hasPreRegistrationFiles reports whether any pre-registration file is in the pack.
+func hasPreRegistrationFiles(fsys fs.FS) bool {
+	for _, f := range []string{FilePreRegistration, FilePreRegistrationEnvelope, FilePreRegistrationTimestamp} {
+		if _, err := fs.Stat(fsys, f); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // ruleSetProblems lists what in the plan, manifest and collection contradicts the released rule
 // set rs: a catalogue hash other than the rule set's frozen one, or a verdict or a
 // seed-verification record that an engine using rs cannot produce (for example SEED_INCOMPLETE in
 // an rs-1.0.0 pack). Empty when consistent.
-func ruleSetProblems(rs reconcile.RuleSet, plan *Plan, man *Manifest, col *provider.Collection) []string {
+func ruleSetProblems(rs reconcile.RuleSet, plan *Plan, man *Manifest, col *provider.Collection, hasPreReg bool) []string {
 	var out []string
+	// A pre-registration before seeding (ADR-0026) exists only from the rule set with
+	// PlanBeforeSeed; V23 checks it there.
+	if !rs.PlanBeforeSeed {
+		for _, x := range []struct {
+			present bool
+			what    string
+		}{{hasPreReg, FilePreRegistration}, {plan.SeedRecord != nil, "plan.seedRecord"}, {man.PlanVersion != nil, "manifest.planVersion"},
+			{man.Drift != nil && man.Drift.PlanChanged != nil, "manifest.drift.planChanged"}} {
+			if x.present {
+				out = append(out, fmt.Sprintf("%s is present, but a plan pre-registered before seeding is not part of %s", x.what, rs.ID))
+			}
+		}
+	}
 	if plan.RuleCatalogueHash != rs.CatalogueSHA256 {
 		out = append(out, fmt.Sprintf("plan.ruleCatalogueHash %s is not the catalogue of %s (%s)",
 			short(plan.RuleCatalogueHash), rs.ID, short(rs.CatalogueSHA256)))
@@ -501,10 +548,14 @@ func checkFindingLinks(rs reconcile.RuleSet, findings []reconcile.Finding, col *
 }
 
 // signedCore is what verifySignedCore establishes: the verified plan and manifest payloads (nil
-// when their signature check failed) and their envelopes.
+// when their signature check failed), their envelopes, and the trust the checks used (the
+// publisher keys, with those of the key history, and the TSA roots; V23 verifies the
+// pre-registration with the same trust).
 type signedCore struct {
 	planPayload, manPayload []byte
 	planEnv, manEnv         *Envelope
+	trusted                 map[string]ed25519.PublicKey
+	roots                   *x509.CertPool
 }
 
 // verifySignedCore runs the checks on the plan and manifest signatures and time-stamps that a run
@@ -592,7 +643,7 @@ func verifySignedCore(fsys fs.FS, opts VerifyOptions, rep *Report, read func(str
 			fmt.Sprintf("plan %s, manifest %s", rep.PlanTime.UTC().Format(time.RFC3339), rep.ManifestTime.UTC().Format(time.RFC3339)))
 	}
 	checkSignerValidity(rep, hist, histSrc, histErr, planEnv, manEnv)
-	return signedCore{planPayload: planPayload, manPayload: manPayload, planEnv: planEnv, manEnv: manEnv}
+	return signedCore{planPayload: planPayload, manPayload: manPayload, planEnv: planEnv, manEnv: manEnv, trusted: trusted, roots: roots}
 }
 
 // unexpectedFiles lists files that are not part of the documented pack layout (PackPathAllowed).
@@ -767,6 +818,13 @@ func (r *Report) Text() string {
 		}
 		if t := r.Manifest.Configuration.TSAIdentity; t != nil {
 			fmt.Fprintf(&b, "Time-stamp authority (as in plan.tsr): %s.\n", t.Summary())
+		}
+		if pv := r.Manifest.PlanVersion; pv != nil {
+			line := fmt.Sprintf("Test plan %s of %s, pre-registered before seeding (ADR-0026)", pv.Version, pv.Stream)
+			if pv.Supersedes != "" {
+				line += "; it supersedes plan definition " + short(pv.Supersedes)
+			}
+			fmt.Fprintf(&b, "%s.\n", line)
 		}
 	} else {
 		b.WriteString("\n")

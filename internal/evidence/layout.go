@@ -10,7 +10,8 @@ import "strings"
 func PackPathAllowed(rel string) bool {
 	switch rel {
 	case FilePlan, FilePlanEnvelope, FilePlanTimestamp, FileManifest, FileManifestEnvelope, FileManifestTS,
-		FileGroundTruth, FileCollection, FileTSARoot, FileVerifyGuide, FileKeyHistory:
+		FileGroundTruth, FileCollection, FileTSARoot, FileVerifyGuide, FileKeyHistory,
+		FilePreRegistration, FilePreRegistrationEnvelope, FilePreRegistrationTimestamp:
 		return true
 	}
 	parts := strings.Split(rel, "/")

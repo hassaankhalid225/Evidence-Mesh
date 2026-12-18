@@ -334,6 +334,47 @@ type RunDetail struct {
 	// Drift is what this run's own ledger entry recorded about drift: every finding signature it
 	// observed and every transition it made, by signature (sorted). Nothing from other runs.
 	Drift []RunDrift `json:"drift"`
+	// Plan is the run's test plan as pre-registered before seeding (ADR-0026); null for a pack
+	// sealed under a rule set without plan-before-seed that records no plan version.
+	Plan *RunPlan `json:"plan"`
+	// PlanChanged is set when this run's plan version differs from that of the stream's previous
+	// run in the ledger (ADR-0026): drift states restart there and runs are not compared across it.
+	PlanChanged *PlanChange `json:"planChanged"`
+}
+
+// RunPlan is a run's pre-registered test plan and the result of check V23 "Plan precedes seed".
+type RunPlan struct {
+	// Version is the plan version the pack records (pre-registration, else manifest); null when
+	// the pack records none.
+	Version *PlanVersionRef `json:"version"`
+	// PreRegisteredAt is the pre-registration's RFC 3161 time; null when not established.
+	PreRegisteredAt *string `json:"preRegisteredAt"`
+	// FirstSeedRequestAt is the seed record's first seed request (publisher clock); null when absent.
+	FirstSeedRequestAt *string `json:"firstSeedRequestAt"`
+	// PlanPrecedesSeed is V23's outcome: pass, fail, or not-checked (no V23 in the report).
+	PlanPrecedesSeed PlanCheck `json:"planPrecedesSeed"`
+}
+
+// PlanVersionRef identifies a version of a stream's test plan (evidence.PlanVersion).
+type PlanVersionRef struct {
+	Version          string  `json:"version"`
+	Stream           string  `json:"stream"`
+	DefinitionSHA256 string  `json:"definitionSha256"`
+	SubjectSHA256    string  `json:"subjectSha256"`
+	Supersedes       *string `json:"supersedes"`
+}
+
+// PlanCheck is the outcome of V23.
+type PlanCheck struct {
+	Status string `json:"status"` // pass | fail | not-checked
+	Detail string `json:"detail"`
+}
+
+// PlanChange is a change of a stream's plan version between two runs ("" from or to: that run
+// recorded no plan version).
+type PlanChange struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // RunDrift is one signature in a run's ledger entry.
@@ -363,6 +404,9 @@ type DriftEvent struct {
 	RunID         string   `json:"runId"`
 	At            string   `json:"at"`
 	ConfigChanged []string `json:"configChanged"`
+	// PlanChanged is set when the run that recorded the event ran a different test plan version
+	// from the stream's previous conclusive run (ADR-0026): the transition crosses a plan change.
+	PlanChanged *PlanChange `json:"planChanged"`
 }
 
 // DriftEventsResponse is GET /api/v1/drift/events.

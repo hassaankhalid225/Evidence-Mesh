@@ -51,6 +51,7 @@ var fieldClauses = []FieldClause{
 	{Path: "plan.assertionCriteria.profile", Section: "requirements"},
 	{Path: "plan.pathB", Section: "plans"},
 	{Path: "plan.limitationsRegistry", Section: "limitations"},
+	{Path: "plan.seedRecord", Section: "plans"},
 
 	{Path: "manifest.schema", None: "format identifier of the document, not validation content"},
 	{Path: "manifest.runId", Section: "runs"},
@@ -80,6 +81,7 @@ var fieldClauses = []FieldClause{
 	{Path: "manifest.seedSettle", Section: "runs"},
 	{Path: "manifest.countsByContainer", Section: "runs"},
 	{Path: "manifest.drift", Section: "drift"},
+	{Path: "manifest.planVersion", Section: "plans"},
 }
 
 // FieldClauses returns the clause tags of every field of plan.json and manifest.json, in path

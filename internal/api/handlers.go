@@ -372,7 +372,61 @@ func (s *orgServer) handleRun(w http.ResponseWriter, r *http.Request) *Problem {
 	if m := rep.Manifest; m != nil {
 		out.Manifest = manifestSummary(m)
 	}
+	out.Plan = s.runPlan(rep)
+	out.PlanChanged = apiPlanChange(snap.ledger.PlanChanges()[run.Seq])
 	return writeJSON(w, out)
+}
+
+// runPlan is the run's pre-registered plan and V23's outcome (ADR-0026); nil when the pack
+// records no plan version and its rule set has no V23.
+func (s *orgServer) runPlan(rep *evidence.Report) *RunPlan {
+	var v23 *evidence.Check
+	for i := range rep.Checks {
+		if rep.Checks[i].ID == "V23" {
+			v23 = &rep.Checks[i]
+		}
+	}
+	var pv *evidence.PlanVersion
+	switch {
+	case rep.PreRegistration != nil:
+		pv = &rep.PreRegistration.PlanVersion
+	case rep.Manifest != nil && rep.Manifest.PlanVersion != nil:
+		pv = rep.Manifest.PlanVersion
+	}
+	if v23 == nil && pv == nil {
+		return nil
+	}
+	out := &RunPlan{PlanPrecedesSeed: PlanCheck{Status: "not-checked", Detail: "this report has no check V23"}}
+	if pv != nil {
+		ref := &PlanVersionRef{Version: pv.Version, Stream: pv.Stream, DefinitionSHA256: pv.DefinitionSHA256, SubjectSHA256: pv.SubjectSHA256}
+		if pv.Supersedes != "" {
+			sup := pv.Supersedes
+			ref.Supersedes = &sup
+		}
+		out.Version = ref
+	}
+	if rep.PreRegistrationTime != nil {
+		out.PreRegisteredAt = timePtr(*rep.PreRegistrationTime)
+	}
+	if rec := rep.SeedRecord; rec != nil && rec.FirstRequestAt != "" {
+		first := rec.FirstRequestAt
+		out.FirstSeedRequestAt = &first
+	}
+	if v23 != nil {
+		out.PlanPrecedesSeed = PlanCheck{Status: "fail", Detail: s.redact(v23.Detail)}
+		if v23.OK {
+			out.PlanPrecedesSeed.Status = "pass"
+		}
+	}
+	return out
+}
+
+// apiPlanChange converts a ledger plan change.
+func apiPlanChange(c *drift.PlanChange) *PlanChange {
+	if c == nil {
+		return nil
+	}
+	return &PlanChange{From: c.From, To: c.To}
 }
 
 // runDrift lists the signatures of the ledger entry with this sequence number: those its run

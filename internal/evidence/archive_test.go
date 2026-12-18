@@ -85,7 +85,7 @@ func withoutV21(rep *evidence.Report) []evidence.Check {
 }
 
 // committedPackDirs lists the committed test pack of every released rule set and the extra packs
-// some rule sets have (rs-1.4.0/listing-cap, rs-1.5.0/dual-path).
+// some rule sets have (rs-1.4.0/listing-cap, rs-1.5.0/dual-path, rs-1.8.0/plan-change).
 func committedPackDirs(t *testing.T) [][]string {
 	t.Helper()
 	var out [][]string

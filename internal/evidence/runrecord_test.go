@@ -30,17 +30,21 @@ func withRunRecord(t *testing.T, previous bool) packOption {
 	}
 	return func(s *packSetup) {
 		s.registry = &evidence.RegistryRef{Version: limits.Version, Hash: h}
-		s.drift = func(stream string, res *reconcile.Result) (*evidence.DriftRecord, error) {
+		s.drift = func(stream string, pv *evidence.PlanVersion, res *reconcile.Result) (*evidence.DriftRecord, error) {
 			l, err := drift.NewLedger(drift.DefaultPolicy)
 			if err != nil {
 				return nil, err
 			}
 			if previous {
-				if _, err := l.Append(drift.ObservationFromResult(stream, prevRunID, "2026-12-01T00:00:00Z", strings.Repeat("0", 64), res)); err != nil {
+				o := drift.ObservationFromResult(stream, prevRunID, "2026-12-01T00:00:00Z", strings.Repeat("0", 64), res)
+				o.Plan = pv // the same test plan as this run (ADR-0026)
+				if _, err := l.Append(o); err != nil {
 					return nil, err
 				}
 			}
-			return l.Preview(drift.ObservationFromResult(stream, "run_preview", "", "", res)).Record(stream, drift.DefaultPolicy), nil
+			o := drift.ObservationFromResult(stream, "run_preview", "", "", res)
+			o.Plan = pv
+			return l.Preview(o).Record(stream, drift.DefaultPolicy), nil
 		}
 	}
 }
@@ -52,7 +56,7 @@ func editFlagDrift() sim.Profile {
 	return p
 }
 
-// A run sealed under rs-1.7.0 records the settle window, counts per container, the registry
+// A run sealed under rs-1.7.0 and later records the settle window, counts per container, the registry
 // version, page-token hashes and drift transitions, and V22 checks every one of them.
 func TestRunRecordIsSealedAndVerified(t *testing.T) {
 	for _, previous := range []bool{false, true} {
@@ -62,7 +66,7 @@ func TestRunRecordIsSealedAndVerified(t *testing.T) {
 			t.Fatalf("does not verify:\n%s", strings.Join(failed(rep), "\n"))
 		}
 		m := readManifest(t, b.dir)
-		if m.Results.RuleSet != "rs-1.7.0" || m.Results.Verdict != reconcile.Fail {
+		if m.Results.RuleSet != reconcile.RuleSetVersion || m.Results.Verdict != reconcile.Fail {
 			t.Fatalf("rule set %s verdict %s", m.Results.RuleSet, m.Results.Verdict)
 		}
 		if m.Versions.LimitationsRegistry != limits.Version {
@@ -292,5 +296,68 @@ func TestCommittedRunRecordPacks(t *testing.T) {
 	}
 	if c := checkOf(rep, "V22"); !c.OK || !strings.Contains(c.Detail, "1 drift transition(s) against 1 ledger entries") {
 		t.Errorf("V22 %+v", c)
+	}
+}
+
+// The drift record's plan change (rs-1.8.0, ADR-0026): V22 accepts a consistent one, and fails one
+// that changes nothing, names another plan version, or belongs to a run without an earlier run.
+func TestDriftPlanChangeV22(t *testing.T) {
+	b := buildPackAfterSeed(t, editFlagDrift(), nil, nil, fixedSigner(t), withRunRecord(t, true))
+	m0 := readManifest(t, b.dir)
+	if m0.PlanVersion == nil || m0.Drift == nil || m0.Drift.PlanChanged != nil {
+		t.Fatalf("plan version %+v drift %+v", m0.PlanVersion, m0.Drift)
+	}
+	v := m0.PlanVersion.Version
+	for name, tc := range map[string]struct {
+		change *evidence.DriftPlanChange
+		first  bool
+		ok     bool
+	}{
+		"consistent":        {&evidence.DriftPlanChange{From: "0.9.0", To: v}, false, true},
+		"same version":      {&evidence.DriftPlanChange{From: v, To: v}, false, false},
+		"other plan":        {&evidence.DriftPlanChange{From: v, To: "9.0.0"}, false, false},
+		"no earlier run":    {&evidence.DriftPlanChange{From: "0.9.0", To: v}, true, false},
+		"from a plan to no": {&evidence.DriftPlanChange{From: v, To: ""}, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := copyDir(t, b.dir)
+			m := readManifest(t, dir)
+			m.Drift.PlanChanged = tc.change
+			if tc.first {
+				m.Drift.PreviousRun, m.Drift.LedgerEntries = "", 0
+				for i := range m.Drift.Transitions {
+					m.Drift.Transitions[i].From = ""
+				}
+			}
+			resign(t, dir, b, m)
+			rep := evidence.Verify(dir, b.strict())
+			c := checkOf(rep, "V22")
+			if rep.OK != tc.ok || c.OK != tc.ok || (!tc.ok && !strings.Contains(c.Detail, "planChanged")) {
+				t.Errorf("V22 %+v; failed %v", c, failed(rep))
+			}
+		})
+	}
+}
+
+// The seed-then-plan flow seals under rs-1.7.0 (reconcile.SealingRuleSet(false)) with the run
+// record, which V22 checks; a plan change in its drift record fails V10, because plan versions
+// exist only with a pre-registration.
+func TestLegacyOrderKeepsRunRecord(t *testing.T) {
+	b := buildPackAfterSeed(t, editFlagDrift(), nil, nil, fixedSigner(t), withLegacyOrder(), withRunRecord(t, true))
+	rep := evidence.Verify(b.dir, b.strict())
+	m := readManifest(t, b.dir)
+	legacy := reconcile.SealingRuleSet(false)
+	if !rep.OK || m.Results.RuleSet != legacy.ID || !legacy.RunRecord || m.Drift == nil || m.CountsByContainer == nil {
+		t.Fatalf("rule set %s drift %+v; failed %v", m.Results.RuleSet, m.Drift, failed(rep))
+	}
+	if c := checkOf(rep, "V22"); !c.OK || strings.Contains(c.Detail, "not applicable") {
+		t.Fatalf("V22 %+v", c)
+	}
+	dir := copyDir(t, b.dir)
+	m.Drift.PlanChanged = &evidence.DriftPlanChange{From: "1.0.0", To: ""}
+	resign(t, dir, b, m)
+	rep = evidence.Verify(dir, b.strict())
+	if c := checkOf(rep, "V10"); rep.OK || c.OK || !strings.Contains(c.Detail, "manifest.drift.planChanged is present") {
+		t.Errorf("V10 %+v", c)
 	}
 }

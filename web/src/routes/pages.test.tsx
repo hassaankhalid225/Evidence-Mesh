@@ -705,6 +705,7 @@ describe("Drift and gaps", () => {
       runId: fx.RUN_FAIL,
       at: "2026-12-16T09:00:00Z",
       configChanged: [],
+      planChanged: null,
     };
     const fetchMock = mockApi((url) => {
       const cursor = url.searchParams.get("cursor");

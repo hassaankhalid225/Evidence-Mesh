@@ -181,7 +181,9 @@ func TestArchiveRenewPeriodPack(t *testing.T) {
 	rootKey, tsaRoot := filepath.Join(keys, fileRootPub), filepath.Join(keys, "dev-tsa-root.pem")
 	// The store's own development TSA renews it, so the one --tsa-root covers every timestamp.
 	code, out, e := runCLI("archive", "renew", period, "--dev-tsa", keys, "--key", rootKey, "--tsa-root", tsaRoot)
-	if code != 0 || !strings.Contains(out, "and 5 earlier timestamp(s)") { // bundle.tsr + 2 runs × (plan, manifest)
+	// bundle.tsr + 2 runs × (preregistration, plan, manifest): every token the pack holds, the
+	// pre-registration's included (ADR-0026).
+	if code != 0 || !strings.Contains(out, "and 7 earlier timestamp(s)") {
 		t.Fatalf("renew: %d\n%s%s", code, out, e)
 	}
 	pemKey, err := os.ReadFile(rootKey) // #nosec G304 -- test temp dir

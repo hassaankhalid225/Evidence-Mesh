@@ -124,7 +124,9 @@ func TestBuildAndTSARecordedAndVerified(t *testing.T) {
 // digest changes only "build", a changed dependency version only "dependencies"; both are our
 // change. A different TSA changes only "tsa", which is not attributable. Results are unchanged.
 func TestBuildAndTSAComponentsDeterministic(t *testing.T) {
-	tsa, err := evidence.NewLocalTSA(clock())
+	// One TSA stamps every pack here, so its clock stays at t0: never ahead of a run's own clock,
+	// whose first seed request must not precede the pre-registration's time-stamp (V23).
+	tsa, err := evidence.NewLocalTSA(func() time.Time { return t0 })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -142,6 +142,9 @@ func checkRunRecord(rep *Report, rs reconcile.RuleSet, plan *Plan, man *Manifest
 	if d := man.Drift; d != nil {
 		probs = append(probs, checkDriftRecord(d, man)...)
 		notes = append(notes, fmt.Sprintf("%d drift transition(s) against %d ledger entries", len(d.Transitions), d.LedgerEntries))
+		if c := d.PlanChanged; c != nil {
+			notes = append(notes, fmt.Sprintf("first run compared across the plan change %q -> %q", c.From, c.To))
+		}
 	} else {
 		notes = append(notes, "no drift transitions recorded (run not sealed with a ledger)")
 	}
@@ -227,6 +230,22 @@ func checkDriftRecord(d *DriftRecord, man *Manifest) []string {
 	}
 	if !man.Results.Verdict.Conclusive() && len(d.Transitions) > 0 {
 		probs = append(probs, fmt.Sprintf("a %s run changes no drift state, but transitions are recorded", man.Results.Verdict))
+	}
+	// A plan change (ADR-0026) names this run's plan version, and needs an earlier conclusive run
+	// of the stream to change from; an inconclusive run compares nothing.
+	if c := d.PlanChanged; c != nil {
+		to := ""
+		if man.PlanVersion != nil {
+			to = man.PlanVersion.Version
+		}
+		switch {
+		case c.From == c.To:
+			probs = append(probs, fmt.Sprintf("drift.planChanged from %q to the same version", c.From))
+		case c.To != to:
+			probs = append(probs, fmt.Sprintf("drift.planChanged.to %q is not the run's plan version %q", c.To, to))
+		case d.PreviousRun == "" || !man.Results.Verdict.Conclusive():
+			probs = append(probs, "drift.planChanged is recorded for a run that compares with no earlier run")
+		}
 	}
 	return probs
 }

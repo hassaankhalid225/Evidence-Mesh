@@ -125,30 +125,38 @@ func (e *Env) Prepare(t *testing.T, at time.Time, p sim.Profile) *Pending {
 	prov := &sim.Provider{BaseURL: hs.URL, Client: hs.Client(), Tenant: "tenant-b", MaxRetries: 3}
 	mem := capture.NewMemory()
 	ctx := context.Background()
-	_, gt, err := campaign.Seed(ctx, prov, e.Set, mem, e.Clock.Now)
+	// As `emctl demo --store`: the test plan is pre-registered before seeding and versioned
+	// against the stream's latest plan in the store's ledger (ADR-0026).
+	l, err := drift.LoadFile(e.Store.LedgerPath(), drift.DefaultPolicy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.SetProfile(p)
+	recipe := provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: e.Set.Metadata.EvidenceType, Method: "list",
+		PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true}
+	exp, err := campaign.Expand(prov, e.Set)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tmp := filepath.Join(e.Store.Root, bundle.DirRuns, ".pending")
 	regHash, err := limits.Hash()
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := campaign.Run(ctx, campaign.Config{
+	out, err := campaign.RunPreRegistered(ctx, campaign.Config{
 		Registry: &evidence.RegistryRef{Version: limits.Version, Hash: regHash},
-		Provider: prov, GroundTruth: gt, Store: mem, Signer: e.Signer, TSA: e.TSA, TSARootPEM: e.TSA.RootPEM, KeyHistory: e.History,
-		PackDir: tmp, Now: e.Clock.Now, Limitations: e.Limitations, PathB: e.PathB,
-		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: e.Set.Metadata.EvidenceType, Method: "list",
-			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
-		DriftPreview: func(stream string, res *reconcile.Result) (*evidence.DriftRecord, error) {
+		Provider: prov, Store: mem, Signer: e.Signer, TSA: e.TSA, TSARootPEM: e.TSA.RootPEM, KeyHistory: e.History,
+		PackDir: tmp, Now: e.Clock.Now, Limitations: e.Limitations, PathB: e.PathB, Recipe: recipe,
+		PreviousPlan: l.LatestPlan(bundle.StreamID("sim", e.Set.Metadata.EvidenceType, e.Set.Metadata.Name, recipe.Name)),
+		DriftPreview: func(stream string, pv *evidence.PlanVersion, res *reconcile.Result) (*evidence.DriftRecord, error) {
 			l, err := drift.LoadFile(e.Store.LedgerPath(), drift.DefaultPolicy)
 			if err != nil {
 				return nil, err
 			}
-			return l.Preview(drift.ObservationFromResult(stream, "run_preview", "", "", res)).Record(stream, drift.DefaultPolicy), nil
+			o := drift.ObservationFromResult(stream, "run_preview", "", "", res)
+			o.Plan = pv
+			return l.Preview(o).Record(stream, drift.DefaultPolicy), nil
 		},
-	})
+	}, exp, func(*provider.GroundTruth) { srv.SetProfile(p) })
 	if err != nil {
 		t.Fatal(err)
 	}
