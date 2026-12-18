@@ -1428,6 +1428,10 @@ export interface components {
         RunDetail: {
             ledger: components["schemas"]["LedgerState"];
             run: components["schemas"]["RunSummary"];
+            /** @description The run's test plan as pre-registered before seeding, and check V23 "Plan precedes seed" (ADR-0026). Null for a pack sealed under a rule set without plan-before-seed that records no plan version. */
+            plan: components["schemas"]["RunPlan"] | null;
+            /** @description Set when this run's plan version differs from that of the stream's previous run in the ledger (gaps skipped; ADR-0026). Drift states restart at a plan change and runs are not compared across it. */
+            planChanged: components["schemas"]["PlanChange"] | null;
             /** @description What this run's own ledger entry recorded about drift (signatures observed, transitions made), sorted by signature. Nothing from other runs. */
             drift: components["schemas"]["RunDrift"][];
             pack: components["schemas"]["PackState"];
@@ -1553,6 +1557,43 @@ export interface components {
                 counted: boolean;
             }[];
         };
+        /** @description A run's pre-registered test plan (ADR-0026) and the outcome of check V23. */
+        RunPlan: {
+            /** @description The plan version the pack records (pre-registration, else manifest); null when it records none. */
+            version: components["schemas"]["PlanVersionRef"] | null;
+            /**
+             * Format: date-time
+             * @description RFC 3161 time of the pre-registration's time-stamp token; null when not established.
+             */
+            preRegisteredAt: string | null;
+            /**
+             * Format: date-time
+             * @description First seed request recorded in the seed record (plan.seedRecord), by the publisher's clock; null when absent.
+             */
+            firstSeedRequestAt: string | null;
+            planPrecedesSeed: {
+                /**
+                 * @description V23's outcome; not-checked when the verification report has no V23.
+                 * @enum {string}
+                 */
+                status: "pass" | "fail" | "not-checked";
+                detail: string;
+            };
+        };
+        /** @description A version of a stream's test plan (manifest.planVersion, EVIDENCE_PACK_SPEC). */
+        PlanVersionRef: {
+            version: string;
+            stream: string;
+            definitionSha256: string;
+            subjectSha256: string;
+            /** @description definitionSha256 of the plan version this one replaces; null for a stream's first plan. */
+            supersedes: string | null;
+        };
+        /** @description A change of a stream's test plan version between two runs; an empty string means that run recorded no plan version. */
+        PlanChange: {
+            from: string;
+            to: string;
+        };
         RunDrift: {
             signature: string;
             rule: string;
@@ -1584,6 +1625,8 @@ export interface components {
             at: string;
             /** @description Our own configuration components that changed since the stream's previous conclusive run (a changed build digest or dependency list counts; the TSA identity does not, as it cannot change what a run collects); empty = only the provider side can explain the transition. */
             configChanged: string[];
+            /** @description Set when the run that recorded the event ran a different test plan version from the stream's previous conclusive run (ADR-0026): the transition crosses a plan change and is not a comparison of like with like. */
+            planChanged: components["schemas"]["PlanChange"] | null;
         };
         DriftEventList: {
             ledger: components["schemas"]["LedgerState"];

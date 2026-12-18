@@ -26,7 +26,11 @@ export const streams: S["StreamList"] = {
       inconclusive: 0,
       firstRunAt: "2026-12-15T22:51:58Z",
       lastRun: { runId: RUN_FAIL, at: "2026-12-15T22:51:59Z", verdict: "FAIL" },
-      lastPass: { runId: RUN_PASS, at: "2026-12-15T22:51:58Z", verdict: "PASS" },
+      lastPass: {
+        runId: RUN_PASS,
+        at: "2026-12-15T22:51:58Z",
+        verdict: "PASS",
+      },
       openIssues: 1,
       gapSlots: 2,
     },
@@ -39,14 +43,23 @@ export const streams: S["StreamList"] = {
       inconclusive: 0,
       firstRunAt: "2026-12-15T22:51:58Z",
       lastRun: { runId: RUN_PASS, at: "2026-12-15T22:51:59Z", verdict: "PASS" },
-      lastPass: { runId: RUN_PASS, at: "2026-12-15T22:51:59Z", verdict: "PASS" },
+      lastPass: {
+        runId: RUN_PASS,
+        at: "2026-12-15T22:51:59Z",
+        verdict: "PASS",
+      },
       openIssues: 0,
       gapSlots: 0,
     },
   ],
 };
 
-export const headsNone: S["HeadList"] = { ledger, published: false, consistent: true, heads: [] };
+export const headsNone: S["HeadList"] = {
+  ledger,
+  published: false,
+  consistent: true,
+  heads: [],
+};
 
 export const headsInconsistent: S["HeadList"] = {
   ledger,
@@ -56,7 +69,8 @@ export const headsInconsistent: S["HeadList"] = {
     {
       line: 1,
       entries: 9,
-      headHash: "1111111111111111111111111111111111111111111111111111111111111111",
+      headHash:
+        "1111111111111111111111111111111111111111111111111111111111111111",
       issuedAt: "2026-12-14T09:00:00Z",
       timestampedAt: "2026-12-14T09:00:01Z",
       keyId: "c637e8355870a8ef",
@@ -72,7 +86,8 @@ const failRun: S["RunSummary"] = {
   stream: "sim/chat/sim-chat-core/sim-list-all",
   at: "2026-12-15T22:51:59Z",
   verdict: "FAIL",
-  manifestSha256: "0fe8fbf76938fc5d0dab6dcff735c9fe595fb959c827af0df0545148edec0998",
+  manifestSha256:
+    "0fe8fbf76938fc5d0dab6dcff735c9fe595fb959c827af0df0545148edec0998",
   driftSignatures: 1,
   driftEvents: 1,
 };
@@ -180,7 +195,8 @@ export function runDetail(ok = true): S["RunDetail"] {
     run: failRun,
     pack: {
       present: true,
-      manifestSha256: "0fe8fbf76938fc5d0dab6dcff735c9fe595fb959c827af0df0545148edec0998",
+      manifestSha256:
+        "0fe8fbf76938fc5d0dab6dcff735c9fe595fb959c827af0df0545148edec0998",
       matchesLedger: true,
     },
     manifest: {
@@ -196,7 +212,13 @@ export function runDetail(ok = true): S["RunDetail"] {
       collectorVersion: "sim/dev",
       collectionStarted: "2026-12-15T22:51:59.253233714Z",
       collectionEnded: "2026-12-15T22:51:59.255289449Z",
-      counts: { expectedItems: 65, collectedItems: 65, matchedItems: 65, requests: 7, captures: 81 },
+      counts: {
+        expectedItems: 65,
+        collectedItems: 65,
+        matchedItems: 65,
+        requests: 7,
+        captures: 81,
+      },
       verdict: "FAIL",
       findings: 1,
       findingsByRule: [{ rule: "COMP-004", count: 1 }],
@@ -218,13 +240,16 @@ export function runDetail(ok = true): S["RunDetail"] {
         notMetIds: ["AC-COMP-004"],
       },
       dualPath: null,
-      resultHash: "3c2b50bef75c482c96f0881e1c591613c4f6698af79d13e63d51dd176cbc4380",
-      configurationFingerprint: "75be91cecad12ae3de930f91c1135a2525cd76f433d6f3bae1c69674808500e3",
+      resultHash:
+        "3c2b50bef75c482c96f0881e1c591613c4f6698af79d13e63d51dd176cbc4380",
+      configurationFingerprint:
+        "75be91cecad12ae3de930f91c1135a2525cd76f433d6f3bae1c69674808500e3",
       configurationComponents: componentsA,
       build: null, // a pack sealed before build recording (PRD FR-EVD-04)
       tsaIdentity: null,
       tsa: "local-development-tsa",
-      wording: "Objective test results for use in the recipient's own method validation or verification.",
+      wording:
+        "Objective test results for use in the recipient's own method validation or verification.",
     },
     verification: {
       ok,
@@ -232,8 +257,20 @@ export function runDetail(ok = true): S["RunDetail"] {
       manifestTime: "2026-12-15T22:51:59Z",
       recomputedVerdict: "FAIL",
       checks: [
-        { id: "V01", title: "Publisher key", ok: true, warning: false, detail: "1 independently supplied key(s)" },
-        { id: "V04", title: "TSA trust", ok: true, warning: true, detail: "TSA root taken from the pack" },
+        {
+          id: "V01",
+          title: "Publisher key",
+          ok: true,
+          warning: false,
+          detail: "1 independently supplied key(s)",
+        },
+        {
+          id: "V04",
+          title: "TSA trust",
+          ok: true,
+          warning: true,
+          detail: "TSA root taken from the pack",
+        },
         {
           id: "V12",
           title: "Record hashes",
@@ -252,6 +289,44 @@ export function runDetail(ok = true): S["RunDetail"] {
         transition: { from: "", to: "suspected" },
       },
     ],
+    plan: null, // rs-1.1.0: no plan pre-registered before seeding (ADR-0026)
+    planChanged: null,
+  };
+}
+
+/** A run whose plan was pre-registered before seeding (rs-1.8.0, ADR-0026), and changed since the previous run. */
+export function runDetailPreRegistered(v23ok = true): S["RunDetail"] {
+  const d = runDetailPass();
+  if (!d.manifest) throw new Error("fixture has no manifest");
+  return {
+    ...d,
+    manifest: { ...d.manifest, ruleSet: "rs-1.8.0" },
+    plan: {
+      version: {
+        version: "1.1.0",
+        stream: "sim/chat/sim-chat-core/sim-list-all",
+        definitionSha256:
+          "90e82dfc886f0894aa5b1fd0d2fbce4e7cc4b3a0a3ce6e0ac3c4e0e30b0d5a11",
+        subjectSha256:
+          "ea974fc224d9487f4009c86a6b2a81ac03837e84b0ce2c31aaa319c27866eb10",
+        supersedes:
+          "3f7fd70d507043160b4d0f91411d5d2af875642fa285878a0a264f075be649af",
+      },
+      preRegisteredAt: "2026-12-16T09:19:58Z",
+      firstSeedRequestAt: "2026-12-16T09:19:58.775492240Z",
+      planPrecedesSeed: v23ok
+        ? {
+            status: "pass",
+            detail:
+              "plan 1.1.0 of sim/chat/sim-chat-core/sim-list-all; seed record and ground truth match the pre-registration",
+          }
+        : {
+            status: "fail",
+            detail:
+              "PLAN AFTER SEED: the pre-registration was time-stamped 2026-12-16T09:20:05Z, after the first seed request at 2026-12-16T09:19:58.775492240Z",
+          },
+    },
+    planChanged: { from: "1.0.0", to: "1.1.0" },
   };
 }
 
@@ -277,7 +352,8 @@ export function runDetailPass(): S["RunDetail"] {
       verdict: "PASS",
       findings: 0,
       findingsByRule: [],
-      configurationFingerprint: "18182edf75f907161eaed32682605da5e0fb9e7ef7156db5b6187754fb5897e3",
+      configurationFingerprint:
+        "18182edf75f907161eaed32682605da5e0fb9e7ef7156db5b6187754fb5897e3",
       configurationComponents: componentsB,
     },
     verification: { ...d.verification, recomputedVerdict: "PASS" },
@@ -315,6 +391,7 @@ export const events: S["DriftEventList"] = {
       runId: RUN_FAIL,
       at: "2026-12-15T22:51:59Z",
       configChanged: [],
+      planChanged: null,
     },
   ],
   nextCursor: null,
@@ -373,7 +450,14 @@ export const weekly: S["WeeklyReport"] = {
     "drift-detected: a drift issue was confirmed or flaky.",
   ],
   ledger: { entries: 24, headHash: "bb".repeat(32) },
-  summary: { streams: 1, driftDetected: 1, underConfirmation: 0, pass: 0, inconclusive: 0, notTested: 0 },
+  summary: {
+    streams: 1,
+    driftDetected: 1,
+    underConfirmation: 0,
+    pass: 0,
+    inconclusive: 0,
+    notTested: 0,
+  },
   streams: [
     {
       stream: "sim/chat/sim-chat-core/sim-list-all",
@@ -383,7 +467,14 @@ export const weekly: S["WeeklyReport"] = {
       verdicts: { FAIL: 3, PASS: 4 },
       lastRun: { runId: RUN_FAIL, at: "2026-12-15T23:02:15Z", verdict: "FAIL" },
       gapSlots: 2,
-      gaps: [{ from: "2026-12-17T09:00:00Z", to: "2026-12-18T09:00:00Z", slots: 2, reason: "missed" }],
+      gaps: [
+        {
+          from: "2026-12-17T09:00:00Z",
+          to: "2026-12-18T09:00:00Z",
+          slots: 2,
+          reason: "missed",
+        },
+      ],
       events: [
         {
           stream: "sim/chat/sim-chat-core/sim-list-all",
@@ -396,7 +487,12 @@ export const weekly: S["WeeklyReport"] = {
         },
       ],
       openIssues: [
-        { signature: "MEAN-002|general|m-edited||edited", rule: "MEAN-002", status: "confirmed", firstSeen: RUN_FAIL },
+        {
+          signature: "MEAN-002|general|m-edited||edited",
+          rule: "MEAN-002",
+          status: "confirmed",
+          firstSeen: RUN_FAIL,
+        },
       ],
     },
   ],
@@ -423,7 +519,11 @@ const record = (edited: boolean, postedAt: string): S["CanonicalItem"] => ({
   container: "general",
   providerId: "i_f4fb0fde6c08f96a",
   marker: "EM1-ae843708-m-edited",
-  fields: { author: "carol", postedAt, text: "Meeting cancelled. [EM1-ae843708-m-edited]" },
+  fields: {
+    author: "carol",
+    postedAt,
+    text: "Meeting cancelled. [EM1-ae843708-m-edited]",
+  },
   deleted: false,
   edited,
   rawRef: "93".repeat(32),
@@ -443,7 +543,8 @@ const finding: S["IssueFinding"] = {
   observed: "false",
   rawRef: "93".repeat(32),
   requests: [3],
-  explanation: "Item was edited after creation, but the collection does not show it as edited.",
+  explanation:
+    "Item was edited after creation, but the collection does not show it as edited.",
   annotations: [],
   limitation: "",
 };
@@ -470,7 +571,8 @@ export function issueDetail(): S["DriftIssueDetail"] {
     rule: {
       id: "MEAN-002",
       name: "Edit state or history lost",
-      firesWhen: "The edit flag or prior versions the provider is declared to expose are missing or wrong.",
+      firesWhen:
+        "The edit flag or prior versions the provider is declared to expose are missing or wrong.",
       class: "meaning",
       severity: "critical",
       category: "misinterpretation",
@@ -490,6 +592,7 @@ export function issueDetail(): S["DriftIssueDetail"] {
         runId: RUN_FAIL,
         at: "2026-12-15T22:51:59Z",
         configChanged: [],
+        planChanged: null,
       },
       {
         seq: 13,
@@ -501,6 +604,7 @@ export function issueDetail(): S["DriftIssueDetail"] {
         runId: RUN_FAIL,
         at: "2026-12-15T23:51:59Z",
         configChanged: [],
+        planChanged: null,
       },
     ],
     baseline: {
@@ -545,16 +649,34 @@ export function issueDetail(): S["DriftIssueDetail"] {
             page: 0,
             startedAt: "2026-12-15T21:52:01Z",
             durationMillis: 1,
-            headers: { "content-type": "application/json", "x-sim-api-version": "sim-2026-01" },
+            headers: {
+              "content-type": "application/json",
+              "x-sim-api-version": "sim-2026-01",
+            },
           },
         },
-        after: { runId: RUN_FAIL, record: record(false, "2026-12-15T22:52:00Z"), matches: 1, request: null },
+        after: {
+          runId: RUN_FAIL,
+          record: record(false, "2026-12-15T22:52:00Z"),
+          matches: 1,
+          request: null,
+        },
       },
     ],
     itemsOmitted: 0,
     configuration: {
-      baseline: { runId: RUN_BASE, recorded: true, sha256: "c5".repeat(32), components: components("c0".repeat(32)) },
-      firstSeen: { runId: RUN_FAIL, recorded: true, sha256: "c5".repeat(32), components: components("c0".repeat(32)) },
+      baseline: {
+        runId: RUN_BASE,
+        recorded: true,
+        sha256: "c5".repeat(32),
+        components: components("c0".repeat(32)),
+      },
+      firstSeen: {
+        runId: RUN_FAIL,
+        recorded: true,
+        sha256: "c5".repeat(32),
+        components: components("c0".repeat(32)),
+      },
       compared: true,
       changed: [],
     },
@@ -574,7 +696,13 @@ const plan = (run: string): S["PackPlan"] => ({
   engineVersion: "0.1.0",
   collectorVersion: "sim-0.1.0",
 });
-const packRun = (runId: string, at: string, verdict: S["Verdict"], flaky = false, seq = 1): S["PackRun"] => ({
+const packRun = (
+  runId: string,
+  at: string,
+  verdict: S["Verdict"],
+  flaky = false,
+  seq = 1,
+): S["PackRun"] => ({
   runId,
   seq,
   stream: CHAT,
@@ -591,7 +719,11 @@ const packRun = (runId: string, at: string, verdict: S["Verdict"], flaky = false
 export function packPreview(): S["PackPreview"] {
   return {
     ledger,
-    period: { from: "2026-12-01T00:00:00Z", to: "2026-12-02T00:00:00Z", endInclusive: true },
+    period: {
+      from: "2026-12-01T00:00:00Z",
+      to: "2026-12-02T00:00:00Z",
+      endInclusive: true,
+    },
     selection: { streamsRequested: false, streams: [CHAT, MAIL], leftOut: [] },
     completeness: {
       runsCanBeExcluded: false,
@@ -650,6 +782,7 @@ export function packPreview(): S["PackPreview"] {
         runId: RUN_FAIL,
         at: "2026-12-01T10:00:02Z",
         configChanged: [],
+        planChanged: null,
       },
     ],
     openIssuesAtPeriodEnd: [],
@@ -665,17 +798,32 @@ export function packPreview(): S["PackPreview"] {
       },
     ],
     configurations: [
-      { recorded: true, sha256: fp, components: { engine: "e".repeat(64) }, runs: [RUN_PASS, RUN_FAIL, RUN_FLAKY] },
+      {
+        recorded: true,
+        sha256: fp,
+        components: { engine: "e".repeat(64) },
+        runs: [RUN_PASS, RUN_FAIL, RUN_FLAKY],
+      },
     ],
-    limitationsRegistry: { version: "lr-1.0.0", hash: `sha256:${"f".repeat(64)}` },
+    limitationsRegistry: {
+      version: "lr-1.0.0",
+      hash: `sha256:${"f".repeat(64)}`,
+    },
     blockers: [],
     commands: {
       bundle:
         'emctl bundle --store "$EM_STORE" --out "$EM_PACK_DIR" --from 2026-12-01T00:00:00Z --to 2026-12-02T00:00:00Z',
-      verify: 'emverify --key "$EM_PUBLISHER_KEY" --tsa-root "$EM_TSA_ROOT" "$EM_PACK_DIR"',
+      verify:
+        'emverify --key "$EM_PUBLISHER_KEY" --tsa-root "$EM_TSA_ROOT" "$EM_PACK_DIR"',
       variables: [
-        { name: "EM_STORE", meaning: "The run store on the machine that holds the signing key." },
-        { name: "EM_PACK_DIR", meaning: "A new directory for the period pack." },
+        {
+          name: "EM_STORE",
+          meaning: "The run store on the machine that holds the signing key.",
+        },
+        {
+          name: "EM_PACK_DIR",
+          meaning: "A new directory for the period pack.",
+        },
       ],
       note: "Run the commands on a machine that holds the publisher's signing key (the server holds none).",
     },
@@ -739,7 +887,11 @@ const okDelivery: S["AlertDelivery"] = {
   attempts: 1,
   firstAt: "2026-12-16T08:00:00.000Z",
   lastAt: "2026-12-16T08:00:00.000Z",
-  lastAttempt: { at: "2026-12-16T08:00:00.000Z", attempt: 1, outcome: "delivered" },
+  lastAttempt: {
+    at: "2026-12-16T08:00:00.000Z",
+    attempt: 1,
+    outcome: "delivered",
+  },
 };
 
 export const alertDeliveries: S["AlertDeliveryList"] = {
@@ -785,7 +937,10 @@ export const alertDeliveryFailed: S["AlertDeliveryList"] = {
 };
 
 /** GET /api/v1/drift/issues/raw for the issue above's item m-edited (FR-WEB-02). */
-export function rawItem(side: "before" | "after", state: S["RawItem"]["state"] = "located"): S["RawItem"] {
+export function rawItem(
+  side: "before" | "after",
+  state: S["RawItem"]["state"] = "located",
+): S["RawItem"] {
   const raw =
     side === "before"
       ? '{"id":"sim-msg-0001","text":"hello <b>x</b>","edited":true}'
@@ -799,7 +954,13 @@ export function rawItem(side: "before" | "after", state: S["RawItem"]["state"] =
     side,
     state,
     detail: located ? "" : "the item's ID is not in the captured page",
-    run: { runId: run, seq: side === "before" ? 11 : 12, at: "2026-12-15T21:51:59Z", verdict: side === "before" ? "PASS" : "FAIL", pack: verifiedPack },
+    run: {
+      runId: run,
+      seq: side === "before" ? 11 : 12,
+      at: "2026-12-15T21:51:59Z",
+      verdict: side === "before" ? "PASS" : "FAIL",
+      pack: verifiedPack,
+    },
     key: "m-edited",
     providerId: "sim-msg-0001",
     matches: 1,
@@ -817,7 +978,9 @@ export function rawItem(side: "before" | "after", state: S["RawItem"]["state"] =
       retry: false,
     },
     capture: { sha256: "ca".repeat(32), bytes: 512 },
-    location: located ? { pointer: "/items/0", matchedBy: "id", matches: 1 } : null,
+    location: located
+      ? { pointer: "/items/0", matchedBy: "id", matches: 1 }
+      : null,
     raw: located ? raw : null,
     rawBytes: located ? raw.length : 0,
     rawSha256: located ? "fe".repeat(32) : "",
@@ -826,7 +989,9 @@ export function rawItem(side: "before" | "after", state: S["RawItem"]["state"] =
 }
 
 /** GET /api/v1/keys/history: a root key that added a second key and was then retired (F-EVD-10). */
-export function keyHistory(state: S["KeyHistory"]["state"] = "verified"): S["KeyHistory"] {
+export function keyHistory(
+  state: S["KeyHistory"]["state"] = "verified",
+): S["KeyHistory"] {
   const root = "1a".repeat(32);
   const second = "2b".repeat(32);
   const shown = state === "verified" || state === "integrity-only";
@@ -873,9 +1038,39 @@ export function keyHistory(state: S["KeyHistory"]["state"] = "verified"): S["Key
       : [],
     log: shown
       ? [
-          { seq: 0, type: "add", keyId: root, signer: root, at: "2026-12-01T00:00:00Z", reason: "", compromisedSince: null, payloadSha256: "01".repeat(32), counted: true },
-          { seq: 1, type: "add", keyId: second, signer: root, at: "2026-12-05T00:00:00Z", reason: "rotation", compromisedSince: null, payloadSha256: "02".repeat(32), counted: true },
-          { seq: 2, type: "retire", keyId: root, signer: second, at: "2026-12-10T00:00:00Z", reason: "rotation done", compromisedSince: null, payloadSha256: "9d".repeat(32), counted: true },
+          {
+            seq: 0,
+            type: "add",
+            keyId: root,
+            signer: root,
+            at: "2026-12-01T00:00:00Z",
+            reason: "",
+            compromisedSince: null,
+            payloadSha256: "01".repeat(32),
+            counted: true,
+          },
+          {
+            seq: 1,
+            type: "add",
+            keyId: second,
+            signer: root,
+            at: "2026-12-05T00:00:00Z",
+            reason: "rotation",
+            compromisedSince: null,
+            payloadSha256: "02".repeat(32),
+            counted: true,
+          },
+          {
+            seq: 2,
+            type: "retire",
+            keyId: root,
+            signer: second,
+            at: "2026-12-10T00:00:00Z",
+            reason: "rotation done",
+            compromisedSince: null,
+            payloadSha256: "9d".repeat(32),
+            counted: true,
+          },
         ]
       : [],
   };
