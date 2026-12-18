@@ -47,6 +47,9 @@ type Env struct {
 	// PathB, when set, makes later runs dual-path runs (ADR-0017): this recipe is collected as
 	// the second official path.
 	PathB *provider.Recipe
+	// Root, when set, is the key verifiers pin (Strict); nil means Signer. Set it when Signer is
+	// a later key of the history (for example a KMS key that took over from the file root key).
+	Root ed25519.PublicKey
 }
 
 // LoadSet loads fixtures/sim/<name>.yaml.
@@ -181,7 +184,20 @@ func (e *Env) Strict() evidence.VerifyOptions {
 	if err != nil {
 		panic(err)
 	}
-	return evidence.VerifyOptions{TrustedKeys: []ed25519.PublicKey{e.Signer.Public()}, TSARoots: pool}
+	root := e.Root
+	if root == nil {
+		root = e.Signer.Public()
+	}
+	return evidence.VerifyOptions{TrustedKeys: []ed25519.PublicKey{root}, TSARoots: pool, KeyHistory: e.strictHistory()}
+}
+
+// strictHistory is the history Strict supplies: only with Root set (a later key signs), since
+// the key history is then what links Signer to the pinned root.
+func (e *Env) strictHistory() []byte {
+	if e.Root == nil {
+		return nil
+	}
+	return e.History
 }
 
 // Build seals a period pack for [from, to] into a new temporary directory.
