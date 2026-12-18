@@ -20,3 +20,15 @@ fd2d01d61c26c34ed26fee433ce335669827bbb4:internal/kmssign/kmsfake/kmsfake.go:gen
 fd2d01d61c26c34ed26fee433ce335669827bbb4:internal/kmssign/kmsfake/kmsfake.go:generic-api-key:160
 # The same public hash in the rs-1.6.0 test pack.
 906fcd14038f70d1bce5a030a65177f149d97ed2:internal/evidence/testdata/rulesets/rs-1.6.0/pack/manifest.json:generic-api-key:1
+# The rs-1.8.0 test packs (ADR-0026): public key IDs (SHA-256 of public keys) in the DSSE
+# envelopes and key histories, and the public apiMeta hash in manifest.json. No secret.
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/pack/keys/history.jsonl:generic-api-key:1
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/pack/manifest.dsse.json:generic-api-key:6
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/pack/manifest.json:generic-api-key:1
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/pack/plan.dsse.json:generic-api-key:6
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/pack/preregistration.dsse.json:generic-api-key:6
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/keys/history.jsonl:generic-api-key:1
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/manifest.dsse.json:generic-api-key:6
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/manifest.json:generic-api-key:1
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/plan.dsse.json:generic-api-key:6
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/preregistration.dsse.json:generic-api-key:6
