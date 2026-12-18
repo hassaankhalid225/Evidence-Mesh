@@ -943,8 +943,8 @@ Rules:
    `rs-1.7.0` is introduced by commit `ce3bf91`, and its test packs (sealed by a `make build`
    binary of commit `67feb13`; the standard run and `drift-record/`) are added by commit `c57ed88`.
    `rs-1.8.0` is introduced by commit `939eaf7` (then `rs-1.6.0` plus `PlanBeforeSeed`) and
-   becomes `rs-1.7.0` plus `PlanBeforeSeed` in merge commit `@@MERGE@@`; its test packs (sealed by a
-   `make build` binary of that merge commit) are added by commit `@@PACKS@@`.
+   becomes `rs-1.7.0` plus `PlanBeforeSeed` in merge commit `d638489`; its test packs (sealed by a
+   `make build` binary of that merge commit) are added by commit `589360f`.
    A pack contradicting
    its rule set fails V10: for example a settle window, settle rounds or a stability re-read in
    an `rs-1.1.0` pack, a finding `category` or `requests` in an `rs-1.2.0` pack, a plan
