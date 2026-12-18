@@ -5,6 +5,39 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Separate run steps** (PRD F-CLI-01, FR-CLI-01; `docs/user-guide/RUN_STEPS.md`). `emctl seed`
+  seeds the simulated tenant and signs each fixture set's plan into a run directory (`--out`,
+  default `.em/run`); `emctl collect` reads the seed back and collects against the signed plan;
+  `emctl reconcile` reconciles, seals, verifies and records the packs (store and ledger as
+  `emctl demo`); `emctl run` is the three in order. The packs are the ones `emctl demo` writes.
+  Steps refuse to run out of order (collect before a signed plan exists, reconcile before
+  collect, a plan edited or signed by another key) and refuse to run twice: a run directory holds
+  one run, collected once against its pre-registered plan. A failed reconcile records each pack
+  it sealed, so a retry never seals a set twice.
+  - `campaign.Run` is now `CommitPlan` → `Planned.Collect` → `Planned.Finish`; `ResumePlan` and
+    `evidence.Writer.LoadCommittedPlan` reopen a signed plan in a later process (signature
+    checked against the signing key, payload unchanged, TSA identity restored). `emctl demo`
+    and `emctl schedule` behave as before.
+  - `emctl fixtures expand FILE [--out F]` prints a set's canonical expansion (expected state,
+    markers, seeding steps, source and expected hashes).
+- **Simulated tenant reset and fixture rotation** (PRD F-SEED-07, simulator only). The steps
+  share a simulated tenant saved in a tenant directory (`sim.Server.Snapshot` /
+  `RestoreServer`; default `<out>/tenant`, `--tenant DIR` to share one between runs). Seeds go
+  into a namespace per run (`--rotate run`, default) or per UTC day/week/month, or `--namespace`.
+  `--keep-namespaces N` and `emctl tenant reset --tenant DIR (--namespace NS | --keep N | --all)`
+  remove old namespaces (containers, items, files only they used), never one whose run is not
+  yet reconciled unless `--force`; `emctl tenant list` shows them. Evidence packs, captures and
+  the ledger are untouched. What a live-tenant reset would need (Graph, Gmail, Slack, cited) is
+  documented and not built.
+- **Canary streams** (PRD F-DRF-06, SCHEDULER.md §4.1). A schedule stream with `canaryFor: [...]`
+  is a canary: a small fixture set (at most 25 items, same evidence type) running more often
+  than the streams it guards. A suspected drift in a regular canary run is confirmed on the
+  canary's own stream as before, and also runs each guarded stream early (job kind `early`,
+  `confirmDelay` later, at most one pending per stream, not a scheduled slot). A canary never
+  changes a guarded stream's drift status or verdict; drift and verdict rules are unchanged.
+  New fixture sets `fixtures/canary/sim-chat-canary.yaml` and `sim-mail-canary.yaml` (golden
+  pinned), sample schedule `fixtures/schedules/sim-daily-canary.yaml`, and `TestCanaryCoverage`
+  pinning which simulated provider changes the canaries detect (gap: `silent-listing-cap`).
 - **Windows file locks** (ADR-0014 addendum). `internal/filelock` now locks with `LockFileEx` /
   `UnlockFileEx` on Windows (exclusive; `Acquire` waits, `TryAcquire` uses
   `LOCKFILE_FAIL_IMMEDIATELY`), so `emctl schedule` (scheduler and `--worker` processes),

@@ -198,7 +198,7 @@ needed. Milestones per brief §8.
 | F-SEED-04 | Ground-truth manifest with captured fields and seeding log | Must | M1 | Built (`provider.GroundTruth` + seed log; sim and 3 connector fakes) |
 | F-SEED-05 | Seed verification + tenant stability check (ISO 17043-style) | Must | M2 | Partly built (sim read-back, `SEED_INCOMPLETE`; settle window, stability re-read, connector read-back missing) |
 | F-SEED-06 | Retention/hold settings capture per tenant | Must | M1 | Not built (`tenantSettings` slot only) |
-| F-SEED-07 | Tenant reset / fixture rotation without losing history | Should | M4 | Not built |
+| F-SEED-07 | Tenant reset / fixture rotation without losing history | Should | M4 | Built for the simulator (seed namespaces per run or UTC period, `--keep-namespaces`, `emctl tenant list` and `emctl tenant reset`; evidence and ledger untouched); live connectors not built, requirements in `docs/user-guide/RUN_STEPS.md` §3.1 |
 | **Recipes and collectors** |||||
 | F-REC-01 | Reference collectors per provider/evidence type, official endpoints only | Must | M2, M5 | Partly built (sim + M365 mail, Slack, Gmail vs contract fakes; other types missing; live runs need tenants) |
 | F-REC-02 | Declarative collection recipes (casework-like parameters) | Must | M2 | Partly built (`provider.Recipe`, hashed in plan; no recipe file or schema, date range, query, ID type, settle time) |
@@ -221,7 +221,7 @@ needed. Milestones per brief §8.
 | F-DRF-03 | Drift events with open-since, age, severity, class, signatures | Must | M4 | Built (drift issues API and web page) |
 | F-DRF-04 | Stability check before confirmation | Must | M4 | Not built (in progress 2026-12-16) |
 | F-DRF-05 | Scheduler: daily campaigns, per-tenant mutual exclusion, crash resume (ADR-0002) | Must | M4 | Partly built (`internal/scheduler`, queues; no checkpointed step resume; 30-day soak needs live tenant) |
-| F-DRF-06 | Canary fixtures (small, more frequent runs) | Should | M4 | Not built |
+| F-DRF-06 | Canary fixtures (small, more frequent runs) | Should | M4 | Built: `canaryFor` streams, `fixtures/canary/`, early runs of guarded streams (SCHEDULER.md §4.1) |
 | F-DRF-07 | Change Event export pre-filled into impact-assessment template | Must | M4 | Built (`internal/changeevent`, `emctl changeevent`) |
 | F-DRF-08 | Internal-change attribution via fingerprint diff | Must | M4 | Built (drift events record `ConfigChanged`; changelog excludes them) |
 | **Change watcher** |||||
@@ -248,7 +248,7 @@ needed. Milestones per brief §8.
 | **API and CLI** |||||
 | F-API-01 | REST API, OpenAPI 3.1, TS types generated (ADR-0005) | Must | M7 | Built (`internal/api`, read-only) |
 | F-API-02 | Scoped, expiring API keys | Must | M7 | Built (`emctl tokens --scope --expires`) |
-| F-CLI-01 | `emctl` (fixtures, seed, collect, reconcile, run, report, pack, demo) | Must | M1–M3 | Partly built (no separate `seed`, `collect`, `reconcile`, `run`, `fixtures expand`) |
+| F-CLI-01 | `emctl` (fixtures, seed, collect, reconcile, run, report, pack, demo) | Must | M1–M3 | Built for the simulator (`seed`, `collect`, `reconcile`, `run` share a run directory, `docs/user-guide/RUN_STEPS.md`; `fixtures expand`); period packs are `emctl bundle`, there is no command named `pack` |
 | **Web app** |||||
 | F-WEB-01 | Overview (UJ-1) | Must | M7 | Built (Overview matrix) |
 | F-WEB-02 | Drift detail with JSON diff viewer (UJ-2) | Must | M7 | Partly built (no raw provider JSON or request metadata) |
