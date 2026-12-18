@@ -54,9 +54,11 @@ type MeOrganisation struct {
 // MeGrant is one active External Auditor grant of the caller: the runs it may read (detail,
 // report, PDF and evidence pack) and when the grant expires.
 type MeGrant struct {
-	Name      string   `json:"name"`
-	Runs      []string `json:"runs"`
-	ExpiresAt string   `json:"expiresAt"`
+	Name string   `json:"name"`
+	Runs []string `json:"runs"`
+	// AuditLog: the grant also opens the organisation's audit log (ADR-0021).
+	AuditLog  bool   `json:"auditLog,omitempty"`
+	ExpiresAt string `json:"expiresAt"`
 }
 
 // LedgerPolicy is the drift policy recorded in the ledger.

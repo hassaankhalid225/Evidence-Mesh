@@ -1,5 +1,12 @@
 # build output
 /bin/
+# Binaries from a bare `go build ./cmd/...` at the repository root (use `make build`, which writes to bin/).
+/emctl
+/emserver
+/emverify
+/emctl.exe
+/emserver.exe
+/emverify.exe
 /dist/
 /out/
 *.test

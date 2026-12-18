@@ -13,6 +13,7 @@ export type NavPath =
   | "/changes"
   | "/alerts"
   | "/help"
+  | "/audit"
   | "/settings";
 
 export type NavIconName =
@@ -27,6 +28,7 @@ export type NavIconName =
   | "changes"
   | "alerts"
   | "help"
+  | "audit"
   | "settings";
 
 export interface NavItem {
@@ -37,6 +39,11 @@ export interface NavItem {
   icon: NavIconName;
   /** The second key of the "g" shortcut ("g r" opens Runs). */
   key: string;
+  /**
+   * The permission (GET /api/v1/me "permissions") the page needs. A page with one is offered only
+   * to callers that have it, whatever else they may or may not read.
+   */
+  perm?: string;
 }
 
 export interface NavGroup {
@@ -134,6 +141,14 @@ export const NAV_GROUPS: NavGroup[] = [
         key: "h",
       },
       {
+        to: "/audit",
+        label: "Audit log",
+        description: "Who used this server and what they did: every request and sign-in, tamper-evident",
+        icon: "audit",
+        key: "u",
+        perm: "audit:read",
+      },
+      {
         to: "/settings",
         label: "Settings",
         description: "Theme, density, time zone, page size and saved views (this browser only)",
@@ -148,6 +163,17 @@ export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 
 /** Pages an External Auditor (grant only, no "read") can use: the rest answer 403. */
 export const AUDITOR_PATHS: readonly NavPath[] = ["/help", "/settings"];
+
+/**
+ * The navigation a caller is offered: a page that needs a permission only with that permission;
+ * for an auditor without "read" (restricted), only AUDITOR_PATHS and the permission pages they
+ * have (an auditor grant that includes the audit log, ADR-0021). Groups left empty are dropped.
+ */
+export function visibleNav(permissions: readonly string[], restricted: boolean): NavGroup[] {
+  const allowed = (i: NavItem) =>
+    i.perm ? permissions.includes(i.perm) : !restricted || AUDITOR_PATHS.includes(i.to);
+  return NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(allowed) })).filter((g) => g.items.length > 0);
+}
 
 export function navItem(to: NavPath): NavItem {
   const item = NAV_ITEMS.find((n) => n.to === to);

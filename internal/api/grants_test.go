@@ -72,8 +72,8 @@ func TestGrantRoutesPinned(t *testing.T) {
 	}
 	h := func(http.ResponseWriter, *http.Request) *Problem { return nil }
 	for name, r := range map[string]route{
-		"grant route needing more than read": {http.MethodGet, "/api/v1/runs/{runId}", authz.AlertsAdmin, h},
-		"grant route that is not a GET":      {http.MethodPost, "/api/v1/runs/{runId}/pack", authz.Read, h},
+		"grant route needing more than read": {http.MethodGet, "/api/v1/runs/{runId}", authz.AlertsAdmin, h, "x.test"},
+		"grant route that is not a GET":      {http.MethodPost, "/api/v1/runs/{runId}/pack", authz.Read, h, "x.test"},
 	} {
 		if err := checkRoutePerm(r); err == nil {
 			t.Errorf("%s: accepted", name)

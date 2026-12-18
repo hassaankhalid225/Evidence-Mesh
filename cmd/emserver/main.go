@@ -6,6 +6,7 @@
 //	         [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL
 //	          [--oidc-client-secret-env NAME] (--oidc-allow-email E | --oidc-allow-domain D | --oidc-allow-subject S)...]
 //	         [--api-tokens FILE] [--roles FILE] [--auditor-grants FILE] [--no-auth-behind-proxy] [--no-web-app]
+//	         [--audit-log FILE | --audit-dsn-env NAME] [--audit-key KEY.pem | --audit-kms-key KEY]
 //	         [--vendor-feed]
 //
 // Authentication (ADR-0010) is optional: OpenID Connect sign-in for people (server-side session,
@@ -26,6 +27,12 @@
 // organisations, each with its own run store, trust material, watch directory, API token, roles
 // and grants files; it replaces --store and those per-store flags. A request's organisation is the
 // one its credential belongs to; no request parameter names it. Authentication is required.
+// Audit log (ADR-0021): every API request, refused ones included, and every sign-in and sign-out
+// is recorded in a tamper-evident, append-only log per organisation: in --audit-log FILE (with
+// --orgs: the server's own log; each organisation's is its "auditLog" file), in PostgreSQL with
+// --audit-dsn-env NAME, or else in memory (a warning at start). --audit-key or --audit-kms-key
+// signs tree heads on demand for GET /api/v1/audit/export, which `emverify audit` checks offline.
+//
 // Vendor feed preview (F-FEED-03): --vendor-feed serves GET /api/v1/vendor-feed.json to callers
 // with the permission feed:vendor (single store only).
 // When built with -tags webui (make build-full) it also serves the web app at /, unless --no-web-app.
@@ -50,6 +57,7 @@ import (
 	"time"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/api"
+	"github.com/hassaankhalid225/evidence-mesh/internal/auditlog"
 	"github.com/hassaankhalid225/evidence-mesh/internal/orgs"
 	"github.com/hassaankhalid225/evidence-mesh/internal/version"
 	"github.com/hassaankhalid225/evidence-mesh/internal/webui"
@@ -153,6 +161,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	tokensFile := fs.String("api-tokens", "", "API token file (JSON Lines of SHA-256 hashes, written by emctl tokens); enables Bearer tokens")
 	rolesFile := fs.String("roles", "", "roles file (JSON: which signed-in person has which role, ADR-0013); needs --oidc-issuer. Without it every allowed person can read")
 	grantsFile := fs.String("auditor-grants", "", "External Auditor grants file (JSON Lines, written by emctl grants, ADR-0013 §4): named runs, read-only, until an expiry; enables Bearer ema_ grant tokens")
+	var audit auditConfig
+	fs.StringVar(&audit.logFile, "audit-log", "", "audit log file (JSON Lines, append-only, ADR-0021); with --orgs the server's own log (each organisation's is its auditLog file). Default: in memory")
+	fs.StringVar(&audit.dsnEnv, "audit-dsn-env", "", "keep every audit log in PostgreSQL instead: name of the environment variable holding the connection string (never a flag, never printed)")
+	fs.StringVar(&audit.keyFile, "audit-key", "", "Ed25519 private key (PEM) that signs audit tree heads for GET /api/v1/audit/export")
+	fs.StringVar(&audit.kmsKey, "audit-kms-key", "", "sign audit tree heads with this AWS KMS Ed25519 key instead (key ID, ARN or alias; credentials from the standard AWS chain)")
 	noWebApp := fs.Bool("no-web-app", false, "serve the API only, even when this binary embeds the web app")
 	behindProxy := fs.Bool("no-auth-behind-proxy", false, "allow a non-loopback --addr with no authentication, because an authenticating reverse proxy is in front")
 	showVersion := fs.Bool("version", false, "print version and exit")
@@ -160,6 +173,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		fmt.Fprintln(stderr, "usage: emserver (--store DIR | --orgs FILE) [--addr 127.0.0.1:8080] [--key PUB.pem]... [--tsa-root ROOT.pem]... [--key-history FILE] [--allowed-host HOST:PORT]... [--watch-dir DIR] [--public-url URL]")
 		fmt.Fprintln(stderr, "                [--oidc-issuer URL --oidc-client-id ID --oidc-redirect-url URL [--oidc-client-secret-env NAME] --oidc-allow-email|--oidc-allow-domain|--oidc-allow-subject ...]")
 		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--roles FILE] [--auditor-grants FILE] [--no-auth-behind-proxy] [--no-web-app] [--vendor-feed]")
+		fmt.Fprintln(stderr, "                [--audit-log FILE | --audit-dsn-env NAME] [--audit-key KEY.pem | --audit-kms-key KEY]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -247,6 +261,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 			return 2
 		}
 	}
+	auditLogs, err := openAudit(ctx, audit, orgList, logger)
+	if err != nil {
+		fmt.Fprintln(stderr, "emserver:", err)
+		return 2
+	}
+	defer auditLogs.close()
+	auditLogs.apply(&opts)
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		fmt.Fprintln(stderr, "emserver:", err)
@@ -262,7 +283,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	}
 	var srv *api.Server
 	if orgList != nil {
-		srv, err = newMulti(orgList, opts, readAll)
+		srv, err = newMulti(orgList, opts, readAll, auditLogs.orgs)
 	} else {
 		srv, err = api.New(*store, opts)
 	}
@@ -300,10 +321,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 			ids[i] = o.ID
 		}
 		logger.Info("emserver listening (read-only)", "addr", "http://"+bound, "auth", authMethods, "orgs", strings.Join(ids, ","),
-			"orgsFile", *orgsFile, "webApp", opts.SPA != nil, "version", version.Version)
+			"orgsFile", *orgsFile, "webApp", opts.SPA != nil, "auditLog", auditLogs.where, "auditKey", auditLogs.signerKeyID(), "version", version.Version)
 	} else {
 		logger.Info("emserver listening (read-only)", "addr", "http://"+bound, "auth", authMethods, "roles", roles, "auditorGrants", grants,
-			"webApp", opts.SPA != nil, "store", *store, "version", version.Version)
+			"webApp", opts.SPA != nil, "store", *store, "auditLog", auditLogs.where, "auditKey", auditLogs.signerKeyID(), "version", version.Version)
 	}
 	if ready != nil {
 		ready <- bound
@@ -329,11 +350,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 }
 
 // newMulti reads each organisation's trust material and builds the multi-organisation server.
-func newMulti(list []orgs.Organisation, opts api.Options, readAll func([]string) ([][]byte, error)) (*api.Server, error) {
+func newMulti(list []orgs.Organisation, opts api.Options, readAll func([]string) ([][]byte, error), auditLogs map[string]*auditlog.Log) (*api.Server, error) {
 	out := make([]api.OrgOptions, 0, len(list))
 	for _, o := range list {
 		oo := api.OrgOptions{ID: o.ID, Name: o.Name, Store: o.Store, WatchDir: o.WatchDir, APITokensFile: o.APITokens,
-			RolesFile: o.Roles, AuditorGrantsFile: o.AuditorGrants}
+			RolesFile: o.Roles, AuditorGrantsFile: o.AuditorGrants, AuditLog: auditLogs[o.ID]}
 		var err error
 		if oo.TrustedKeysPEM, err = readAll(o.Keys); err != nil {
 			return nil, fmt.Errorf("organisation %q: %w", o.ID, err)

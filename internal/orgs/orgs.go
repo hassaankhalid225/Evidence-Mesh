@@ -9,12 +9,15 @@
 //	  {"id": "acme", "name": "Acme Forensics", "store": "acme/store",
 //	   "apiTokens": "acme/tokens.jsonl", "roles": "acme/roles.json",
 //	   "auditorGrants": "acme/grants.jsonl", "watchDir": "acme/watch",
-//	   "keys": ["acme/root-key.pub.pem"], "tsaRoots": [], "keyHistory": ""}]}
+//	   "keys": ["acme/root-key.pub.pem"], "tsaRoots": [], "keyHistory": "",
+//	   "auditLog": "acme/audit.jsonl"}]}
 //
 // Relative paths are relative to the file's directory. Every path an organisation reads except
 // the public trust anchors (keys, tsaRoots) must be its own: no two organisations may name the
-// same store, watcher directory, token, roles, grants or key-history file, and no store or
-// watcher directory may lie inside another organisation's.
+// same store, watcher directory, token, roles, grants, key-history or audit log file, and no
+// store or watcher directory may lie inside another organisation's. auditLog is the
+// organisation's tamper-evident audit log file (ADR-0021); emserver keeps the log in memory when
+// it is absent (and --audit-dsn-env is not given).
 package orgs
 
 import (
@@ -74,6 +77,7 @@ type Organisation struct {
 	Keys          []string `json:"keys,omitempty"`
 	TSARoots      []string `json:"tsaRoots,omitempty"`
 	KeyHistory    string   `json:"keyHistory,omitempty"`
+	AuditLog      string   `json:"auditLog,omitempty"`
 }
 
 // Load reads, checks and resolves the organisations file at path (see Parse and Check).
@@ -161,7 +165,7 @@ func Parse(b []byte, baseDir string) ([]Organisation, error) {
 		}
 		r := Organisation{ID: o.ID, Name: o.Name, Store: resolve(o.Store), APITokens: resolve(o.APITokens),
 			Roles: resolve(o.Roles), AuditorGrants: resolve(o.AuditorGrants), WatchDir: resolve(o.WatchDir),
-			KeyHistory: resolve(o.KeyHistory)}
+			KeyHistory: resolve(o.KeyHistory), AuditLog: resolve(o.AuditLog)}
 		for _, k := range o.Keys {
 			if k == "" {
 				return nil, fmt.Errorf("%s: keys has an empty path", at)
@@ -225,7 +229,7 @@ type fieldPath struct{ field, path string }
 func (o Organisation) owned() []fieldPath {
 	var out []fieldPath
 	for _, fp := range []fieldPath{{"store", o.Store}, {"watchDir", o.WatchDir}, {"apiTokens", o.APITokens},
-		{"roles", o.Roles}, {"auditorGrants", o.AuditorGrants}, {"keyHistory", o.KeyHistory}} {
+		{"roles", o.Roles}, {"auditorGrants", o.AuditorGrants}, {"keyHistory", o.KeyHistory}, {"auditLog", o.AuditLog}} {
 		if fp.path != "" {
 			out = append(out, fp)
 		}

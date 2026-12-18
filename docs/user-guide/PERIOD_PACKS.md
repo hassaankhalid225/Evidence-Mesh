@@ -118,6 +118,7 @@ slice 2). It needs these first:
 
 - write endpoints with scoped tokens;
 - roles;
-- an audit log of who generated which pack;
+- the audit log, which records who generated which pack (built: ADR-0021; a write request
+  is refused when it cannot be recorded);
 - a signing key the server may use (a KMS);
 - a production time-stamping authority.

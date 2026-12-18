@@ -422,7 +422,7 @@ flowchart TB
 | Offline verifiability for decades | Standard algorithms only; pack self-contained; verifier needs no network; key history, multi-rule-set verifier and archive timestamp renewals (ADR-0022, V21/P12) built | Migration away from SHA-256 for renewals (ADR-0022 decision 6) |
 | Tamper evidence | Every pack file covered by a signature, hash or Merkle root; unexpected files rejected | Fix verifier gaps listed in `EVIDENCE_PACK_SPEC.md` §9 |
 | No false alarms | Expectation modes (`captured`, `tolerance`, `normalized`, `presence`, `ignore`); control mutations in defect suite; clean-run e2e test | Drift confirmation, flakiness tracking |
-| Security | See `THREAT_MODEL.md` | KMS, SSO, RBAC, audit log |
+| Security | See `THREAT_MODEL.md`; tamper-evident audit log of every request (ADR-0021) | KMS, SSO, RBAC; RFC 3161 time stamps and retention for the audit log |
 | Portability | `CGO_ENABLED=0`, `-trimpath`, Go 1.24 | Signed releases, SBOM, reproducible-build check |
 
 ---

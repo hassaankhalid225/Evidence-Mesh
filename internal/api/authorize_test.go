@@ -67,6 +67,9 @@ func TestRoutesDeclarePermissions(t *testing.T) {
 		case "/api/v1/alerts/deliveries":
 			// The alert delivery history: subscription management (ADR-0013 §1).
 			want = authz.AlertsAdmin
+		case "/api/v1/audit", "/api/v1/audit/export":
+			// "View/export audit log" (PRD §9.11, ADR-0021).
+			want = authz.AuditRead
 		case "/api/v1/feed.atom", "/api/v1/feed.json", "/api/v1/feed.rss":
 			// The authenticated drift feeds (ADR-0013 §7c): feed:read, implied by read.
 			want = authz.FeedRead
@@ -78,22 +81,24 @@ func TestRoutesDeclarePermissions(t *testing.T) {
 			t.Errorf("%s %s: permission %q, want %q", r.Method, r.Pattern, r.Perm, want)
 		}
 	}
-	if len(s.routes) != 29 {
+	if len(s.routes) != 31 {
 		t.Errorf("%d routes; update this test and the route → permission table in ADR-0013 and API.md", len(s.routes))
 	}
 	h := func(http.ResponseWriter, *http.Request) *Problem { return nil }
 	for name, r := range map[string]route{
-		"no permission":        {http.MethodPost, "/api/v1/packs", "", h},
-		"unknown permission":   {http.MethodPost, "/api/v1/packs", "write", h},
-		"public on protected":  {http.MethodGet, "/api/v1/streams", permPublic, h},
-		"protected on public":  {http.MethodGet, "/api/v1/health", authz.Read, h},
-		"public auth on login": {http.MethodGet, PathLogin, permAuthenticated, h},
+		"no permission":        {http.MethodPost, "/api/v1/packs", "", h, "x.test"},
+		"unknown permission":   {http.MethodPost, "/api/v1/packs", "write", h, "x.test"},
+		"public on protected":  {http.MethodGet, "/api/v1/streams", permPublic, h, "x.test"},
+		"protected on public":  {http.MethodGet, "/api/v1/health", authz.Read, h, "x.test"},
+		"public auth on login": {http.MethodGet, PathLogin, permAuthenticated, h, "x.test"},
+		"no audit action":      {http.MethodGet, "/api/v1/streams", authz.Read, h, ""},
+		"bad audit action":     {http.MethodGet, "/api/v1/streams", authz.Read, h, "Streams List"},
 	} {
 		if err := checkRoutePerm(r); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	for _, r := range []route{{http.MethodPost, "/api/v1/packs", authz.PackGenerate, h}, {http.MethodGet, PathCallback, permPublic, h}} {
+	for _, r := range []route{{http.MethodPost, "/api/v1/packs", authz.PackGenerate, h, "x.test"}, {http.MethodGet, PathCallback, permPublic, h, "x.test"}} {
 		if err := checkRoutePerm(r); err != nil {
 			t.Errorf("%s %s: %v", r.Method, r.Pattern, err)
 		}

@@ -77,3 +77,36 @@ mitigations are an external TSA, a public key history and published ledger heads
 
 **How to reverse:** the pack format is versioned (`run-manifest/v1`); signer and timestamper are
 interfaces, so a KMS or transparency-log backend can be added without changing packs.
+
+---
+
+## Delegated decision — Audit log mechanism and IP posture (ADR-0021) · 2026-12-18
+
+**Summary:** PRD FR-ADM-03 (tamper-evident audit log of every user and API action) said its
+mechanism needs patent-attorney input because of US8510566B1 (05-ip.md, medium–high, fee status
+unverified). No attorney has been consulted yet. Under the founder's delegation (ADR-0000) the log
+was built now, with the mechanism 05-ip.md design-around 1 points to, marked **provisional**.
+
+**Options**
+| Option | Pros | Cons |
+|---|---|---|
+| A. RFC 6962 Merkle tree over canonical entries; tree heads signed **on demand only** (export, `emctl audit head`, auditor view); RFC 6962/9162 inclusion and consistency proofs; no interval commitments, no chain, no blockchain | Published standard and prior art (RFC 6962 2013, RFC 9162 2021, Haber–Stornetta 1991, Bayer–Haber–Stornetta 1993); detects edited/removed/reordered entries offline; reuses `internal/merkle` | Residual risk that a court reads US8510566B1's verification claims on signed heads (if the patent is in force) |
+| B. Plain append-only log (DB triggers, file permissions), no cryptography, until the attorney answers | Lowest IP exposure | FR-ADM-03 acceptance ("deleting or editing an entry is detectable") not met against an operator or DB owner |
+| C. Commit a digest every N minutes, chained to a genesis head | Detects gaps in time too | The pattern 05-ip.md says to avoid (interval commitments, genesis-anchored chains) |
+| D. Submit roots to an external transparency log (Sigstore Rekor) | Third-party witness | Online dependency; data residency; not needed to meet FR-ADM-03 |
+
+**Decision taken:** **A**, provisional. Entries never hold request bodies, query strings, cookies,
+tokens or secrets. Fail-closed (503) for write endpoints and the audit routes; reads are served and
+a failed write is logged. `audit:read` for Owner, Admin, Quality Reviewer and auditor grants made
+with `--audit-log`. Details: `docs/decisions/ADR-0021-audit-log.md`.
+
+**Founder should re-check:** **with the patent attorney, before public launch**: the status of
+US8510566B1 and Guardtime's KSI family and whether option A reads on any live claim (ADR-0021
+"Founder must re-check"; `docs/legal/OPEN_QUESTIONS.md` items 30–31). Also: the default in-memory
+log must not be used in production (`--audit-log` or `--audit-dsn-env`).
+
+**How to reverse:** to B — remove the signed heads, the export and `emverify audit`; keep the
+stores, middleware and list API (ADR-0021 "How to reverse"). To D — submit each export's root to a
+public log instead of signing locally; the leaf format is unchanged, so existing exports still
+verify. Stored entries stay readable either way.
+
