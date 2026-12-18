@@ -5,6 +5,37 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **SAML 2.0 single sign-on** (ADR-0025; PRD F-ADM-02 / FR-ADM-01). SP-initiated Web Browser SSO
+  next to OIDC, on the same server-side sessions (ADR-0010), roles file (ADR-0013) and
+  organisation binding (ADR-0018).
+  - **`internal/samlsp`:** a small service provider on `github.com/russellhaering/goxmldsig`
+    v1.6.1 and `github.com/beevik/etree` v1.8.1 (new dependencies; `crewjam/saml` was not usable:
+    its last Go-1.24 version has GO-2026-6909). Signed AuthnRequests (HTTP-Redirect, RSA-SHA256);
+    the assertion must be signed (always), RSA ≥ 2048 and SHA-256 or better; one assertion only and
+    signatures only where SAML puts them (signature wrapping refused); comments, DOCTYPE and
+    processing instructions refused; issuer, audience, recipient, destination, InResponseTo and
+    time checks with 2 minutes' skew; replay cache. No IdP-initiated sign-in, no encrypted
+    assertions, no Single Logout.
+  - **`emserver` flags:** `--saml-idp-metadata FILE|URL`, `--saml-acs-url`, `--saml-entity-id`,
+    `--saml-sp-key`, `--saml-sp-cert`, `--saml-email-attribute`, `--saml-name-attribute`. SAML
+    needs `--roles`: only people a roles file names can sign in (subject `saml:<NameID>`, or the
+    email attribute).
+  - **Routes:** `GET /auth/saml/metadata`, `GET /auth/saml/login`, `POST /auth/saml/acs` (browser
+    flow), and the public `GET /api/v1/auth/methods` (OpenAPI and `web/src/api/schema.d.ts`
+    updated; route count 32). The binding cookie `__Host-em_saml` is single use and lasts 10
+    minutes.
+  - **Audit log:** sign-ins recorded as `auth.saml-sign-in` (`ok`, `refused`, `failed`) with a new
+    optional `reason` field (a category such as `unsigned`, `audience`, `replay`), never assertion
+    content. Entries without a reason keep their canonical JSON.
+  - **Web app:** a `/sign-in` page lists the server's sign-in methods ("Sign in with SSO (SAML)",
+    "Sign in with OpenID Connect"); a 401 and organisation switching now go there. Settings shows
+    the SP entity ID, metadata URL and ACS URL read only.
+  - **Tests:** wrapping, spoofing, unsigned, wrong-key, audience, recipient, expiry, replay and
+    InResponseTo cases in Go; `web/e2e/saml.spec.ts` signs in through `emtestidp`, a test IdP
+    under `internal/` that release builds never include.
+  - **Docs:** ADR-0025, GATE-LOG, `docs/user-guide/ACCESS.md` "Sign-in with SAML 2.0" (Entra ID,
+    Okta, Google Workspace; vendor behaviour **UNVERIFIED**, no live tenant used), API.md,
+    ADR-0013 route table, ADR-0021 `reason`, THREAT_MODEL §3.8b-SAML and R24.
 - **Tamper-evident audit log** (ADR-0021; PRD F-ADM-05, FR-ADM-03, FR-ADM-05; provisional pending
   the founder's patent-attorney review before public launch). `emserver` records every request
   (refused ones included: 401, 403, 400, 404/405, 429, the Host check), sign-in, sign-in start and

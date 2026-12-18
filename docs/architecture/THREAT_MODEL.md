@@ -230,6 +230,28 @@ the server; API tokens are stored as SHA-256 hashes. Code: `internal/api/auth.go
 | R | A person denies signing in or a script denies a call | L | slog audit lines: sign-in succeeded/refused/failed (subject, email), signed out, API token used (name, method, path) | **Built:** the same events and every request are also entries in the tamper-evident audit log (ADR-0021, §3.8e); the slog lines themselves are not tamper-evident |
 | D | Restart or crash signs everyone out | L | Documented (sessions are in memory) | Sessions in Postgres (ADR-0002) |
 
+### 3.8b-SAML SAML 2.0 sign-in — `emserver` ↔ browser ↔ SAML identity provider — TB6/TB8 (built)
+
+ADR-0025. SP-initiated Web Browser SSO only; the browser still holds only the opaque session
+cookie of §3.8b. Code: `internal/samlsp`, `internal/api/saml.go`, `cmd/emserver/saml.go`; tests:
+`internal/samlsp/*_test.go`, `internal/api/saml_test.go`, `cmd/emserver/saml_test.go`,
+`web/e2e/saml.spec.ts`.
+
+| STRIDE | Threat | Impact | Mitigation in code | Residual / planned |
+|---|---|---|---|---|
+| S | **XML signature wrapping**: the signature verifies over one element while the SP reads another (a forged assertion before/after the signed one, the signed one moved into `Extensions` or `Advice`) | H | Exactly one `Assertion` in the document, a direct child of `Response`; `ds:Signature` only directly under `Response` or `Assertion`; one `Reference` to `#` + the element's own ID; only the element goxmldsig returns as verified is read (`TestTamperedAndWrapped`, `TestSAMLRefusals` "signature wrapping") | Our own SP code (ADR-0025 chose it over `crewjam/saml` v0.5.1, which has GO-2026-6909); to be included in the first external penetration test |
+| S | **Unsigned or partly signed assertion** (only the Response signed, or nothing signed) | H | The `Assertion` must carry its own valid signature, always (`TestRefused` "unsigned assertion", "only the Response signed"; E2E "unsigned assertion") | IdPs set to sign only the Response must be changed (operator guide) |
+| S | Signature by a key the IdP does not hold, weak keys or algorithms (SHA-1, RSA < 2048, certificate in the message) | H | Only certificates from the IdP metadata the operator configured; RSA ≥ 2048; RSA-SHA256/384/512 and SHA-256/512 digests only; exclusive canonicalisation without comments; goxmldsig v1.6.1 (GO-2026-4753 and GO-2026-6821 fixed) | Metadata is read at start; an IdP certificate rollover needs the metadata file updated and a restart |
+| S | **NameID spoofing** by comments (`a@x.com<!---->.evil.com`) or a NameID in a foreign namespace | H | Comments, DOCTYPE and processing instructions refused before parsing; elements matched by namespace and local name (`TestTamperedAndWrapped` "comment inside the NameID", `TestForeignNameIDSigned`) | — |
+| S | Assertion for **another SP** or another ACS (audience / recipient confusion), or an IdP other than the configured one | H | Every `AudienceRestriction` must name our entity ID; bearer `Recipient` = our ACS URL; `Destination` = our ACS (required on a signed Response); both `Issuer`s = the IdP entity ID (`TestRefused`) | — |
+| S/T | **Replay** of a captured Response, **unsolicited (IdP-initiated) Response**, login CSRF / session fixation onto the attacker's account | H | `InResponseTo` must equal the request ID that this browser's single-use `__Host-em_saml` cookie maps to (≤ 10 min); assertion IDs kept in a replay cache until their `NotOnOrAfter` (≤ 24 h); IdP-initiated sign-in not supported; a new session ID at every sign-in (`TestSAMLReplay`, `TestSAMLRefusals`) | The replay cache is in memory: after a restart a replay still fails on the missing request binding |
+| S | Expired or not yet valid assertion | M | `Conditions` and bearer times, `IssueInstant` not before the request, `SessionNotOnOrAfter` caps the session; 2 min skew (`TestRefused`, `TestSAMLSessionNotOnOrAfter`) | — |
+| E | A SAML-signed-in person matched as an OIDC subject, or anyone the IdP knows signs in | H | Subject is `saml:` + NameID; SAML needs a roles file and a person not named in it is refused (403) at sign-in; organisation binding as ADR-0018 (`TestSAMLOrganisations`) | The email attribute is trusted as verified: configure one the IdP's administrators control |
+| D | XML bombs, deep nesting, huge documents, quadratic canonicalisation | M | ≤ 512 KiB form body, ≤ 256 KiB XML, depth ≤ 24, ≤ 20 000 elements, no entities; only exclusive canonicalisation (GO-2026-6821 class); ≤ 1 000 pending SAML sign-ins (`TestMalformedInput`, `TestSAMLLoginLimits`) | No rate limit per client yet (as §3.8b) |
+| I | Assertion content, keys or cookies in logs or the audit log | M | The audit entry has a reason category only; the SAMLResponse, signature values, attribute values (other than the email), the request ID, cookies and the SP key are never logged (`TestSAMLNothingSecretLogged`); the SP key file is never logged and a readable key file is warned about | — |
+| I | Assertion read by a network observer | M | HTTPS to the ACS (required unless loopback); encrypted assertions are not supported, so TLS is the only confidentiality layer | Assertion encryption, if a customer requires it, needs an SP decryption key on the server (new ADR) |
+| R | A person denies a SAML sign-in | L | `auth.saml-sign-in` audit entries (ok / refused / failed with reason) in the tamper-evident log (ADR-0021) | — |
+
 ### 3.8c Authorisation — roles file and token scopes — TB6 (built)
 
 ADR-0013. Code: `internal/authz`, `internal/api/authorize.go`, `internal/apitoken` (scopes);
@@ -391,8 +413,9 @@ inspection. That is the claim; no stronger claim may be made in sales or packs.
 | R20 | With `emserver --orgs` (ADR-0018), organisations share one process, one operating-system user, the OIDC client and allow-list, and the verification slots: a bug in shared code, or the host account, reaches every store, and one organisation can slow the others | Low | High | Operator | Separate stores, credential files and handler sets per organisation, the organisation from the credential only, route-table and fuzz tests (§3.8d); where a customer needs operating-system isolation, one `emserver` per organisation under its own user |
 | R22 | The audit log's operator (store and signing key) can rewrite the whole log and sign a new head; heads are signed on demand only, with the signer's clock | Low | High | Operator / Customer | Customers and auditors keep exported heads and check later exports with `emverify audit --previous`; PostgreSQL triggers and the File store's checks stop accidental rewrites; RFC 3161 on heads planned (ADR-0021) |
 | R23 | Audit gaps: a read whose entry fails after the response is not on the log; the default in-memory log is lost on restart | Medium | Medium | Operator | Use `--audit-log FILE` or `--audit-dsn-env`; write requests fail closed (503); failures are logged as errors |
+| R24 | SAML sign-in (ADR-0025) rests on our own SP code over goxmldsig, not a widely used SP library (`crewjam/saml`'s usable version has GO-2026-6909 under Go 1.24), and it has been tested only against an in-process and a local test IdP, not a live Entra ID, Okta or Google tenant | Low | High | Founder | Strict profile (signed assertion always, SP-initiated only, no encryption, comments refused), wrapping and spoofing tests (§3.8b-SAML); live test-tenant sign-in and an external review before a customer relies on it; revisit `crewjam/saml` ≥ v0.5.2 when the module moves to Go 1.25 |
 
 ## 6. Review
 
 Re-run this model when: a real connector lands, the KMS signer lands, `emserver` gets its first
-endpoint, the pack format changes version, or before the M8 security review.
+endpoint, a sign-in method changes (SAML, ADR-0025, was added 2026-12-18), the pack format changes version, or before the M8 security review.

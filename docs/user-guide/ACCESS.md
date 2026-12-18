@@ -1,15 +1,16 @@
 # Who can do what: roles and API token scopes
 
 _PRD FR-ADM-02, FR-ADM-03, FR-ADM-05, FR-API-04, the RBAC matrix (§9.11). ADR-0010 (sign-in),
-ADR-0013 (this page), ADR-0018 (several organisations), ADR-0021 (audit log). Commands: `emserver
+ADR-0013 (this page), ADR-0018 (several organisations), ADR-0021 (audit log), ADR-0025 (SAML
+sign-in). Commands: `emserver
 --roles`, `emserver --auditor-grants`, `emserver --orgs`, `emserver --audit-log`, `emctl tokens
 new --scope`, `emctl grants`, `emctl orgs check`, `emctl audit`, `emverify audit`. API:
 `GET /api/v1/me`, `GET /api/v1/audit`._
 
 `emserver` answers two questions for every request:
 
-1. **Who is calling?** This is sign-in for people (OpenID Connect, with an allow-list) or an API
-   token for scripts. See `docs/architecture/API.md`, "Authentication flags".
+1. **Who is calling?** This is sign-in for people (OpenID Connect with an allow-list, or SAML 2.0;
+   see "Sign-in with SAML 2.0" below) or an API token for scripts. See `docs/architecture/API.md`, "Authentication flags".
 2. **What may they do?** People get this from their **role** and tokens from their **scopes**.
    This page covers it.
 
@@ -53,7 +54,7 @@ user:
 - If a person matches both a `subject` entry and an `email` entry, the `subject` entry wins.
 - Unknown fields, unknown roles, misspelled roles (`viewer`) and people listed twice are errors.
 
-Start the server with it (OIDC is required, because roles are for signed-in people):
+Start the server with it (OIDC or SAML is required, because roles are for signed-in people):
 
 ```
 emserver --store /srv/store --oidc-issuer ... --oidc-allow-domain example.com \
@@ -203,6 +204,151 @@ request ID. It never records request bodies, query strings, cookies or tokens. D
   An edited, deleted, reordered or missing entry fails the check. `--previous` also proves that
   the new export extends an earlier head, which is what shows a rewrite by whoever runs the
   server. Keep earlier heads somewhere the operator cannot change them.
+
+## Sign-in with SAML 2.0
+
+_ADR-0025. Flags: `emserver --saml-*`. Routes: `/auth/saml/metadata`, `/auth/saml/login`,
+`/auth/saml/acs`._
+
+Use this when your organisation's single sign-on is SAML rather than OpenID Connect. Both can be
+enabled together; the sign-in page then offers both.
+
+**What EvidenceMesh does and does not accept.** Sign-in always starts at EvidenceMesh (the web
+app's "Sign in with SSO (SAML)" button, or `https://<server>/auth/saml/login`). Starting from the
+identity provider's portal (IdP-initiated sign-in) is **not supported**: such a response is
+refused, because it cannot be tied to a sign-in this browser started. If your portal shows an app
+tile, point it at `https://<server>/auth/saml/login`. The identity provider must:
+
+- **sign the assertion** (signing only the response is not enough; signing both is fine), with an
+  RSA key of 2048 bits or more and SHA-256 or better (SHA-1 is refused);
+- **not encrypt** the assertion;
+- send the response to the ACS URL by HTTP POST, with the audience set to EvidenceMesh's entity ID;
+- give each person a NameID that does not change between sign-ins (persistent, or an email
+  address the IdP controls). The person's subject is `saml:` followed by the NameID.
+
+### 1. Make the SP key and certificate
+
+The key signs EvidenceMesh's sign-in requests; the IdP can check them with the certificate.
+
+```
+openssl req -x509 -newkey rsa:3072 -nodes -sha256 -days 730 -subj "/CN=EvidenceMesh SAML SP" \
+  -keyout /etc/evidencemesh/saml-sp.key -out /etc/evidencemesh/saml-sp.crt
+chmod 600 /etc/evidencemesh/saml-sp.key
+```
+
+### 2. Register EvidenceMesh at the identity provider
+
+Values to enter (the server's own, shown read-only in the web app under **Settings → Single sign-on
+(SAML)** once SAML is on):
+
+| What the IdP asks for | Value |
+|---|---|
+| Entity ID / Identifier / Audience URI | `https://em.example.com/auth/saml/metadata` (or your `--saml-entity-id`) |
+| ACS URL / Reply URL / Single sign-on URL | `https://em.example.com/auth/saml/acs` |
+| SP metadata (if the IdP can read it) | `https://em.example.com/auth/saml/metadata` |
+| Sign-on URL / Start URL (optional) | `https://em.example.com/auth/saml/login` |
+
+Then get the IdP's **metadata** (an XML file or URL). Vendor notes follow. **No live Entra ID,
+Okta or Google Workspace tenant was used to test this**: the steps below are from the vendors'
+documentation (accessed 2026-12-18), and everything they do not state exactly is marked
+**UNVERIFIED**. Please report what you find.
+
+**Microsoft Entra ID** — *Enterprise apps → (your app) → Single sign-on → SAML*
+([Enable SAML single sign-on for an enterprise application](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/add-application-portal-setup-sso)):
+- In **Basic SAML Configuration** enter **Identifier (Entity ID)** and **Reply URL (Assertion
+  Consumer Service URL)**; optionally **Sign on URL**. The page notes SAML SSO is configurable only
+  on single-tenant or gallery applications.
+- **SAML Signing Certificate → Signing Option**: keep **Sign SAML assertion** (the documented
+  default) or choose **Sign SAML response and assertion**; **not** "Sign SAML response" alone.
+  **Signing Algorithm**: SHA-256 (the default)
+  ([Certificate signing options](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/certificate-signing-options)).
+- **Attributes & Claims**: by default the NameID is the user principal name and the token also
+  carries the user's email address, first and last name
+  ([Customize SAML token claims](https://learn.microsoft.com/en-us/entra/identity-platform/saml-claims-customization)).
+  The email claim's name is commonly `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress`;
+  that exact URI is **UNVERIFIED** here: copy the claim name shown in **Attributes & Claims** into
+  `--saml-email-attribute`.
+- Metadata: the page downloads **Certificate (Raw)**; the location of the federation metadata XML
+  or URL in the SAML page is **UNVERIFIED** in the cited pages. Use it with `--saml-idp-metadata`.
+- Whether Entra checks the signature of EvidenceMesh's sign-in request (it is always signed) is
+  **UNVERIFIED**; EvidenceMesh's security does not depend on it.
+
+**Okta** — *Applications → Create App Integration → SAML 2.0*
+([Application Integration Wizard SAML field reference](https://help.okta.com/en-us/content/topics/apps/aiw-saml-reference.htm)):
+- **Single sign-on URL** = the ACS URL (keep **Use this for Recipient URL and Destination URL**
+  selected, the default); **Audience URI (SP Entity ID)** = the entity ID.
+- **Name ID format**: choose EmailAddress or Persistent rather than Unspecified (Okta's default
+  when nothing is specified); **Application username** should not be a field users can edit.
+- **Assertion Signature**: must be **Signed**. **Response** may be signed or unsigned. **Assertion
+  Encryption**: Unencrypted. Okta's defaults for these fields are not stated in the reference
+  (**UNVERIFIED**). **Signature Algorithm** RSA-SHA256.
+- Optional: upload `saml-sp.crt` as **Signature Certificate** and select **Signed Requests**;
+  Okta then validates every request and requires a `NameIDPolicy`, which EvidenceMesh sends.
+  Tested only against the local test IdP (**UNVERIFIED** against Okta).
+- **Attribute Statements**: add one for the email (for example `email` → `user.email`) and use
+  that name with `--saml-email-attribute`.
+- Where Okta shows the IdP metadata URL is **UNVERIFIED** in the cited page (the app's **Sign On**
+  tab is expected).
+
+**Google Workspace** — *Admin console → Apps → Web and mobile apps → Add App → Add custom SAML
+app* ([Set up your own custom SAML app](https://knowledge.workspace.google.com/admin/apps/set-up-your-own-custom-saml-app)):
+- Download the **IDP metadata** on the Google Identity Provider details page.
+- **ACS URL** (Google requires `https://`), **Entity ID**, optional **Start URL**.
+- **Signed response**: optional. Unchecked (the default) "only the assertion within the response
+  is signed", which EvidenceMesh accepts; checked, the whole response is signed too, also
+  accepted.
+- **Name ID**: the default is the primary email. Add an **attribute mapping** for the email (for
+  example Primary email → `email`) and use that name with `--saml-email-attribute`.
+- Turn the app **On** for the users or organisational units that should use it (**User
+  access**); Google says changes can take up to 24 hours.
+- If the IdP's SSO URL carries a query string (expected for Google, **UNVERIFIED**), EvidenceMesh
+  adds its parameters after it (unit-tested only).
+
+### 3. Start the server
+
+SAML needs a roles file: **only people the roles file names can sign in** (there is no
+allow-list, unlike OIDC). Name them by subject (`saml:` + NameID) or, with
+`--saml-email-attribute`, by email:
+
+```json
+{"version": 1, "people": [
+  {"subject": "saml:qa.lead@example.com", "role": "Quality Reviewer"},
+  {"email": "analyst@example.com", "role": "Analyst"}
+]}
+```
+
+```
+emserver --store /srv/store --addr 0.0.0.0:8080 --allowed-host em.example.com \
+  --roles /etc/evidencemesh/roles.json \
+  --saml-idp-metadata /etc/evidencemesh/idp-metadata.xml \
+  --saml-acs-url https://em.example.com/auth/saml/acs \
+  --saml-sp-key /etc/evidencemesh/saml-sp.key --saml-sp-cert /etc/evidencemesh/saml-sp.crt \
+  --saml-email-attribute email
+```
+
+- `--saml-idp-metadata` may be an https URL instead of a file; it is read once at start. When the
+  IdP's signing certificate changes, update the metadata and restart.
+- Put a TLS-terminating proxy in front (the ACS URL must be https except on loopback; the cookies
+  are `Secure`).
+- The log line `SAML sign-in enabled` shows the entity ID, SP metadata URL and ACS URL.
+
+### 4. When sign-in fails
+
+The browser sees a short "Sign-in failed" or "Not allowed" page. The reason is in the server log
+and in the audit log entry (`auth.saml-sign-in`, field `reason`), never the assertion itself:
+
+| `reason` | Usually means |
+|---|---|
+| `unsigned` | The IdP signs only the response, or nothing: turn on assertion signing |
+| `signature` | Wrong or rotated IdP certificate (update the metadata), or SHA-1 |
+| `audience`, `recipient`, `destination` | The entity ID or ACS URL registered at the IdP differs from the server's |
+| `issuer` | The metadata is for another IdP or app |
+| `expired`, `not-yet-valid` | Clocks differ by more than 2 minutes, or the browser took too long |
+| `no-request`, `in-response-to` | Sign-in started at the IdP portal (not supported), took more than 10 minutes, or the form was posted twice |
+| `replay` | The same response was posted again |
+| `unsupported` | The assertion is encrypted: turn encryption off |
+| `not-allowed` | No roles file names this person (or not in the organisation asked for) |
+| `malformed`, `structure`, `subject`, `conditions`, `status`, `bad-form` | The response does not have the form EvidenceMesh accepts; the server log has the detail |
 
 ## Several organisations on one server
 

@@ -326,6 +326,8 @@ server's operator to give you one".
 | `GET /api/v1/health` | public |
 | `GET /api/v1/openapi.yaml` | public |
 | `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout` | public |
+| `GET /auth/saml/metadata`, `GET /auth/saml/login`, `POST /auth/saml/acs` | public (added 2026-12-18, ADR-0025; only with `--saml-idp-metadata`) |
+| `GET /api/v1/auth/methods` | public (added 2026-12-18, ADR-0025: which sign-in methods the server offers; no data) |
 | `GET /api/v1/me` | any authenticated caller (no permission) |
 | `GET /api/v1/streams` | `read` |
 | `GET /api/v1/runs` | `read` |
@@ -352,7 +354,8 @@ server's operator to give you one".
 
 With `emserver --orgs` (ADR-0018) the table is the same for every organisation. No route takes an
 organisation: an `org` query parameter is refused with 400 by every route's strict query check,
-and `GET /auth/login` alone accepts `org`, to choose the organisation a session binds to.
+and `GET /auth/login` and `GET /auth/saml/login` alone accept `org`, to choose the organisation a
+session binds to.
 
 `/api/v1/me` needs no permission on purpose: it is how a caller who gets 403 elsewhere learns who
 the server thinks they are and what they may do.

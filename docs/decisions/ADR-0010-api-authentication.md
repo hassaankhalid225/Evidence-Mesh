@@ -198,3 +198,10 @@ change what an authenticated caller sees.
   https://www.rfc-editor.org/rfc/rfc6749#section-2.3.1
 - Provider metadata checked: https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration,
   https://accounts.google.com/.well-known/openid-configuration
+
+## Note (2026-12-18): SAML 2.0 — ADR-0025
+SAML 2.0 sign-in (PRD F-ADM-02) is a second way for people to sign in, decided in ADR-0025. It
+reuses this ADR's server-side sessions and `__Host-em_session` cookie, `next` handling, session
+limits and sign-out; only the exchange with the identity provider differs (SP-initiated, signed
+AuthnRequest, signed assertion required). The web app's 401 now goes to its `/sign-in` page,
+which lists the configured methods.
