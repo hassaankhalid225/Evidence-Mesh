@@ -1,7 +1,8 @@
 # Verifying an EvidenceMesh Validation Evidence Pack
 
 _Status: normative for pack format v1 (`run-manifest/v1`, `test-plan/v1`, released rule sets
-`rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0`, `rs-1.5.0` and `rs-1.6.0`).
+`rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0`, `rs-1.5.0` and `rs-1.6.0`; archive
+timestamp statements `archive-timestamp/v1`).
 Reference implementation: `internal/evidence/verify.go`, CLI `emverify`._
 
 This document lets anyone check a pack **without EvidenceMesh software, without network access
@@ -58,7 +59,7 @@ mitigations are a public methodology, independent time-stamping and the raw seed
 ## Procedure
 
 Run every check. Do not stop at the first failure, and report each check's outcome. The check IDs
-match `emverify` output (V01–V20).
+match `emverify` output (V01–V20, and V21 for a renewed pack).
 
 **V01 Publisher key.** Each file `keys/<id>.pub.pem` must be a PEM `PUBLIC KEY` (PKIX) holding
 an Ed25519 key, and `<id>` must equal the lowercase hex SHA-256 of the raw 32-byte public key. If
@@ -174,7 +175,8 @@ re-read responses), and, in a dual-path run, every `captureRef` in `pathB.teleme
 every `rawRef` of `pathB.items` and their children. The RFC 6962 root over the sorted digests
 (leaf = the 32 raw digest bytes) must equal `manifest.evidence.capturesRoot`, and the count must
 equal `captureCount`. **No other files may exist in the pack** except the documented ones
-(`VERIFY.md` is an unsigned convenience file).
+(`VERIFY.md` is an unsigned convenience file; `archive-timestamps/NNNN.json` and `.tsr` are
+renewals, checked by V21).
 
 **V14 Recompute the results.** Apply the reconciliation rules of the pack's rule set (V10;
 `docs/architecture/RULES.md`) to the ground truth and collection, with `plan.limitations`. If V10
@@ -332,8 +334,54 @@ customer requirement profile) is described in `docs/architecture/EVIDENCE_PACK_S
 need not repeat the derivation, because the criteria themselves are pre-registered in the signed
 plan.
 
-The pack **verifies** if and only if no check failed. Warnings (V01, V04, V17, V19) must be shown to
-the reader.
+**V21 Archive timestamp chain** (only for a pack with an `archive-timestamps/` directory; packs
+without one have no V21; ADR-0022, EVIDENCE_PACK_SPEC.md §15). A pack keeper renews a sealed pack
+before its TSA certificate expires or an algorithm weakens (`emctl archive renew`). A renewal adds
+`archive-timestamps/NNNN.json` (a statement) and `NNNN.tsr` (an RFC 3161 token over it) and
+changes nothing else. This follows the Evidence Record idea of RFC 4998 (§1.2, §5.3), not its
+ASN.1 syntax. Check:
+1. **Layout.** The directory holds only `NNNN.json` and `NNNN.tsr` (four digits), numbered from
+   `0001` without gaps, each number with both files.
+2. **Pack digest.** List every regular file of the pack outside `archive-timestamps/` as
+   `<hex SHA-256 of the file>  <path>` (two spaces, path relative and `/`-separated), one line
+   each ending in a newline, sorted by path in byte order; the pack digest is the hex SHA-256 of
+   that text and `packFiles` the number of lines. With standard tools, in the pack directory:
+   `find . -type f ! -path './archive-timestamps/*' | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum | sha256sum`.
+3. **Covered tokens.** The sealed tokens are the `*.tsr` files of step 2's listing, in its order
+   (a run pack: `manifest.tsr`, `plan.tsr`).
+4. For each renewal *i*, in order:
+   - `NNNN.json` is canonical JSON with exactly the fields `schema`
+     (`https://evidencemesh.io/schemas/archive-timestamp/v1`), `seq` (= *i*), `hashAlgorithm`,
+     `packDigest`, `packFiles` and `coveredTokens`. `hashAlgorithm` must be `SHA-256`; any other
+     value fails ("not known to this verifier": use a verifier release that lists it);
+   - `packDigest` and `packFiles` equal step 2;
+   - `coveredTokens` is exactly `[{path, sha256}]` of the sealed tokens followed by
+     `archive-timestamps/0001.tsr` … the renewal before *i*, each with the SHA-256 of its bytes;
+   - `NNNN.tsr` is a valid RFC 3161 token (as V05) whose imprint is SHA-256 of the bytes of
+     `NNNN.json`, and whose signer certificate chains to a trusted TSA root at the token's time;
+   - its time is not before the time of any token it covers;
+   - **it was made in time:** every timestamp it must preserve was still valid at its time: for
+     renewal 1 every sealed token, for a later renewal the renewal before it (RFC 4998 §5.3:
+     "Each Archive Timestamp MUST be valid relative to the time of the following Archive
+     Timestamp"). With trusted roots, valid means the token's signer certificate chains to a
+     trusted root at the renewal's time with the time-stamping key usage; without roots, only
+     the signer certificate's own validity period is compared.
+
+TSA roots are used as in V04: give the root of **every** TSA used, original and renewals (repeat
+`--tsa-root`). A renewal by a TSA whose root you did not supply fails. With only the development
+root shipped in the pack, or with no root, V21 passes with a warning when everything else holds.
+`emverify` also compares the newest renewal with the current time and **warns** when its TSA
+certificate has expired: the chain can no longer be extended, and it shows that the pack existed
+by the newest renewal's time. This is the only clock-dependent line of any report.
+
+V21 does **not** check: revocation of any TSA certificate (no CRL or OCSP response is in the pack;
+a TSA whose key was compromised makes its tokens untrustworthy, RFC 3161 §4: check the TSA's
+published revocation status yourself); whether an algorithm was already weak when a renewal was
+made (that judgement is yours; no algorithm-suitability policy is built); the timestamps inside
+`keys/history.jsonl` beyond what step 2 covers.
+
+The pack **verifies** if and only if no check failed. Warnings (V01, V04, V17, V19, V21) must be
+shown to the reader.
 
 ## Period Validation Evidence Packs
 
@@ -386,7 +434,7 @@ either side of a gap still count as consecutive.
 **P07 Order.** The index time-stamp is not earlier than the last run in the period.
 
 **P08 Run packs.** Every run listed in the index is present in `runs/<runId>/` and passes
-V01–V20 on its own. Its `manifest.json` hashes to the value recorded in the ledger, its verified
+V01–V20 on its own (and V21 if that run pack was renewed before bundling). Its `manifest.json` hashes to the value recorded in the ledger, its verified
 manifest time equals the ledger time, and its run ID and verdict equal the ledger's.
 
 **P09 Nothing unlisted.** No file or run directory exists in the pack beyond those the format
@@ -416,6 +464,13 @@ emverify --key publisher.pub.pem --tsa-root tsa-root.pem --heads heads.jsonl pat
 A ledger rebuilt without a run fails P11 for anyone holding a head published after that run was
 recorded, even without an earlier period pack. A head that nobody saved before the publisher
 withdrew it protects nobody: save the heads file each time you fetch it.
+
+**P12 Archive timestamp chain** (only for a period pack with `archive-timestamps/` at its root).
+Exactly as V21, over the whole period pack: the pack digest lists every file of the period pack
+(every run pack included) outside the top-level `archive-timestamps/`, and the sealed tokens are
+`bundle.tsr` and every run's `manifest.tsr` and `plan.tsr`, sorted by path. A renewal must have
+been made while all of them were still valid. P09 accepts `archive-timestamps/NNNN.json` and
+`.tsr` at the root.
 
 ### What a period pack does and does not prove
 
@@ -603,6 +658,7 @@ emverify --key root.pub.pem --tsa-root tsa-root.pem --key-history history.jsonl 
 emverify --json path/to/pack > report.json
 emverify --key publisher.pub.pem --tsa-root tsa-root.pem path/to/period-pack
 emverify --key root.pub.pem --tsa-root tsa-root.pem --proof item.proof.json --item KEY --run run_<id>
+emverify --key publisher.pub.pem --tsa-root original-tsa-root.pem --tsa-root renewal-tsa-root.pem path/to/renewed-pack
 emverify --rule-sets
 ```
 
@@ -625,6 +681,9 @@ refused under the rules above (nothing was verified).
 - V07 bounds the plan against the signed results, not against the start of collection. A plan
   time-stamped during collection would pass V07. The manifest's `collectionStarted` is the
   publisher's own clock, so it is not independent evidence.
+- Long-term renewal (V21, P12) covers TSA certificate expiry and a weakening TSA algorithm. It
+  cannot yet carry a migration away from SHA-256 (only `hashAlgorithm` `SHA-256` is known), and
+  it does not check revocation (ADR-0022).
 - Truncating the newest key-history events (for example, dropping a recent revocation) is not
   detectable from one copy. Use the publisher's current history (`--key-history`) and keep the
   copies you receive. Daily publication of the history head is planned (NFR-REL-01).

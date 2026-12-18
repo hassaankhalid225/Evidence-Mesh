@@ -113,7 +113,7 @@ flowchart TB
 | `internal/normalize` | Named, versioned normalisers (`text/v1`, `html-text/v1`) | `Get` | Built |
 | `internal/reconcile` | Rule catalogue `rs-1.3.0`, matching, findings, verdict, seed check (`CheckSeed`), stability check (`CheckStability`), raw-schema fingerprint | `Reconcile`, `CheckSeed`, `Rules`, `Fingerprint` | Built |
 | `internal/faults` | Seeded defect suite (item-level and HTTP-transport-level) with controls | `ItemDefects`, `TransportDefects`, `RunItemSuite`, `Summarise` | Built |
-| `internal/evidence` | Plan, manifest, DSSE, keys, signed key history (ADR-0007), TSA, pack writer, verifier V01–V20 | `BuildPlan`, `Writer.CommitPlan`, `Writer.Seal`, `Verify` | Built |
+| `internal/evidence` | Plan, manifest, DSSE, keys, signed key history (ADR-0007), TSA, pack writer, verifier V01–V21, archive timestamp renewals (ADR-0022) | `BuildPlan`, `Writer.CommitPlan`, `Writer.Seal`, `Verify`, `RenewArchive`, `CheckArchiveChain` | Built |
 | `internal/campaign` | One run: plan → collect → reconcile → seal | `Seed`, `Run` | Built |
 | `internal/version` | Build version via `-ldflags` | `Version` | Built |
 | `internal/drift` | Drift state machine (§7) and hash-chained, replay-verified ledger | `Tracker.Observe`, `Ledger.Append`, `ReadJSONL` | Built |
@@ -419,7 +419,7 @@ flowchart TB
 
 | Attribute | How it is addressed now | Planned |
 |---|---|---|
-| Offline verifiability for decades | Standard algorithms only; pack self-contained; verifier needs no network | Key history, multi-rule-set verifier (built), re-timestamping plan (NFR-LTV-02) |
+| Offline verifiability for decades | Standard algorithms only; pack self-contained; verifier needs no network; key history, multi-rule-set verifier and archive timestamp renewals (ADR-0022, V21/P12) built | Migration away from SHA-256 for renewals (ADR-0022 decision 6) |
 | Tamper evidence | Every pack file covered by a signature, hash or Merkle root; unexpected files rejected | Fix verifier gaps listed in `EVIDENCE_PACK_SPEC.md` §9 |
 | No false alarms | Expectation modes (`captured`, `tolerance`, `normalized`, `presence`, `ignore`); control mutations in defect suite; clean-run e2e test | Drift confirmation, flakiness tracking |
 | Security | See `THREAT_MODEL.md` | KMS, SSO, RBAC, audit log |

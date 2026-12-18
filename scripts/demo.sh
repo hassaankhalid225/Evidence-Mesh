@@ -4,7 +4,8 @@
 # then proves three things a reviewer cares about:
 #   1. a clean run PASSes and verifies with independently supplied trust,
 #   2. a single changed byte in a pack is detected, and one collected message is proven part of the
-#      sealed run by an item inclusion proof, without the rest of the pack,
+#      sealed run by an item inclusion proof, without the rest of the pack; a pack's timestamps are
+#      renewed for the long-term archive and a change made after the renewal is detected,
 #   3. a provider behaviour change after seeding is detected (FAIL) and the FAIL pack verifies,
 #      while seeded data lost from the tenant is SEED_INCOMPLETE (seed verification), never FAIL,
 #      eventual consistency inside the settle window is waited out, and data lost during
@@ -18,8 +19,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BIN=${BIN:-bin}
-if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  public '; then
-  make build >/dev/null # missing, or built before the public command existed
+if [[ ! -x "$BIN/emctl" || ! -x "$BIN/emverify" ]] || ! "$BIN/emctl" help 2>&1 | grep -q '^  archive '; then
+  make build >/dev/null # missing, or built before the archive command existed
 fi
 WORK=$(mktemp -d)
 LOOPSERVE_PID=
@@ -79,6 +80,23 @@ if "$BIN/emverify" --proof "$WORK/item.proof.json" --run "$OTHER_RUN" --key "$KE
   fail "a proof was accepted for another run"
 fi
 echo "changed item and wrong run rejected, as required"
+
+step "4c. Long-term archive: renew a pack's timestamps without changing it (F-EVD-13, ADR-0022)"
+# The demo's development TSA (kept in the output's keys directory) renews the pack, so the same --tsa-root
+# covers the original and the renewal. A real archive renews with an external TSA (--tsa-url).
+cp -r "$WORK/clean/sim-files-core" "$WORK/renewed"
+chmod -R u+w "$WORK/renewed"
+"$BIN/emctl" archive renew "$WORK/renewed" --dev-tsa "$WORK/clean/keys" --key "$KEY" --tsa-root "$ROOT" \
+  || fail "archive renewal failed"
+"$BIN/emverify" --key "$KEY" --tsa-root "$ROOT" "$WORK/renewed" | grep -E '^\[.*V21|RESULT' \
+  || fail "renewed pack did not verify"
+"$BIN/emctl" archive status "$WORK/renewed" --tsa-root "$ROOT" | grep 'renew before' || fail "no renew-before date"
+echo "changed after renewal" >>"$WORK/renewed/VERIFY.md"
+if "$BIN/emverify" --key "$KEY" --tsa-root "$ROOT" "$WORK/renewed" >"$WORK/renewed.txt"; then
+  fail "a pack changed after renewal verified"
+fi
+grep '^\[FAIL\] V21' "$WORK/renewed.txt" || fail "V21 did not report the change"
+echo "a change made after the renewal is detected (V21), as required"
 
 step "5. Provider drift after seeding: edit flag silently removed from the API"
 "$BIN/emctl" demo --out "$WORK/drift" --drift edit-flag-removed
@@ -320,4 +338,4 @@ echo "drift feeds (Atom 1.0, JSON Feed 1.1, RSS 2.0) and changelog feeds (JSON F
 step "10. Seeded defect suite (detection rate and control false alarms)"
 "$BIN/emctl" defects --out "$WORK/defects" | tail -2
 
-printf '\nDEMO OK: clean PASS verified, tampering detected, one message proven part of its sealed run by an item inclusion proof, drift detected (FAIL) and its pack verified, lost seed data reported as SEED_INCOMPLETE (not FAIL), eventual consistency waited out inside the pre-registered settle window, data lost during collection labelled tenant-instability-suspected by the stability re-read, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), customer templates written unsigned for the customer to complete, a deterministic Change Event exported with every customer-decision field empty, and the public methodology and limitations pages generated deterministically, and the drift and public changelog feeds written.\n'
+printf '\nDEMO OK: clean PASS verified, tampering detected, one message proven part of its sealed run by an item inclusion proof, pack timestamps renewed for the long-term archive (a later change detected), drift detected (FAIL) and its pack verified, lost seed data reported as SEED_INCOMPLETE (not FAIL), eventual consistency waited out inside the pre-registered settle window, data lost during collection labelled tenant-instability-suspected by the stability re-read, drift confirmed and resolved in a tamper-evident ledger, period pack verified, a hidden failing run detected, a rebuilt ledger caught by a published head, continuity between period packs proven across a key rotation, a period report written, and a suspected drift confirmed by a scheduled re-collection, with alerts, a weekly drift report (HTML, JSON and a deterministic PDF), customer templates written unsigned for the customer to complete, a deterministic Change Event exported with every customer-decision field empty, and the public methodology and limitations pages generated deterministically, and the drift and public changelog feeds written.\n'

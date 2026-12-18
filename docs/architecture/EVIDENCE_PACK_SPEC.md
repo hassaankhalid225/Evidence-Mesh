@@ -51,6 +51,9 @@ these files and nothing else (enforced by `unexpectedFiles` in `verify.go`, chec
 │   ├── <keyid>.pub.pem       publisher Ed25519 public key(s), PKIX "PUBLIC KEY" PEM
 │   └── history.jsonl         FileKeyHistory       OPTIONAL: publisher key history (ADR-0007, check V17)
 ├── tsa/tsa-root.pem          FileTSARoot          OPTIONAL: development TSA root certificate (PEM)
+├── archive-timestamps/       DirArchiveTimestamps OPTIONAL: added after sealing by renewals (§15, ADR-0022)
+│   ├── 0001.json             archive timestamp statement (canonical JSON)
+│   └── 0001.tsr              RFC 3161 TimeStampToken over SHA-256(0001.json); then 0002.*, …
 └── VERIFY.md                 FileVerifyGuide      human instructions (not signed; see §9)
 ```
 
@@ -66,6 +69,8 @@ Rules:
   event, `{"envelope": <DSSE>, "timestamp": <base64 RFC 3161 token>}`. The signed payload is the
   canonical `{"seq", "prevHash", "event": {"type": add|retire|revoke, "keyId", "publicKey"?,
   "compromisedSince"?, "reason"?}}`. Format and evaluation rules: ADR-0007; check V17.
+- `archive-timestamps/` holds only `NNNN.json` and `NNNN.tsr` (four digits, from `0001`, without
+  gaps); it is absent until the pack is first renewed (§15, check V21).
 - `tsa/tsa-root.pem` is written only when the run used a development TSA (`Writer.TSARootPEM`).
   Real TSAs are trusted through roots the verifier supplies independently.
 - The writer creates files with mode `0600` and directories with `0750`; capture files are
@@ -705,6 +710,7 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V18 | Finding evidence links resolve | Rule set `rs-1.3.0` and later (earlier packs: passes as "not applicable"; V10 rejects links in them). For every finding in `manifest.results.findings`: `category` equals the verifier's catalogue category of `rule`; every `requests` entry is the `seq` of a row in `collection.json` → `telemetry.requests` (for a finding with `path` `B`: `collection.json` → `pathB` → `telemetry.requests`), and that row's `captureRef` (if any) is a capture in the pack; `rawRef` (if any) is a capture in the pack (PRD FR-ENG-06, NFR-AUD-01). V14 already binds the links to the recomputation; V18 states, finding by finding, that each link resolves inside the pack. |
 | V19 | Scope manifest and SCOPE_EXCESS warnings | No `configuration.scopes`: passes as "not recorded". Otherwise the manifest is well formed (`ScopeManifest.Validate`), `granted` is in canonical order (known roles, each once, scopes sorted and unique) and `warnings` equals `provider.CheckScopes(manifest, granted)`. A consistent record with a `SCOPE_EXCESS` passes **with a warning** naming the role and the extra scopes (PRD FR-SEED-04: "the pack shows it"); it does not affect the verdict. The record itself is bound by the manifest signature (V03, V15) and the `scopes` fingerprint component (V16). |
 | V20 | Acceptance criteria assessed | Neither `plan.assertionCriteria` nor `manifest.criteriaAssessment` present: passes as "not applicable" (packs sealed before criteria existed). Exactly one present: FAIL. Both: the criteria are well formed for the pack's rule set (known `version`, the purpose-built note, unique non-empty IDs, rules in the catalogue, `maxFindings` ≥ 0, `purposeBuilt` ⇔ `maxFindings` = 0, `population` with `unit`), and the canonical JSON of `AssessCriteria` over the criteria and the V14-recomputed results equals that of `manifest.criteriaAssessment` (§6.2; PRD FR-EVD-03). Not run when V14 could not recompute. |
+| V21 | Archive timestamp chain (long-term renewal) | Only for a pack with `archive-timestamps/` (§15; ADR-0022); absent otherwise. Every renewal checks: numbering and pairing, canonical statement with the known schema and `hashAlgorithm` `SHA-256`, `packDigest`/`packFiles` recomputed, `coveredTokens` exactly the earlier tokens, a valid RFC 3161 token over SHA-256(statement) chained to the TSA roots at its time, a time not before the tokens it covers, and every timestamp it preserves still valid at its time. Warns when the roots are not independently supplied, and (with a verification time) when the newest renewal's TSA certificate has expired. |
 
 Re-implementers SHOULD follow the order above. The step-by-step guide is
 `docs/methodology/VERIFYING_EVIDENCE.md`.
@@ -736,6 +742,7 @@ Still by design: V07 allows equal timestamps; with one-second TSA resolution, pl
 | DSSE payload types | `…; version=1` | Bumped together with the schema identifier of the same document. |
 | Item proof | `https://evidencemesh.io/schemas/item-proof/v1` (§14) | Any field added, removed or re-typed in `evidence.ItemProof`, a new tree, or a change to the leaf or audit-path rules. The proof is unsigned; it carries signed files and is verified against them. |
 | Rule set | `rs-1.6.0` for new packs (+ `ruleCatalogueHash`); released: `rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0`, `rs-1.5.0`, `rs-1.6.0` | Any change in rule behaviour, verdict policy, catalogue text or result content. `rs-1.1.0` added the `SEED_INCOMPLETE` verdict; `rs-1.2.0` added its settle-window and stability re-read conditions; `rs-1.3.0` added the findings' evidence links; `rs-1.4.0` added documented listing caps (`plan.limitations[].beyondListingPosition`); `rs-1.5.0` added dual official-path reconciliation (`plan.pathB`) and the rules XPATH-001 and XPATH-002; `rs-1.6.0` added `notObservable` for deleted items a provider does not show. The catalogue (and its hash) is unchanged from `rs-1.0.0` to `rs-1.4.0`; `rs-1.5.0` has its own, which `rs-1.6.0` keeps. |
+| Archive timestamp statement | `https://evidencemesh.io/schemas/archive-timestamp/v1` (§15), `hashAlgorithm` `SHA-256` | Any field added, removed or re-typed in `evidence.ArchiveTimestamp`, or a change to the pack digest or covered-token rules. A new `hashAlgorithm` value (algorithm migration, ADR-0022) needs a verifier release that knows it. |
 | Acceptance criteria | `ac-1.1.0` for new plans (`evidence.CriteriaVersion`, §5.1, §6.2); released: `ac-1.0.0`, `ac-1.1.0` | Any change to how criteria are derived or assessed. Independent of the rule set: adding criteria changed no rule set, result or verdict. `ac-1.1.0` adds the cross-path criteria of dual-path plans (§5.1 step 3). |
 | Requirement profile | `https://evidencemesh.io/schemas/requirement-profile/v1` (§5.1) | Any field added, removed or re-typed in `evidence.RequirementProfile`. |
 | Fixture language | `apiVersion: evidencemesh.io/v1` | Breaking change to the fixture format. |
@@ -745,6 +752,10 @@ Still by design: V07 allows equal timestamps; with one-second TSA resolution, pl
 Rules:
 
 1. A published pack is **immutable**. Nothing in it is ever rewritten; corrections are new runs.
+   The one exception is additive: a renewal (§15) adds the next `archive-timestamps/NNNN.json` and
+   `.tsr`, and nothing in that directory is rewritten either. The plan, manifest and period index
+   schemas are unchanged by renewals; a verifier that predates §15 fails a renewed pack at V13 (or
+   P09) instead of accepting it.
 2. Adding, removing or renaming a JSON field in a signed document is a **breaking change** for
    byte-level verification, because canonical bytes change. It requires a new schema identifier
    and payload-type version.
@@ -851,7 +862,9 @@ Rules:
    signatures and hashes are computed over exact bytes, so an unknown field cannot be added to a
    signed payload without breaking V02/V03/V08.
 6. Algorithms are fixed for v1: SHA-256, Ed25519 (pure), RFC 8785 profile, RFC 6962 tree, RFC 3161
-   with SHA-256 imprint. Algorithm migration and re-timestamping are planned (NFR-LTV-02).
+   with SHA-256 imprint. Re-timestamping is built (§15, ADR-0022): a renewal preserves a pack
+   across a TSA certificate's expiry or a TSA algorithm's weakening. Migration away from SHA-256
+   is planned as a new `hashAlgorithm` for renewals (ADR-0022 decision 6), not built.
 
 ---
 
@@ -871,8 +884,9 @@ Rules:
 | FR-EVD-13 per-item inclusion proofs (`emverify --item`) | Built (§14): proofs are exported **on request** with `emctl proof` for any item of any v1 pack and checked with `emverify --proof FILE [--item KEY]`. Packs do not ship pre-computed proofs: a proof is computed from the pack on request (about 19 KB for one message of the 209-item demo mail run, most of it the signed plan and manifest), so the "evidence types selected by the user" become a per-request choice of item and tree. |
 | FR-EVD-03 explicit acceptance criteria per assertion | Built (§5.1, §6.2, V20): criteria derived from the fixture and the rule catalogue (thresholds 0 = 100%, with the purpose-built note) and optionally a customer requirement profile, pre-registered in the signed plan, assessed met / not met in the manifest. Criteria are fixed after seeding like the rest of the plan (see FR-EVD-02 above); timestamp precision (the PRD example "at ≥ s precision") is part of each timestamp field's criterion ("without loss of timestamp precision", rule TIME-002), not a separate minimum precision. |
 | F-REC-04 / FR-REC-05 dual official-path recipes (e.g. Graph vs Purview export; Slack Web API vs workspace export; Drive API vs Vault) | Built in the pack format, engine and verifier (`plan.pathB`, rule set `rs-1.5.0`, ADR-0017) for paths this repository can drive: the simulator's `list` and `export`, and Gmail's `list` (`format=full`) and `list-raw` (`format=raw`) against the contract fake (live agreement UNVERIFIED). **Not built:** Purview eDiscovery export, Google Vault export and Slack workspace export paths, which need E5 / Vault licences or a workspace export grant on real tenants (GAP_AUDIT §5); per-path listing caps (a dual-path plan carries none). |
+| F-EVD-13 / NFR-LTV-02 long-term archive and re-timestamping | Built (§15, ADR-0022): `emctl archive renew` adds an RFC 3161 archive timestamp over the pack digest and every earlier token; V21 / P12 check the chain. **Not built:** a second `hashAlgorithm` for migrating away from SHA-256; revocation checking of TSA certificates; redundant parallel chains; export as an RFC 4998 or RFC 6283 evidence record. |
 | ADR-0004 `result_hash` | Implemented as `resultHash` (camelCase). |
-| `docs/methodology/VERIFYING_EVIDENCE.md` (referenced by `manifest.verification`, `VERIFY.md`, code comments) | Written (V01–V20, period packs P01–P09). |
+| `docs/methodology/VERIFYING_EVIDENCE.md` (referenced by `manifest.verification`, `VERIFY.md`, code comments) | Written (V01–V21, period packs P01–P12). |
 | Demo recipe `evidenceType` | Set to the fixture set name (`sim-mail-core`) while `plan.evidenceType` is `mail`. |
 
 ---
@@ -894,10 +908,12 @@ A period pack bundles every run of a reporting period with the drift ledger. Bui
   keys/<keyid>.pub.pem publisher key(s), as in §2
   keys/history.jsonl   publisher key history, as in §2 (optional)
   tsa/tsa-root.pem     development TSA root, only when a development TSA was used
+  archive-timestamps/  renewals of the whole period pack (§15), only once renewed
   VERIFY.md            short human guide
 ```
 
-Any other file or directory fails P09.
+Any other file or directory fails P09. A run pack inside `runs/<runId>/` may itself carry
+`archive-timestamps/` if it was renewed before bundling; P08 then runs V21 on it.
 
 ### 12.2 Index (`bundle.json`)
 
@@ -931,7 +947,7 @@ KMS (ADR-0006).
 
 ### 12.4 Verification
 
-P01–P09 (and P10 with `--previous`), specified in `docs/methodology/VERIFYING_EVIDENCE.md` ("Period Validation Evidence
+P01–P09 (and P10 with `--previous`, P11 with `--heads`, P12 for a renewed period pack, §15), specified in `docs/methodology/VERIFYING_EVIDENCE.md` ("Period Validation Evidence
 Packs"), together with that section's limits.
 
 ### 12.5 Gap entries (FR-DRF-07, NFR-REL-01)
@@ -1119,3 +1135,50 @@ The proof **verifies** if and only if no check failed and I11 ran. Warnings (I02
 shown. Exit status of `emverify --proof`: `0` verified, `1` verification failed, `2` usage or I/O
 error. The Merkle code is tested against the 98 inclusion-proof probes of the transparency-dev
 reference implementation (`internal/merkle/testdata/`).
+
+---
+
+## 15. Archive timestamps (`archive-timestamps/`, ADR-0022)
+
+Long-term renewal of a sealed pack (PRD F-EVD-13, NFR-LTV-02). Built by `evidence.RenewArchive`
+(`emctl archive renew`), checked by `evidence.CheckArchiveChain` (V21 for a run pack, P12 for a
+period pack). The design follows the Evidence Record idea of RFC 4998 (§1.2, §5); it is not its
+ASN.1 syntax.
+
+### 15.1 Files
+
+Renewal *i* (from 1) adds `archive-timestamps/<i as 4 digits>.json` (the statement) and
+`.tsr` (its token). Numbers have no gaps; nothing else may be in the directory. Sealed files are
+never changed by a renewal.
+
+### 15.2 Statement (`NNNN.json`)
+
+Canonical JSON (§3) of `evidence.ArchiveTimestamp`:
+
+| Field | Meaning |
+|---|---|
+| `schema` | `https://evidencemesh.io/schemas/archive-timestamp/v1` |
+| `seq` | *i* |
+| `hashAlgorithm` | `SHA-256`, used for `packDigest`, the `coveredTokens` hashes and the token's imprint. Any other value fails with "not known to this verifier". |
+| `packDigest` | hex SHA-256 of the pack listing: for every regular file outside `archive-timestamps/`, the line `<hex SHA-256 of the file>  <path>` and a newline (two spaces; `path` relative and `/`-separated), lines sorted by path in byte order. The command below gives the same value. |
+| `packFiles` | number of lines in the listing |
+| `coveredTokens` | `[{path, sha256}]`: every `*.tsr` file outside `archive-timestamps/`, sorted by path (a run pack: `manifest.tsr`, `plan.tsr`; a period pack: `bundle.tsr` and every run's two tokens), followed by `archive-timestamps/0001.tsr` … `<i−1>.tsr`. |
+
+The pack digest with standard tools, run in the pack directory:
+
+```
+find . -type f ! -path './archive-timestamps/*' | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum | sha256sum
+```
+
+### 15.3 Token (`NNNN.tsr`)
+
+A DER RFC 3161 TimeStampToken (as §7) whose message imprint is SHA-256 of the statement file's
+bytes, with the TSA certificate embedded.
+
+### 15.4 Verification (V21, P12)
+
+The rules are listed in §9 (V21) and in `docs/methodology/VERIFYING_EVIDENCE.md` (V21). In
+short: each renewal covers the unchanged pack and exactly the earlier tokens, its token is valid
+at its time, and it was made while every timestamp it preserves was still valid (for renewal 1
+the sealed tokens, then each previous renewal: RFC 4998 §5.3 step 2). Not checked: revocation of
+TSA certificates and the suitability of algorithms at renewal time (ADR-0022).

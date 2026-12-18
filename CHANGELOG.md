@@ -5,6 +5,32 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Long-term archive and re-timestamping** (PRD F-EVD-13, NFR-LTV-02, ADR-0022). `emctl archive
+  renew PACK (--tsa-url URL | --dev-tsa DIR)` adds an RFC 3161 archive timestamp to a run pack or
+  period pack directory: `archive-timestamps/NNNN.json`, a canonical statement over the pack digest
+  (SHA-256 of the sorted `sha256sum` listing of every file) and every earlier timestamp token, and
+  `NNNN.tsr`, a token over it. Sealed files are never changed; the pack must verify first; a
+  renewal made after a timestamp it must preserve has expired is refused. `emctl archive status`
+  prints the chain and the renew-before date. The design follows the Evidence Record idea of
+  RFC 4998 (read 2026-12-18, with RFC 3161 §4, RFC 6283 and ETSI TS 119 512 V1.2.1), not its
+  ASN.1 syntax.
+  - New verifier checks, only for renewed packs: **V21** (run pack) and **P12** (period pack):
+    numbering, canonical statement, known schema and hash algorithm, pack digest, the exact
+    covered tokens, each renewal token chained to the supplied roots, time order, and that each
+    renewal was made while the timestamps it preserves were still valid (RFC 4998 §5.3).
+    `emverify` warns when the newest renewal's TSA certificate has expired. Packs without
+    renewals verify exactly as before; a verifier that predates this fails a renewed pack at V13
+    or P09 rather than accepting it. Specified in EVIDENCE_PACK_SPEC §15 and VERIFYING_EVIDENCE.
+  - Not checked: revocation of TSA certificates; whether an algorithm was weak at renewal time
+    (UNVERIFIED). Not built: a `hashAlgorithm` other than SHA-256 (migration), redundant chains,
+    export as an RFC 4998 / RFC 6283 evidence record.
+  - `LocalTSA` gets an explicit certificate validity window (`NewLocalTSAValidBetween`, for expiry
+    tests) and an RFC 3161 HTTP handler (`LocalTSA.ServeHTTP`) so tests exercise `HTTPTSA` without
+    a public TSA.
+- **Every released rule set verified through `emverify`** (PRD F-ENG-07, already built): a test
+  runs the binary's entry point on the committed pack of every released rule set (`rs-1.0.0` …
+  `rs-1.6.0`, plus the listing-cap and dual-path packs): each verifies, recomputed under its own
+  rule set, and each fails when a record, the verdict or a timestamp is changed.
 - **Windows file locks** (ADR-0014 addendum). `internal/filelock` now locks with `LockFileEx` /
   `UnlockFileEx` on Windows (exclusive; `Acquire` waits, `TryAcquire` uses
   `LOCKFILE_FAIL_IMMEDIATELY`), so `emctl schedule` (scheduler and `--worker` processes),
@@ -879,6 +905,7 @@ versioning: [SemVer](https://semver.org/).
 - CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.
 
 ### Fixed
+- EVIDENCE_PACK_SPEC §10 named `rs-1.5.0` as the rule set of new packs; it is `rs-1.6.0`.
 - Atom drift feed: entries had no `atom:content` and no alternate link, which RFC 4287 §4.1.1.1
   forbids; found by the W3C feed validator.
 - Report PDFs: stream `/Length` counted the end-of-line before `endstream` (veraPDF rule
