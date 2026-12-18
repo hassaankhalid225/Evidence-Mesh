@@ -5,6 +5,34 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Plan before seed and plan versioning** (ADR-0026; PRD FR-EVD-02; rule set `rs-1.8.0`, check
+  V23). The test plan is now pre-registered **before the first seed request**:
+  `preregistration.json` (signed, DSSE payload type `…pre-registration+json; version=1`, and RFC
+  3161 time-stamped in `preregistration.tsr`) fixes the fixture and seed-plan hashes, the expected
+  ground truth without provider-assigned values (`expectedGroundTruthSha256`), the recipe and any
+  second path, the rule set, limitations, verdict policy, criteria rules and seed verification.
+  `plan.json` becomes the seed record (`plan.seedRecord`) that binds the provider IDs to it.
+  - **V23 "Plan precedes seed"** checks the signature and token, recomputes the definition
+    hashes, the binding of seed record and seeded ground truth, `manifest.planVersion`, and the
+    order (pre-registration time ≤ first seed request ≤ end of seeding; ≤ the seed record's
+    time-stamp). A failure says `PLAN AFTER SEED`. The first seed request is the publisher's
+    clock (limits: METHODOLOGY §3e; OPEN_QUESTIONS 38–39).
+  - **Plan versions:** `planVersion {stream, version, definitionSha256, subjectSha256,
+    supersedes}`; `1.0.0` first, a changed subject the next MAJOR, a changed judgement the next
+    MINOR. The drift ledger enforces the supersedes chain on append and replay; a plan change is
+    a comparison boundary (counts and windows restart, confirmed goes back to suspected, events
+    carry `planChanged`); period packs list `planChanges` (P06) and P08 compares each run's plan
+    version with the ledger.
+  - `emctl seed`, `emctl demo` and `emctl schedule` pre-register first and print the plan version
+    and any plan change. The seed-then-plan flow (`emctl probe`, defect library) still seals
+    `rs-1.6.0` packs (`reconcile.SealingRuleSet`). Older packs verify unchanged.
+  - **API and web app:** the run detail gains `plan` (plan version, pre-registration time, first
+    seed request, V23 pass / fail / not-checked) and `planChanged`; drift events gain
+    `planChanged`. OpenAPI and `web/src/api/schema.d.ts` updated; the run page shows a Test plan
+    section.
+  - Committed test packs `internal/evidence/testdata/rulesets/rs-1.8.0/` (`pack/`,
+    `plan-change/`). Numbering: `rs-1.7.0` and V22 are taken by a parallel branch; `rs-1.8.0`
+    here is `rs-1.6.0` plus `PlanBeforeSeed` and becomes `rs-1.7.0` plus it at merge.
 - **Tamper-evident audit log** (ADR-0021; PRD F-ADM-05, FR-ADM-03, FR-ADM-05; provisional pending
   the founder's patent-attorney review before public launch). `emserver` records every request
   (refused ones included: 401, 403, 400, 404/405, 429, the Host check), sign-in, sign-in start and

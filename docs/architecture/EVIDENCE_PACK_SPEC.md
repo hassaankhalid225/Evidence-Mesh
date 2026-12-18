@@ -37,6 +37,9 @@ these files and nothing else (enforced by `unexpectedFiles` in `verify.go`, chec
 
 ```
 <pack>/
+├── preregistration.json      FilePreRegistration           OPTIONAL (rs-1.8.0+): canonical pre-registration payload (§5.2)
+├── preregistration.dsse.json FilePreRegistrationEnvelope   OPTIONAL (rs-1.8.0+): DSSE envelope over it
+├── preregistration.tsr       FilePreRegistrationTimestamp  OPTIONAL (rs-1.8.0+): RFC 3161 token for its signature
 ├── plan.json                 FilePlan             canonical plan payload (readable copy)
 ├── plan.dsse.json            FilePlanEnvelope     DSSE envelope over the plan
 ├── plan.tsr                  FilePlanTimestamp    RFC 3161 TimeStampToken (DER) for the plan signature
@@ -60,7 +63,11 @@ these files and nothing else (enforced by `unexpectedFiles` in `verify.go`, chec
 Rules:
 
 - `plan.json` MUST be byte-identical to the payload inside `plan.dsse.json`; the same holds for
-  `manifest.json` and `manifest.dsse.json` (check V15).
+  `manifest.json` and `manifest.dsse.json` (check V15), and for `preregistration.json` and
+  `preregistration.dsse.json` (check V23).
+- The three `preregistration.*` files are present together, and only in packs sealed under a rule
+  set with plan-before-seed (`rs-1.8.0` and later; ADR-0026, check V23). Under an older rule set
+  their presence fails V10.
 - Every file under `captures/` MUST be at `captures/<first two hex chars>/<64 hex chars>`, and its
   SHA-256 MUST equal its file name (`capture.Dir`, check V13).
 - Every file under `keys/` other than `history.jsonl` MUST be named `<KeyID>.pub.pem` for the key
@@ -126,6 +133,7 @@ are signed.
 | `PayloadTypePlan` | `application/vnd.evidencemesh.test-plan+json; version=1` |
 | `PayloadTypeManifest` | `application/vnd.evidencemesh.run-manifest+json; version=1` |
 | `PayloadTypeDigestStatement` | `application/vnd.evidencemesh.digest-statement+json; version=1` (§4.4) |
+| `PayloadTypePreRegistration` | `application/vnd.evidencemesh.pre-registration+json; version=1` (§5.2, `rs-1.8.0`+) |
 
 ### 4.2 Pre-Authentication Encoding (PAE)
 
@@ -185,7 +193,11 @@ still covers the first signature's bytes (§7). Key-history events are always in
 ## 5. The Plan (`plan.json`)
 
 Go type `evidence.Plan`, schema identifier `https://evidencemesh.io/schemas/test-plan/v1`.
-Built by `evidence.BuildPlan` after seeding and committed by `Writer.CommitPlan` before collection.
+Built after seeding and committed by `Writer.CommitPlan` before collection. Under `rs-1.8.0` and
+later it is the **seed record** of a pre-registration signed before seeding (§5.2;
+`evidence.BuildSeededPlan`, field `seedRecord`); packs sealed without a pre-registration
+(`evidence.BuildPlan`) use the newest rule set without plan-before-seed
+(`reconcile.SealingRuleSet(false)`, `rs-1.6.0`).
 
 | JSON field | Type | Meaning |
 |---|---|---|
@@ -200,7 +212,7 @@ Built by `evidence.BuildPlan` after seeding and committed by `Writer.CommitPlan`
 | `groundTruthItems` | integer | Number of top-level ground-truth items. |
 | `groundTruthSha256` | string (hex) | SHA-256 of JCS(ground truth) at plan time. Covers items **and** catalogue, seed log and container IDs. |
 | `recipe` | object `Recipe` | The collection method under test. See below. |
-| `ruleSet` | string | Rule-set version the results are computed under: a released rule set (§10). New packs use `rs-1.6.0` (`reconcile.RuleSetVersion`). |
+| `ruleSet` | string | Rule-set version the results are computed under: a released rule set (§10). New pre-registered packs use `rs-1.8.0` (`reconcile.RuleSetVersion`); packs built without a pre-registration use `rs-1.6.0`. |
 | `ruleCatalogueHash` | string (hex) | `RuleCatalogueHash()` (§8.3) of that rule set's catalogue. |
 | `limitations` | array of `Limitation` | Documented provider limitations that reclassify findings to class `expected`. Always an array (empty `[]` when none). Since `rs-1.4.0` it includes the listing caps the run's collector is subject to (`limits.CapLimitations`, PRD FR-ENG-04): one entry with `beyondListingPosition` per registry cap of behaviour `listing` whose provider, collection method and kind match the run. |
 | `engineVersion` | string | Build version of the engine (`internal/version.Version`; `dev` for unversioned builds). |
@@ -210,6 +222,7 @@ Built by `evidence.BuildPlan` after seeding and committed by `Writer.CommitPlan`
 | `seedSettle` | object `SeedSettle`, **optional** (`omitempty`, since `rs-1.2.0`) | Pre-registers the provider's settle window for seed verification (PRD FR-SEED-02): `{windowMillis, firstBackoffMillis, maxBackoffMillis, source}` (integers in milliseconds; `source` names the documentation the window comes from). Present when the provider declares one (`provider.SeedSettler`; simulator: `{2000, 100, 500, …}`). The read-back must record following exactly this window (`seedReadBack.settle`), or no seeded item counts as proven. |
 | `stabilityReRead` | string, **optional** (`omitempty`, since `rs-1.2.0`) | Pre-registers the stability re-read (PRD FR-SEED-05): `re-read-missed-by-provider-id` when the provider implements `provider.SeedVerifier`. When present, every item of a COMP-001 finding not covered by a limitation must be re-read after collection (`collection.stabilityReadBack`), or it counts as not proven and the verdict is `SEED_INCOMPLETE`. |
 | `pathB` | object `Recipe`, **optional** (`omitempty`, since `rs-1.5.0`; ADR-0017) | Pre-registers a second official path to the same evidence (PRD F-REC-04, FR-REC-05): a recipe with the same `provider`, `evidenceType`, `containers` (as a set) and `includeDeleted` as `recipe`, a different `method` and a different `name` (`provider.CheckPathPair`). Both paths are collected in the same run, each is reconciled against the same ground truth, and the two are compared with each other (rules XPATH-001, XPATH-002). A dual-path plan carries no listing-cap limitation (a limitation names no collection method). When present, `acceptanceCriteria` gains a sixth sentence, `evidence.DualPathAcceptance`. Absent in single-path plans. |
+| `seedRecord` | object `SeedRecord`, **optional** (`omitempty`, since `rs-1.8.0`; ADR-0026) | Binds this plan, and so the seeded ground truth with its provider IDs, to the pre-registration (§5.2): `{preRegistrationSha256` (SHA-256 of `preregistration.json`), `preRegistrationId`, `planVersion` (§5.3), `firstRequestAt` and `endedAt` (publisher's clock: the first seed request and the end of seeding, RFC 3339), `logEntries` (number of seed log entries)}`. Required under rule sets with plan-before-seed (V23); present under an older rule set it fails V10. |
 | `assertionCriteria` | object `AssertionCriteria`, **optional** (`omitempty`, criteria version `ac-1.0.0`, from 2026-12-16 `ac-1.1.0`; independent of the rule set) | Per-assertion acceptance criteria (PRD FR-EVD-03), pre-registered with the plan: one explicit criterion per assertion with its threshold, derived as in §5.1. Absent in plans built before criteria existed. The manifest records whether each is met (`criteriaAssessment`, §6.2; check V20). |
 
 ### 5.1 Per-assertion acceptance criteria (`assertionCriteria`)
@@ -319,6 +332,58 @@ V07, V08). They are derived after seeding, from the seeded ground truth, like th
 
 ---
 
+### 5.2 Pre-registration (`preregistration.json`, `rs-1.8.0`+, ADR-0026)
+
+Go type `evidence.PreRegistration`, schema identifier
+`https://evidencemesh.io/schemas/pre-registration/v1`, payload type
+`application/vnd.evidencemesh.pre-registration+json; version=1`. Built by
+`evidence.BuildPreRegistration` and written by `Writer.PreRegister` (DSSE envelope signed by the
+key that later signs the plan, and an RFC 3161 token over the signature) **before the first seed
+request**. The seeder (`campaign.PreRegistered.Seed`) waits until its clock has passed the token's
+time (at most 10 s) before seeding.
+
+| JSON field | Type | Meaning |
+|---|---|---|
+| `schema` | string | Always `https://evidencemesh.io/schemas/pre-registration/v1`. |
+| `preRegistrationId` | string | `prereg_` + 32 hex chars from a CSPRNG. |
+| `createdAt` | string | Wall-clock time, self-asserted; the trusted time is `preregistration.tsr`. |
+| `planVersion` | object `PlanVersion` | §5.3. |
+| `definition` | object | `{subject, judgement}`: what defines the test. Its SHA-256 (JCS) is `planVersion.definitionSha256`. |
+| `definition.subject` | object | What is tested: `provider`, `evidenceType`, `fixture` (`FixtureRef`), `seedPlanSha256` (SHA-256 of JCS of the expanded fixture's ordered seed steps), `seedSteps`, `catalogueSha256` (SHA-256 of JCS of the provider catalogue), `expectedItems`, `expectedGroundTruthSha256` (below), `recipe`, `pathB` (optional). Its SHA-256 is `planVersion.subjectSha256`. |
+| `definition.judgement` | object | How results are judged: `ruleSet`, `ruleCatalogueHash`, `limitations`, `acceptanceCriteria` (verdict policy), `criteriaVersion`, `requirementProfile` (optional), `seedVerification`, `seedSettle`, `stabilityReRead` (as in §5). |
+| `baselineSchema` | array of string, optional | As in §5; a reference for MEAN-003, **not** part of the definition. |
+| `engineVersion` | string | Build version of the engine. |
+
+`expectedGroundTruthSha256` is SHA-256 of JCS of the list of each expected item's **expectation**,
+sorted by key then marker: the item with everything removed that seeding assigns, namely
+`providerId`, `rawRef`, `position`, and every field the catalogue marks `captured` or does not
+declare (`evidence.ExpectedGroundTruthSHA256`). It is computed from the expanded fixture before
+seeding and recomputed by V23 from the seeded ground truth.
+
+`plan.json` (§5) is the pack's seed record: V23 requires that it names this pre-registration
+(`seedRecord`) and that `provider`, `evidenceType`, `fixture`, `recipe`, `pathB`, `ruleSet`,
+`ruleCatalogueHash`, `limitations`, `acceptanceCriteria`, `seedVerification`, `seedSettle`,
+`stabilityReRead`, `baselineSchema` and `assertionCriteria.version` / `.profile` equal the
+pre-registered values.
+
+### 5.3 Plan versions (`PlanVersion`, ADR-0026)
+
+| JSON field | Type | Meaning |
+|---|---|---|
+| `stream` | string | `provider/evidenceType/fixture/recipe`: the drift-ledger stream (`evidence.StreamID`). |
+| `version` | string | Semantic version `MAJOR.MINOR.PATCH`. `1.0.0` for a stream's first plan; a changed subject is the next MAJOR, a changed judgement alone the next MINOR; PATCH is reserved and stays `0`. |
+| `definitionSha256` | string (hex) | SHA-256 of JCS(`definition`). |
+| `subjectSha256` | string (hex) | SHA-256 of JCS(`definition.subject`). |
+| `supersedes` | string (hex), optional | `definitionSha256` of the version this one replaces; absent for `1.0.0`. |
+
+The same definition keeps the same version record; a changed definition never reuses a version.
+The drift ledger enforces the chain per stream on every append and replay
+(`evidence.CheckPlanSuccession`): the same definition with the identical record, or a new
+definition that supersedes the stream's last recorded plan with its exact next MAJOR or MINOR.
+`manifest.planVersion` (§6) and each observation's `plan` in the ledger carry the record. A plan
+change is a comparison boundary for drift (ADR-0026): events of the run carry `planChanged`, and
+the period pack lists `planChanges` (§12.2).
+
 ## 6. The Manifest (`manifest.json`)
 
 Go type `evidence.Manifest`, schema identifier `https://evidencemesh.io/schemas/run-manifest/v1`.
@@ -349,6 +414,7 @@ Written by `Writer.Seal` after collection and reconciliation.
 | `verification` | string | `evidence.VerificationText`: how to verify. |
 | `wording` | string | `evidence.WordingText`: "Objective test results for use in the recipient's own method validation or verification. This is not a statement that any method is valid, and it makes no claim about admissibility." |
 | `pathB` | object `PathBRecord`, **optional** (`omitempty`, since `rs-1.5.0`) | Present exactly when `plan.pathB` is: `{recipe, collectionRoot, collectionItems, requests}`, the second path's recipe (`collection.json` → `pathB.recipe`, equal to `plan.pathB`, V09), `ItemsRoot(pathB.items)` (§8.1), the number of its top-level items and of its request rows (V12). `collectionSha256` covers it too, since path B's collection is inside `collection.json`. Top-level `counts` and `evidence` describe path A (`counts.requests` too: path B's are `pathB.requests`), except `counts.captures` and `evidence.capturesRoot`, which cover the whole pack. |
+| `planVersion` | object `PlanVersion`, **optional** (`omitempty`, since `rs-1.8.0`; ADR-0026) | The pre-registered plan version (§5.3), copied from `plan.seedRecord.planVersion`; V23 requires it to equal the pre-registration's. The drift ledger records it with the run, and a period pack's P08 requires it to equal the ledger's record. Present under an older rule set it fails V10. |
 | `criteriaAssessment` | object `CriteriaAssessment`, **optional** (`omitempty`) | Criterion-by-criterion assessment of compliance with `plan.assertionCriteria` (§6.2). Present exactly when the plan has criteria. Outside `results`, so it changes neither `resultHash` nor the verdict. |
 
 `versions`:
@@ -583,7 +649,7 @@ a customer profile with a higher threshold can make `all-met` coincide with WARN
 
 ---
 
-## 7. Trusted timestamps (`plan.tsr`, `manifest.tsr`)
+## 7. Trusted timestamps (`plan.tsr`, `manifest.tsr`, `preregistration.tsr`)
 
 Each `.tsr` file is a DER-encoded RFC 3161 `TimeStampToken` (CMS SignedData), **not** a full
 `TimeStampResp`.
@@ -699,7 +765,7 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V07 | Plan registered before results | Plan token time is **not after** manifest token time (equal times pass). |
 | V08 | Manifest references this plan | `SHA-256(plan payload) == manifest.planPayloadSha256`. |
 | V09 | Method unchanged since plan | `plan.fixture == manifest.fixture`, `plan.groundTruthRoot == manifest.groundTruthRoot`, `plan.groundTruthSha256 == manifest.groundTruthSha256`, `plan.recipe` deep-equals `manifest.recipe`, `plan.ruleSet == manifest.versions.ruleSet`; in a dual-path run `plan.pathB` and `manifest.pathB` are both present and `plan.pathB` deep-equals `manifest.pathB.recipe`. |
-| V10 | Rule set released and known to this verifier | `plan.ruleSet` is a released rule set the verifier has (`reconcile.LookupRuleSet`; else FAIL with the reason: newer than this verifier, or not a released rule set); `plan.ruleCatalogueHash` equals that rule set's frozen catalogue hash; the shown verdict is one the rule set can give; `results.ruleSet == plan.ruleSet`; under a rule set without seed verification there is no `plan.seedVerification`, `results.seedCheck` or `collection.seedReadBack`; under a rule set without listing caps (before `rs-1.4.0`) no `plan.limitations` entry has `beyondListingPosition` or `accessDate`; and no entry has a negative `beyondListingPosition`, or a listing cap with a rule other than `COMP-001` or a field; under a rule set without dual-path reconciliation (before `rs-1.5.0`) there is no `plan.pathB`, `manifest.pathB`, `collection.json` → `pathB`, `results.paths`, `results.crossPath` or finding `path`; under `rs-1.5.0` these are all present or all absent (findings: a `path` on every non-XPATH finding exactly when the run is dual-path), path B is a comparable path (`provider.CheckPathPair`), a dual-path plan has no listing cap, path B's collection has no seed read-back, stability re-read or nested `pathB`, and every `path` is `A` or `B` (none on an XPATH finding); under a rule set without `DeletedNotObservable` (before `rs-1.6.0`) neither `results.seedCheck` nor `results.stabilityCheck` has `notObservable`. |
+| V10 | Rule set released and known to this verifier | `plan.ruleSet` is a released rule set the verifier has (`reconcile.LookupRuleSet`; else FAIL with the reason: newer than this verifier, or not a released rule set); `plan.ruleCatalogueHash` equals that rule set's frozen catalogue hash; the shown verdict is one the rule set can give; `results.ruleSet == plan.ruleSet`; under a rule set without seed verification there is no `plan.seedVerification`, `results.seedCheck` or `collection.seedReadBack`; under a rule set without listing caps (before `rs-1.4.0`) no `plan.limitations` entry has `beyondListingPosition` or `accessDate`; and no entry has a negative `beyondListingPosition`, or a listing cap with a rule other than `COMP-001` or a field; under a rule set without dual-path reconciliation (before `rs-1.5.0`) there is no `plan.pathB`, `manifest.pathB`, `collection.json` → `pathB`, `results.paths`, `results.crossPath` or finding `path`; under a rule set without plan-before-seed (before `rs-1.8.0`) there are no `preregistration.*` files, no `plan.seedRecord` and no `manifest.planVersion`; under `rs-1.5.0` these are all present or all absent (findings: a `path` on every non-XPATH finding exactly when the run is dual-path), path B is a comparable path (`provider.CheckPathPair`), a dual-path plan has no listing cap, path B's collection has no seed read-back, stability re-read or nested `pathB`, and every `path` is `A` or `B` (none on an XPATH finding); under a rule set without `DeletedNotObservable` (before `rs-1.6.0`) neither `results.seedCheck` nor `results.stabilityCheck` has `notObservable`. |
 | V11 | Ground truth integrity | File parses as JSON (else FAIL); `SHA-256(ground-truth.json) == manifest.groundTruthSha256`, `ItemsRoot == manifest.groundTruthRoot`, number of items `== plan.groundTruthItems`, file is canonical. |
 | V12 | Collection integrity | File parses as JSON (else FAIL); `SHA-256(collection.json) == evidence.collectionSha256`, `ItemsRoot == evidence.collectionRoot`, number of items `== evidence.collectionItems`, file is canonical; in a dual-path run `collection.json` → `pathB` and `manifest.pathB` are both present, `ItemsRoot(pathB.items) == manifest.pathB.collectionRoot`, the number of its items `== manifest.pathB.collectionItems`, of its request rows `== manifest.pathB.requests`, and `pathB.recipe` deep-equals `manifest.pathB.recipe`. |
 | V13 | Raw captures integrity | Every capture file is named by 64 lowercase hex characters under its two-character shard and hashes to its name; every referenced digest is present; no files outside the §2 layout; `CapturesRoot == evidence.capturesRoot`; file count `== evidence.captureCount`. |
@@ -710,6 +776,7 @@ of `emverify`: `0` verified, `1` verification failed, `2` usage or I/O error. It
 | V18 | Finding evidence links resolve | Rule set `rs-1.3.0` and later (earlier packs: passes as "not applicable"; V10 rejects links in them). For every finding in `manifest.results.findings`: `category` equals the verifier's catalogue category of `rule`; every `requests` entry is the `seq` of a row in `collection.json` → `telemetry.requests` (for a finding with `path` `B`: `collection.json` → `pathB` → `telemetry.requests`), and that row's `captureRef` (if any) is a capture in the pack; `rawRef` (if any) is a capture in the pack (PRD FR-ENG-06, NFR-AUD-01). V14 already binds the links to the recomputation; V18 states, finding by finding, that each link resolves inside the pack. |
 | V19 | Scope manifest and SCOPE_EXCESS warnings | No `configuration.scopes`: passes as "not recorded". Otherwise the manifest is well formed (`ScopeManifest.Validate`), `granted` is in canonical order (known roles, each once, scopes sorted and unique) and `warnings` equals `provider.CheckScopes(manifest, granted)`. A consistent record with a `SCOPE_EXCESS` passes **with a warning** naming the role and the extra scopes (PRD FR-SEED-04: "the pack shows it"); it does not affect the verdict. The record itself is bound by the manifest signature (V03, V15) and the `scopes` fingerprint component (V16). |
 | V20 | Acceptance criteria assessed | Neither `plan.assertionCriteria` nor `manifest.criteriaAssessment` present: passes as "not applicable" (packs sealed before criteria existed). Exactly one present: FAIL. Both: the criteria are well formed for the pack's rule set (known `version`, the purpose-built note, unique non-empty IDs, rules in the catalogue, `maxFindings` ≥ 0, `purposeBuilt` ⇔ `maxFindings` = 0, `population` with `unit`), and the canonical JSON of `AssessCriteria` over the criteria and the V14-recomputed results equals that of `manifest.criteriaAssessment` (§6.2; PRD FR-EVD-03). Not run when V14 could not recompute. |
+| V23 | Plan precedes seed | Only under rule sets with plan-before-seed (`rs-1.8.0` and later; ADR-0026); absent otherwise. `preregistration.json`, `.dsse.json` and `.tsr` are present; the envelope (type `…pre-registration…`) is signed by the key that signed the plan and its payload is canonical and equals `preregistration.json`; `preregistration.tsr` verifies (§7) against its signature; the schema is known; `planVersion` is valid, its `definitionSha256`, `subjectSha256` and `stream` are recomputed from `definition`; `plan.seedRecord` names this pre-registration (payload SHA-256, ID, plan version) and its `logEntries` equals the ground truth's seed log length; the plan's method and judgement fields equal the pre-registered ones (§5.2); the seeded ground truth matches the subject (fixture hashes, `catalogueSha256`, `expectedItems`, `expectedGroundTruthSha256`); `manifest.planVersion` equals the pre-registered version; and the **order**: pre-registration token time ≤ `seedRecord.firstRequestAt` ≤ `seedRecord.endedAt`, and pre-registration token time ≤ `plan.tsr` time. A failed order check says `PLAN AFTER SEED`. `firstRequestAt` is the publisher's clock (see METHODOLOGY). |
 | V21 | Archive timestamp chain (long-term renewal) | Only for a pack with `archive-timestamps/` (§15; ADR-0022); absent otherwise. Every renewal checks: numbering and pairing, canonical statement with the known schema and `hashAlgorithm` `SHA-256`, `packDigest`/`packFiles` recomputed, `coveredTokens` exactly the earlier tokens, a valid RFC 3161 token over SHA-256(statement) chained to the TSA roots at its time, a time not before the tokens it covers, and every timestamp it preserves still valid at its time. Warns when the roots are not independently supplied, and (with a verification time) when the newest renewal's TSA certificate has expired. |
 
 Re-implementers SHOULD follow the order above. The step-by-step guide is
@@ -741,7 +808,8 @@ Still by design: V07 allows equal timestamps; with one-second TSA resolution, pl
 | Manifest schema | `https://evidencemesh.io/schemas/run-manifest/v1` | Any field added, removed or re-typed in `evidence.Manifest` or the types it embeds. |
 | DSSE payload types | `…; version=1` | Bumped together with the schema identifier of the same document. |
 | Item proof | `https://evidencemesh.io/schemas/item-proof/v1` (§14) | Any field added, removed or re-typed in `evidence.ItemProof`, a new tree, or a change to the leaf or audit-path rules. The proof is unsigned; it carries signed files and is verified against them. |
-| Rule set | `rs-1.6.0` for new packs (+ `ruleCatalogueHash`); released: `rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0`, `rs-1.5.0`, `rs-1.6.0` | Any change in rule behaviour, verdict policy, catalogue text or result content. `rs-1.1.0` added the `SEED_INCOMPLETE` verdict; `rs-1.2.0` added its settle-window and stability re-read conditions; `rs-1.3.0` added the findings' evidence links; `rs-1.4.0` added documented listing caps (`plan.limitations[].beyondListingPosition`); `rs-1.5.0` added dual official-path reconciliation (`plan.pathB`) and the rules XPATH-001 and XPATH-002; `rs-1.6.0` added `notObservable` for deleted items a provider does not show. The catalogue (and its hash) is unchanged from `rs-1.0.0` to `rs-1.4.0`; `rs-1.5.0` has its own, which `rs-1.6.0` keeps. |
+| Pre-registration schema | `https://evidencemesh.io/schemas/pre-registration/v1` (§5.2, ADR-0026) | Any field added, removed or re-typed in `evidence.PreRegistration`, its definition or `PlanVersion`, or a change to the expected-ground-truth commitment. |
+| Rule set | `rs-1.8.0` for new pre-registered packs, `rs-1.6.0` for packs built without a pre-registration (+ `ruleCatalogueHash`); released: `rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0`, `rs-1.5.0`, `rs-1.6.0`, `rs-1.8.0` (`rs-1.7.0` is taken by a parallel branch; renumbered at merge) | Any change in rule behaviour, verdict policy, catalogue text or result content. `rs-1.1.0` added the `SEED_INCOMPLETE` verdict; `rs-1.2.0` added its settle-window and stability re-read conditions; `rs-1.3.0` added the findings' evidence links; `rs-1.4.0` added documented listing caps (`plan.limitations[].beyondListingPosition`); `rs-1.5.0` added dual official-path reconciliation (`plan.pathB`) and the rules XPATH-001 and XPATH-002; `rs-1.6.0` added `notObservable` for deleted items a provider does not show; `rs-1.8.0` added the plan pre-registered before seeding (V23). The catalogue (and its hash) is unchanged from `rs-1.0.0` to `rs-1.4.0`; `rs-1.5.0` has its own, which `rs-1.6.0` and `rs-1.8.0` keep. |
 | Archive timestamp statement | `https://evidencemesh.io/schemas/archive-timestamp/v1` (§15), `hashAlgorithm` `SHA-256` | Any field added, removed or re-typed in `evidence.ArchiveTimestamp`, or a change to the pack digest or covered-token rules. A new `hashAlgorithm` value (algorithm migration, ADR-0022) needs a verifier release that knows it. |
 | Acceptance criteria | `ac-1.1.0` for new plans (`evidence.CriteriaVersion`, §5.1, §6.2); released: `ac-1.0.0`, `ac-1.1.0` | Any change to how criteria are derived or assessed. Independent of the rule set: adding criteria changed no rule set, result or verdict. `ac-1.1.0` adds the cross-path criteria of dual-path plans (§5.1 step 3). |
 | Requirement profile | `https://evidencemesh.io/schemas/requirement-profile/v1` (§5.1) | Any field added, removed or re-typed in `evidence.RequirementProfile`. |
@@ -773,9 +841,10 @@ Rules:
    `results.crossPath`, `results.findings[].path` and the optional `pathB` fingerprint component
    for dual-path runs, rule set `rs-1.5.0`; `results.seedCheck.notObservable` and
    `results.stabilityCheck.notObservable` for deleted items a provider does not show, rule set
-   `rs-1.6.0`; `plan.assertionCriteria` and `manifest.criteriaAssessment` for per-assertion
+   `rs-1.6.0`; `preregistration.*`, `plan.seedRecord` and `manifest.planVersion` for the plan
+   pre-registered before seeding, rule set `rs-1.8.0`; `plan.assertionCriteria` and `manifest.criteriaAssessment` for per-assertion
    acceptance criteria, checked by V20 and not tied to a rule set). A verifier that does not know these semantics is stopped by
-   V10 (it does not have rule set `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0`, `rs-1.5.0` or `rs-1.6.0`), not by the schema identifier.
+   V10 (it does not have rule set `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0`, `rs-1.5.0`, `rs-1.6.0` or `rs-1.8.0`), not by the schema identifier.
    `configuration.scopes` is not tied to a rule set, because it changes no result: a verifier
    that predates it does not hash the `scopes` component and so fails V16 on a pack that records
    scopes; it never accepts the pack silently. The same holds for `configuration.build` and
@@ -783,7 +852,8 @@ Rules:
    to results or verdicts, and an older verifier fails V16 on a pack that records them. The drift ledger
    (`ledger.jsonl`, §12.3) likewise gained optional `observation.tenantInstability`,
    `observation.stabilityVerified` and `events[].stabilityVerified` within its v1 format; entries
-   without them hash and replay exactly as before. The first published pack freezes v1; from then on rule 2 applies strictly.
+   without them hash and replay exactly as before; the same holds for `observation.plan`,
+   `events[].planChanged` and the tracker's `lastPlan` (ADR-0026). The first published pack freezes v1; from then on rule 2 applies strictly.
 3. A verifier MUST select its parsing rules by `schema` and `payloadType`, and MUST reject a type it
    does not know rather than guessing.
 4. **Rule-set compatibility.** To keep packs verifiable for decades (NFR-LTV-01), a verifier
@@ -792,7 +862,7 @@ Rules:
    one. The released rule sets are an append-only registry, `released` in
    `internal/reconcile/rulesets.go`: per rule set its ID, frozen catalogue and catalogue hash, the
    verdicts it can give, and switches for behaviour that differs between rule sets (today
-   `SeedCheck` from `rs-1.1.0`, `SettleWindow` and `StabilityReRead` from `rs-1.2.0`, `FindingTrace` from `rs-1.3.0`, `ListingCaps` from `rs-1.4.0`, `DualPath` from `rs-1.5.0`, `DeletedNotObservable` from `rs-1.6.0`). `emverify --rule-sets` lists them. A pack naming a rule set
+   `SeedCheck` from `rs-1.1.0`, `SettleWindow` and `StabilityReRead` from `rs-1.2.0`, `FindingTrace` from `rs-1.3.0`, `ListingCaps` from `rs-1.4.0`, `DualPath` from `rs-1.5.0`, `DeletedNotObservable` from `rs-1.6.0`, `PlanBeforeSeed` from `rs-1.8.0`). `emverify --rule-sets` lists them. A pack naming a rule set
    the verifier does not have fails V10 with the reason ("newer than this verifier": use a
    verifier release that lists it; or "not a released rule set") and V14 fails without a
    recomputation; such a pack never verifies. A pack whose contents contradict its rule set (for
@@ -808,25 +878,29 @@ Rules:
    | `rs-1.4.0` | same as `rs-1.0.0` | as `rs-1.1.0` | `rs-1.3.0` plus documented listing caps (PRD FR-ENG-04): a plan limitation with `beyondListingPosition` (§5, `Limitation`) classes the COMP-001 finding of an item beyond the cap as `expected` (no FAIL; listed, never dropped), never one before it; page-boundary analysis (COMP-005) leaves covered items out; limitation annotations cite `accessDate`. |
    | `rs-1.5.0` | 22 rules (adds XPATH-001, XPATH-002), `72b00a14…5f7a1` | as `rs-1.1.0` | `rs-1.4.0` plus dual official-path reconciliation (PRD F-REC-04, FR-REC-05; ADR-0017): with `plan.pathB`, path A and path B are each reconciled against the same ground truth (findings tagged `path`), then compared with each other (XPATH-001 presence, XPATH-002 values; `results.paths`, `results.crossPath`); the verdict is the worst of the two path verdicts and the cross-path verdict. A single-path run is computed exactly as under `rs-1.4.0`. |
    | `rs-1.6.0` | same as `rs-1.5.0` | as `rs-1.1.0` | `rs-1.5.0` plus seed verification of providers that do not show deleted items: a seeded item that is deleted and of a kind whose catalogue declares deleted items not visible (`deletedVisible: false`) is not required by the seed check or the stability check and is listed in `notObservable` instead of `missing`. Every other item is checked exactly as under `rs-1.5.0`. |
+   | `rs-1.8.0` | same as `rs-1.5.0` | as `rs-1.1.0` | `rs-1.6.0` plus the plan pre-registered before seeding (PRD FR-EVD-02; ADR-0026): the pack carries `preregistration.*` (§5.2), `plan.seedRecord` and `manifest.planVersion`, checked by V23. Results and verdicts are computed exactly as under `rs-1.6.0`. On this branch it follows `rs-1.6.0`; a parallel branch adds `rs-1.7.0`, and at merge this rule set becomes `rs-1.7.0` plus `PlanBeforeSeed`. |
 
    The behaviour of `rs-1.0.0` is that of the engine at commit `3f2f8cf`, the last whose builds
    sealed `rs-1.0.0` packs. Earlier development builds also labelled their packs `rs-1.0.0`
    while some rules were still being corrected (for example the page-size and listing-order
    fixes); no pack was published from them, and a pack from such a build may not recompute
-   identically. Committed test packs sealed by the `rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0`, `rs-1.5.0` and `rs-1.6.0` builds
+   identically. Committed test packs sealed by the `rs-1.0.0`, `rs-1.1.0`, `rs-1.2.0`, `rs-1.3.0`, `rs-1.4.0`, `rs-1.5.0`, `rs-1.6.0` and `rs-1.8.0` builds
    (`internal/evidence/testdata/rulesets/`) must keep verifying. Likewise `rs-1.1.0` is the
    behaviour at commit `c581c4f` and `rs-1.2.0` that at commit `3e66a31`; `rs-1.3.0` is introduced by
    commit `bff3872` and `rs-1.4.0` by commit `02db85c`, which also adds its test packs; `rs-1.5.0` is
    introduced by commit `65fc9c0`, and its test packs (sealed by a `make build` binary of commit
    `510c03c`) are added by commit `6a98370`; `rs-1.6.0` is introduced by commit `36d58ce`, and its
    test pack (sealed by a `make build` binary of that commit; a simulator run, so it shows no
-   `notObservable`, which the simulator's catalogue never produces) is added by commit `906fcd1`.
+   `notObservable`, which the simulator's catalogue never produces) is added by commit `906fcd1`;
+   `rs-1.8.0` is introduced by commit `939eaf7`, and its test packs (sealed by a `make build`
+   binary of that commit) are added by commit `03e3311`.
    A pack contradicting
    its rule set fails V10: for example a settle window, settle rounds or a stability re-read in
    an `rs-1.1.0` pack, a finding `category` or `requests` in an `rs-1.2.0` pack, a plan
    limitation with `beyondListingPosition` or `accessDate` in an `rs-1.3.0` pack, a
    `plan.pathB`, `results.paths` or finding `path` in an `rs-1.4.0` pack, or a
    `results.seedCheck.notObservable` or `results.stabilityCheck.notObservable` in an `rs-1.5.0`
+   pack, or `preregistration.json`, `plan.seedRecord` or `manifest.planVersion` in an `rs-1.6.0`
    pack.
 
    **Adding a rule set** (for example `rs-1.2.0`). Every step is local to the files named:
@@ -855,7 +929,11 @@ Rules:
       COMP-001 finding classed `expected` under the cap `sim-chat-listing-cap`;
       `rs-1.5.0/dual-path/`: `emctl demo --fixtures <dir holding only
       fixtures/sim/sim-files-core.yaml> --path-b export --drift export-drops-item`, FAIL with path
-      A PASS, path B FAIL and one XPATH-001 for each item the export path drops).
+      A PASS, path B FAIL and one XPATH-001 for each item the export path drops;
+      `rs-1.8.0/plan-change/`: the second of two `emctl demo --fixtures <dir holding only
+      fixtures/sim/sim-files-core.yaml> --store <store>` runs, the second with
+      `--requirement-profile <profile naming AC-COMP-001>`, PASS with plan `1.1.0` superseding the
+      first plan's definition).
    6. Update this table, the V10 table in `docs/methodology/VERIFYING_EVIDENCE.md`, the
       methodology version note and `CHANGELOG.md`.
 5. Unknown fields: the Go verifier ignores unknown JSON fields when decoding (`encoding/json`), but
@@ -872,7 +950,7 @@ Rules:
 
 | Requirement | Status in code |
 |---|---|
-| FR-EVD-02: plan produced **before seeding**; plan token time < run start | Plan is built **after seeding** (it commits to the seeded ground truth) and before collection. V07 compares plan time with the manifest time, not with collection start. |
+| FR-EVD-02: plan produced **before seeding**; plan token time < run start; a changed plan is a new plan version | Built under `rs-1.8.0` (ADR-0026, §5.2, §5.3, V23): the pre-registration is signed and time-stamped before the first seed request, `plan.json` is the seed record, and V23 checks the order and the binding. Plan versions (semver + `supersedes`) are chained per stream in the drift ledger. **Limits:** the first seed request time is the publisher's clock (corroboration by provider audit logs is OPEN_QUESTIONS 39); the legacy seed-then-plan flow (`campaign.Run`, used by `emctl probe` and the defect library) still seals `rs-1.6.0` packs without V23. |
 | FR-EVD-01 #10 known-limitations **registry version** | Limitations are embedded in the plan; no registry version. Listing-cap limitations are generated from the registry's cap entries (`limits.CapLimitations`) and carry the cap's ID as their own. |
 | FR-EVD-01 #16 retention/hold settings at **seed and collection** time | One operator-supplied `tenantSettings` map. |
 | FR-EVD-05/07 multi-run Validation Evidence Pack | Built: period pack (§12), `internal/bundle`, `emctl bundle`, `emverify` P01–P09, cross-pack continuity P10 (`--previous`). Daily published ledger heads planned. |
@@ -882,11 +960,11 @@ Rules:
 | FR-EVD-04 fingerprint with its own hash, build digests, scopes, SKU, region, TSA identity | Partial: `configurationFingerprint` (component hashes + overall hash, V16), `configuration`, `versions`, `tsa`; declared and granted scopes (`configuration.scopes`, component `scopes`, FR-SEED-04, V19); build digest and dependency modules (`configuration.build`, components `build` and `dependencies`) and TSA identity (`configuration.tsaIdentity`, component `tsa`), checked by V16. **Not built: tenant licence SKUs and tenant region**, which can only be read from live tenants (none exist yet); `tenantSettings` is operator-supplied text. No run-environment container image digest either (runs do not execute in an image yet). M365 granted permissions are not observed (the token response carries none; see `docs/providers/m365-mail.md` §3). |
 | FR-EVD-08 / ADR-0004: key ID checked against a **shipped key history** | Built: `keys/history.jsonl` (ADR-0007), check V17 (and P02 for period packs); `emverify --key-history` for an independently obtained copy. |
 | FR-EVD-13 per-item inclusion proofs (`emverify --item`) | Built (§14): proofs are exported **on request** with `emctl proof` for any item of any v1 pack and checked with `emverify --proof FILE [--item KEY]`. Packs do not ship pre-computed proofs: a proof is computed from the pack on request (about 19 KB for one message of the 209-item demo mail run, most of it the signed plan and manifest), so the "evidence types selected by the user" become a per-request choice of item and tree. |
-| FR-EVD-03 explicit acceptance criteria per assertion | Built (§5.1, §6.2, V20): criteria derived from the fixture and the rule catalogue (thresholds 0 = 100%, with the purpose-built note) and optionally a customer requirement profile, pre-registered in the signed plan, assessed met / not met in the manifest. Criteria are fixed after seeding like the rest of the plan (see FR-EVD-02 above); timestamp precision (the PRD example "at ≥ s precision") is part of each timestamp field's criterion ("without loss of timestamp precision", rule TIME-002), not a separate minimum precision. |
+| FR-EVD-03 explicit acceptance criteria per assertion | Built (§5.1, §6.2, V20): criteria derived from the fixture and the rule catalogue (thresholds 0 = 100%, with the purpose-built note) and optionally a customer requirement profile, pre-registered in the signed plan, assessed met / not met in the manifest. Under `rs-1.8.0` the criteria rules (version, requirement profile, verdict policy) are fixed before seeding in the pre-registration and the derived criteria after seeding in the seed record (see FR-EVD-02 above); under older rule sets they are fixed after seeding like the rest of the plan; timestamp precision (the PRD example "at ≥ s precision") is part of each timestamp field's criterion ("without loss of timestamp precision", rule TIME-002), not a separate minimum precision. |
 | F-REC-04 / FR-REC-05 dual official-path recipes (e.g. Graph vs Purview export; Slack Web API vs workspace export; Drive API vs Vault) | Built in the pack format, engine and verifier (`plan.pathB`, rule set `rs-1.5.0`, ADR-0017) for paths this repository can drive: the simulator's `list` and `export`, and Gmail's `list` (`format=full`) and `list-raw` (`format=raw`) against the contract fake (live agreement UNVERIFIED). **Not built:** Purview eDiscovery export, Google Vault export and Slack workspace export paths, which need E5 / Vault licences or a workspace export grant on real tenants (GAP_AUDIT §5); per-path listing caps (a dual-path plan carries none). |
 | F-EVD-13 / NFR-LTV-02 long-term archive and re-timestamping | Built (§15, ADR-0022): `emctl archive renew` adds an RFC 3161 archive timestamp over the pack digest and every earlier token; V21 / P12 check the chain. **Not built:** a second `hashAlgorithm` for migrating away from SHA-256; revocation checking of TSA certificates; redundant parallel chains; export as an RFC 4998 or RFC 6283 evidence record. |
 | ADR-0004 `result_hash` | Implemented as `resultHash` (camelCase). |
-| `docs/methodology/VERIFYING_EVIDENCE.md` (referenced by `manifest.verification`, `VERIFY.md`, code comments) | Written (V01–V21, period packs P01–P12). |
+| `docs/methodology/VERIFYING_EVIDENCE.md` (referenced by `manifest.verification`, `VERIFY.md`, code comments) | Written (V01–V21 and V23, period packs P01–P12). |
 | Demo recipe `evidenceType` | Set to the fixture set name (`sim-mail-core`) while `plan.evidenceType` is `mail`. |
 
 ---
@@ -926,11 +1004,12 @@ Payload type `application/vnd.evidencemesh.period-pack+json; version=1`; schema
 | `periodFrom`, `periodTo` | RFC 3339 UTC; a run is in the period when `periodFrom ≤ at ≤ periodTo` |
 | `streams` | Covered streams, sorted. Default: every stream in the ledger with a run at or before `periodTo` |
 | `ledger` | `{sha256, entries, headHash}` of `ledger.jsonl` |
-| `runs` | `[{runId, stream, at, verdict, manifestSha256}]` in ledger order; `at` = verified manifest time-stamp |
+| `runs` | `[{runId, stream, at, verdict, manifestSha256, plan?}]` in ledger order; `at` = verified manifest time-stamp; `plan` = the run's plan version (§5.3) when it records one, which P08 compares with the run pack's `manifest.planVersion` |
 | `summary` | Per stream: runs, PASS/WARN/FAIL/INCONCLUSIVE counts, first and last run, `gapSlots` (scheduled slots without a run, omitted when 0) |
 | `gaps` | `[{stream, recordedAt, from, to, slots, reason, detail}]`: the ledger's gap entries recorded in the period (§12.5), in ledger order; omitted when none |
 | `driftEvents` | Drift state transitions recorded by runs in the period |
 | `openIssuesAtPeriodEnd` | Drift issues open at `periodTo` (ledger replayed up to `periodTo`) |
+| `planChanges` | `[{stream, runId, at, from, to, supersedes?}]`: runs in the period whose plan version differs from that of the stream's previous run (gaps skipped; `""` = no plan version recorded), ledger order; omitted when none (ADR-0026). Drift is not compared across them as if the runs ran the same test. |
 | `wording` | Fixed scope statement (validation evidence, not a certification) |
 
 A stream is `provider/evidenceType/fixture/recipe` (`bundle.StreamOf`). Everything except

@@ -1,12 +1,12 @@
 # EvidenceMesh test methodology (v1)
 
-_Status: public, versioned with the rule set (`rs-1.6.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
+_Status: public, versioned with the rule set (`rs-1.8.0`: `rs-1.0.0` plus the SEED_INCOMPLETE
 verdict, its settle window, the stability re-read, evidence links on every finding, documented
 listing caps classed `expected` (§3c), dual official-path runs (§3d) with the two new rules
-XPATH-001 and XPATH-002, and deleted items a provider does not show listed as not observable by
-the seed check (§3a); scope manifests and `SCOPE_EXCESS` are configuration records outside the
-rule set). Last reviewed
-2026-12-16.
+XPATH-001 and XPATH-002, deleted items a provider does not show listed as not observable by
+the seed check (§3a), and the plan pre-registered before seeding (§3e); scope manifests and
+`SCOPE_EXCESS` are configuration records outside the rule set). Last reviewed
+2026-12-18.
 This is the document a quality manager, examiner, opposing expert or court-appointed reviewer
 reads to understand exactly what an EvidenceMesh test proves and what it does not._
 
@@ -30,18 +30,20 @@ close to any date on which you collected.
 ## 2. How one test works
 
 ```
-fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth, hashed)
-        │                                         │
-        └──seed via official API──▶ test tenant   │
-                                                  ▼
-            pre-registered test plan ──sign + RFC 3161 time-stamp──▶ (before collection)
+fixture (YAML, versioned)  ──expand──▶  expected dataset (expectations, hashed)
+                                                  │
+       pre-registration (test definition, plan version) ──sign + RFC 3161 time-stamp──▶ (before seeding)
+                                                  │
+        seed via official API ──▶ test tenant ──▶ seeded ground truth (provider IDs, hashed)
+                                                  │
+            seed record (plan.json) ──sign + RFC 3161 time-stamp──▶ (before collection)
                                                   │
          seed verification: read every seeded item back by ID, ──▶ SEED_INCOMPLETE if any is not
          re-reading within the pre-registered settle window          proven present as planted
                                                   │
          collect with the method under test ──▶ collected records + every raw response
                                                   │
-              deterministic reconciliation rules (rs-1.6.0) ──▶ findings + verdict
+              deterministic reconciliation rules (rs-1.8.0) ──▶ findings + verdict
                                                   │
          stability re-read: every item the collection missed ──▶ SEED_INCOMPLETE
          read back by ID again (absent = tenant instability)      if any is absent
@@ -67,11 +69,16 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
    provider's official documentation and tied to one role (PRD FR-REC-02). A request off the list,
    or on it for another role (for example a write from the collector), is refused before it is
    sent, and a static test fails the build if the source builds a path that is not on the list.
-3. **Pre-registration.** Before collection starts, a test plan is signed and time-stamped. It
-   fixes the expected dataset (Merkle root), the collection recipe, the rule set (with its hash),
-   the known limitations and the acceptance criteria. FSR Code 24.8.1 says acceptance criteria
-   "shall be established in advance". Nobody, including us, can change the expectations after
-   seeing the results without the change showing.
+3. **Pre-registration** (rule set `rs-1.8.0` and later; §3e). **Before the first seed request**,
+   the test definition is signed and time-stamped: the fixture and its seed plan, the expected
+   dataset without the values only the provider assigns, the collection recipe, the rule set
+   (with its hash), the known limitations, the verdict policy, the acceptance-criteria rules and
+   the plan version. After seeding, a **seed record** (`plan.json`) is signed and time-stamped
+   before collection; it fixes the seeded dataset (Merkle root, with provider IDs) and the
+   criteria derived from it, and names the pre-registration. FSR Code 24.8.1 says acceptance
+   criteria "shall be established in advance". Nobody, including us, can change the expectations
+   after seeing the seeding or the results without the change showing. (Under older rule sets
+   only the second document exists: the plan is fixed after seeding, before collection.)
 4. **Seed verification** (PRD FR-SEED-02). Before collection, every seeded item is read back by
    the provider ID recorded when it was planted, through a read path that is not the collector
    under test (§3a). Items not yet readable are read again, with backoff, until the provider's
@@ -428,6 +435,43 @@ each path but no disagreement.
 4. **Listing caps per path.** A dual-path plan registers no listing cap (a limitation names no
    collection method), so a dual-path run is not combined with a cap probe.
 
+## 3e. Plan before seed and plan versions: what they prove and what they do not
+
+From rule set `rs-1.8.0` (ADR-0026) the plan is pre-registered before any write to the tenant,
+and each stream's plan carries a version.
+
+**What it proves (check V23).**
+- The test definition existed before the time in its RFC 3161 token (RFC 3161 §1: a time-stamp
+  supports "proof that a datum existed before a particular time",
+  https://www.rfc-editor.org/rfc/rfc3161.txt, accessed 2026-12-18). The definition covers the
+  expected items (without provider IDs or server-assigned values), the seed plan, the recipe,
+  the rule set, the limitations, the verdict policy and the acceptance-criteria rules.
+- That time is not after the seed record's time-stamp, which was made after seeding ended.
+- The seeded dataset is the one the pre-registration expected, item by item (the
+  expected-ground-truth commitment), and the seed record changed nothing that the
+  pre-registration fixed.
+
+**What it does not prove.**
+- That no seed request was sent before the pre-registration. The time of the first seed request
+  is the publisher's own clock. A publisher could seed, discard the result and seed again; the
+  expectations would still be the pre-registered ones, so this cannot move the goalposts, but it
+  is not excluded cryptographically. Provider creation times in the raw seeding responses are
+  independent corroboration where the provider records them; using provider audit logs is an open
+  question (OPEN_QUESTIONS 39).
+- That the pre-registered criteria are adequate for your purpose, or that a pre-registration
+  made by the tool's publisher counts as your own "established in advance" for your accreditation
+  (OPEN_QUESTIONS 38). That judgement is yours.
+
+**Plan versions.** A stream's first plan is `1.0.0`. A changed subject (fixture, seed plan,
+expected items, recipe, second path) is the next MAJOR version; a changed judgement alone (rule
+set, limitations, criteria rules or requirement profile, seed verification) the next MINOR. Each
+new version names the definition it supersedes, and the drift ledger refuses a broken chain.
+FSR Code 24.3.7 says "If a method is amended during validation, then the validation is invalid"
+(quoted in `docs/research/01-standards-validation.md`, accessed 2026-12-15). So a plan change is a
+boundary for drift: confirmation counts restart, an issue confirmed under the old plan must be
+confirmed again under the new one, every drift event of that run is flagged with the change, and
+period packs list every plan change. Runs under different plans are never compared silently.
+
 ## 4. How we test the tester (error rates)
 
 A test that never fails proves nothing. We measure the detection ability of the engine itself,
@@ -506,7 +550,8 @@ Read these limits alongside any result:
 
 | Requirement | Where it is met |
 |---|---|
-| Acceptance criteria fixed in advance (FSR Code 24.8.1) | Signed, time-stamped plan (V05, V07), with one explicit criterion per assertion (`plan.assertionCriteria`) |
+| Acceptance criteria fixed in advance (FSR Code 24.8.1) | Signed, time-stamped plan (V05, V07), with one explicit criterion per assertion (`plan.assertionCriteria`); from `rs-1.8.0` the definition and criteria rules are pre-registered before seeding (V23, §3e) |
+| Method not amended during validation (FSR Code 24.3.7) | Plan versions with a supersedes chain; drift is not compared across a plan change (§3e) |
 | Assessment of compliance with acceptance criteria (FSR Code 24.3.8 h; PRD clause map FSR Code 24.12.2 i) | Manifest `criteriaAssessment`, met / not met per criterion, recomputed by V20; run report sections C and E |
 | Raw data available for inspection (FSR Code 24.12.1–24.12.2) | `captures/`, `ground-truth.json`, `collection.json` |
 | Specific configuration (FSR Code 97.4.10) | Manifest `configuration`, `versions`, `recipe` |
@@ -521,7 +566,8 @@ verdict gets a new rule-set version; a change to the rule catalogue text also ge
 rule-catalogue hash (`rs-1.1.0` and `rs-1.2.0` changed the verdict policy, `rs-1.3.0` the finding content and `rs-1.4.0` the
 classification under documented listing caps, not the catalogue, so they kept the `rs-1.0.0` hash;
 `rs-1.5.0` added the rules XPATH-001 and XPATH-002, so it has a new catalogue hash; `rs-1.6.0`
-changed only which seeded items the seed check requires, so it keeps the `rs-1.5.0` hash). Every released rule set stays in the verifier: a pack's results are recomputed
+changed only which seeded items the seed check requires, and `rs-1.8.0` only when the plan is
+fixed, so both keep the `rs-1.5.0` hash). Every released rule set stays in the verifier: a pack's results are recomputed
 under the rule set the pack names, never a newer one, so older packs remain verifiable
 (`emverify --rule-sets` lists the rule sets a verifier has; EVIDENCE_PACK_SPEC §10). A pack naming
 a rule set the verifier does not have fails verification with that reason; it never passes.
