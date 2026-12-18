@@ -1,8 +1,9 @@
 // FR-WEB-07 (part): the journeys the app has today, keyboard only (Tab, Enter, typing; no mouse).
-// UJ-1 overview -> UJ-2 drift detail and Change Event download; UJ-3 run filter and pack download;
-// UJ-4 pack preview. UJ-5 (alert subscriptions) and UJ-6 (admin) are not built yet.
+// UJ-1 overview -> UJ-2 drift detail and Change Event download; the main path Overview -> Runs ->
+// run detail -> drift issue -> raw provider JSON; UJ-3 run filter and pack download; UJ-4 pack
+// preview. UJ-5 (alert subscriptions) and UJ-6 (admin) are not built yet.
 import { expect, test } from "@playwright/test";
-import { pageReady, runDays, tabTo } from "./helpers";
+import { allRuns, MAIL, pageReady, runDays, tabTo } from "./helpers";
 
 test.describe("Keyboard-only journeys (FR-WEB-07)", () => {
   test.use({ locale: "en-US" }); // fixes the field order of <input type="date"> typed in UJ-4
@@ -19,6 +20,38 @@ test.describe("Keyboard-only journeys (FR-WEB-07)", () => {
     await tabTo(page, page.getByRole("link", { name: "Download Change Event (JSON)" }));
     const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
     expect(download.suggestedFilename()).toMatch(/\.json$/);
+  });
+
+  test("main path: Overview -> Runs -> run detail -> drift issue -> raw provider JSON", async ({ page, request }) => {
+    // The mail FAIL run that opened the mail drift issue (scripts/e2e.sh); run IDs are not fixed.
+    const [mailFail] = await allRuns(request, `verdict=FAIL&stream=${encodeURIComponent(MAIL)}`);
+    if (!mailFail) throw new Error("the e2e store has no failing mail run");
+    await page.goto("/");
+    await pageReady(page, "Overview");
+    // Runs, from the main navigation.
+    await tabTo(page, page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Runs", exact: true }));
+    await page.keyboard.press("Enter");
+    await pageReady(page, "Runs");
+    await expect(page.getByRole("heading", { level: 1, name: "Runs" })).toBeFocused();
+    const run = page.getByRole("region", { name: "Runs (table)" }).getByRole("link", { name: mailFail.runId, exact: true });
+    await expect(run).toBeVisible();
+    await tabTo(page, run);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/runs/${mailFail.runId}$`));
+    // The drift this run recorded, linked to its issue.
+    const issue = page.getByRole("region", { name: "Drift recorded by this run (table)" }).getByRole("link", { name: /^COMP-/ });
+    await expect(issue).toHaveCount(1);
+    await tabTo(page, issue, 300);
+    await page.keyboard.press("Enter");
+    await pageReady(page, "Drift issue");
+    const show = page.getByRole("button", { name: "Show raw provider JSON" }).first();
+    await tabTo(page, show, 300);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Hide raw provider JSON" }).first()).toBeFocused();
+    const raw = page.getByRole("region", { name: /^Raw JSON (before|after|before and after) of item / }).first();
+    await expect(raw).toContainText('"id"');
+    // The raw JSON region is itself reachable by keyboard (it scrolls when wide).
+    await tabTo(page, raw, 60);
   });
 
   test("UJ-3: filter runs by verdict, open a run, download its evidence pack", async ({ page }) => {

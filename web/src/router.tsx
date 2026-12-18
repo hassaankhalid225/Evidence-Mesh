@@ -129,6 +129,7 @@ const GapsPage = lazyRouteComponent(() => import("./routes/Gaps"), "GapsPage");
 const ChangesPage = lazyRouteComponent(() => import("./routes/Changes"), "ChangesPage");
 const WeeklyPage = lazyRouteComponent(() => import("./routes/Weekly"), "WeeklyPage");
 const PacksPage = lazyRouteComponent(() => import("./routes/Packs"), "PacksPage");
+const KeysPage = lazyRouteComponent(() => import("./routes/Keys"), "KeysPage");
 const AlertDeliveriesPage = lazyRouteComponent(() => import("./routes/AlertDeliveries"), "AlertDeliveriesPage");
 const AlertDeliveryPage = lazyRouteComponent(() => import("./routes/AlertDeliveries"), "AlertDeliveryPage");
 const AuditLogPage = lazyRouteComponent(() => import("./routes/AuditLog"), "AuditLogPage");
@@ -248,6 +249,8 @@ const packsRoute = createRoute({
   component: PacksPage,
 });
 
+const keysRoute = createRoute({ getParentRoute: () => rootRoute, path: "/keys", component: KeysPage });
+
 const alertDeliveriesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/alerts",
@@ -295,6 +298,7 @@ const routeTree = rootRoute.addChildren([
   gapsRoute,
   weeklyRoute,
   packsRoute,
+  keysRoute,
   changesRoute,
   alertDeliveriesRoute,
   alertDeliveryRoute,

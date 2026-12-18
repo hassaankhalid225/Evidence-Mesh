@@ -22,6 +22,7 @@ import { Time } from "../components/Time";
 import { diffLines, jsonLines, sideBySide } from "../lib/diff";
 import { diffCounts, LineDiffTable } from "../components/LineDiff";
 import { ExternalIcon } from "../components/icons";
+import { RawJson } from "../components/RawJson";
 import { formatAge, isRunId, plural, safeHttpUrl } from "../lib/format";
 
 const route = getRouteApi("/drift/issue");
@@ -447,6 +448,14 @@ function ItemDiff({ it, d, index }: { it: AffectedItem; d: DriftIssueDetail; ind
         {it.before ? <RequestFacts s={it.before} label="Before: recorded request" /> : <div />}
         {it.after ? <RequestFacts s={it.after} label="After: recorded request" /> : null}
       </div>
+      {it.key || it.after?.record?.providerId ? (
+        <RawJson
+          stream={d.issue.stream}
+          signature={d.issue.signature}
+          providerId={it.key ? undefined : it.after?.record?.providerId}
+          name={name}
+        />
+      ) : null}
     </div>
   );
 }

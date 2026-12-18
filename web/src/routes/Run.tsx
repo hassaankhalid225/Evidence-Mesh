@@ -252,6 +252,65 @@ function DualPathResults({ dp }: { dp: DualPath }) {
   );
 }
 
+// What this run's own ledger entry recorded about drift: each signature it observed or changed,
+// linked to its drift issue (the issue page shows the raw provider JSON before and after).
+function RunDriftTable({ d }: { d: RunDetail }) {
+  if (d.drift.length === 0) {
+    return <Empty>This run&apos;s ledger entry recorded no finding signature and no drift status change.</Empty>;
+  }
+  return (
+    <TableRegion label="Drift recorded by this run">
+      <table className="w-full border-collapse">
+        <caption className="sr-only">
+          Finding signatures this run&apos;s ledger entry observed or changed, with the status change it recorded
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col" className={th}>
+              Drift issue (signature)
+            </th>
+            <th scope="col" className={th}>
+              Rule
+            </th>
+            <th scope="col" className={th}>
+              In this run&apos;s findings
+            </th>
+            <th scope="col" className={th}>
+              Status change recorded
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {d.drift.map((x) => (
+            <tr key={x.signature}>
+              <th scope="row" className={`${td} text-left font-normal`}>
+                <Link
+                  to="/drift/issue"
+                  search={{ stream: d.run.stream, signature: x.signature }}
+                  className="font-mono text-xs break-all"
+                >
+                  {x.signature}
+                </Link>
+              </th>
+              <td className={`${td} font-mono text-xs`}>{x.rule}</td>
+              <td className={td}>{x.seen ? "yes" : "no"}</td>
+              <td className={td}>
+                {x.transition ? (
+                  <>
+                    {x.transition.from || "not tracked"} &rarr; {x.transition.to}
+                  </>
+                ) : (
+                  <span className="text-muted">none</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </TableRegion>
+  );
+}
+
 function RunBody({ d }: { d: RunDetail }) {
   const m = d.manifest;
   return (
@@ -347,6 +406,10 @@ function RunBody({ d }: { d: RunDetail }) {
           <Field label="Drift signatures">{d.run.driftSignatures}</Field>
           <Field label="Drift events caused">{d.run.driftEvents}</Field>
         </Fields>
+      </Section>
+
+      <Section title="Drift recorded by this run" id="run-drift-heading">
+        <RunDriftTable d={d} />
       </Section>
 
       <Section title="Pack on disk" id="pack-heading">

@@ -311,12 +311,17 @@ func (s *Server) routeTable(o *orgServer) []route {
 		{http.MethodGet, "/api/v1/drift/events", authz.Read, o.handleDriftEvents, "drift.events-list"},
 		{http.MethodGet, "/api/v1/drift/issues", authz.Read, o.handleDriftIssues, "drift.issues-list"},
 		{http.MethodGet, "/api/v1/drift/issues/detail", authz.Read, o.handleDriftIssueDetail, "drift.issue-read"},
+		// The raw JSON of an item the detail already compares, read from the same verified packs.
+		{http.MethodGet, "/api/v1/drift/issues/raw", authz.Read, o.handleDriftIssueRaw, "drift.issue-raw-read"},
 		// Change Event export renders data a reader already sees; it signs and stores nothing
 		// (ADR-0013 §7, "Change Event export").
 		{http.MethodGet, "/api/v1/drift/issues/change-event", authz.Read, o.handleChangeEvent, "drift.change-event-export"},
 		{http.MethodGet, "/api/v1/gaps", authz.Read, o.handleGaps, "gaps.list"},
 		{http.MethodGet, "/api/v1/packs/preview", authz.Read, o.handlePackPreview, "packs.preview"},
 		{http.MethodGet, "/api/v1/heads", authz.Read, o.handleHeads, "heads.read"},
+		// The publisher key history is public trust material (F-EVD-10): any reader may see it.
+		{http.MethodGet, "/api/v1/keys/history", authz.Read, o.handleKeyHistory, "keys.history-read"},
+		{http.MethodGet, "/api/v1/keys/history.jsonl", authz.Read, o.handleKeyHistoryFile, "keys.history-download"},
 		// The fixture registry lists names, versions and hashes of the fixture sets runs used:
 		// part of what a reader of the results already sees in each run's manifest.
 		{http.MethodGet, "/api/v1/fixtures", authz.Read, o.handleFixtures, "fixtures.list"},

@@ -9,6 +9,7 @@ export type NavPath =
   | "/gaps"
   | "/weekly"
   | "/packs"
+  | "/keys"
   | "/changes"
   | "/alerts"
   | "/help"
@@ -23,6 +24,7 @@ export type NavIconName =
   | "gaps"
   | "weekly"
   | "packs"
+  | "keys"
   | "changes"
   | "alerts"
   | "help"
@@ -97,6 +99,13 @@ export const NAV_GROUPS: NavGroup[] = [
         description: "Preview of a period validation evidence pack",
         icon: "packs",
         key: "p",
+      },
+      {
+        to: "/keys",
+        label: "Signing keys",
+        description: "The publisher's signed key history, checked by the server, with a download",
+        icon: "keys",
+        key: "k",
       },
     ],
   },

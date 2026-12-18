@@ -327,6 +327,25 @@ type RunDetail struct {
 	Manifest     *ManifestSummary `json:"manifest"`
 	Verification Verification     `json:"verification"`
 	Trust        TrustSources     `json:"trust"`
+	// Drift is what this run's own ledger entry recorded about drift: every finding signature it
+	// observed and every transition it made, by signature (sorted). Nothing from other runs.
+	Drift []RunDrift `json:"drift"`
+}
+
+// RunDrift is one signature in a run's ledger entry.
+type RunDrift struct {
+	Signature string `json:"signature"`
+	Rule      string `json:"rule"`
+	// Seen: the run's findings have this signature (false for an issue the run resolved).
+	Seen bool `json:"seen"`
+	// Transition is the status change this run's entry recorded; null when it made none.
+	Transition *RunTransition `json:"transition"`
+}
+
+// RunTransition is one drift status change ("" from: the signature was not tracked before).
+type RunTransition struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // DriftEvent is one drift status transition, with the ledger entry that recorded it.
@@ -545,4 +564,126 @@ type IssueChangeLink struct {
 	FromSuggestion bool         `json:"fromSuggestion"`
 	ChangeID       string       `json:"changeId"`
 	Change         *ChangeEntry `json:"change"` // null when the change log has no such entry
+}
+
+// RawItem is GET /api/v1/drift/issues/raw: the raw provider JSON of one affected item in one run
+// (PRD F-WEB-02, FR-WEB-02). See rawitem.go.
+type RawItem struct {
+	Ledger    LedgerState `json:"ledger"`
+	Stream    string      `json:"stream"`
+	Signature string      `json:"signature"`
+	Side      string      `json:"side"` // before (baseline run) or after (first run that saw the issue)
+	// State says whether raw holds the item and, if not, why (see the raw* constants).
+	State  string `json:"state"`
+	Detail string `json:"detail"`
+	// Run is the run read; null when there is none (no baseline) or none was needed.
+	Run        *RawRun `json:"run"`
+	Key        string  `json:"key"`        // fixture key of the item; empty when the signature names none
+	ProviderID string  `json:"providerId"` // the collected item's provider ID, once known
+	Matches    int     `json:"matches"`    // collected items that matched (more than 1 is a duplicate)
+	// Request is the metadata row of the recorded request whose response is the capture.
+	Request  *RawRequest  `json:"request"`
+	Capture  *RawCapture  `json:"capture"`
+	Location *RawLocation `json:"location"`
+	// Raw is the exact bytes of the item's JSON object in the captured page, as a string; null
+	// unless state is "located". It is data to show as text, never markup.
+	Raw       *string   `json:"raw"`
+	RawBytes  int       `json:"rawBytes"`
+	RawSHA256 string    `json:"rawSha256"`
+	Limits    RawLimits `json:"limits"`
+}
+
+// RawRun is the run a raw item is read from, with the state of its pack on this request.
+type RawRun struct {
+	RunID   string    `json:"runId"`
+	Seq     int       `json:"seq"`
+	At      string    `json:"at"`
+	Verdict string    `json:"verdict"`
+	Pack    IssuePack `json:"pack"`
+}
+
+// RawRequest is the metadata row of one recorded request. The page token itself is never
+// returned: only the query parameter that carried it and the SHA-256 of its value.
+type RawRequest struct {
+	Seq    int    `json:"seq"`
+	Method string `json:"method"`
+	// PathTemplate is the provider allow-list entry the request matches (FR-REC-02); null when
+	// this build's allow-list has none for it.
+	PathTemplate    *string `json:"pathTemplate"`
+	Origin          *string `json:"origin"`
+	Status          int     `json:"status"`
+	Page            int     `json:"page"`
+	PageTokenParam  *string `json:"pageTokenParam"`
+	PageTokenSHA256 *string `json:"pageTokenSha256"`
+	StartedAt       string  `json:"startedAt"`
+	DurationMillis  int64   `json:"durationMillis"`
+	Retry           bool    `json:"retry"`
+}
+
+// RawCapture names the captured page (content-addressed: its file name is its SHA-256).
+type RawCapture struct {
+	SHA256 string `json:"sha256"`
+	Bytes  int64  `json:"bytes"`
+}
+
+// RawLocation is where the item sits in the captured page (internal/rawjson).
+type RawLocation struct {
+	Pointer   string `json:"pointer"`   // RFC 6901 JSON Pointer; "" is the whole page
+	MatchedBy string `json:"matchedBy"` // the member that identified the object: id or ts
+	Matches   int    `json:"matches"`   // objects in the page with the same ID
+}
+
+// RawLimits are the server's size limits for this route.
+type RawLimits struct {
+	PageBytes int64 `json:"pageBytes"`
+	ItemBytes int   `json:"itemBytes"`
+}
+
+// KeyHistoryResponse is GET /api/v1/keys/history: the publisher key history this server verifies
+// packs with, and the outcome of checking it on this request (PRD F-EVD-10, ADR-0007).
+type KeyHistoryResponse struct {
+	// State: verified, integrity-only, unverified or not-configured (see keyhistory.go).
+	State  string          `json:"state"`
+	Detail string          `json:"detail"`
+	Source string          `json:"source"` // operator, store or none
+	Trust  KeyHistoryTrust `json:"trust"`
+	SHA256 string          `json:"sha256"` // of the history file's bytes ("" when none)
+	Bytes  int             `json:"bytes"`
+	Root   string          `json:"root"`   // key ID of the root (first) key
+	Head   string          `json:"head"`   // SHA-256 of the last event's signed payload
+	Events int             `json:"events"` // events in the chain
+	Keys   []KeyInfo       `json:"keys"`   // in the order they were added
+	Log    []KeyLogItem    `json:"log"`    // every event, chain order
+}
+
+// KeyHistoryTrust names where the anchors the history was checked against came from.
+type KeyHistoryTrust struct {
+	PublisherKey string `json:"publisherKey"` // operator, store or pack (pack: no independent root key)
+	TSARoot      string `json:"tsaRoot"`
+}
+
+// KeyInfo is one key as the history establishes it, as of the history's last event.
+type KeyInfo struct {
+	KeyID            string  `json:"keyId"`
+	PublicKey        string  `json:"publicKey"` // base64 raw Ed25519 public key
+	Root             bool    `json:"root"`
+	Status           string  `json:"status"` // active, retired or revoked
+	AddedAt          string  `json:"addedAt"`
+	AddedBy          string  `json:"addedBy"`
+	RetiredAt        *string `json:"retiredAt"`
+	CompromisedSince *string `json:"compromisedSince"`
+}
+
+// KeyLogItem is one signed, time-stamped event of the history.
+type KeyLogItem struct {
+	Seq              int     `json:"seq"`
+	Type             string  `json:"type"` // add, retire or revoke
+	KeyID            string  `json:"keyId"`
+	Signer           string  `json:"signer"`
+	At               string  `json:"at"` // RFC 3161 time of the event's signature
+	Reason           string  `json:"reason"`
+	CompromisedSince *string `json:"compromisedSince"`
+	PayloadSHA256    string  `json:"payloadSha256"`
+	// Counted is false for an event whose signer was not valid at its time (it changes nothing).
+	Counted bool `json:"counted"`
 }

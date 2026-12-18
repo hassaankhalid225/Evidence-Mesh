@@ -126,6 +126,7 @@ test.describe("Content-Security-Policy", () => {
       ["/packs", "Period Validation Evidence Pack"],
       ["/changes", "Provider changes"],
       ["/alerts", "Alert deliveries"],
+      ["/keys", "Signing keys"],
     ] as const) {
       await page.goto(path);
       await pageReady(page, title);

@@ -50,6 +50,13 @@ export type AlertDeliveryAttempt = Schemas["AlertDeliveryAttempt"];
 export type AuditPage = Schemas["AuditPage"];
 export type AuditEntry = Schemas["AuditEntry"];
 export type AuditOutcome = Schemas["AuditOutcome"];
+/** Raw provider JSON of one affected item in one run (GET /api/v1/drift/issues/raw). */
+export type RawItem = Schemas["RawItem"];
+export type RawRequest = Schemas["RawRequest"];
+/** What a run's own ledger entry recorded about drift (RunDetail.drift). */
+export type RunDrift = Schemas["RunDrift"];
+/** The publisher key history and the server's check of it (GET /api/v1/keys/history). */
+export type KeyHistory = Schemas["KeyHistory"];
 
 type QueryOf<Op extends keyof operations> = operations[Op] extends { parameters: { query?: infer Q } }
   ? NonNullable<Q>
@@ -60,6 +67,7 @@ export type DriftEventsQuery = QueryOf<"listDriftEvents">;
 export type GapsQuery = QueryOf<"listGaps">;
 export type DriftIssueQuery = QueryOf<"getDriftIssue">;
 export type ChangeEventQuery = QueryOf<"getChangeEvent">;
+export type RawItemQuery = QueryOf<"getDriftIssueRawItem">;
 /**
  * The filters and page size of a paginated list: its query without the cursor, which the infinite
  * query supplies page by page. The page size (limit) is part of the query key, so changing it
@@ -225,6 +233,8 @@ export const api = {
   alertDeliveries: (q: AlertDeliveriesQuery, signal?: AbortSignal) =>
     getJSON<AlertDeliveryList>(apiUrl("/alerts/deliveries", q), signal),
   audit: (q: AuditQuery, signal?: AbortSignal) => getJSON<AuditPage>(apiUrl("/audit", q), signal),
+  rawItem: (q: RawItemQuery, signal?: AbortSignal) => getJSON<RawItem>(apiUrl("/drift/issues/raw", q), signal),
+  keyHistory: (signal?: AbortSignal) => getJSON<KeyHistory>(apiUrl("/keys/history"), signal),
 };
 
 /** Links the app opens in a new tab or offers for subscription (never fetched by the app). */
@@ -236,6 +246,8 @@ export const reportPdfUrl = (runId: string) => `${API_BASE}/runs/${encodeURIComp
 export const weeklyPdfUrl = (week: string) => apiUrl("/weekly/report.pdf", { week });
 /** The Change Event of one drift issue: change-event/v1 JSON, or the same data as an HTML page. */
 export const changeEventUrl = (q: ChangeEventQuery) => apiUrl("/drift/issues/change-event", q);
+/** The raw signed publisher key history (history.jsonl), for offline checking with emverify. */
+export const KEY_HISTORY_FILE_URL = `${API_BASE}/keys/history.jsonl`;
 export const FEED_URL = `${API_BASE}/feed.atom`;
 /** The same drift feed items as JSON Feed 1.1 (application/feed+json). */
 export const JSON_FEED_URL = `${API_BASE}/feed.json`;
