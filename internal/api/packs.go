@@ -38,7 +38,7 @@ const (
 		"the whole ledger, so a reader can see every stream, run and gap the selection leaves out. With no streams " +
 		"chosen, the pack covers every stream the ledger records up to the period end, including a stream with no " +
 		"run in the period (shown with zero runs)."
-	PackCommandsNote = "Run the commands on a machine that holds the publisher's signing key (the server holds none). " +
+	PackCommandsNote = "To build the pack yourself instead, run the commands on a machine that holds the publisher's signing key. " +
 		"emctl bundle includes every run the ledger records for the period when the command runs: if more runs of " +
 		"the period are recorded after this preview, they are included too. emctl bundle refuses an output directory " +
 		"that exists, a period without runs, and a run whose pack is missing from the store."
