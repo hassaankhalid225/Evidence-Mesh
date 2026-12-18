@@ -268,3 +268,29 @@ func jsonEqual(t *testing.T, a, b any) bool {
 	}
 	return string(x) == string(y)
 }
+
+// The committed rs-1.7.0 test packs carry the run record: the main pack (no ledger) its registry
+// version, settle record and counts per container; the drift-record pack, the second run of its
+// stream, a COMP-001 finding moving from suspected to confirmed after the first run.
+func TestCommittedRunRecordPacks(t *testing.T) {
+	dir, opts := committedPack(t, "rs-1.7.0")
+	rep := evidence.Verify(dir, opts)
+	m := rep.Manifest
+	if !rep.OK || m == nil || m.Versions.LimitationsRegistry != "lr-1.2.0" || m.SeedSettle == nil || len(m.CountsByContainer) != 2 || m.Drift != nil {
+		t.Fatalf("main pack: %v %+v", failed(rep), m)
+	}
+	dir, opts = committedPack(t, "rs-1.7.0", "drift-record")
+	rep = evidence.Verify(dir, opts)
+	m = rep.Manifest
+	if !rep.OK || m == nil || m.Results.Verdict != reconcile.Fail || m.Drift == nil {
+		t.Fatalf("drift-record pack: %v", failed(rep))
+	}
+	d := m.Drift
+	if d.PreviousRun == "" || d.LedgerEntries != 1 || len(d.Transitions) != 1 ||
+		d.Transitions[0] != (evidence.DriftTransition{Signature: "COMP-001|shared|f-deleted||", Rule: "COMP-001", From: "suspected", To: "confirmed"}) {
+		t.Errorf("drift record %+v", d)
+	}
+	if c := checkOf(rep, "V21"); !c.OK || !strings.Contains(c.Detail, "1 drift transition(s) against 1 ledger entries") {
+		t.Errorf("V21 %+v", c)
+	}
+}
