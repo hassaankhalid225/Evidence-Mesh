@@ -166,3 +166,18 @@ Source details are in `docs/research/02-provider-apis.md`. All sources were acce
     the embedded font enough, or must the licence text also travel with the PDF or the product
     documentation we give customers? The same notices file covers the embedded sRGB ICC profile
     (sRGB2014.icc, International Color Consortium; terms in that file).
+
+### Added 2026-12-18 with the tamper-evident audit log (ADR-0021)
+
+28. **Personal data in an append-only audit log.** Each audit entry records the caller's OIDC
+    subject, e-mail address, role, client IP address and a truncated user agent, and the log is
+    append-only by design (deleting an entry is what it must detect). Open: what lawful basis and
+    retention period apply (NFR-PRIV-02 lists audit logs as personal data); how a data-subject
+    erasure or rectification request is answered for an append-only log (for example: keep the
+    entry, record the request, or pseudonymise identifiers before they are logged, which would
+    change the log format); whether customers' auditors may see other users' IP addresses through
+    an External Auditor grant that includes the audit log; and what the privacy notice must say.
+29. **Patent position of the audit log mechanism.** ADR-0021 chose an RFC 6962 Merkle tree over the
+    entries with tree heads signed on demand, following 05-ip.md design-around 1, *provisionally*.
+    The founder must have a patent attorney check US8510566B1 (status and claims) and Guardtime's
+    KSI family before public launch; ADR-0021 "How to reverse" lists the fallback designs.
