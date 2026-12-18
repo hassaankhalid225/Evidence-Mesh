@@ -1,8 +1,9 @@
 # Change publication sources polled by `emctl watch poll` (PRD FR-WAT-01).
 # Every URL comes from docs/research/02-provider-apis.md ("Change publication channels"), where it
 # was fetched and verified; the citation key points to that document's reference list.
-# Not yet covered: the msgraph-metadata OpenAPI YAML [M30] (about 45 MB; the CSDL below carries
-# the same schema). See docs/architecture/CHANGE_WATCHER.md.
+# The msgraph-metadata and Admin SDK sources were added on 2026-12-18 (PRD F-WAT-02, FR-WAT-01);
+# their official locations were checked that day and are cited per entry and in
+# docs/architecture/CHANGE_WATCHER.md §1.
 apiVersion: evidencemesh.io/v1
 kind: WatchSources
 spec:
@@ -41,6 +42,61 @@ spec:
         - "Annotations[microsoft.graph.mailFolder/"
         - "Annotations[microsoft.graph.attachment]"
         - "Annotations[microsoft.graph.attachment/"
+    - id: msgraph-metadata-csdl
+      providers: [m365]
+      kind: csdl
+      # The CSDL that msgraph-metadata publishes with Description annotations: the live $metadata
+      # above has none (0 on 2026-12-18; this file has 16,373), and limits are stated in them.
+      url: "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/master/clean_v10_metadata/cleanMetadataWithDescriptionsv1.0.xml"
+      citation: "https://github.com/microsoftgraph/msgraph-metadata (clean_v10_metadata, accessed 2026-12-18); 02-provider-apis.md [M30]"
+      focus:
+        - "Schema[microsoft.graph].EntityType[message]"
+        - "Schema[microsoft.graph].EntityType[eventMessage]"
+        - "Schema[microsoft.graph].EntityType[outlookItem]"
+        - "Schema[microsoft.graph].EntityType[mailFolder]"
+        - "Schema[microsoft.graph].EntityType[attachment]"
+        - "Schema[microsoft.graph].EntityType[fileAttachment]"
+        - "Schema[microsoft.graph].EntityType[itemAttachment]"
+        - "Schema[microsoft.graph].EntityType[referenceAttachment]"
+        - "Schema[microsoft.graph].ComplexType[itemBody]"
+        - "Schema[microsoft.graph].ComplexType[recipient]"
+        - "Schema[microsoft.graph].ComplexType[emailAddress]"
+        - "Schema[microsoft.graph].ComplexType[internetMessageHeader]"
+        - "Schema[microsoft.graph].EnumType[importance]"
+        - "Schema[microsoft.graph].EnumType[bodyType]"
+        - "Annotations[microsoft.graph.message]"
+        - "Annotations[microsoft.graph.message/"
+        - "Annotations[microsoft.graph.mailFolder]"
+        - "Annotations[microsoft.graph.mailFolder/"
+        - "Annotations[microsoft.graph.attachment]"
+        - "Annotations[microsoft.graph.attachment/"
+    - id: msgraph-metadata-openapi
+      providers: [m365]
+      kind: openapi
+      # The OpenAPI description the repository's API registry (apis.yaml, "Microsoft Graph v1.0",
+      # X-openapi) names; about 45 MB. Outside the focus, each path and component is diffed by hash.
+      url: "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/master/openapi/v1.0/openapi.yaml"
+      citation: "https://github.com/microsoftgraph/msgraph-metadata apis.yaml -> openapi/v1.0/openapi.yaml (accessed 2026-12-18); 02-provider-apis.md [M30]"
+      focus:
+        - "paths./me/messages"
+        - "paths./me/mailFolders"
+        - 'components.schemas.microsoft\.graph\.message.'
+        - 'components.schemas.microsoft\.graph\.eventMessage.'
+        - 'components.schemas.microsoft\.graph\.outlookItem.'
+        - 'components.schemas.microsoft\.graph\.mailFolder.'
+        - 'components.schemas.microsoft\.graph\.attachment.'
+        - 'components.schemas.microsoft\.graph\.fileAttachment.'
+        - 'components.schemas.microsoft\.graph\.itemAttachment.'
+        - 'components.schemas.microsoft\.graph\.referenceAttachment.'
+        - 'components.schemas.microsoft\.graph\.itemBody.'
+        - 'components.schemas.microsoft\.graph\.recipient.'
+        - 'components.schemas.microsoft\.graph\.emailAddress.'
+        - 'components.schemas.microsoft\.graph\.internetMessageHeader.'
+        - 'components.schemas.microsoft\.graph\.importance.'
+        - 'components.schemas.microsoft\.graph\.bodyType.'
+        - 'components.schemas.microsoft\.graph\.messageCollectionResponse.'
+        - 'components.schemas.microsoft\.graph\.mailFolderCollectionResponse.'
+        - 'components.parameters.'
     - id: gmail-discovery
       providers: [gmail]
       kind: json-spec
@@ -56,6 +112,18 @@ spec:
       kind: json-spec
       url: "https://vault.googleapis.com/$discovery/rest?version=v1"
       citation: "02-provider-apis.md [G3]"
+    - id: admin-reports-discovery
+      providers: [gmail, gdrive]
+      kind: json-spec
+      # Admin SDK Reports API (audit activity, e.g. Gmail, Drive and Vault events).
+      url: "https://www.googleapis.com/discovery/v1/apis/admin/reports_v1/rest"
+      citation: "https://www.googleapis.com/discovery/v1/apis?name=admin (admin:reports_v1, accessed 2026-12-18)"
+    - id: admin-directory-discovery
+      providers: [gmail, gdrive]
+      kind: json-spec
+      # Admin SDK Directory API (users, groups, org units: who the custodians are).
+      url: "https://www.googleapis.com/discovery/v1/apis/admin/directory_v1/rest"
+      citation: "https://www.googleapis.com/discovery/v1/apis?name=admin (admin:directory_v1, accessed 2026-12-18)"
     - id: gmail-release-notes
       providers: [gmail]
       kind: feed

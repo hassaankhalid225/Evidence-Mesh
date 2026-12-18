@@ -19,7 +19,7 @@ const watchUsage = `usage:
   emctl watch list    [--dir DIR] [--candidates]
   emctl watch suggest [--dir DIR] --ledger FILE [--window 168h]
   emctl watch link    [--dir DIR] --change ID --stream S --signature SIG --type documented|undocumented|candidate --linker NAME --rationale TEXT
-  emctl watch feed    [--dir DIR] --ledger FILE --out FILE [--name NAME] [--format atom|json|rss] [--link URL] [--self URL]`
+  emctl watch feed    [--dir DIR] --ledger FILE --out FILE [--name NAME] [--format atom|json|rss] [--link URL] [--self URL] [--app-url URL]`
 
 // cmdWatch is the change watcher (M6): poll provider change publications, list change entries,
 // suggest and record links to drift, and render the drift feed.
@@ -67,6 +67,10 @@ func cmdWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 			}
 		}
 		if failed > 0 {
+			// The start of each failure episode is in the source-event log once; `emctl alerts`
+			// (or `emctl schedule --alerts --watch-sources`) sends it as an ops alert (FR-WAT-01).
+			fmt.Fprintf(stdout, "failure episodes are recorded in %s; emctl alerts --watch-dir %s sends them as ops alerts\n",
+				watch.SourceEventLogPath(*dir), *dir)
 			return fmt.Errorf("%d source(s) could not be polled; the others were recorded", failed)
 		}
 		return nil
@@ -140,9 +144,11 @@ func cmdWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		var site watch.FeedSite
 		fs.StringVar(&site.Home, "link", "", "absolute URL of the web site the feed belongs to (required for rss)")
 		fs.StringVar(&site.Self, "self", "", "absolute URL the feed will be published at (its self link)")
+		fs.StringVar(&site.App, "app-url", "", "base URL of the EvidenceMesh web app: each drift item links to its issue page there")
 		if err := parseNoArgs(fs, args[1:], stderr); err != nil {
 			return err
 		}
+		site.App = strings.TrimRight(site.App, "/")
 		var render func(string, []drift.Event, []watch.Change, []watch.Link) ([]byte, error)
 		switch *format {
 		case "atom":

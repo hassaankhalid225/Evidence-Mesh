@@ -169,6 +169,8 @@ func Candidates(diffs []Diff) []string {
 		default:
 			if r := csdlCandidate(d); r != "" {
 				add(r, d.Path)
+			} else if r := openAPICandidate(d); r != "" {
+				add(r, d.Path)
 			}
 		}
 	}

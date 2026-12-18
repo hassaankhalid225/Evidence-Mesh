@@ -77,6 +77,10 @@ type Options struct {
 	// configuration and never from a request. The RSS feed needs it (RSS requires an absolute
 	// channel link) and answers 404 without it; the JSON feed then names its home page and own URL.
 	PublicURL string
+	// VendorFeed switches on the vendor feed preview (F-FEED-03): GET /api/v1/vendor-feed.json,
+	// for callers with the permission feed:vendor. Off: the route answers 404. Switching it on is
+	// the organisation's vendor-feed entitlement; the permission says who may use it.
+	VendorFeed bool
 	// WatchDir is the change watcher's directory (emctl watch --dir). When empty, /api/v1/changes
 	// answers 404 and the drift feed carries drift events only.
 	WatchDir string
@@ -278,9 +282,12 @@ func (s *Server) routeTable(o *orgServer) []route {
 		// part of what a reader of the results already sees in each run's manifest.
 		{http.MethodGet, "/api/v1/fixtures", authz.Read, o.handleFixtures},
 		{http.MethodGet, "/api/v1/changes", authz.Read, o.handleChanges},
-		{http.MethodGet, "/api/v1/feed.atom", authz.Read, o.handleFeed},
-		{http.MethodGet, "/api/v1/feed.json", authz.Read, o.handleJSONFeed},
-		{http.MethodGet, "/api/v1/feed.rss", authz.Read, o.handleRSSFeed},
+		{http.MethodGet, "/api/v1/feed.atom", authz.FeedRead, o.handleFeed},
+		{http.MethodGet, "/api/v1/feed.json", authz.FeedRead, o.handleJSONFeed},
+		{http.MethodGet, "/api/v1/feed.rss", authz.FeedRead, o.handleRSSFeed},
+		// The vendor feed preview (F-FEED-03): full issue detail, signed manifests and the
+		// reproduction fixture, for a vendor given the feed:vendor permission.
+		{http.MethodGet, "/api/v1/vendor-feed.json", authz.FeedVendor, o.handleVendorFeed},
 		{http.MethodGet, "/api/v1/weekly", authz.Read, o.handleWeekly},
 		{http.MethodGet, "/api/v1/weekly/report", authz.Read, o.handleWeeklyReport},
 		{http.MethodGet, "/api/v1/weekly/report.pdf", authz.Read, o.handleWeeklyReportPDF},

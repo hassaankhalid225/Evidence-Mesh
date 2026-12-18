@@ -169,7 +169,12 @@ func (s *orgServer) feedSite(path string) watch.FeedSite {
 	if s.opts.PublicURL == "" {
 		return watch.FeedSite{}
 	}
-	return watch.FeedSite{Home: s.opts.PublicURL + "/", Self: s.opts.PublicURL + path}
+	site := watch.FeedSite{Home: s.opts.PublicURL + "/", Self: s.opts.PublicURL + path}
+	if s.opts.SPA != nil {
+		// The web app is served here: drift items link to their issue page in it (FR-ALR-02).
+		site.App = s.opts.PublicURL
+	}
+	return site
 }
 
 // handleJSONFeed serves the same drift feed as JSON Feed 1.1 (F-FEED-02).

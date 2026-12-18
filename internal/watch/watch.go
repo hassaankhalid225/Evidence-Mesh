@@ -36,6 +36,10 @@ const (
 	KindFeed     = "feed"      // RSS 2.0 or Atom 1.0
 	KindJSONSpec = "json-spec" // a JSON API description, e.g. a Google Discovery document
 	KindCSDL     = "csdl"      // an OData CSDL XML document, e.g. Microsoft Graph $metadata
+	// KindOpenAPI is an OpenAPI 3 document in YAML or JSON, e.g. the Microsoft Graph description in
+	// the microsoftgraph/msgraph-metadata repository. Only its focus parts are diffed value by
+	// value; every other path item and component is diffed by hash (FlattenOpenAPI).
+	KindOpenAPI = "openapi"
 )
 
 // Source is one change publication to poll.
@@ -90,7 +94,7 @@ func LoadSources(path string) ([]Source, error) {
 			return nil, fmt.Errorf("watch: source id %q is invalid or repeated", s.ID)
 		}
 		seen[s.ID] = true
-		if s.Kind != KindFeed && s.Kind != KindJSONSpec && s.Kind != KindCSDL {
+		if s.Kind != KindFeed && s.Kind != KindJSONSpec && s.Kind != KindCSDL && s.Kind != KindOpenAPI {
 			return nil, fmt.Errorf("watch: source %s: unknown kind %q", s.ID, s.Kind)
 		}
 		if err := checkURL(s.URL); err != nil {
@@ -234,6 +238,8 @@ type sourceState struct {
 	LastPoll   string     `json:"lastPoll"`
 	LastOK     string     `json:"lastOk,omitempty"`
 	LastError  string     `json:"lastError,omitempty"`
+	// Failures counts the polls that failed since the last successful one.
+	Failures int `json:"failures,omitempty"`
 }
 
 // Watcher polls sources into a directory:
@@ -242,6 +248,7 @@ type sourceState struct {
 //	<dir>/sources/<id>/state.json  validators, seen feed keys, spec revision
 //	<dir>/sources/<id>/spec.json   last spec document (json-spec sources)
 //	<dir>/sources/<id>/spec.xml    last spec document (csdl sources)
+//	<dir>/sources/<id>/spec.openapi last spec document (openapi sources, YAML or JSON as fetched)
 type Watcher struct {
 	Dir     string
 	Fetcher Fetcher
@@ -319,17 +326,33 @@ func (w *Watcher) Poll(ctx context.Context, sources []Source, now time.Time) ([]
 			known[c.ID] = true
 		}
 	}
+	events, err := LoadChain(SourceEventLogPath(w.Dir))
+	if err != nil {
+		return nil, err
+	}
 	var out []SourceResult
 	for _, s := range sources {
 		res := SourceResult{Source: s.ID}
+		failures := 0
+		if st, lerr := w.loadState(s.ID); lerr == nil {
+			failures = st.Failures
+		}
 		err := w.pollAndRecord(ctx, s, now, log, known, &res)
 		if err != nil {
 			res.Err = err.Error()
 			// Record only the failure; the source's other state stays as it was.
 			if st, lerr := w.loadState(s.ID); lerr == nil {
 				st.LastPoll, st.LastError = stamp(now), res.Err
+				st.Failures++
+				failures = st.Failures
 				_ = w.saveState(s.ID, st)
 			}
+		}
+		// FR-WAT-01: a source that cannot be fetched or read must reach operations. The start and
+		// the end of each failure episode are recorded once (not on every retry) in the
+		// source-event log, from which `emctl alerts` derives ops alerts.
+		if err := recordEpisode(events, w.Dir, s, now, res.Err, failures); err != nil {
+			return out, err
 		}
 		out = append(out, res)
 	}
@@ -367,7 +390,7 @@ func (w *Watcher) pollAndRecord(ctx context.Context, s Source, now time.Time, lo
 			return err
 		}
 	}
-	st.LastPoll, st.LastOK, st.LastError = stamp(now), stamp(now), ""
+	st.LastPoll, st.LastOK, st.LastError, st.Failures = stamp(now), stamp(now), "", 0
 	return w.saveState(s.ID, st)
 }
 
@@ -435,7 +458,7 @@ func (w *Watcher) pollOne(ctx context.Context, s Source, now time.Time, res *Sou
 	switch s.Kind {
 	case KindFeed:
 		changes, err = w.feedChanges(s, st, body, now, first)
-	case KindJSONSpec, KindCSDL:
+	case KindJSONSpec, KindCSDL, KindOpenAPI:
 		changes, commit, err = w.specChanges(s, st, body, now, first)
 	}
 	if err != nil {
@@ -505,8 +528,16 @@ func feedCandidates(it FeedItem) []string {
 
 func (w *Watcher) specChanges(s Source, st *sourceState, body []byte, now time.Time, first bool) ([]Change, func() error, error) {
 	flat, specName := Flatten, "spec.json"
-	if s.Kind == KindCSDL {
+	switch s.Kind {
+	case KindCSDL:
 		flat, specName = flattenCSDLNoRev, "spec.xml"
+	case KindOpenAPI:
+		// The focus decides which parts are flattened in full; the same focus is applied to the
+		// stored previous copy, so a focus change shows as hash leaves turning into detail.
+		flat, specName = func(b []byte) (FlatSpec, string, error) {
+			f, err := FlattenOpenAPI(b, s.Focus)
+			return f, "", err
+		}, "spec.openapi"
 	}
 	cur, rev, err := flat(body)
 	if err != nil {

@@ -226,7 +226,7 @@ needed. Milestones per brief §8.
 | F-DRF-08 | Internal-change attribution via fingerprint diff | Must | M4 | Built (drift events record `ConfigChanged`; changelog excludes them) |
 | **Change watcher** |||||
 | F-WAT-01 | Graph changelog RSS ingestion | Must | M6 | Built (`internal/watch`, `emctl watch poll`) |
-| F-WAT-02 | Spec diffs: Graph `$metadata` / `msgraph-metadata`; Google Discovery documents (incl. `revision` and description text) | Must | M6 | Partly built (CSDL + Discovery diffs; no `msgraph-metadata` OpenAPI, no Admin SDK) |
+| F-WAT-02 | Spec diffs: Graph `$metadata` / `msgraph-metadata`; Google Discovery documents (incl. `revision` and description text) | Must | M6 | Built (CSDL, Discovery and OpenAPI diffs: `graph-metadata`, `msgraph-metadata-csdl`, `msgraph-metadata-openapi`, Gmail/Drive/Vault and Admin SDK Reports/Directory Discovery; failing sources raise one ops alert per episode) |
 | F-WAT-03 | Google Atom release-note feeds + Workspace Updates; Slack changelog RSS/Atom | Must | M6 | Built (`fixtures/watch/sources.yaml`) |
 | F-WAT-04 | Link change entries to drift events (documented / undocumented / candidate) | Must | M6 | Built (`emctl watch suggest`, `link`) |
 | F-WAT-05 | Drift-candidate flags for enum additions, new paging, ID-format changes (02, M28) | Should | M6 | Built (`watch.Candidates`) |
@@ -265,7 +265,7 @@ needed. Milestones per brief §8.
 | F-ALR-04 | Weekly Drift Report (PDF + JSON) | Must | M4 | Built (`emctl weekly`) |
 | F-FEED-01 | Public changelog + daily provider × evidence-type matrix | Must | M6 | Built (`emctl changelog`; publishing waits on legal question 12) |
 | F-FEED-02 | RSS and JSON feeds (public and authenticated) | Must | M6 | Partly built (Atom, JSON Feed, RSS served; no external validator run) |
-| F-FEED-03 | Detailed vendor feed (signatures, raw diffs, reproduction fixtures, suspected-state opt-in) | Should | M8 | Not built |
+| F-FEED-03 | Detailed vendor feed (signatures, raw diffs, reproduction fixtures, suspected-state opt-in) | Should | M8 | Product preview (`GET /api/v1/vendor-feed.json`, `emserver --vendor-feed`, permission `feed:vendor`; simulator data only; `docs/architecture/FEEDS.md` §4) |
 | **Admin, security, accounts** |||||
 | F-ADM-01 | OIDC SSO | Must | M7 | Built (`internal/oidc`) |
 | F-ADM-02 | SAML SSO | Should | M8 | Not built |
@@ -465,6 +465,8 @@ The signed run manifest (JCS canonical JSON, DSSE, Ed25519; ADR-0004) MUST conta
 | Manage users, SSO, API keys | ✓ | ✓ | — | — | — | — | — |
 | View/export audit log | ✓ | ✓ | ✓ | — | — | — | — |
 | Billing | ✓ | — | — | — | — | — | — |
+| Read authenticated drift feeds | ✓ | ✓ | ✓ | ✓ | ✓ | — | scoped |
+| Read vendor feed (preview) | ✓ | ✓ | — | — | — | — | scoped |
 
 ---
 

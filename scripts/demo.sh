@@ -332,12 +332,15 @@ CHANGE=$(grep -o '"id":"[^"]*"' "$WATCH/changes.jsonl" | head -n 1 | cut -d'"' -
 "$BIN/emctl" watch link --dir "$WATCH" --change "$CHANGE" --stream "$STREAM" --signature "$SIG" --type documented \
   --linker "Demo analyst" --rationale "The simulated notice describes the removed edited flag."
 SITE=https://feeds.evidencemesh.example/demo/
-"$BIN/emctl" watch feed --dir "$WATCH" --ledger "$L" --name demo --link "$SITE" --self "${SITE}drift.atom" --out "$WORK/feeds/drift.atom"
-"$BIN/emctl" watch feed --dir "$WATCH" --ledger "$L" --name demo --format json --link "$SITE" --self "${SITE}drift.json" --out "$WORK/feeds/drift.json"
-"$BIN/emctl" watch feed --dir "$WATCH" --ledger "$L" --name demo --format rss --link "$SITE" --self "${SITE}drift.rss" --out "$WORK/feeds/drift.rss"
+# --app-url: each drift item links to its issue page in the web app (FR-ALR-02).
+APP=https://app.evidencemesh.example
+"$BIN/emctl" watch feed --dir "$WATCH" --ledger "$L" --name demo --link "$SITE" --self "${SITE}drift.atom" --app-url "$APP" --out "$WORK/feeds/drift.atom"
+"$BIN/emctl" watch feed --dir "$WATCH" --ledger "$L" --name demo --format json --link "$SITE" --self "${SITE}drift.json" --app-url "$APP" --out "$WORK/feeds/drift.json"
+"$BIN/emctl" watch feed --dir "$WATCH" --ledger "$L" --name demo --format rss --link "$SITE" --self "${SITE}drift.rss" --app-url "$APP" --out "$WORK/feeds/drift.rss"
 # --delay 0s: publish the confirmed, attributed drift at once (the default waits 7 days).
 "$BIN/emctl" changelog --store "$STORE" --out "$WORK/feeds/changelog" --delay 0s --site-url "${SITE}changelog/" | sed -n 1,2p
 grep -q 'Drift confirmed' "$WORK/feeds/drift.atom" || fail "the Atom drift feed lacks the confirmed drift"
+grep -q "$APP/drift/issue?stream=" "$WORK/feeds/drift.rss" || fail "the drift feed items lack their web app links"
 grep -q '"attribution": "documented"' "$WORK/feeds/changelog/changelog.json" || fail "the changelog lacks the attributed drift"
 for f in drift.atom drift.json drift.rss changelog/changelog.feed.json changelog/changelog.rss; do
   [[ -s "$WORK/feeds/$f" ]] || fail "$f not written"

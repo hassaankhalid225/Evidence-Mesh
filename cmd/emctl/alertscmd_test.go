@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -461,5 +462,95 @@ func TestAlertsHistoryAndRedeliver(t *testing.T) {
 		if code, _, _ := runCLI(args...); code != 2 {
 			t.Errorf("%v: code %d, want 2", args, code)
 		}
+	}
+}
+
+// FR-WAT-01 and FR-ALR-02 through the CLI: a failing change-watcher source becomes one ops alert
+// (not one per poll), a recovery one more; with --app-url every alert carries its web app link.
+func TestAlertsWatchSourceAndAppURL(t *testing.T) {
+	var mu sync.Mutex
+	var got []map[string]any
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if err := alert.VerifySignature([]byte(testSecret), r.Header.Get(alert.HeaderTimestamp), r.Header.Get(alert.HeaderSignature), b, time.Now(), time.Minute); err != nil {
+			http.Error(w, err.Error(), http.StatusUnauthorized)
+			return
+		}
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		mu.Lock()
+		got = append(got, m)
+		mu.Unlock()
+	}))
+	defer hook.Close()
+	var failing atomic.Bool
+	failing.Store(true)
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if failing.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"revision":"1","resources":{}}`))
+	}))
+	defer src.Close()
+	t.Setenv(defaultSecretEnv, testSecret)
+	dir := t.TempDir()
+	spec := writeSpec(t, dir, "drifted", chatDrifted)
+	store := filepath.Join(dir, "store")
+	if code, _, e := runCLI("schedule", "--spec", spec, "--store", store, "--once", "--now", "2026-12-15T09:00:00Z"); code != 0 {
+		t.Fatal(e)
+	}
+	sources := filepath.Join(dir, "sources.yaml")
+	if err := os.WriteFile(sources, []byte("apiVersion: evidencemesh.io/v1\nkind: WatchSources\nspec:\n  sources:\n"+
+		"    - {id: admin-reports-discovery, providers: [gmail], kind: json-spec, url: \""+src.URL+"/reports\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	watchDir := filepath.Join(store, "watch") // the default --watch-dir of emctl alerts
+	for i := 0; i < 3; i++ {
+		if code, out, _ := runCLI("watch", "poll", "--sources", sources, "--dir", watchDir); code != 1 || !strings.Contains(out, "FAILED") {
+			t.Fatalf("poll %d: %d %s", i, code, out)
+		}
+	}
+	alerts := func() (int, string) {
+		code, out, e := runCLI("alerts", "--store", store, "--min-severity", "info", "--webhook", hook.URL, "--app-url", "https://em.lab.example/")
+		return code, out + e
+	}
+	if code, out := alerts(); code != 0 || !strings.Contains(out, "watch-source (change watcher)") {
+		t.Fatalf("alerts: %d %s", code, out)
+	}
+	mu.Lock()
+	var watchAlerts, drifts int
+	for _, m := range got {
+		link, _ := m["link"].(string)
+		switch m["kind"] {
+		case alert.KindWatch:
+			watchAlerts++
+			if link != "https://em.lab.example/changes?source=admin-reports-discovery" || m["severity"] != "medium" {
+				t.Errorf("watch alert %v", m)
+			}
+		case alert.KindDrift:
+			drifts++
+			if !strings.HasPrefix(link, "https://em.lab.example/drift/issue?stream=") {
+				t.Errorf("drift alert link %q", link)
+			}
+		}
+	}
+	mu.Unlock()
+	if watchAlerts != 1 || drifts == 0 {
+		t.Fatalf("%d watch alerts (want 1 for 3 failed polls), %d drift alerts", watchAlerts, drifts)
+	}
+	// Nothing again; then the source recovers: one info alert.
+	if code, out := alerts(); code != 0 || !strings.Contains(out, " 0 alert(s) sent") {
+		t.Fatalf("repeat: %d %s", code, out)
+	}
+	failing.Store(false)
+	if code, out, e := runCLI("watch", "poll", "--sources", sources, "--dir", watchDir); code != 0 {
+		t.Fatalf("recovered poll: %d %s %s", code, out, e)
+	}
+	if code, out := alerts(); code != 0 || !strings.Contains(out, "recovered after 3 failed poll(s)") {
+		t.Fatalf("recovery: %d %s", code, out)
+	}
+	if code, _, _ := runCLI("alerts", "--store", store, "--app-url", "ftp://x"); code != 1 {
+		t.Error("bad --app-url accepted")
 	}
 }

@@ -109,28 +109,36 @@ func cmdAlertsRedeliver(ctx context.Context, args []string, stdout, stderr io.Wr
 	fs.SetOutput(stderr)
 	store := fs.String("store", ".em/store", "run store whose alert to redeliver")
 	id := fs.String("delivery", "", "the delivery ID (emctl alerts history --state failed)")
+	watchDir := fs.String("watch-dir", "", "change watcher directory, for a watch-source alert (default <store>/watch when it exists)")
 	cfg := addAlertFlags(fs, "")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 || *id == "" {
-		fmt.Fprintln(stderr, "usage: emctl alerts redeliver --delivery ID [--store DIR] [--webhook URL | --chat slack|teams | --email-to ADDRS ... | --routes FILE]")
+		fmt.Fprintln(stderr, "usage: emctl alerts redeliver --delivery ID [--store DIR] [--watch-dir DIR] [--webhook URL | --chat slack|teams | --email-to ADDRS ... | --routes FILE]")
 		return errUsage
 	}
 	a, err := newAlerter(*store, cfg, stdout)
 	if err != nil {
 		return err
 	}
+	a.watchDir = defaultWatchDir(*store, *watchDir)
 	l, err := drift.LoadFile(bundle.Store{Root: *store}.LedgerPath(), drift.DefaultPolicy)
 	if err != nil {
 		return fmt.Errorf("ledger: %w", err)
+	}
+	evs, err := a.watchEvents()
+	if err != nil {
+		return err
 	}
 	lock, err := a.lock()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = lock.Release() }()
-	d, err := a.dispatcher().Redeliver(ctx, l, *id)
+	disp := a.dispatcher()
+	disp.WatchEvents = evs
+	d, err := disp.Redeliver(ctx, l, *id)
 	if err != nil {
 		if d.DeliveryID != "" && d.State != "" {
 			return fmt.Errorf("%s: %w", d.Destination, err)

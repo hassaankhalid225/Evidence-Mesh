@@ -30,7 +30,7 @@ type Match struct {
 	EvidenceTypes []string `yaml:"evidenceTypes" json:"evidenceTypes,omitempty"`
 	// Streams are path.Match patterns over the whole stream ID; "*" does not cross a "/".
 	Streams []string `yaml:"streams" json:"streams,omitempty"`
-	// Kinds: drift, gap, seed-incomplete.
+	// Kinds: drift, gap, seed-incomplete, watch-source.
 	Kinds []string `yaml:"kinds" json:"kinds,omitempty"`
 	// States restricts drift alerts to transitions into these states (suspected, confirmed,
 	// flaky, resolved). Gap alerts have no state and are not affected.
@@ -182,8 +182,8 @@ func (m Match) compile() (matcher, error) {
 		c.min = s
 	}
 	for _, k := range m.Kinds {
-		if k != KindDrift && k != KindGap && k != KindSeed {
-			return c, fmt.Errorf("kind %q (use %s, %s or %s)", k, KindDrift, KindGap, KindSeed)
+		if k != KindDrift && k != KindGap && k != KindSeed && k != KindWatch {
+			return c, fmt.Errorf("kind %q (use %s, %s, %s or %s)", k, KindDrift, KindGap, KindSeed, KindWatch)
 		}
 	}
 	for _, s := range m.States {
@@ -218,7 +218,20 @@ func (c matcher) matches(a Alert) bool {
 		return false
 	}
 	parts := strings.SplitN(a.Stream, "/", 3)
-	if p := set(c.m.Providers); p != nil && !p[parts[0]] {
+	if a.Watch != nil {
+		// A watch-source alert has no stream: it matches a provider filter through the providers
+		// its source is about, and no evidence-type or stream filter.
+		parts = []string{""}
+		if p := set(c.m.Providers); p != nil {
+			hit := false
+			for _, x := range a.Watch.Providers {
+				hit = hit || p[x]
+			}
+			if !hit {
+				return false
+			}
+		}
+	} else if p := set(c.m.Providers); p != nil && !p[parts[0]] {
 		return false
 	}
 	if e := set(c.m.EvidenceTypes); e != nil && (len(parts) < 2 || !e[parts[1]]) {
