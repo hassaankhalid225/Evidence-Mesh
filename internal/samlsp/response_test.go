@@ -397,3 +397,38 @@ func TestErrorDetailBounded(t *testing.T) {
 		}
 	}
 }
+
+// TestAssertionElementLimit: an assertion of up to MaxAssertionElements elements is read; one
+// element more is refused as malformed with that limit named, before goxmldsig's own namespace
+// traversal limit (1000 nodes in v1.6.1) can give a less clear error.
+func TestAssertionElementLimit(t *testing.T) {
+	idp, sp := fixtures(t)
+	// withValues adds k AttributeValue elements, 50 to an attribute (plus one Attribute
+	// element per 50), so neither maxValues nor maxAttributes is reached.
+	withValues := func(k int) string {
+		s := validSpec(idp)
+		for a := 0; k > 0; a++ {
+			vals := make([]string, min(k, 50))
+			for i := range vals {
+				vals[i] = fmt.Sprint(i)
+			}
+			k -= len(vals)
+			s.Attributes = append(s.Attributes, samltest.Attribute{Name: fmt.Sprintf("x%d", a), Values: vals})
+		}
+		return response(t, idp, s)
+	}
+	// The rest of the assertion has under 50 elements and 820 values add at most 837.
+	k := 820
+	if _, err := sp.ParseResponse(withValues(k), exp, now); err != nil {
+		t.Fatalf("%d values: %v", k, err)
+	}
+	var err error
+	for ; err == nil && k < samlsp.MaxAssertionElements; k++ {
+		_, err = sp.ParseResponse(withValues(k+1), exp, now)
+	}
+	wantReason(t, err, samlsp.ReasonMalformed)
+	var e *samlsp.Error
+	if errors.As(err, &e); !strings.Contains(e.Detail, fmt.Sprintf("more than %d elements", samlsp.MaxAssertionElements)) {
+		t.Fatalf("detail %q", e.Detail)
+	}
+}

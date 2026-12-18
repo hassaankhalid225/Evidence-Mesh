@@ -41,11 +41,17 @@ func (a *Assertion) Attribute(name string) string {
 	return ""
 }
 
+// MaxAssertionElements is the most elements an Assertion may contain, itself included.
+// goxmldsig v1.6.1 resolves the assertion's namespaces with a traversal limit of 1000 nodes
+// (etreeutils.NewDefaultNSContext), so a larger assertion would fail there with a less helpful
+// error; this bound keeps clear of it and says what was wrong (ADR-0025 §3).
+const MaxAssertionElements = 900
+
 // Limits on what an assertion may carry.
 const (
 	maxNameID       = 512
 	maxAttributes   = 256
-	maxValues       = 1000
+	maxValues       = 800 // per attribute; MaxAssertionElements is the tighter bound in practice
 	maxValueBytes   = 4096
 	maxResponseB64  = MaxMessageBytes/3*4 + 4096 // base64 of MaxMessageBytes, with room for line breaks
 	maxStatusDetail = 80
@@ -143,6 +149,9 @@ func (sp *SP) ParseResponse(samlResponse string, exp Expect, now time.Time) (*As
 	assertionID, _ := attr(assertion, "ID")
 	if err := checkSignatureShape(assertionSig, assertionID); err != nil {
 		return nil, err
+	}
+	if n := countElements(assertion, MaxAssertionElements+1); n > MaxAssertionElements {
+		return nil, fail(ReasonMalformed, "the assertion has more than %d elements", MaxAssertionElements)
 	}
 	// The assertion may rely on namespace prefixes declared on the Response: detach it with every
 	// namespace in scope declared on it, then verify. Only the verified copy is read from here on.
@@ -578,4 +587,16 @@ func printable(s string) bool {
 		}
 	}
 	return true
+}
+
+// countElements counts el and its descendant elements, stopping once the count reaches stop.
+func countElements(el *etree.Element, stop int) int {
+	n := 1
+	for _, c := range el.ChildElements() {
+		if n >= stop {
+			break
+		}
+		n += countElements(c, stop-n)
+	}
+	return n
 }
