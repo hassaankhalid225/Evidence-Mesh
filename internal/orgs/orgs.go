@@ -10,7 +10,7 @@
 //	   "apiTokens": "acme/tokens.jsonl", "roles": "acme/roles.json",
 //	   "auditorGrants": "acme/grants.jsonl", "watchDir": "acme/watch",
 //	   "keys": ["acme/root-key.pub.pem"], "tsaRoots": [], "keyHistory": "",
-//	   "auditLog": "acme/audit.jsonl"}]}
+//	   "auditLog": "acme/audit.jsonl", "alertRoutes": "acme/alert-routes.yaml"}]}
 //
 // Relative paths are relative to the file's directory. Every path an organisation reads except
 // the public trust anchors (keys, tsaRoots) must be its own: no two organisations may name the
@@ -78,6 +78,9 @@ type Organisation struct {
 	TSARoots      []string `json:"tsaRoots,omitempty"`
 	KeyHistory    string   `json:"keyHistory,omitempty"`
 	AuditLog      string   `json:"auditLog,omitempty"`
+	// AlertRoutes is the organisation's alert routes file (ADR-0023), managed through
+	// /api/v1/alerts/routes; absent: those routes answer 404 for this organisation.
+	AlertRoutes string `json:"alertRoutes,omitempty"`
 }
 
 // Load reads, checks and resolves the organisations file at path (see Parse and Check).
@@ -165,7 +168,7 @@ func Parse(b []byte, baseDir string) ([]Organisation, error) {
 		}
 		r := Organisation{ID: o.ID, Name: o.Name, Store: resolve(o.Store), APITokens: resolve(o.APITokens),
 			Roles: resolve(o.Roles), AuditorGrants: resolve(o.AuditorGrants), WatchDir: resolve(o.WatchDir),
-			KeyHistory: resolve(o.KeyHistory), AuditLog: resolve(o.AuditLog)}
+			KeyHistory: resolve(o.KeyHistory), AuditLog: resolve(o.AuditLog), AlertRoutes: resolve(o.AlertRoutes)}
 		for _, k := range o.Keys {
 			if k == "" {
 				return nil, fmt.Errorf("%s: keys has an empty path", at)
@@ -229,7 +232,8 @@ type fieldPath struct{ field, path string }
 func (o Organisation) owned() []fieldPath {
 	var out []fieldPath
 	for _, fp := range []fieldPath{{"store", o.Store}, {"watchDir", o.WatchDir}, {"apiTokens", o.APITokens},
-		{"roles", o.Roles}, {"auditorGrants", o.AuditorGrants}, {"keyHistory", o.KeyHistory}, {"auditLog", o.AuditLog}} {
+		{"roles", o.Roles}, {"auditorGrants", o.AuditorGrants}, {"keyHistory", o.KeyHistory}, {"auditLog", o.AuditLog},
+		{"alertRoutes", o.AlertRoutes}} {
 		if fp.path != "" {
 			out = append(out, fp)
 		}
