@@ -244,7 +244,7 @@ needed. Milestones per brief §8.
 | F-EVD-10 | Key management: KMS-backed signer, public key history page, rotation | Must | M3 (file key), M8 (KMS) | Partly built (file key, signed history, rotation; KMS signer needs AWS account) |
 | F-EVD-11 | Per-item Merkle inclusion proofs | Should | M3 | Built (`emctl proof`, `emverify --proof`) |
 | F-EVD-12 | Forbidden-terms lint on all generated text | Must | M3 | Built (`internal/wording`) |
-| F-EVD-13 | Long-term evidence archive (30-year retention, re-timestamping plan) | Should | M8 | Not built |
+| F-EVD-13 | Long-term evidence archive (30-year retention, re-timestamping plan) | Should | M8 | Built (ADR-0022: `emctl archive renew`/`status`, archive timestamp chain checked by V21/P12; not built: SHA-256 migration, revocation checks) |
 | **API and CLI** |||||
 | F-API-01 | REST API, OpenAPI 3.1, TS types generated (ADR-0005) | Must | M7 | Built (`internal/api`, read-only) |
 | F-API-02 | Scoped, expiring API keys | Must | M7 | Built (`emctl tokens --scope --expires`) |
@@ -486,7 +486,7 @@ The signed run manifest (JCS canonical JSON, DSSE, Ed25519; ADR-0004) MUST conta
 | NFR-AUD-01 | Auditability | Every finding traceable to fixture item, request, raw capture, rule spec (FR-ENG-06). | Contract tests. |
 | NFR-AUD-02 | Auditability | Raw captures retained for the life of the pack that references them (Code 24.12.1 raw data "available for inspection"). | Retention policy enforcement test. |
 | NFR-LTV-01 | 30-year verifiability | Packs verifiable offline with no EvidenceMesh service; standard algorithms (SHA-256, Ed25519, RFC 3161, RFC 8785) documented; public key and TSA chain shipped in pack. | FR-EVD-08/09. |
-| NFR-LTV-02 | 30-year verifiability | Documented algorithm-migration and re-timestamping plan before TSA certificates or algorithms weaken (mechanism: ADR to be written; ASSUMPTION that periodic re-timestamping of archived manifests suffices). | ADR accepted by M8. |
+| NFR-LTV-02 | 30-year verifiability | Documented algorithm-migration and re-timestamping plan before TSA certificates or algorithms weaken (mechanism: ADR-0022, an RFC 4998-style archive timestamp chain over the whole pack, renewed before the newest TSA certificate expires; the earlier ASSUMPTION is replaced by that design). | ADR-0022 accepted 2026-12-18. |
 | NFR-LTV-03 | Business continuity | Customers receive complete packs (not links); escrow of verifier source and key history (Code 18.2.8 business continuity for external providers; 01). | Contract clause; pack self-containment test. |
 | NFR-DEP-01 | Deployability | SaaS: single Go binary (`emserver`, roles by flag) + Postgres + S3-compatible storage; web SPA embedded (ADR-0002, ADR-0005). | One-command local stack; IaC for SaaS. |
 | NFR-DEP-02 | Deployability | Engine interfaces (queue, signer, store) pluggable so a **customer-run worker** can run later without a central DB. | In-memory queue and file signer exist and pass the same tests. |

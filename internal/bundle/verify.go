@@ -66,6 +66,11 @@ func VerifyFS(fsys fs.FS, opts evidence.VerifyOptions) *Report {
 	} else if trust.RootsShipped {
 		rep.warn("P01b", "TSA trust", "Using the development TSA root shipped in the bundle. Times are internally consistent but do not prove time to a third party.")
 	}
+	// P12: archive timestamps added after sealing (ADR-0022), only when the pack was renewed.
+	if evidence.HasArchiveTimestamps(fsys) {
+		tr := evidence.ArchiveTrustFor(fsys, opts)
+		rep.Checks = append(rep.Checks, evidence.ArchiveCheck("P12", evidence.CheckArchiveChain(fsys, tr), tr))
+	}
 	read := func(name string) []byte {
 		b, err := fs.ReadFile(fsys, name)
 		if err != nil {
@@ -253,6 +258,14 @@ func unexpectedTop(fsys fs.FS, idx Index) []string {
 				ok := (n == evidence.DirKeys && (strings.HasSuffix(s.Name(), ".pub.pem") || n+"/"+s.Name() == evidence.FileKeyHistory)) ||
 					(n == "tsa" && s.Name() == "tsa-root.pem")
 				if !ok || s.IsDir() {
+					out = append(out, n+"/"+s.Name())
+				}
+			}
+		case e.IsDir() && n == evidence.DirArchiveTimestamps:
+			// Archive timestamps (ADR-0022): only NNNN.json / NNNN.tsr; P12 checks the rest.
+			sub, _ := fs.ReadDir(fsys, n)
+			for _, s := range sub {
+				if s.IsDir() || !evidence.IsArchiveTimestampPath(n+"/"+s.Name()) {
 					out = append(out, n+"/"+s.Name())
 				}
 			}

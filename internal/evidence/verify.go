@@ -47,6 +47,10 @@ type VerifyOptions struct {
 	// takes precedence over the copy shipped in the pack, so a stripped or outdated shipped copy
 	// cannot hide a revocation.
 	KeyHistory []byte
+	// Now is the time of verification. It is used only by the archive timestamp check (V21, P12,
+	// ADR-0022) to warn when the newest renewal's TSA certificate has expired; zero skips that
+	// warning, so library callers get reports that depend on the files and trust inputs alone.
+	Now time.Time
 }
 
 // Report is the verification outcome.
@@ -95,6 +99,12 @@ func VerifyFS(fsys fs.FS, opts VerifyOptions) *Report {
 
 	sc := verifySignedCore(fsys, opts, rep, read)
 	planPayload, manPayload := sc.planPayload, sc.manPayload
+	// V21: archive timestamps added after sealing (ADR-0022). Only packs that were renewed have
+	// the check; the report of every other pack is unchanged.
+	if HasArchiveTimestamps(fsys) {
+		tr := ArchiveTrustFor(fsys, opts)
+		rep.Checks = append(rep.Checks, ArchiveCheck("V21", CheckArchiveChain(fsys, tr), tr))
+	}
 	var plan Plan
 	var man Manifest
 	if planPayload != nil {

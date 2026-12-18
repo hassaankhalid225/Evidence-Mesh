@@ -115,6 +115,14 @@ fixture (YAML, versioned)  ──expand──▶  expected dataset (ground truth
    inclusion only. It does not re-check the run's result (that needs the full pack, step 8), and
    it says nothing about the other items or about whether a method is valid
    (`docs/methodology/VERIFYING_EVIDENCE.md`, "Verifying an item inclusion proof").
+10. **Keeping a pack verifiable for decades** (ADR-0022). Each time-stamp is checked against
+   its TSA certificate at its own time, but certificates expire and algorithms weaken. Whoever keeps
+   a pack renews it before then (`emctl archive renew`): a new RFC 3161 time-stamp over a digest of
+   every file of the pack and over every earlier time-stamp, added in `archive-timestamps/` without
+   changing the sealed files (the Evidence Record idea of RFC 4998). The verifier checks that each
+   renewal covers the unchanged pack and was made while the time-stamps it preserves were still
+   valid (V21; P12 for a period pack). It does not check revocation, and it cannot know when an
+   algorithm became weak: that remains the reader's judgement.
 
 ## 3. Rules and verdicts
 
@@ -503,7 +511,7 @@ Read these limits alongside any result:
 | Raw data available for inspection (FSR Code 24.12.1–24.12.2) | `captures/`, `ground-truth.json`, `collection.json` |
 | Specific configuration (FSR Code 97.4.10) | Manifest `configuration`, `versions`, `recipe` |
 | Testing at time of use for cloud tools (SWGDE 18-Q-001 v2.1 §5.1.2.4) | Scheduled runs; pack time-stamps |
-| Records kept 30 years after last use (FSR Code 24.10) | Offline-verifiable format built on published standards |
+| Records kept 30 years after last use (FSR Code 24.10) | Offline-verifiable format built on published standards; archive time-stamp renewals before TSA certificates expire (ADR-0022, V21/P12) |
 | Performance characteristics of the method (ISO/IEC 17025 7.2.2.4 c) | Period Validation Evidence Report, section I; formulas in §8 |
 
 ## 7. Change control

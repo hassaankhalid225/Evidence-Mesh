@@ -123,7 +123,7 @@ service, **E**levation of privilege. Impact: H/M/L.
 | S | Development TSA mistaken for a trusted one | M | `LocalTSA` subject says "DEVELOPMENT … (untrusted)"; manifest `tsa` = `local-development-tsa`; V04 warns when using a shipped root | Contract with a qualified/commercial TSA; root not shipped for real TSAs |
 | I | TSA learns content | L | Only a SHA-256 digest is sent | — |
 | D | TSA unavailable → no pack | M | 30 s client timeout; run fails closed (no unsigned pack) | Secondary TSA; queued retry |
-| T | TSA certificate or algorithm weakens over 30 years | M | — | Re-timestamping plan (NFR-LTV-02) |
+| T | TSA certificate or algorithm weakens over 30 years | M | **Built** (ADR-0022): `emctl archive renew` adds an RFC 3161 archive timestamp over the pack digest and every earlier token; V21/P12 check that each renewal covers the unchanged pack and was made while the timestamps it preserves were valid; `emctl archive status` prints the renew-before date. Tests: `TestRenewalMustPrecedeTSACertificateExpiry`, `TestRenewedPackTamperingFailsV21` | Migration away from SHA-256 (new `hashAlgorithm`); revocation checks; redundant chains (RFC 4998 §7) |
 
 ### 3.4 Provider APIs and tenant credentials — TB2 (planned connectors; sim today)
 
@@ -361,7 +361,7 @@ inspection. That is the claim; no stronger claim may be made in sales or packs.
 | R11 | Tenant credentials compromised (once connectors exist) | Low | High | Founder | Secrets manager, least privilege, isolated tenants |
 | R12 | `VERIFY.md` not signed | Low | Low | Engine | Sign or list in manifest |
 | R13 | Missing `VERIFYING_EVIDENCE.md` blocks independent re-implementation | High (today) | Medium | Engine | Write before first pilot pack |
-| R14 | Algorithms/TSA certificates weaken over 30-year retention | Low (near term) | High | Engine | Re-timestamping ADR (NFR-LTV-02) |
+| R14 | Algorithms/TSA certificates weaken over 30-year retention | Low (near term) | High | Engine + pack keeper | ADR-0022 archive renewals (built); the keeper must renew before the renew-before date; SHA-256 migration not built |
 | R15 | ~~API tokens are not scoped~~ **Fixed 2026-12-16** (ADR-0013): scopes, `read` by default and for old tokens; tokens expire after 90 days by default | — | — | Engine | Revoke on suspicion (`emctl tokens revoke`, immediate); short `--expires` for automation |
 | R16 | Compromised identity provider can sign in as any allowed subject | Low | High | Customer | Allow-list, audit log, 12 h session cap; use the IdP the customer already trusts (§3.8b) |
 | R17 | The roles file and the token file are unsigned configuration: whoever can write them holds every right | Low | High | Operator | File permissions (0600, operator-owned), configuration management; fail closed on a broken file; audit log and in-app role management planned (§3.8c) |

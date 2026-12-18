@@ -17,6 +17,9 @@ func PackPathAllowed(rel string) bool {
 	switch {
 	case len(parts) == 2 && parts[0] == DirKeys:
 		return strings.HasSuffix(parts[1], ".pub.pem")
+	case len(parts) == 2 && parts[0] == DirArchiveTimestamps:
+		// Archive timestamps added after sealing (ADR-0022); V21 checks numbering and pairing.
+		return IsArchiveTimestampPath(rel)
 	case len(parts) == 3 && parts[0] == DirCaptures:
 		return isLowerHex64(parts[2]) && parts[1] == parts[2][:2]
 	}
