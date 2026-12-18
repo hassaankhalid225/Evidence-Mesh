@@ -21,6 +21,7 @@
 //	emctl profiles
 //	emctl report   --pack DIR | --period DIR [--previous DIR] [--heads FILE] [--format html|json] [--out FILE] [--pdf] [--key PUB.pem] [--tsa-root ROOT.pem] [--key-history FILE] [--as-of RFC3339]
 //	emctl proof    --pack DIR|ZIP (--item KEY | --provider-id ID | --index N)... [--tree collection|ground-truth] [--out FILE] [--key PUB.pem] [--tsa-root ROOT.pem] [--key-history FILE]
+//	emctl archive  renew PACK (--tsa-url URL | --dev-tsa DIR) [--key PUB.pem] [--tsa-root ROOT.pem]... | status PACK [--tsa-root ROOT.pem]... [--json]
 //	emctl rules    [--write docs/architecture/RULES.md]
 //	emctl limitations [--json | --write docs/methodology/LIMITATIONS.md]
 //	emctl probe    caps [--coverage] [--provider sim] [--drift PROFILE] [--root DIR] [--json]
@@ -68,6 +69,7 @@ func commands() []command {
 		{"orgs", "check an organisations file for emserver --orgs: separate stores and credential files, no token in two organisations", cmdOrgs},
 		{"drift", "verify a drift ledger and list open drift issues (--ledger FILE)", cmdDrift},
 		{"report", "render an HTML validation report from a verified run pack (--pack) or period pack (--period); --pdf also writes it as PDF; --format json writes a period report as JSON", cmdReport},
+		{"archive", "long-term archive: add an RFC 3161 archive timestamp over a pack and its earlier timestamps (renew), or check the chain and when renewal is due (status)", cmdArchive},
 		{"proof", "export the inclusion proof of one item of a verified run pack, for `emverify --proof` (the other items are not disclosed)", cmdProof},
 		{"rules", "print the reconciliation rule catalogue (--write FILE updates RULES.md)", cmdRules},
 		{"limitations", "print the known-limitations registry (--json, or --write FILE updates LIMITATIONS.md)", cmdLimitations},
