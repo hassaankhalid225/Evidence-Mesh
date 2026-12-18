@@ -193,4 +193,3 @@ func TestRemoveNamespaces(t *testing.T) {
 		t.Error(srv.String())
 	}
 }
-
