@@ -237,8 +237,9 @@ organisation goes there too. Settings shows the SP entity ID, metadata URL and A
 
 - One more sign-in method to keep correct; the SAML code is isolated in `internal/samlsp` and the
   ACS handler, and reuses the session, roles, organisation and audit machinery.
-- Two new direct dependencies (goxmldsig, etree) and one indirect (clockwork) in `emserver`
-  (and, through `internal/api`, wherever that package is linked). The release SBOM lists them.
+- Two new direct dependencies (goxmldsig, etree) and one indirect (clockwork), linked into
+  `emserver` only: its release SBOM lists them (checked with `make release-check`, 2026-12-18);
+  `emctl` and `emverify` do not link them.
 - IdPs whose defaults differ from ours need a setting changed: assertion signing on (Okta must
   have "Assertion Signature: Signed"), encryption off, SHA-256 or better. The operator guide
   (`docs/user-guide/ACCESS.md`, "Sign-in with SAML 2.0") says where.
