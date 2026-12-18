@@ -135,7 +135,13 @@ const auditColumns: Column<AuditEntry>[] = [
     cell: (e) => (
       <span className="inline-block min-w-32 text-xs">
         {e.clientIp ? <code className="block font-mono">{e.clientIp}</code> : <None />}
-        {e.userAgent ? <span className="block max-w-xs break-words text-muted">{e.userAgent}</span> : null}
+        {/* One line, cut with an ellipsis so the column stays inside the table; the full
+            user agent is in the tooltip, the CSV and the JSON export. */}
+        {e.userAgent ? (
+          <span className="block max-w-[9rem] truncate text-muted" title={e.userAgent}>
+            {e.userAgent}
+          </span>
+        ) : null}
       </span>
     ),
   },
