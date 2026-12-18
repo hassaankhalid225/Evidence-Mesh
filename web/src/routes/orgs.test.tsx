@@ -54,7 +54,7 @@ describe("organisations", () => {
     expect(button).toBeEnabled();
     expect(nav.assign).not.toHaveBeenCalled(); // choosing alone does not navigate (WCAG 3.2.2)
     fireEvent.click(button);
-    expect(nav.assign).toHaveBeenCalledWith("/auth/login?org=beta&next=%2F");
+    expect(nav.assign).toHaveBeenCalledWith("/sign-in?org=beta&next=%2F");
   });
 
   it("names the organisation of a token or of a person in one organisation, with no switcher", async () => {

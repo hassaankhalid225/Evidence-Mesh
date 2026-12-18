@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { Link, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { healthQuery, meQuery } from "../api/queries";
-import { signOut } from "../lib/auth";
+import { SIGN_IN_PATH, signOut } from "../lib/auth";
 import { FEED_URL, JSON_FEED_URL, OPENAPI_URL, type Me, type MeGrant } from "../api/client";
 import { watchSystemTheme, type ThemePreference } from "../lib/theme";
 import { applyPrefs, readPrefs, setPrefs, usePrefs } from "../lib/prefs";
@@ -381,7 +381,38 @@ function TopBar({ menuRef, drawerOpen }: { menuRef: RefObject<HTMLButtonElement 
   );
 }
 
+/**
+ * The root layout: the sign-in page (ADR-0025) gets a bare shell (no navigation, no data: nothing
+ * there is open before signing in); every other page the full app shell.
+ */
 export function Layout({ children }: { children?: ReactNode }) {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  return pathname === SIGN_IN_PATH ? <BareShell>{children}</BareShell> : <AppShell>{children}</AppShell>;
+}
+
+function BareShell({ children }: { children?: ReactNode }) {
+  useEffect(() => applyPrefs(readPrefs()), []);
+  return (
+    <div className="flex min-h-screen flex-col">
+      <header className="border-b border-border bg-bg">
+        <div className="mx-auto flex max-w-[96rem] items-center gap-2 px-4 py-3 font-semibold lg:px-8">
+          <LogoMark className="h-7 w-7" /> EvidenceMesh
+        </div>
+      </header>
+      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[96rem] flex-1 px-4 py-8 focus:outline-none lg:px-8">
+        {children ?? <Outlet />}
+      </main>
+      <footer className="border-t border-border bg-bg">
+        <p className="mx-auto max-w-[96rem] px-4 py-4 text-sm text-muted lg:px-8">
+          Test results and validation evidence for your own method validation or verification.
+        </p>
+      </footer>
+      <Toasts />
+    </div>
+  );
+}
+
+function AppShell({ children }: { children?: ReactNode }) {
   useFocusHeadingOnNavigate();
   const me = useQuery(meQuery());
   // An auditor without "read" can open only the runs their grants name: the other pages would

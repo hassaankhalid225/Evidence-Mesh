@@ -187,8 +187,12 @@ browser's origin is :5173); test sign-out against the embedded build.
    root key and development TSA root), which `public.spec.ts` opens from disk;
 3. starts `emserver` on a free loopback port with no authentication (read permission only), and a
    second `emserver` over the same store with only an External Auditor grants file
-   (`--auditor-grants`; `emctl grants new --token` grants the ledger's first run), runs
-   `npx playwright test --trace off` and always stops both servers.
+   (`--auditor-grants`; `emctl grants new --token` grants the ledger's first run), a
+   two-organisation `emserver` (`--orgs`), and an `emserver` with SAML sign-in (ADR-0025) whose
+   identity provider is `emtestidp` (a test IdP built from
+   `internal/samlsp/samltest/emtestidp`, never a release binary) on `http://localhost`, while
+   that `emserver` is on `http://127.0.0.1` (so the IdP's POST to the ACS is cross-site); runs
+   `npx playwright test --trace off` and always stops every server.
 
 Run timestamps come from the machine's clock (only the scheduler clock is fixed), so the tests read
 dates and run IDs from the API. No sleeps: every wait is on a locator or an event.
@@ -209,14 +213,16 @@ server address the script sets (`EM_E2E_BASE_URL`).
 | `pages.spec.ts` | | Gaps (3 missed slots, reason in words); Weekly Drift Report for the week of the runs (status text and icon per stream, rules, PDF download); provider changes (candidate flag, filter, external links in a new tab); alert deliveries answer 403 on a server without sign-in and the page explains `alerts:admin`. |
 | `public.spec.ts` | F-WEB-08, F-EVD-10 | The public methodology, known-limitations and publisher key history pages (static files from `emctl public`, ADR-0016, opened from disk): one h1, scope note, navigation between them, no console or CSP errors, the style applied under the page's own CSP, axe in light and dark, skip link and visible focus, the methodology contents list, a source link with an access date for every limitation and provider cap, and on `keys.html` the store's key and event with the published `history.jsonl` byte-identical to the store's. |
 | `auditor.spec.ts` | F-ADM-08, FR-ADM-05 (part) | A browser sending the grant token sees "Your auditor access" with the granted run and no main navigation (axe); the run page opens and the pack fetched with the token **verifies with `emverify`**; another run shows the 403 explanation; over the API the granted run's detail, report and pack answer 200, another run, the run list, the streams and the feed 403; without the token 401. The browser sends the token as a header (a real auditor browser uses a session cookie; OIDC is not exercised here). |
+| `saml.spec.ts` | F-ADM-02, FR-ADM-01 (SAML part) | A data page without a session goes to the sign-in page (no navigation, axe), "Sign in with SSO (SAML)" → the test IdP (which checked the signed AuthnRequest) → "Sign in as alice@example.com" → back on the requested page, signed in as Owner; `/me` shows the `saml:` subject, email and name from the assertion's attributes; the session cookie is `__Host-`, HttpOnly, Secure, SameSite=Lax and the single-use SAML cookie is gone; Settings shows the SP metadata URL and ACS read only; sign-out ends the session. An unsigned assertion is refused (400 "Sign-in failed", no session cookie), and the audit log holds the refusal with reason `unsigned` and the later successful sign-in. API calls go through the page's fetch: Chromium sends `Secure` cookies to `http://127.0.0.1` (a potentially trustworthy origin), Playwright's request API does not. |
 | `shell.spec.ts` | FR-WEB-07 (part) | Command palette (Ctrl+K, part of a run ID, Enter opens the run, focus on the heading, Escape returns focus); `?` shortcuts and `g d`; the sidebar collapses and stays collapsed after a reload; on a 390 x 844 phone the navigation is a drawer (opened, page inert, Escape, focus back, a link closes it); Getting started and an inline help toggletip from the keyboard, axe in light and dark. |
 | `control.spec.ts` | | Runs: verdict filter, search, sort and two ticked runs survive a reload; Export CSV downloads exactly the rows on screen (header and run IDs checked against the API); Settings: dark theme, compact density and local time kept across a reload, local times show their offset, Reset to defaults; a saved view of the Drift page reopened from Settings. |
 | `a11y.spec.ts`, `keyboard.spec.ts` | FR-WEB-07 (part) | Dark theme chosen, kept across reload, axe in dark; system theme follows the browser; skip link; every main navigation link (Getting started and Settings included) reached with Tab in order, visible focus outline, Enter opens it and focus moves to the page heading; keyboard-only journeys UJ-1→UJ-2 (to the Change Event download), the main path Overview → Runs → run detail → drift issue (from "Drift recorded by this run") → raw provider JSON, UJ-3 (filter, open run, pack download), UJ-4 (type the period, preview). |
 
 Not covered by E2E, because the product does not have it yet: FR-WEB-02's "from an alert link"
 (alerts carry no link to the web app; the test starts from the Overview), FR-WEB-05 (alert
-subscriptions and test-send UI), FR-WEB-06 (admin UI and audit log), FR-ADM-01 (login E2E with a
-test IdP and MFA: emserver's OIDC is not exercised here) and the UJ-5 keyboard journey. The 403 page is tested only for the no-sign-in server; a delivery list needs
+subscriptions and test-send UI), FR-WEB-06 (admin UI and audit log), FR-ADM-01's OpenID Connect part
+(login E2E with a test IdP and MFA: emserver's OIDC is not exercised here; SAML is, in
+`saml.spec.ts`) and the UJ-5 keyboard journey. The 403 page is tested only for the no-sign-in server; a delivery list needs
 an `alerts:admin` caller (OIDC or API token), which these tests do not set up.
 
 ## Dependencies (exact versions, `package-lock.json` committed)

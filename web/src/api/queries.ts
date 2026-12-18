@@ -22,6 +22,7 @@ import {
 export const keys = {
   health: ["health"] as const,
   me: ["me"] as const,
+  authMethods: ["auth", "methods"] as const,
   streams: ["ledger", "streams"] as const,
   runs: (q: RunsQuery) => ["ledger", "runs", q] as const,
   run: (id: string) => ["ledger", "run", id] as const,
@@ -45,6 +46,12 @@ export const keys = {
 export const healthQuery = () => queryOptions({ queryKey: keys.health, queryFn: ({ signal }) => api.health(signal) });
 /** Who is signed in. 404 (no auth on the server) and 401 are expected answers: never retried. */
 export const meQuery = () => queryOptions({ queryKey: keys.me, queryFn: ({ signal }) => api.me(signal), retry: false });
+/**
+ * How people sign in on this server (public; ADR-0025). Older servers without the route answer
+ * 404: the sign-in page then offers OpenID Connect, the only method they had.
+ */
+export const authMethodsQuery = () =>
+  queryOptions({ queryKey: keys.authMethods, queryFn: ({ signal }) => api.authMethods(signal), retry: false });
 export const streamsQuery = () =>
   queryOptions({ queryKey: keys.streams, queryFn: ({ signal }) => api.streams(signal) });
 export const runsQuery = (q: RunsQuery) =>

@@ -39,6 +39,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How people can sign in
+         * @description The sign-in methods for people this server offers (ADR-0010 OpenID Connect, ADR-0025
+         *     SAML 2.0), in that order, for the web app's sign-in page: send the browser to
+         *     `loginPath?next=<path>` (and `&org=<id>` on a server with several organisations). Empty
+         *     when people cannot sign in (no authentication, or API tokens only). For SAML it also gives
+         *     what the identity provider's administrator needs, all of it public in the SP metadata at
+         *     `metadataUrl`: the SP entity ID and the assertion consumer service URL. Public, like the
+         *     sign-in routes themselves; it names no person and no organisation.
+         */
+        get: operations["getAuthMethods"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -894,6 +920,12 @@ export interface components {
             /** @description HTTP status; 0 for a started entry. */
             status: number;
             outcome: components["schemas"]["AuditOutcome"];
+            /**
+             * @description A refused or failed SAML sign-in's reason category (ADR-0025), e.g. `signature`,
+             *     `audience`, `expired`, `replay`, `in-response-to`, `no-request`, `not-allowed`. Never
+             *     anything quoted from the request or the assertion. Absent on every other entry.
+             */
+            reason?: string;
             requestId?: string;
         };
         AuditPage: {
@@ -1001,6 +1033,21 @@ export interface components {
                 providers?: string[];
                 candidateBecause?: string[];
             };
+        };
+        AuthMethods: {
+            methods: components["schemas"]["AuthMethod"][];
+        };
+        AuthMethod: {
+            /** @enum {string} */
+            method: "oidc" | "saml";
+            /** @enum {string} */
+            loginPath: "/auth/login" | "/auth/saml/login";
+            /** @description SAML only: this server's SP entity ID (the Audience of every assertion). */
+            entityId?: string;
+            /** @description SAML only: the SP metadata URL (GET /auth/saml/metadata). */
+            metadataUrl?: string;
+            /** @description SAML only: the assertion consumer service URL (POST /auth/saml/acs). */
+            acsUrl?: string;
         };
         Health: {
             /** @enum {string} */
@@ -2880,6 +2927,46 @@ export interface operations {
                 };
                 content: {
                     "application/yaml": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getAuthMethods: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sign-in methods. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "methods": [
+                     *         {
+                     *           "method": "oidc",
+                     *           "loginPath": "/auth/login"
+                     *         },
+                     *         {
+                     *           "method": "saml",
+                     *           "loginPath": "/auth/saml/login",
+                     *           "entityId": "https://em.example/auth/saml/metadata",
+                     *           "metadataUrl": "https://em.example/auth/saml/metadata",
+                     *           "acsUrl": "https://em.example/auth/saml/acs"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AuthMethods"];
                 };
             };
             400: components["responses"]["BadRequest"];
