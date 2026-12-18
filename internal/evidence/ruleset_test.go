@@ -46,6 +46,11 @@ import (
 //	          in a simulator pack: every simulator kind shows deleted items. It is covered by
 //	          internal/reconcile/deletednotobservable_test.go and the Slack and Microsoft 365 seed
 //	          verifier tests.
+//	rs-1.8.0: 939eaf7, seed-item-lost: SEED_INCOMPLETE, pre-registered before seeding (V23, plan
+//	          1.0.0); and plan-change/: two `emctl demo --fixtures <dir holding only
+//	          fixtures/sim/sim-files-core.yaml> --store <store>` runs, the second with
+//	          `--requirement-profile` (one criterion's requirement text): the second run's pack, PASS,
+//	          plan 1.1.0 superseding the first plan's definition (ADR-0026).
 //
 // seed-item-lost loses one seeded file from the simulated tenant after seeding: FAIL under rs-1.0.0
 // (no seed verification), SEED_INCOMPLETE under rs-1.1.0. Only public keys and certificates are
@@ -58,6 +63,7 @@ var committedVerdicts = map[string]reconcile.Verdict{
 	"rs-1.4.0": reconcile.SeedIncomplete,
 	"rs-1.5.0": reconcile.SeedIncomplete,
 	"rs-1.6.0": reconcile.SeedIncomplete,
+	"rs-1.8.0": reconcile.SeedIncomplete,
 }
 
 // committedPack returns the committed test pack of a rule set (sub: further path elements, e.g.

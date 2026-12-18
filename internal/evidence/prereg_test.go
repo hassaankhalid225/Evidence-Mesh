@@ -335,3 +335,33 @@ func TestPlanVersionSuccession(t *testing.T) {
 		}
 	}
 }
+
+// The committed rs-1.8.0 packs (sealed by a make build binary, EVIDENCE_PACK_SPEC.md §10) pass V23,
+// and the plan-change pack's plan 1.1.0 (a requirement profile added: a judgement change, so the
+// next MINOR) supersedes the definition of the main pack's plan 1.0.0. The simulated drift of the
+// main pack (seed-item-lost) is provider behaviour, not part of the definition.
+func TestCommittedPlanBeforeSeedPacks(t *testing.T) {
+	var reps []*evidence.Report
+	for _, sub := range [][]string{nil, {"plan-change"}} {
+		dir, opts := committedPack(t, "rs-1.8.0", sub...)
+		rep := evidence.Verify(dir, opts)
+		if !rep.OK {
+			t.Fatalf("committed pack %v does not verify:\n%s", sub, strings.Join(failed(rep), "\n"))
+		}
+		if v := checkOf(rep, "V23"); !v.OK || !strings.Contains(v.Detail, "pre-registered") {
+			t.Fatalf("V23: %+v", v)
+		}
+		reps = append(reps, rep)
+	}
+	first, next := reps[0].PreRegistration.PlanVersion, reps[1].PreRegistration.PlanVersion
+	if first.Version != "1.0.0" || first.Supersedes != "" || next.Version != "1.1.0" ||
+		next.Supersedes != first.DefinitionSHA256 || next.SubjectSHA256 != first.SubjectSHA256 || next.Stream != first.Stream {
+		t.Fatalf("plan versions: %+v then %+v", first, next)
+	}
+	if err := evidence.CheckPlanSuccession(&first, &next); err != nil {
+		t.Fatal(err)
+	}
+	if reps[1].Manifest.PlanVersion == nil || *reps[1].Manifest.PlanVersion != next {
+		t.Fatalf("manifest.planVersion %+v", reps[1].Manifest.PlanVersion)
+	}
+}
