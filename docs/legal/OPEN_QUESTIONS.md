@@ -198,3 +198,23 @@ Source details are in `docs/research/02-provider-apis.md`. All sources were acce
     entries with tree heads signed on demand, following 05-ip.md design-around 1, *provisionally*.
     The founder must have a patent attorney check US8510566B1 (status and claims) and Guardtime's
     KSI family before public launch; ADR-0021 "How to reverse" lists the fallback designs.
+
+### Added 2026-12-18 with plan-before-seed and plan versioning (ADR-0026)
+
+_(Items 32–37 are reserved for work on parallel branches; renumber at merge if they stay unused.)_
+
+38. **Does pre-registration as built meet "in advance" for a customer's accreditation?** Under
+    `rs-1.8.0` the test definition, including the expected ground truth and the acceptance rules,
+    is signed and RFC 3161 time-stamped before the first seed request (V23). FSR Code 24.8.1 asks
+    for acceptance criteria "established in advance of the experimental part of the validation
+    study". Whether an assessor (UKAS or another accreditation body) treats this pre-registration,
+    made by the tool's publisher rather than by the customer, as the customer's own
+    "established in advance" is not known. Ask an assessor or a customer's quality manager.
+    Wording rule still applies: the pack is validation evidence for the customer's own
+    verification, not a statement that a method is valid.
+39. **Provider audit logs to corroborate seed times.** V23 proves the pre-registration's time with
+    a trusted time-stamp, but the first seed request time is the publisher's clock. The providers'
+    own creation times or audit logs (Microsoft Purview audit, Google Workspace admin audit, Slack
+    audit logs) could corroborate it independently. Open: whether their terms allow using those
+    records as evidence in packs, which extra scopes or plans that needs (Slack audit logs need an
+    Enterprise plan: UNVERIFIED), and whether it conflicts with least-privilege (CLAUDE.md rule 7).
