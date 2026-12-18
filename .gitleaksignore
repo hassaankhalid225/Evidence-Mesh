@@ -66,3 +66,5 @@ e580e0f8e5fc7a274a1d1cda3042e8eddd5e4f55:internal/evidence/testdata/rulesets/rs-
 589360f29467d9c175121c1b8211254ca07aa3ef:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/manifest.json:generic-api-key:1
 589360f29467d9c175121c1b8211254ca07aa3ef:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/plan.dsse.json:generic-api-key:6
 589360f29467d9c175121c1b8211254ca07aa3ef:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/preregistration.dsse.json:generic-api-key:6
+# A placeholder EC key header with the body "AAAA" (not a key) in a SAML flag-error test.
+fd1c98aacfec797e282fba4f62373c926c2a7428:cmd/emserver/saml_test.go:private-key:54
