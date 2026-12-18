@@ -33,6 +33,17 @@ const JSONFeedVersion = "https://jsonfeed.org/version/1.1"
 type FeedSite struct {
 	Home string // the web site, e.g. https://em.example.org/
 	Self string // this feed's URL
+	// App is the EvidenceMesh web app's base URL (no trailing slash). When set, every drift item
+	// links to the issue's page in the web app (/drift/issue?stream=…&signature=…, FR-ALR-02's
+	// page); without it drift items carry no link.
+	App string
+}
+
+// AppIssueLink returns the web app URL of one drift issue's page under app (no trailing slash):
+// the same page and query an alert's deep link opens (internal/alert LinkBase).
+func AppIssueLink(app, stream, sig string) string {
+	q := func(v string) string { return strings.ReplaceAll(url.QueryEscape(v), "+", "%20") }
+	return app + "/drift/issue?stream=" + q(stream) + "&signature=" + q(sig)
 }
 
 // CheckFeedURL accepts an absolute http(s) URL with a host and no query or fragment.
@@ -48,7 +59,7 @@ func CheckFeedURL(raw string) error {
 }
 
 func (fs FeedSite) check() error {
-	for _, u := range []string{fs.Home, fs.Self} {
+	for _, u := range []string{fs.Home, fs.Self, fs.App} {
 		if u != "" {
 			if err := CheckFeedURL(u); err != nil {
 				return err
@@ -64,7 +75,7 @@ type feedItem struct {
 	ID      string
 	Title   string
 	Updated string // RFC 3339, UTC
-	Link    string // only on change entries, from the change log
+	Link    string // change entries: from the change log; drift entries: the web app page (FeedSite.App)
 	Tags    []string
 	Summary string
 	Ext     feedItemExt
@@ -89,7 +100,7 @@ type feedItemExt struct {
 // driftFeedItems builds the feed entries: drift transitions to confirmed, flaky or resolved
 // (suspected ones are not published until confirmed) with the links people recorded, and change
 // entries flagged as drift candidates. Sorted newest first, then by ID, so output is stable.
-func driftFeedItems(events []drift.Event, changes []Change, links []Link) ([]feedItem, error) {
+func driftFeedItems(events []drift.Event, changes []Change, links []Link, app string) ([]feedItem, error) {
 	var items []feedItem
 	linksOf := map[string][]Link{}
 	for _, l := range links {
@@ -115,7 +126,11 @@ func driftFeedItems(events []drift.Event, changes []Change, links []Link) ([]fee
 			ext.LinkedChanges = append(ext.LinkedChanges, l.ChangeID)
 		}
 		id := changeID("drift", ev.Stream, ev.Signature, string(ev.To), ev.At)
-		items = append(items, feedItem{at: t, ID: "urn:evidencemesh:drift:" + id, Title: fmt.Sprintf("Drift %s: %s (%s)", ev.To, ev.Rule, providerOf(ev.Stream)),
+		var link string
+		if app != "" {
+			link = AppIssueLink(app, ev.Stream, ev.Signature)
+		}
+		items = append(items, feedItem{at: t, Link: link, ID: "urn:evidencemesh:drift:" + id, Title: fmt.Sprintf("Drift %s: %s (%s)", ev.To, ev.Rule, providerOf(ev.Stream)),
 			Updated: t.UTC().Format(time.RFC3339), Tags: []string{"drift", string(ev.To), providerOf(ev.Stream)}, Summary: sum, Ext: ext})
 	}
 	for _, c := range changes {
@@ -161,7 +176,7 @@ func lintFeed(name string, events []drift.Event, changes []Change, links []Link)
 		l.Rationale, l.Linker = feedVerbatim, feedVerbatim
 		ls[i] = l
 	}
-	items, err := driftFeedItems(events, cs, ls)
+	items, err := driftFeedItems(events, cs, ls, "")
 	if err != nil {
 		return err
 	}
@@ -245,7 +260,7 @@ func RenderDriftFeed(name string, site FeedSite, events []drift.Event, changes [
 	if err := site.check(); err != nil {
 		return nil, err
 	}
-	items, err := driftFeedItems(events, changes, links)
+	items, err := driftFeedItems(events, changes, links, site.App)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +337,7 @@ func RenderDriftJSONFeed(name string, site FeedSite, events []drift.Event, chang
 	if err := site.check(); err != nil {
 		return nil, err
 	}
-	items, err := driftFeedItems(events, changes, links)
+	items, err := driftFeedItems(events, changes, links, site.App)
 	if err != nil {
 		return nil, err
 	}
@@ -415,7 +430,7 @@ func RenderDriftRSS(name string, site FeedSite, events []drift.Event, changes []
 	if err := site.check(); err != nil {
 		return nil, err
 	}
-	items, err := driftFeedItems(events, changes, links)
+	items, err := driftFeedItems(events, changes, links, site.App)
 	if err != nil {
 		return nil, err
 	}

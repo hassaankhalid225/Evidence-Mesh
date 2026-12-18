@@ -80,11 +80,46 @@ func (s *orgServer) handleDriftIssueDetail(w http.ResponseWriter, r *http.Reques
 		}
 		return notFound("the ledger tracks no drift issue with this signature in stream " + stream)
 	}
+	opts, _, p := s.verifyOptions()
+	if p != nil {
+		return p
+	}
+	release, p := s.acquire(r)
+	if p != nil {
+		return p
+	}
+	defer release()
+	out, ok := s.issueDetail(snap, issue, s.packLoader(opts))
+	if !ok {
+		return internalError()
+	}
+	return writeJSONTagged(w, r, out)
+}
+
+// packLoader returns a function that reads a run's pack for an issue detail once per request
+// (readIssuePack), so runs shared by several issues are verified only once.
+func (s *orgServer) packLoader(opts evidence.VerifyOptions) func(RunSummary) *issuePack {
+	packs := map[string]*issuePack{}
+	return func(run RunSummary) *issuePack {
+		if pk, ok := packs[run.RunID]; ok {
+			return pk
+		}
+		pk := s.readIssuePack(run, opts)
+		packs[run.RunID] = pk
+		return pk
+	}
+}
+
+// issueDetail builds the detail of one issue the snapshot tracks, reading packs with load. The
+// caller holds a verification slot (acquire). false: the ledger names a run it does not hold
+// (logged; an internal error).
+func (s *orgServer) issueDetail(snap *snapshot, issue DriftIssue, load func(RunSummary) *issuePack) (DriftIssueDetail, bool) {
+	stream, sig := issue.Stream, issue.Signature
 	first, ok1 := snap.byRun[issue.FirstSeen]
 	last, ok2 := snap.byRun[issue.LastSeen]
 	if !ok1 || !ok2 {
 		s.log.Error("drift issue names a run the ledger does not hold", "stream", stream, "signature", sig)
-		return internalError()
+		return DriftIssueDetail{}, false
 	}
 	out := DriftIssueDetail{Ledger: snap.state, Issue: issue, FirstSeenAt: first.At, Events: []DriftEvent{}, Items: []AffectedItem{}}
 	if rule, ok := reconcile.RuleByID(issue.Rule); ok {
@@ -112,24 +147,6 @@ func (s *orgServer) handleDriftIssueDetail(w http.ResponseWriter, r *http.Reques
 	}
 	baseline, configs := baselineOf(snap.ledger, stream, issue.FirstSeen)
 
-	opts, _, p := s.verifyOptions()
-	if p != nil {
-		return p
-	}
-	release, p := s.acquire(r)
-	if p != nil {
-		return p
-	}
-	defer release()
-	packs := map[string]*issuePack{}
-	load := func(run RunSummary) *issuePack {
-		if pk, ok := packs[run.RunID]; ok {
-			return pk
-		}
-		pk := s.readIssuePack(run, opts)
-		packs[run.RunID] = pk
-		return pk
-	}
 	issueRun := func(run RunSummary) IssueRun {
 		pk := load(run)
 		ir := IssueRun{RunID: run.RunID, Seq: run.Seq, At: run.At, Verdict: run.Verdict, Pack: pk.state, Findings: []IssueFinding{}}
@@ -153,7 +170,7 @@ func (s *orgServer) handleDriftIssueDetail(w http.ResponseWriter, r *http.Reques
 	out.Items, out.ItemsOmitted = affectedItems(sig, out.Baseline, basePack, first.RunID, load(first), out.FirstSeenRun.Findings)
 	out.Config = compareConfig(baseline, issue.FirstSeen, configs)
 	out.ChangeLinks = s.issueChangeLinks(stream, sig)
-	return writeJSONTagged(w, r, out)
+	return out, true
 }
 
 // issueChangeLinks reads the links recorded for one issue from the change watcher. Links are a

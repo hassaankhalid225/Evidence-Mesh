@@ -5,6 +5,47 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Watcher sources from msgraph-metadata and the Admin SDK** (F-WAT-02, FR-WAT-01).
+  `msgraph-metadata-csdl` (clean v1.0 CSDL with descriptions) and `msgraph-metadata-openapi`
+  (`openapi/v1.0/openapi.yaml`, about 45 MB) from `microsoftgraph/msgraph-metadata`, and the
+  Discovery documents of the Admin SDK Reports (`reports_v1`) and Directory (`directory_v1`)
+  APIs, all checked 2026-12-18 (citations in `docs/architecture/CHANGE_WATCHER.md` §1). New
+  source kind `openapi` (`watch.FlattenOpenAPI`): strict YAML (no anchors or aliases, no
+  duplicate keys), identity-keyed lists, full flattening inside the focus and one SHA-256 leaf per
+  path or component outside it; new candidate rules for paging parameters, `@odata.nextLink` /
+  `deltaLink` / `x-ms-pageable`, `x-ms-deprecation`, property type changes and bounds. Tests use
+  real excerpts served by `httptest` (`internal/watch/testdata/sources/README.md` gives source
+  URLs, dates, commit and full-document SHA-256s).
+- **Ops alert for a failing watcher source** (FR-WAT-01 "source fetch failures alert ops"). The
+  watcher records one `failing` and one `recovered` event per failure episode in the hash-chained
+  `source-events.jsonl`; `emctl alerts --watch-dir` (and `emctl schedule` after each poll)
+  delivers each once as a `watch-source` alert through every sink and route, with its own cursor
+  `alerts.watch.state.json`. A source that fails on every retry raises one alert, not one per poll.
+- **Deep links in alerts** (FR-ALR-02). `emctl alerts --app-url URL` (`--alert-app-url` in
+  `emctl schedule`) adds `link`, the alert's web app page, to every alert (signed with the
+  webhook payload; an "Open in EvidenceMesh" line in chat and email, a Teams button). No link
+  without the flag. The alert schema stays `alert/v1`: `link`, `watch` and the kind
+  `watch-source` are optional additions under the versioning rule now written in ALERTS.md §4.
+- **Feed permissions and field documentation** (F-FEED-02). New permission and token scope
+  `feed:read` for `GET /api/v1/feed.{atom,json,rss}`; `read` implies it, so nothing that read the
+  feeds before loses them, and a `feed:read`-only token reads the feeds and nothing else. Drift
+  feed items link to their web app issue page when emserver serves the web app with
+  `--public-url` (`emctl watch feed --app-url`). `docs/architecture/FEEDS.md` lists every field of
+  the public changelog feeds (provider, evidence-type and rule-level facts only; static files,
+  never served by emserver) and of the authenticated feeds; a new test checks that no stream,
+  signature, run or linker reaches the public feeds.
+- **Vendor feed, product preview** (F-FEED-03, FR-FEED-03). `GET /api/v1/vendor-feed.json`, only
+  with `emserver --vendor-feed` and the new permission `feed:vendor` (Owner, Admin, or a token
+  with that scope; never implied; single-store servers only). Per issue: signature and rule,
+  transitions, runs and findings, affected items before/after, configuration comparison, change
+  links, reproduction fixture (fixture set, recipe, expected records) and the signed manifests
+  (DSSE) of the baseline, first-seen and last-seen runs; suspected issues on opt-in
+  (`suspected=true`). Computed on each request from the verified ledger and packs. Tested over
+  simulator data only.
+- PRD §9.11 matrix rows "Read authenticated drift feeds" and "Read vendor feed (preview)";
+  ADR-0013 §7c records the decision. Open legal questions 28 (Google Discovery excerpts) and 29
+  (vendor feed to a third party).
+
 - **Windows file locks** (ADR-0014 addendum). `internal/filelock` now locks with `LockFileEx` /
   `UnlockFileEx` on Windows (exclusive; `Acquire` waits, `TryAcquire` uses
   `LOCKFILE_FAIL_IMMEDIATELY`), so `emctl schedule` (scheduler and `--worker` processes),
@@ -821,6 +862,8 @@ versioning: [SemVer](https://semver.org/).
     server's request ID when it sends one), clearer empty states, print styles for report pages.
 
 ### Changed
+- The alert delivery history API and web page know the alert kind `watch-source`.
+- `GET /api/v1/me` now lists `feed:read` among the permissions of every caller that has `read`.
 - Report PDFs: header `%PDF-1.7`, Producer `EvidenceMesh internal/report/pdf v2`; text widths
   are the Go fonts' (layout differs slightly from v1 files; JSON and HTML unchanged). Files are
   larger (demo weekly report 136 KB, was 16 KB). The Adobe AFM width tables were removed

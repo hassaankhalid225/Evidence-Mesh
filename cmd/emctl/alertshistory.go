@@ -115,7 +115,7 @@ func cmdAlertsRedeliver(ctx context.Context, args []string, stdout, stderr io.Wr
 		return err
 	}
 	if fs.NArg() != 0 || *id == "" {
-		fmt.Fprintln(stderr, "usage: emctl alerts redeliver --delivery ID [--store DIR] [--webhook URL | --chat slack|teams | --email-to ADDRS ... | --routes FILE]")
+		fmt.Fprintln(stderr, "usage: emctl alerts redeliver --delivery ID [--store DIR] [--watch-dir DIR] [--webhook URL | --chat slack|teams | --email-to ADDRS ... | --routes FILE]")
 		return errUsage
 	}
 	a, err := newAlerter(*store, cfg, stdout)

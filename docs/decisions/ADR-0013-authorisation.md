@@ -3,7 +3,8 @@
 - **Status:** Accepted (delegated, see ADR-0000; not a GATE, so there is no GATE-LOG entry).
   Implemented: `internal/authz`, `internal/apitoken` (scopes), `internal/api/authorize.go`,
   `emserver --roles`, `emctl tokens new --scope`; External Auditor grants (§4, amended
-  2026-12-16): `internal/grant`, `emserver --auditor-grants`, `emctl grants`.
+  2026-12-16): `internal/grant`, `emserver --auditor-grants`, `emctl grants`; feed permissions
+  (§7c, amended 2026-12-18): `feed:read`, `feed:vendor`, `authz.Expand`.
 - **Date:** 2026-12-16
 - **Requirements:** PRD FR-ADM-02 ("RBAC per matrix below, enforced server-side"), F-ADM-04
   (RBAC), FR-ADM-05 / F-ADM-08 (External Auditor: pack-scoped, time-boxed), FR-API-04 ("API keys
@@ -341,7 +342,8 @@ server's operator to give you one".
 | `GET /api/v1/heads` | `read` |
 | `GET /api/v1/fixtures` | `read` (§7b) |
 | `GET /api/v1/changes` | `read` |
-| `GET /api/v1/feed.atom`, `feed.json`, `feed.rss` | `read` |
+| `GET /api/v1/feed.atom`, `feed.json`, `feed.rss` | `feed:read`, implied by `read` (§7c; `read` until 2026-12-18) |
+| `GET /api/v1/vendor-feed.json` | `feed:vendor` (§7c), and only with `emserver --vendor-feed` |
 | `GET /api/v1/weekly`, `weekly/report`, `weekly/report.pdf` | `read` |
 | Web app files (outside `/api/` and `/auth/`) | public (they hold no data; ADR-0010) |
 
@@ -399,6 +401,36 @@ the store. When `POST /api/v1/fixtures` is built, it should declare `scenarios:r
 
 This is a recommendation for the future route, not a decision built in code. `pack:generate` was
 considered and not chosen: registering a fixture set produces no pack.
+
+### 7c. Feeds: `feed:read` and `feed:vendor` (amended 2026-12-18)
+
+F-FEED-02 asks for an authenticated feed that "requires a token with the feed permission", and
+FR-FEED-03 for a vendor feed whose access "requires the vendor-feed entitlement". Two rows were
+added to the PRD §9.11 matrix, and so two permissions (appended after `billing:admin`, so the
+order of the existing ones is unchanged):
+
+| Row | Permission | Owner | Admin | QR | Analyst | Viewer | External Auditor | Service account |
+|---|---|---|---|---|---|---|---|---|
+| Read authenticated drift feeds | `feed:read` | ✓ | ✓ | ✓ | ✓ | ✓ | — | scoped |
+| Read vendor feed (preview) | `feed:vendor` | ✓ | ✓ | — | — | — | — | scoped |
+
+- `GET /api/v1/feed.{atom,json,rss}` need `feed:read`. **`read` implies `feed:read`**
+  (`authz.Expand`, applied to token scopes; the roles and the unauthenticated and no-roles-file
+  defaults list it). Options considered: (a) keep the feeds on `read`: no feed-only token, so a
+  token kept in a feed reader could read every run and pack; (b) a separate `feed:read` that
+  `read` does not imply: every existing read token would lose the feeds, a breaking change for
+  no security gain, since the feed shows only what `/api/v1/drift/*` shows a reader; (c) chosen:
+  a separate `feed:read` that `read` implies. It adds least privilege (a feed-only token) and
+  breaks nothing. Implication is one-way and fixed in code; no other permission implies another.
+- `GET /api/v1/vendor-feed.json` needs `feed:vendor`, never implied, never given to an
+  unauthenticated caller, and answered only when the server runs with `--vendor-feed` (404
+  otherwise). The switch is the organisation's vendor-feed entitlement; the permission says who
+  may use it. Owner and Admin hold it because the feed carries signed manifests that name test
+  tenants; QR, Analyst and Viewer read the same data through `read` already but have no reason to
+  hold an entitlement meant for a third party. On a multi-organisation server (`--orgs`) the
+  preview is refused at start: an entitlement belongs to one organisation and the orgs file has
+  no per-organisation switch yet.
+- External Auditor grants open no feed (§4: `grantRoutes` is unchanged).
 
 ### 8. One central check
 - Each route in `internal/api/server.go` declares its permission (`route.Perm`): `read`, a

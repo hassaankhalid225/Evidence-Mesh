@@ -206,9 +206,12 @@ func routeTargets(t *testing.T, s *Server, a, b *testOrg) []string {
 		"/api/v1/me":                        {"x=1"},
 		"/api/v1/feed.atom":                 {"x=1"},
 		"/api/v1/feed.json":                 {"x=1"},
-		"/api/v1/feed.rss":                  {"x=1"},
-		"/api/v1/health":                    {"x=1"},
-		"/api/v1/openapi.yaml":              {"x=1"},
+		// A multi-organisation server never serves the vendor feed (NewMulti refuses VendorFeed):
+		// both sides answer 404 (or 400 for a parameter), and nothing of the other organisation.
+		"/api/v1/vendor-feed.json": {"provider=sim", "suspected=true"},
+		"/api/v1/feed.rss":         {"x=1"},
+		"/api/v1/health":           {"x=1"},
+		"/api/v1/openapi.yaml":     {"x=1"},
 	}
 	var out []string
 	for _, rt := range s.routes {
@@ -579,6 +582,7 @@ func TestNewMultiRefusals(t *testing.T) {
 		"unreachable org": {[]OrgOptions{a.options(),
 			edit(b.options(), func(o *OrgOptions) { o.APITokensFile, o.AuditorGrantsFile, o.RolesFile = "", "", "" })}, oidcOpts, "nobody could reach"},
 		"missing store": {[]OrgOptions{edit(a.options(), func(o *OrgOptions) { o.Store = filepath.Join(t.TempDir(), "x") })}, oidcOpts, "store"},
+		"vendor feed":   {[]OrgOptions{a.options()}, Options{OIDC: testOIDC(nil), VendorFeed: true}, "single-store"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := NewMulti(tc.list, tc.opts)

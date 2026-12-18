@@ -3,6 +3,7 @@ package alert
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -199,10 +200,10 @@ func TestDispatchWatchOncePerEvent(t *testing.T) {
 	}
 	bad := watchEvents()
 	bad[1].Hash = strings.Repeat("c", 64)
-	if _, err := d2.DispatchWatch(ctx, bad, st); err != ErrSourceEventsReplaced {
+	if _, err := d2.DispatchWatch(ctx, bad, st); !errors.Is(err, ErrSourceEventsReplaced) {
 		t.Errorf("rewritten event log: %v", err)
 	}
-	if _, err := d2.DispatchWatch(ctx, evs[:1], st); err != ErrSourceEventsReplaced {
+	if _, err := d2.DispatchWatch(ctx, evs[:1], st); !errors.Is(err, ErrSourceEventsReplaced) {
 		t.Errorf("shortened event log: %v", err)
 	}
 }

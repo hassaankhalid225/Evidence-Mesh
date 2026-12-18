@@ -67,12 +67,18 @@ func TestRoutesDeclarePermissions(t *testing.T) {
 		case "/api/v1/alerts/deliveries":
 			// The alert delivery history: subscription management (ADR-0013 §1).
 			want = authz.AlertsAdmin
+		case "/api/v1/feed.atom", "/api/v1/feed.json", "/api/v1/feed.rss":
+			// The authenticated drift feeds (ADR-0013 §7c): feed:read, implied by read.
+			want = authz.FeedRead
+		case "/api/v1/vendor-feed.json":
+			// The vendor feed preview (ADR-0013 §7c): feed:vendor, never implied.
+			want = authz.FeedVendor
 		}
 		if r.Perm != want {
 			t.Errorf("%s %s: permission %q, want %q", r.Method, r.Pattern, r.Perm, want)
 		}
 	}
-	if len(s.routes) != 25 {
+	if len(s.routes) != 26 {
 		t.Errorf("%d routes; update this test and the route → permission table in ADR-0013 and API.md", len(s.routes))
 	}
 	h := func(http.ResponseWriter, *http.Request) *Problem { return nil }
@@ -197,7 +203,7 @@ func TestNoRolesFileKeepsRead(t *testing.T) {
 		}
 	}
 	me := decode[MeResponse](t, withCookie(t, s, "/api/v1/me", cookie))
-	if me.Role != "" || !reflect.DeepEqual(me.Permissions, []string{"read"}) {
+	if me.Role != "" || !reflect.DeepEqual(me.Permissions, []string{"read", "feed:read"}) {
 		t.Fatalf("me %+v", me)
 	}
 	// Reserved permissions are not granted by default: a future pack:generate route would refuse.
@@ -288,12 +294,16 @@ func TestTokenScopesOnRoutes(t *testing.T) {
 		}
 		rec := bearer(p, genTok)
 		pr := problem(t, rec, http.StatusForbidden, ProblemForbidden)
-		if got := rec.Header().Get("WWW-Authenticate"); got != `Bearer error="insufficient_scope", scope="read"` || !strings.Contains(pr.Detail, `"generator"`) {
+		want := "read"
+		if strings.HasPrefix(p, "/api/v1/feed.") {
+			want = "feed:read" // the drift feeds need feed:read, which read implies (authz.Expand)
+		}
+		if got := rec.Header().Get("WWW-Authenticate"); got != `Bearer error="insufficient_scope", scope="`+want+`"` || !strings.Contains(pr.Detail, `"generator"`) {
 			t.Errorf("%s: %q %q", p, got, pr.Detail)
 		}
 	}
 	for tok, want := range map[string]MeResponse{
-		oldTok: {Method: "token", Subject: "token:legacy", TokenName: "legacy", Scopes: []string{"read"}, Permissions: []string{"read"}},
+		oldTok: {Method: "token", Subject: "token:legacy", TokenName: "legacy", Scopes: []string{"read"}, Permissions: []string{"read", "feed:read"}},
 		genTok: {Method: "token", Subject: "token:generator", TokenName: "generator", Scopes: []string{"pack:generate"}, Permissions: []string{"pack:generate"}},
 	} {
 		if me := decode[MeResponse](t, bearer("/api/v1/me", tok)); !reflect.DeepEqual(me, want) {

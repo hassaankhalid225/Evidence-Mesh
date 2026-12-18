@@ -56,6 +56,11 @@ func NewMulti(list []OrgOptions, opts Options) (*Server, error) {
 		opts.APITokensFile != "" || opts.RolesFile != "" || opts.AuditorGrantsFile != "" {
 		return nil, errors.New("api: with several organisations, trust material, the watch directory and credential files are set per organisation (OrgOptions), not in Options")
 	}
+	if opts.VendorFeed {
+		// The vendor-feed entitlement belongs to one organisation; the preview has no per-organisation
+		// switch yet, so it is not offered on a multi-organisation server (deny by default).
+		return nil, errors.New("api: the vendor feed preview is available on a single-store server only, not with several organisations")
+	}
 	return build(list, opts, true)
 }
 

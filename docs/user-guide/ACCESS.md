@@ -27,6 +27,9 @@ A role is one of the six from the PRD, spelled exactly like this:
 | `Quality Reviewer` | yes | generate packs, manage alert subscriptions, request scenarios, grant auditor access, read the audit log |
 | `Analyst` | yes | manage alert subscriptions, request scenarios |
 | `Viewer` | yes | nothing more |
+
+Owner and Admin can also read the vendor feed preview, on a server started with `--vendor-feed`
+(`docs/architecture/FEEDS.md` §4).
 | `External Auditor` | **only the runs an active grant names**, until it expires (see "Give an external auditor access" below) | nothing more |
 
 ### Give people roles
@@ -71,27 +74,32 @@ decides who may sign in. The roles file decides what they may do once signed in.
 
 ## Scopes for API tokens
 
-A token can carry one or more of three scopes:
+A token can carry one or more of five scopes:
 
 | Scope | Allows |
 |---|---|
-| `read` | everything a Viewer can read (all current API endpoints) |
+| `read` | everything a Viewer can read (all current read endpoints, the drift feeds included) |
 | `pack:generate` | generating packs, once the server can (not used yet) |
-| `alerts:admin` | managing alert subscriptions, once the server can (not used yet) |
+| `alerts:admin` | the alert delivery history (`GET /api/v1/alerts/deliveries`) |
+| `feed:read` | the authenticated drift feeds (`/api/v1/feed.atom`, `.json`, `.rss`) and nothing else: the token to put in a feed reader |
+| `feed:vendor` | the vendor feed preview (`/api/v1/vendor-feed.json`) and nothing else, on a server started with `--vendor-feed` |
 
 ```
 emctl tokens new --name ci --file /etc/evidencemesh/tokens.jsonl                  # scope read
 emctl tokens new --name packer --file /etc/evidencemesh/tokens.jsonl \
   --scope read --scope pack:generate
+emctl tokens new --name feedreader --file /etc/evidencemesh/tokens.jsonl --scope feed:read
 emctl tokens list --file /etc/evidencemesh/tokens.jsonl                           # shows scopes
 ```
 
-- **Without `--scope`**, a token has `read`. Scopes do not include one another: a token with only
-  `pack:generate` cannot read.
+- **Without `--scope`**, a token has `read`. Only one scope includes another: `read` includes
+  `feed:read` (the drift feed shows what a reader already sees). A token with only
+  `pack:generate` cannot read, and a token with only `feed:read` reads the feeds and nothing else.
+  `feed:vendor` is never included in another scope.
 - **Tokens created before scopes existed** keep working and have exactly `read`.
 - **To change a token's scopes,** revoke it (`emctl tokens revoke`) and create a new one.
 - A token without the scope an endpoint needs gets `403` with problem type `forbidden` and
-  `WWW-Authenticate: Bearer error="insufficient_scope", scope="read"`.
+  `WWW-Authenticate: Bearer error="insufficient_scope", scope="<the scope it needs>"`.
 
 ## Give an external auditor access to some runs
 
