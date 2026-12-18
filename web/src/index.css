@@ -282,6 +282,7 @@
   }
   [role="region"][tabindex] {
     overflow: visible !important;
+    max-height: none !important;
   }
   table {
     page-break-inside: auto;
