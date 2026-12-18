@@ -3,6 +3,8 @@ package limits
 import (
 	"fmt"
 	"strings"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/model"
 )
 
 // Markers delimiting the generated registry in docs/methodology/LIMITATIONS.md.
@@ -23,13 +25,14 @@ func Markdown() (string, error) {
 	fmt.Fprintf(&b, "Registry **`%s`**, content hash `%s`.\n\n", Version, h)
 	all := All()
 	if len(all) > 0 {
-		b.WriteString("| ID | Provider | Rule | Kind | Field | Reason | Source |\n|---|---|---|---|---|---|---|\n")
+		b.WriteString("| ID | Provider | Rule | Kind | Field | API path | Reason | Source | First observed |\n|---|---|---|---|---|---|---|---|---|\n")
 		for _, l := range all {
 			field := l.Field
 			if field == "" {
 				field = "(any)"
 			}
-			fmt.Fprintf(&b, "| `%s` | %s | %s | `%s` | %s | %s | <%s> |\n", l.ID, l.Provider, l.Rule, l.Kind, field, esc.Replace(l.Reason), l.Source)
+			fmt.Fprintf(&b, "| `%s` | %s | %s | `%s` | %s | `%s` | %s | <%s> (accessed %s) | %s |\n", l.ID, l.Provider, l.Rule, l.Kind, field,
+				esc.Replace(l.APIPath), esc.Replace(l.Reason), l.Source, l.AccessDate, firstObserved(l.FirstObserved))
 		}
 		b.WriteString("\n")
 	}
@@ -40,7 +43,7 @@ func Markdown() (string, error) {
 			"for the items beyond it, which a plan registers when its collector sends the capped request (rule set rs-1.4.0 and " +
 			"later, PRD FR-ENG-04); a `page` cap generates none. Collector `none`: no collector of this build sends the " +
 			"capped request yet, so the probe is defined but cannot run and no plan registers the cap.\n\n")
-		b.WriteString("| ID | Provider | Kind (container) | Request | Cap | Behaviour | Collector | Probe | Description | Source | UNVERIFIED |\n|---|---|---|---|---|---|---|---|---|---|---|\n")
+		b.WriteString("| ID | Provider | Kind (container) | Request | Cap | Behaviour | Collector | Probe | Description | Source | First observed | UNVERIFIED |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 		for _, c := range caps {
 			src := "<" + c.Source + "> (accessed " + c.AccessDate + ")"
 			if c.AccessDate == "" {
@@ -53,8 +56,9 @@ func Markdown() (string, error) {
 			if unv == "" {
 				unv = "-"
 			}
-			fmt.Fprintf(&b, "| `%s` | %s | `%s` (`%s`) | `%s` | %d | `%s` | %s | `%s` | %s | %s | %s |\n",
-				c.ID, c.Provider, c.Kind, c.ContainerKind, esc.Replace(c.API), c.Items, c.Behaviour, recipe, c.Probe, esc.Replace(c.Description), src, esc.Replace(unv))
+			fmt.Fprintf(&b, "| `%s` | %s | `%s` (`%s`) | `%s` | %d | `%s` | %s | `%s` | %s | %s | %s | %s |\n",
+				c.ID, c.Provider, c.Kind, c.ContainerKind, esc.Replace(c.API), c.Items, c.Behaviour, recipe, c.Probe, esc.Replace(c.Description), src,
+				firstObserved(c.FirstObserved), esc.Replace(unv))
 		}
 		b.WriteString("\n")
 	}
@@ -63,4 +67,12 @@ func Markdown() (string, error) {
 		fmt.Fprintf(&b, "| %s | %d | `%s` |\n", p.Name, len(p.Limitations), p.Caveats)
 	}
 	return b.String(), nil
+}
+
+// firstObserved renders a first-observed value (PRD FR-ENG-05).
+func firstObserved(s string) string {
+	if s == model.NotObserved {
+		return "not observed (no live test tenant yet)"
+	}
+	return s
 }

@@ -146,7 +146,7 @@ func Caps() []model.CountCap {
 			Description: `limit: "Maximum of 999"; further messages follow behind response_metadata.next_cursor. ` +
 				`"Fewer than the requested number of items may be returned", so pages may be smaller; the listing must still return every message.`,
 			Source: DocHistory, AccessDate: CapsAccessDate,
-			Probe: "fixtures/probes/slack/slack-messages-cap-history-limit.yaml",
+			Probe: "fixtures/probes/slack/slack-messages-cap-history-limit.yaml", FirstObserved: model.NotObserved,
 		},
 		{
 			ID: "slack-history-non-marketplace", Provider: Name, Kind: "chat.message", ContainerKind: "chat.channel",
@@ -157,7 +157,7 @@ func Caps() []model.CountCap {
 			Source: DocNonMarketplace, AccessDate: CapsAccessDate,
 			Unverified: "Internal customer-built apps, which EvidenceMesh uses, are documented as exempt, so this probe checks paging at a " +
 				"15-item page size rather than the cap itself; it reaches the cap only when run with a non-Marketplace distributed app.",
-			Probe: "fixtures/probes/slack/slack-messages-cap-non-marketplace.yaml",
+			Probe: "fixtures/probes/slack/slack-messages-cap-non-marketplace.yaml", FirstObserved: model.NotObserved,
 		},
 	}
 }
