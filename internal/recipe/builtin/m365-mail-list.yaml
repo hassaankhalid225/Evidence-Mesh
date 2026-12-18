@@ -1,0 +1,19 @@
+# Built-in recipe (PRD F-REC-02, FR-REC-01): Microsoft 365 mail through Microsoft Graph v1.0.
+# docs/providers/m365-mail.md describes the method; its canonical hash is pinned in
+# internal/recipe/builtin_test.go. Not run against a live tenant yet (none exists).
+apiVersion: evidencemesh.io/v1
+kind: Recipe
+metadata:
+  name: m365-mail-list
+  description: Page through each seeded mail folder with $top and @odata.nextLink, immutable IDs requested, attachments listed and downloaded and hashed. A folder listing never returns deleted messages and Graph exposes no message versions, so both are not requested.
+spec:
+  provider: m365
+  evidenceType: mail
+  method: list
+  endpoint: GET /users/{mailbox}/mailFolders/{folderId}/messages
+  pageSize: 100
+  idType: ImmutableId
+  settleMillis: 30000
+  includeDeleted: false
+  includeHistory: false
+  downloadContent: true

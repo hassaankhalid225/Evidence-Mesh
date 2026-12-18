@@ -1,0 +1,19 @@
+# Built-in recipe (PRD F-REC-02, FR-REC-01): Slack channel messages through the Web API.
+# docs/providers/slack-messages.md describes the method; its canonical hash is pinned in
+# internal/recipe/builtin_test.go. Not run against a live workspace yet (none exists).
+apiVersion: evidencemesh.io/v1
+kind: Recipe
+metadata:
+  name: slack-history
+  description: Page through conversations.history of each seeded channel from the first seeded message (inclusive) with limit and next_cursor, read every thread with conversations.replies, download and hash every Slack-hosted file. Deleted messages are not returned by history, so they are not requested.
+spec:
+  provider: slack
+  evidenceType: chat
+  method: history
+  endpoint: GET /conversations.history
+  pageSize: 100
+  idType: channel-ts
+  settleMillis: 30000
+  includeDeleted: false
+  includeHistory: false
+  downloadContent: true

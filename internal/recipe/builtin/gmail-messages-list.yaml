@@ -1,0 +1,19 @@
+# Built-in recipe (PRD F-REC-02, FR-REC-01): Gmail messages, read with format=full.
+# docs/providers/gmail-messages.md describes the method; its canonical hash is pinned in
+# internal/recipe/builtin_test.go. Not run against a live tenant yet (none exists).
+apiVersion: evidencemesh.io/v1
+kind: Recipe
+metadata:
+  name: gmail-messages-list
+  description: List each seeded label with maxResults and nextPageToken, read every message with format=full, download and hash every attachment.
+spec:
+  provider: gmail
+  evidenceType: mail
+  method: list
+  endpoint: GET /gmail/v1/users/{userId}/messages
+  pageSize: 100
+  idType: message-id
+  settleMillis: 30000
+  includeDeleted: false
+  includeHistory: false
+  downloadContent: true
