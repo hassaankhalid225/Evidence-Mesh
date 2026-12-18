@@ -30,13 +30,6 @@ const (
 	keyHistNotConfigured = "not-configured" // the server has no history: each pack's own copy is used
 )
 
-// Key states as of the history's last event (no server clock: the same file always reads the same).
-const (
-	keyActive  = "active"
-	keyRetired = "retired"
-	keyRevoked = "revoked"
-)
-
 const fileKeyHistoryDownload = "history.jsonl"
 
 func (s *orgServer) handleKeyHistory(w http.ResponseWriter, r *http.Request) *Problem {
@@ -84,13 +77,8 @@ func (s *orgServer) handleKeyHistory(w http.ResponseWriter, r *http.Request) *Pr
 	for _, id := range hist.SortedKeyIDs() {
 		k := hist.Keys[id]
 		ki := KeyInfo{KeyID: id, PublicKey: base64.StdEncoding.EncodeToString(k.Public), Root: id == hist.Root,
-			AddedAt: rfc3339(k.AddedAt), AddedBy: k.AddedBy, RetiredAt: optTime(k.RetiredAt), CompromisedSince: optTime(k.CompromisedSince), Status: keyActive}
-		switch {
-		case k.CompromisedSince != nil:
-			ki.Status = keyRevoked
-		case k.RetiredAt != nil:
-			ki.Status = keyRetired
-		}
+			AddedAt: rfc3339(k.AddedAt), AddedBy: k.AddedBy, RetiredAt: optTime(k.RetiredAt), CompromisedSince: optTime(k.CompromisedSince),
+			Status: k.Status()} // as of the history's last event (no server clock: the same file always reads the same)
 		out.Keys = append(out.Keys, ki)
 	}
 	for _, l := range log {

@@ -77,3 +77,10 @@ A key directory (for a run store: `<store>/keys`) holds `signing-key.pem` (curre
   moment predate the history and fail V17 if they are verified against it.
 - `scripts/demo.sh` step 7 rotates the store key between two period packs and verifies the second
   pack, which holds runs signed by both keys, against the root key alone.
+- Key history page (PRD F-EVD-10, added 2026-12-18): `emserver` serves the history it verifies
+  packs with, checked on each request by the same code as the verifier, at
+  `GET /api/v1/keys/history` (keys, events, outcome) and `GET /api/v1/keys/history.jsonl` (the exact
+  bytes; the web app's "Signing keys" page shows both). `emctl public --key-history --key --tsa-root`
+  writes a static `keys.html` with the history next to it, only for a history that verifies against
+  that root key and TSA root (ADR-0016 addendum). Neither replaces the verifier: a reader checks the
+  file with `emverify --key-history` and independently obtained trust.

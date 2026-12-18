@@ -86,6 +86,25 @@ type KeyStatus struct {
 	CompromisedSince *time.Time        `json:"compromisedSince,omitempty"`
 }
 
+// Key states as of a history's last event (KeyStatus.Status).
+const (
+	KeyStatusActive  = "active"
+	KeyStatusRetired = "retired"
+	KeyStatusRevoked = "revoked"
+)
+
+// Status is the key's state as of the history's last event: revoked (compromised since a time),
+// retired, or active. It reads no clock, so the same history always gives the same status.
+func (k *KeyStatus) Status() string {
+	switch {
+	case k.CompromisedSince != nil:
+		return KeyStatusRevoked
+	case k.RetiredAt != nil:
+		return KeyStatusRetired
+	}
+	return KeyStatusActive
+}
+
 // KeyHistory is a verified and evaluated key history.
 type KeyHistory struct {
 	Root    string                `json:"root"` // key ID of the root (first) key

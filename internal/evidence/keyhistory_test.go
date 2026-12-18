@@ -280,6 +280,14 @@ func TestKeyHistoryLog(t *testing.T) {
 	if log[3].PayloadSHA256 != hist.Head || log[3].Event.Type != KeyRevoke || log[3].Event.Reason != "leaked" {
 		t.Errorf("last entry %+v, head %s", log[3], hist.Head)
 	}
+	// Status as of the last event: k2 revoked; k1 active; k3 was never validly added.
+	if hist.Keys[e.id("k1")].Status() != KeyStatusActive || hist.Keys[e.id("k2")].Status() != KeyStatusRevoked || hist.Keys[e.id("k3")] != nil {
+		t.Errorf("statuses: %+v", hist.Keys)
+	}
+	retired := &KeyStatus{RetiredAt: &kh0}
+	if retired.Status() != KeyStatusRetired {
+		t.Errorf("retired key: %s", retired.Status())
+	}
 	// A history that does not verify gives no log.
 	if _, l, err := EvaluateKeyHistoryLog(data, map[string]ed25519.PublicKey{e.id("k2"): e.pub("k2")}, e.roots); err == nil || l != nil {
 		t.Fatalf("history with a foreign anchor accepted: %v", err)

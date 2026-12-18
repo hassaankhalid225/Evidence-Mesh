@@ -63,3 +63,58 @@ func TestPublicCommand(t *testing.T) {
 		t.Error("stray argument accepted")
 	}
 }
+
+// F-EVD-10: with a key directory's history, root key and development TSA root, emctl public also
+// writes keys.html and the exact history next to it; every page links to keys.html. A history
+// checked against another root key writes nothing, and the three flags go together.
+func TestPublicCommandKeyHistory(t *testing.T) {
+	docs := filepath.Join("..", "..", "docs", "methodology")
+	kd := filepath.Join(t.TempDir(), "keys")
+	if code, _, stderr := runCLI("keygen", "--out", kd); code != 0 {
+		t.Fatalf("keygen: %s", stderr)
+	}
+	hist := filepath.Join(kd, "history.jsonl")
+	root := filepath.Join(kd, "root-key.pub.pem")
+	tsa := filepath.Join(kd, "dev-tsa-root.pem")
+	out := t.TempDir()
+	code, stdout, stderr := runCLI("public", "--docs", docs, "--out", out, "--key-history", hist, "--key", root, "--tsa-root", tsa)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "keys.html") || !strings.Contains(stdout, "history.jsonl") {
+		t.Errorf("stdout: %q", stdout)
+	}
+	want, _ := os.ReadFile(hist)                                 // #nosec G304 -- test temp dir
+	got, err := os.ReadFile(filepath.Join(out, "history.jsonl")) // #nosec G304 -- test temp dir
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("published history differs from the key directory's: %v", err)
+	}
+	page, _ := os.ReadFile(filepath.Join(out, "keys.html")) // #nosec G304 -- test temp dir
+	if !bytes.Contains(page, []byte("root key created by emctl")) || !bytes.Contains(page, []byte(`<a href="history.jsonl" download>`)) {
+		t.Error("keys.html lacks the root key event or the download link")
+	}
+	for _, f := range []string{"methodology.html", "limitations.html"} {
+		b, _ := os.ReadFile(filepath.Join(out, f)) // #nosec G304 -- test temp dir
+		if !bytes.Contains(b, []byte(`<a href="keys.html">Publisher key history</a>`)) {
+			t.Errorf("%s does not link to keys.html", f)
+		}
+	}
+
+	// Another root key: refused, nothing written.
+	other := filepath.Join(t.TempDir(), "other")
+	if code, _, stderr := runCLI("keygen", "--out", other); code != 0 {
+		t.Fatalf("keygen: %s", stderr)
+	}
+	refused := t.TempDir()
+	code, _, stderr = runCLI("public", "--docs", docs, "--out", refused, "--key-history", hist,
+		"--key", filepath.Join(other, "root-key.pub.pem"), "--tsa-root", tsa)
+	if code != 1 || !strings.Contains(stderr, "does not verify") {
+		t.Errorf("foreign root key: exit %d, %q", code, stderr)
+	}
+	if entries, _ := os.ReadDir(refused); len(entries) != 0 {
+		t.Errorf("a refused run wrote %d files", len(entries))
+	}
+	if code, _, _ := runCLI("public", "--docs", docs, "--out", t.TempDir(), "--key-history", hist); code != 2 {
+		t.Error("--key-history without --key and --tsa-root accepted")
+	}
+}
