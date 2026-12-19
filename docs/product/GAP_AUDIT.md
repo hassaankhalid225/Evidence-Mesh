@@ -78,10 +78,13 @@ audit as of `979dfd4` and are not re-counted; these rows moved:
   registry version, drift transitions; retention #16 needs live tenants, personnel #18 is a
   founder decision); FR-EVD-06 clause tags for every plan and manifest field (not yet shown per
   field in reports or written into packs).
-- **In progress (2026-12-18, Wave 2):** write endpoints and admin UI (F-WEB-05, F-WEB-06,
-  FR-API-03, FR-FIX-04 `409 immutable`, ADR-0023); server-side pack generation with a file or KMS
-  key (F-WEB-04, FR-WEB-04, ADR-0024); SAML SSO (F-ADM-02, ADR-0025); plan signed before seeding
-  and plan versioning (F-EVD-03, ADR-0026).
+- **Built (2026-12-19, Wave 2):** write endpoints and the Administration pages (F-WEB-05,
+  F-WEB-06, FR-API-03, FR-API-04 idempotency keys, FR-FIX-04 `409 immutable`, F-ADM-08 auditor
+  grants from the web; ADR-0023) with dial-time SSRF protection for webhook routes; server-side
+  pack generation with a file or KMS key (F-WEB-04, FR-WEB-04, ADR-0024) plus F-EVD-10 /
+  FR-EVD-11 `emctl schedule --kms-key` and `emctl keys retire-file-key`; SAML SSO (F-ADM-02,
+  ADR-0025); plan signed before seeding and plan versioning (F-EVD-03, ADR-0026, `rs-1.8.0`, V23).
+  **Not yet run live:** KMS (no AWS account), SAML (tested against a test IdP only).
 
 ## 2. Feature rows (§8) that are not fully built
 

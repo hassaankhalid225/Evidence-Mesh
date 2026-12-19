@@ -26,33 +26,33 @@ const RoutesVersion = 1
 type Match struct {
 	// Providers and EvidenceTypes match the first two parts of the stream ID
 	// (provider/evidenceType/fixture/recipe).
-	Providers     []string `yaml:"providers" json:"providers,omitempty"`
-	EvidenceTypes []string `yaml:"evidenceTypes" json:"evidenceTypes,omitempty"`
+	Providers     []string `yaml:"providers,omitempty" json:"providers,omitempty"`
+	EvidenceTypes []string `yaml:"evidenceTypes,omitempty" json:"evidenceTypes,omitempty"`
 	// Streams are path.Match patterns over the whole stream ID; "*" does not cross a "/".
-	Streams []string `yaml:"streams" json:"streams,omitempty"`
+	Streams []string `yaml:"streams,omitempty" json:"streams,omitempty"`
 	// Kinds: drift, gap, seed-incomplete, watch-source.
-	Kinds []string `yaml:"kinds" json:"kinds,omitempty"`
+	Kinds []string `yaml:"kinds,omitempty" json:"kinds,omitempty"`
 	// States restricts drift alerts to transitions into these states (suspected, confirmed,
 	// flaky, resolved). Gap alerts have no state and are not affected.
-	States []string `yaml:"states" json:"states,omitempty"`
+	States []string `yaml:"states,omitempty" json:"states,omitempty"`
 	// MinSeverity: info, low, medium or high (default: info, i.e. no extra filter).
-	MinSeverity string `yaml:"minSeverity" json:"minSeverity,omitempty"`
+	MinSeverity string `yaml:"minSeverity,omitempty" json:"minSeverity,omitempty"`
 }
 
 // Route is one entry of a routes file: a name, a filter and exactly one destination.
 type Route struct {
 	Name    string        `yaml:"name"`
 	Match   Match         `yaml:"match"`
-	Webhook *RouteWebhook `yaml:"webhook"`
-	Chat    *RouteChat    `yaml:"chat"`
-	Email   *RouteEmail   `yaml:"email"`
+	Webhook *RouteWebhook `yaml:"webhook,omitempty"`
+	Chat    *RouteChat    `yaml:"chat,omitempty"`
+	Email   *RouteEmail   `yaml:"email,omitempty"`
 }
 
 // RouteWebhook is a signed-webhook destination. The secret is read from the named environment
 // variable, never from the file.
 type RouteWebhook struct {
 	URL       string `yaml:"url"`
-	SecretEnv string `yaml:"secretEnv"`
+	SecretEnv string `yaml:"secretEnv,omitempty"`
 }
 
 // RouteChat is a Slack or Teams destination. The webhook URL is a credential, so the file names
@@ -99,12 +99,19 @@ func LoadRoutes(p string) (*Routes, error) {
 
 // Check validates the file: version, unique names, valid filters and exactly one destination
 // per route.
-func (r *Routes) Check() error {
+func (r *Routes) Check() error { return r.check(false) }
+
+// check is Check; allowEmpty accepts a file with no routes (one the HTTP API wrote after its last
+// route was deleted, ADR-0023).
+func (r *Routes) check(allowEmpty bool) error {
 	if r.Version != RoutesVersion {
 		return fmt.Errorf("version %d, want %d", r.Version, RoutesVersion)
 	}
-	if len(r.Routes) == 0 {
+	if len(r.Routes) == 0 && !allowEmpty {
 		return errors.New("no routes")
+	}
+	if len(r.Routes) > MaxRoutes {
+		return fmt.Errorf("%d routes, at most %d", len(r.Routes), MaxRoutes)
 	}
 	seen := map[string]bool{}
 	for i, rt := range r.Routes {

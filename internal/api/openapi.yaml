@@ -2,31 +2,40 @@ openapi: 3.1.0
 info:
   title: EvidenceMesh API
   version: 0.1.0
-  summary: Read-only access to one EvidenceMesh run store.
+  summary: Access to one EvidenceMesh run store, server-side pack generation and administration settings.
   description: |
-    Read-only HTTP API over one EvidenceMesh run store (`<store>/ledger.jsonl`,
+    HTTP API over one EvidenceMesh run store (`<store>/ledger.jsonl`,
     `<store>/runs/<runId>/`, `<store>/keys/`). It serves test results, drift history and the
-    offline verifier's checks; it does not run tests, sign anything or change the store.
+    offline verifier's checks; it does not run tests or change the ledger or the run packs. Its
+    writes (ADR-0023) are the pack jobs (`/api/v1/packs/jobs`, ADR-0024: they need
+    `pack:generate`, sign period packs with the server's pack key, configured by the operator and
+    never sent in a request, and write their results under `<store>/jobs/`) and administration
+    settings: alert routes, External Auditor grants and the fixture registry.
 
     **Authentication (ADR-0010).** Two optional methods, either or both: a server-side session
     from OpenID Connect sign-in (the browser holds only the opaque `__Host-em_session` cookie;
     the sign-in flow is `GET /auth/login?next=/path`, `GET /auth/callback` and
     `POST /auth/logout`, which are browser routes outside this contract), and API tokens for
-    automation (`Authorization: Bearer emt_…`). When either is configured, every operation that
-    lists `security` answers `401` with problem type `unauthenticated` and
-    `WWW-Authenticate: Bearer` unless the request carries a valid session or token. `health`
-    and `openapi.yaml` are always public. With no method configured the server either listens
+    automation (`Authorization: Bearer emt_…`). SAML 2.0 single sign-on (ADR-0025) starts the
+    same session (`GET /auth/saml/login`, `POST /auth/saml/acs`, SP metadata at
+    `GET /auth/saml/metadata`; browser routes outside this contract). When any is configured,
+    every operation that lists `security` answers `401` with problem type `unauthenticated` and
+    `WWW-Authenticate: Bearer` unless the request carries a valid session or token. `health`,
+    `openapi.yaml` and `auth/methods` are always public. With no method configured the server either listens
     on loopback only or has been told that an authenticating reverse proxy is in front
     (`--no-auth-behind-proxy`); `security` then does not apply and `GET /api/v1/me` answers
     `{"method":"none","permissions":["read","feed:read"]}`. A web client that gets `401` from `/api/v1/*`
-    should navigate to `/auth/login?next=<current path>`.
+    should send the browser to a sign-in method from `GET /api/v1/auth/methods`
+    (`<loginPath>?next=<current path>`).
 
     **Authorisation (ADR-0013).** Every operation needs a permission. All operations here except
-    `health`, `openapi.yaml`, `me`, the drift feeds, the vendor feed, the alert delivery history
-    and the audit log need `read`; `me` needs only an authenticated caller; the drift feeds
+    `health`, `openapi.yaml`, `me`, the drift feeds, the vendor feed, the alert delivery history,
+    the audit log and the pack jobs need `read`; `me` needs only an authenticated caller; the drift feeds
     (`/api/v1/feed.*`) need `feed:read`; the vendor feed preview needs `feed:vendor`;
-    `GET /api/v1/alerts/deliveries` needs `alerts:admin`; `GET /api/v1/audit` and
-    `/api/v1/audit/export` need `audit:read`. `read` implies `feed:read` (the drift
+    `GET /api/v1/alerts/deliveries` and the alert routes need `alerts:admin`; `GET /api/v1/audit` and
+    `/api/v1/audit/export` need `audit:read`; the pack jobs (`/api/v1/packs/jobs*`) need
+    `pack:generate`; the auditor grants need `auditors:grant`; registering a fixture set needs
+    `scenarios:request`; the roles view needs `users:admin`. `read` implies `feed:read` (the drift
     feed shows only what the drift operations show a reader), so a token with `read` reads the
     feeds, while a token with only `feed:read` reads the feeds and nothing else. An API token has
     the permissions of its scopes (`read`, `pack:generate`, `alerts:admin`, `feed:read`,
@@ -55,6 +64,16 @@ info:
     when, from where and the result, never a body, query string, cookie or token. A request
     other than `GET`/`HEAD`, and every audit log request, is recorded before it is served and is
     refused with `503 audit-unavailable` when it cannot be recorded.
+
+    **Writes (ADR-0023).** `POST`, `PUT` and `DELETE` operations are recorded in the audit log
+    before they run (fail closed) and their final entry names what changed (`change`: the target
+    and the SHA-256 of its secret-free state before and after; never a body or a secret). A
+    write authenticated by the session cookie must send the session's CSRF token (`csrfToken`
+    from `GET /api/v1/me`) in `X-CSRF-Token` and come from the server's own origin; an API token
+    needs neither. Every write accepts an optional `Idempotency-Key` (FR-API-03). Changing or
+    deleting an alert route needs `If-Match` with its `ETag`. Bodies are `application/json`, at
+    most 64 KiB, decoded strictly (an unknown field is `400`). Secrets are write-only: a webhook
+    URL is never returned, and a grant token only once, in the response that created it.
 
     **Other protections.** The server checks the `Host` header against an allow-list
     (DNS-rebinding protection), sends no CORS headers, and sets `Content-Security-Policy`,
@@ -115,6 +134,7 @@ tags:
   - name: fixtures
   - name: trust
   - name: audit
+  - name: admin
 paths:
   /api/v1/health:
     get:
@@ -150,6 +170,31 @@ paths:
           content:
             application/yaml:
               schema: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/auth/methods:
+    get:
+      operationId: getAuthMethods
+      tags: [meta]
+      security: []
+      summary: How people can sign in
+      description: |
+        The sign-in methods for people this server offers (ADR-0010 OpenID Connect, ADR-0025
+        SAML 2.0), in that order, for the web app's sign-in page: send the browser to
+        `loginPath?next=<path>` (and `&org=<id>` on a server with several organisations). Empty
+        when people cannot sign in (no authentication, or API tokens only). For SAML it also gives
+        what the identity provider's administrator needs, all of it public in the SP metadata at
+        `metadataUrl`: the SP entity ID and the assertion consumer service URL. Public, like the
+        sign-in routes themselves; it names no person and no organisation.
+      responses:
+        "200":
+          description: The sign-in methods.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthMethods"}
+              example: {methods: [{method: oidc, loginPath: /auth/login}, {method: saml, loginPath: /auth/saml/login, entityId: "https://em.example/auth/saml/metadata", metadataUrl: "https://em.example/auth/saml/metadata", acsUrl: "https://em.example/auth/saml/acs"}]}
         "400": {$ref: "#/components/responses/BadRequest"}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/me:
@@ -836,6 +881,240 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "503": {$ref: "#/components/responses/Unavailable"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/packs/jobs:
+    post:
+      operationId: createPackJob
+      tags: [packs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Start generating a period Validation Evidence Pack or a run-pack export on the server
+      description: |
+        Server-side pack generation (ADR-0024, ADR-0012 slice 2, FR-WEB-04). Needs
+        `pack:generate`. The request names what to build; the server answers `202 Accepted` at
+        once with the job and its URL in `Location`, and builds in a bounded worker pool. Poll
+        `GET /api/v1/packs/jobs/{jobId}` until `state` is final, then download the result.
+
+        A `period-pack` job builds the same period Validation Evidence Pack as `emctl bundle`
+        over the same period and streams (the run set of `GET /api/v1/packs/preview`; **no run
+        can be excluded**), signs its index with the server's pack key (`emserver --pack-key` or
+        `--kms-key`; never a key sent in a request) and time-stamps it, then verifies the finished
+        ZIP with the period verifier (P01–P12) before it offers it. Without a pack key the answer
+        is `503` with problem type `signing-unavailable`; the preview keeps working. A `run-pack`
+        job exports one run's sealed pack as `GET /api/v1/runs/{runId}/pack` does (nothing is
+        signed), for runs too large for a synchronous download.
+
+        **Idempotency** (draft-ietf-httpapi-idempotency-key-header-09, the write API's parser and
+        per-caller keys, ADR-0023 §3). With an `Idempotency-Key` header, the same key from the
+        same caller with the same request (the same period and streams, however spelled) returns
+        the same job with its current state (`202` again with `Idempotent-Replayed: true`, also
+        after it finished); the same key with a different request is `422`. The key is kept, as a
+        hash, in the job's record for as long as the job, across server restarts.
+
+        **If-Match.** A `period-pack` request may carry the `ETag` of the preview the person
+        looked at; when the preview of the same period and streams has a different tag now (the
+        ledger moved), the answer is `412` and nothing is built.
+
+        A browser session must send its CSRF token and come from the server's own origin
+        (ADR-0023 §1, `403 csrf-refused` otherwise); API tokens need neither. The audit log
+        records the create before it is carried out (`503 audit-unavailable` otherwise) and names
+        the new job's ID.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/XCSRFToken"
+        - name: If-Match
+          in: header
+          required: false
+          description: The `ETag` of `GET /api/v1/packs/preview` for the same period and streams, or `*`. Strong comparison. Not allowed with `run-pack`.
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PackJobRequest"}
+            example: {kind: period-pack, from: "2026-12-01T00:00:00Z", to: "2027-01-01T00:00:00Z"}
+      responses:
+        "202":
+          description: The job was created (or, with the same Idempotency-Key and request, found).
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            Location:
+              description: The job's URL path, `/api/v1/packs/jobs/<jobId>`.
+              schema: {type: string, pattern: "^/api/v1/packs/jobs/job_[0-9a-f]{24}$"}
+            Idempotent-Replayed:
+              description: "`true` when this answers a retry with the same Idempotency-Key."
+              schema: {type: string, enum: ["true"]}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PackJob"}
+        "400":
+          description: |
+            A malformed body or Idempotency-Key, an unknown field (there is no field that
+            excludes a run, and no field that carries a key), a bad period or stream list, a
+            stream the ledger does not record, If-Match with a run-pack, or a query string.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Problem type `pack-not-verified`, the period and streams hold no run.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "412":
+          description: Problem type `precondition-failed`, the preview's ETag is no longer the one in If-Match.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "415":
+          description: Problem type `unsupported-media-type`, the body is not `application/json`.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: Problem type `idempotency-key-reused`, this caller used the key for a different request.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "429":
+          description: Problem type `too-many-jobs`, the organisation has as many queued and running jobs as the server allows.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            Retry-After:
+              description: Seconds to wait before trying again.
+              schema: {type: string, pattern: "^[0-9]+$"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: |
+            Problem type `signing-unavailable` (no pack key, a key the store's key history does not
+            hold as valid now, a key history that does not verify, or no time-stamping authority),
+            `jobs-unavailable` (another emserver process runs this store's jobs),
+            `audit-unavailable`, or the ledger does not verify.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/packs/jobs/{jobId}:
+    get:
+      operationId: getPackJob
+      tags: [packs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: A pack job's state, progress and result
+      description: |
+        Needs `pack:generate`. Poll this until `state` is `succeeded`, `failed` or `cancelled`.
+        `steps` lists the job's steps in order; `step` is the one it is in, `stepsDone` how many
+        are complete. A job a server restart interrupted is `failed` with error type
+        `job-interrupted`; jobs are never resumed. A finished job is kept until `expiresAt`,
+        then answers `404`.
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: The job.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PackJob"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: cancelPackJob
+      tags: [packs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Cancel a queued or running pack job
+      description: |
+        Needs `pack:generate`. A queued or running job becomes `cancelled` at once; its partial
+        files are removed and nothing is offered for download. Cancelling a cancelled job again
+        answers the same. A finished job is `409` (it is deleted when its retention ends). A
+        browser session must send its CSRF token (ADR-0023 §1).
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/XCSRFToken"
+      responses:
+        "200":
+          description: The cancelled job.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PackJob"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Problem type `job-finished`.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: Problem type `jobs-unavailable` (another emserver process runs this store's jobs) or `audit-unavailable`.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/packs/jobs/{jobId}/download:
+    get:
+      operationId: downloadPackJob
+      tags: [packs]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: A succeeded pack job's result as a ZIP
+      description: |
+        Needs `pack:generate`. The ZIP the job wrote and verified, byte for byte (every download
+        is the same file; it is not rebuilt). The server checks the file's SHA-256 against the one
+        it recorded before serving it. Check it offline with the job's `result.verify.command`
+        (`emverify`), with an independently obtained publisher key and TSA root.
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: The result as a ZIP archive.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            ETag: {$ref: "#/components/headers/ETag"}
+            Repr-Digest: {$ref: "#/components/headers/ReprDigest"}
+            Content-Disposition: {$ref: "#/components/headers/ContentDisposition"}
+          content:
+            application/zip:
+              schema: {type: string, format: binary}
+        "304": {$ref: "#/components/responses/NotModified"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Problem type `job-not-finished` (the job has not succeeded), or `pack-not-verified` (the stored file is missing or changed since it was written).
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        default: {$ref: "#/components/responses/Error"}
   /api/v1/keys/history:
     get:
       operationId: getKeyHistory
@@ -954,7 +1233,7 @@ paths:
         `emctl demo --store` and `emctl schedule` register their fixture sets before the first
         run (and `emctl fixtures register` by hand), and a registered version is immutable: the same
         name and version with other content is refused, so a changed set needs a new
-        `metadata.version`. This operation only reads; there is no registration endpoint yet.
+        `metadata.version`. `POST /api/v1/fixtures` registers a version through the API.
         A registry file that does not read as valid entries with unique (name, version) gives 503
         `fixture-registry-unverified`, and nothing of it is served. The registry guards against
         reusing a version; the evidence is each signed run manifest, which commits to the
@@ -982,6 +1261,105 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
+        "503":
+          description: The fixture registry file does not verify.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      operationId: registerFixture
+      tags: [fixtures]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Register a fixture set version with its canonical hashes (FR-FIX-04)
+      description: |
+        Registers one fixture set version, with the two hashes `emctl fixtures register` computes
+        (the server does not see the fixture set itself and cannot recompute them). A new version
+        answers `201`; the same name and version with the same hashes answers `200` and changes
+        nothing; the same name and version with other content answers `409` with problem type
+        `immutable` and the registry is unchanged (a changed set needs a new `metadata.version`).
+        Needs `scenarios:request` (PRD "Request new scenario": Owner, Admin, Quality Reviewer,
+        Analyst); no API token scope grants it. A write (ADR-0023): see `X-CSRF-Token` and
+        `Idempotency-Key`. Audited as `fixture.register` with the SHA-256 of the entry.
+      parameters:
+        - $ref: "#/components/parameters/XCSRFToken"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/FixtureEntry"}
+      responses:
+        "200":
+          description: The version was already registered with exactly these hashes; nothing changed.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            Location: {$ref: "#/components/headers/Location"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/FixtureEntry"}
+        "201":
+          description: The version is registered.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            Location: {$ref: "#/components/headers/Location"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/FixtureEntry"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: |
+            `immutable`: this name and version are registered with other hashes; or
+            `idempotency-in-progress`.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/IdempotencyKeyReused"}
+        "503":
+          description: The fixture registry file does not verify, or the audit log cannot record the request.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/fixtures/{name}/{version}:
+    get:
+      operationId: getFixture
+      tags: [fixtures]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: One registered fixture set version
+      parameters:
+        - $ref: "#/components/parameters/FixtureName"
+        - $ref: "#/components/parameters/FixtureVersion"
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: The registered version and its hashes.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/FixtureEntry"}
+        "304": {$ref: "#/components/responses/NotModified"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: That name and version are not registered.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
         "503":
           description: The fixture registry file does not verify.
           headers:
@@ -1361,6 +1739,209 @@ paths:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/alerts/routes:
+    get:
+      operationId: listAlertRoutes
+      tags: [alerts]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: The alert routes (F-WEB-05), without their secrets
+      description: |
+        The routes of the server's alert routes file (`emserver --alert-routes FILE`, or
+        `alertRoutes` in the organisations file), sorted by name. Secrets are write-only: a
+        webhook URL is shown only as `urlFingerprint` and `urlLast4`; a webhook's signing secret
+        and a chat webhook URL live in environment variables on the server and only the variable
+        names are shown. Each route carries the `etag` that `If-Match` must name to change or
+        delete it. Needs `alerts:admin` (ADR-0013 "Manage subscriptions"). `404 not-configured`
+        when the server manages no routes file.
+      responses:
+        "200":
+          description: The routes (empty when the file has none yet).
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AlertRouteList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotConfigured"}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      operationId: createAlertRoute
+      tags: [alerts]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Create an alert route
+      description: |
+        Adds a route to the routes file (written atomically under a lock; the file stays readable
+        by `emctl alerts --routes` and `emctl schedule`, which read it when they start). The API is
+        stricter than the file: a webhook URL must be `https` (plain `http` only to a loopback
+        address, and only with `--alert-allow-loopback-webhooks`), and the environment variables a
+        route names (`webhook.secretEnv`, `chat.urlEnv`) must start with `EVIDENCEMESH_ALERT_`, so
+        that a route cannot point at another of the server's secrets. The response never contains
+        the webhook URL. `409 conflict` when a route has that name. Needs `alerts:admin`.
+        Audited as `alerts.route-create` with the SHA-256 of the route's secret-free view.
+      parameters:
+        - $ref: "#/components/parameters/XCSRFToken"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AlertRouteInput"}
+            example:
+              name: ops
+              match: {providers: [m365], minSeverity: high}
+              webhook: {url: "https://hooks.example.com/evidencemesh", secretEnv: EVIDENCEMESH_ALERT_OPS}
+      responses:
+        "201":
+          description: The route was created.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            Location: {$ref: "#/components/headers/Location"}
+            ETag: {$ref: "#/components/headers/ResourceVersion"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AlertRoute"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotConfigured"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/IdempotencyKeyReused"}
+        "503": {$ref: "#/components/responses/AuditUnavailable"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/alerts/routes/{name}:
+    get:
+      operationId: getAlertRoute
+      tags: [alerts]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: One alert route, without its secrets
+      parameters:
+        - $ref: "#/components/parameters/RouteName"
+      responses:
+        "200":
+          description: The route; `ETag` is the value `If-Match` must name.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            ETag: {$ref: "#/components/headers/ResourceVersion"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AlertRoute"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotConfigured"}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      operationId: updateAlertRoute
+      tags: [alerts]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Replace an alert route (needs If-Match)
+      description: |
+        Replaces the route's filter and destination. `If-Match` must name the route's current
+        `ETag` (`428 precondition-required` without it, `412 precondition-failed` when the route
+        changed since it was read). The body's `name` must be absent or equal to the path's (a
+        route cannot be renamed). A webhook's `url` is write-only: leave it out to keep the stored
+        one. Needs `alerts:admin`. Audited as `alerts.route-update` with the before and after
+        SHA-256.
+      parameters:
+        - $ref: "#/components/parameters/RouteName"
+        - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/XCSRFToken"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AlertRouteInput"}
+      responses:
+        "200":
+          description: The route as stored now.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            ETag: {$ref: "#/components/headers/ResourceVersion"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AlertRoute"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotConfigured"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "412": {$ref: "#/components/responses/PreconditionFailed"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/IdempotencyKeyReused"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "503": {$ref: "#/components/responses/AuditUnavailable"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteAlertRoute
+      tags: [alerts]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Delete an alert route (needs If-Match)
+      description: |
+        Removes the route. `If-Match` as for `updateAlertRoute`. Needs `alerts:admin`. Audited as
+        `alerts.route-delete` with the SHA-256 of the removed route.
+      parameters:
+        - $ref: "#/components/parameters/RouteName"
+        - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/XCSRFToken"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: The route was deleted. No body.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotConfigured"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "412": {$ref: "#/components/responses/PreconditionFailed"}
+        "422": {$ref: "#/components/responses/IdempotencyKeyReused"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "503": {$ref: "#/components/responses/AuditUnavailable"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/alerts/routes/{name}/test:
+    post:
+      operationId: testAlertRoute
+      tags: [alerts]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Send a clearly marked delivery-test alert to the route's destination
+      description: |
+        Sends one alert of kind `test` and severity `info` ("Delivery test from EvidenceMesh … It
+        carries no test result") to the route's destination, once, bypassing the route's filter,
+        and records it in the delivery history (`GET /api/v1/alerts/deliveries`). A webhook is
+        signed as every alert is (with the secret in the route's `secretEnv`, default
+        `EVIDENCEMESH_ALERT_SECRET`). The answer is `200` whether or not the destination accepted
+        it: `outcome` says which, and `error` (redacted: no URL, no secret) why not. Email routes
+        cannot be tested from the server (it has no SMTP settings): `outcome: failed`,
+        `errorClass: not-configured`; use `emctl alerts --test`. The server connects only to public
+        addresses, checked on the address it resolves and connects to (no proxy, no redirect,
+        ADR-0023 §5a); a destination that resolves to a private, loopback, link-local or other
+        non-public address is `outcome: failed`, `errorClass: destination-refused`, naming only the
+        kind of address. Needs `alerts:admin`. Audited as `alerts.route-test` (before = after:
+        nothing is changed).
+      parameters:
+        - $ref: "#/components/parameters/RouteName"
+        - $ref: "#/components/parameters/XCSRFToken"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: What the destination answered.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AlertTestResult"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotConfigured"}
+        "422": {$ref: "#/components/responses/IdempotencyKeyReused"}
+        "503": {$ref: "#/components/responses/AuditUnavailable"}
+        default: {$ref: "#/components/responses/Error"}
   /api/v1/audit:
     get:
       operationId: listAuditEntries
@@ -1449,6 +2030,123 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "503": {$ref: "#/components/responses/AuditUnavailable"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/grants:
+    get:
+      operationId: listAuditorGrants
+      tags: [admin]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: External Auditor grants (F-ADM-08), without their tokens
+      description: |
+        Every grant in the server's grants file (`emserver --auditor-grants`), active, expired
+        and revoked, sorted by name, with `status` at the server's clock now. A grant token is
+        never shown again after creation: only the first 16 hex digits of its stored SHA-256.
+        Needs `auditors:grant` (PRD "Grant auditor access": Owner, Admin, Quality Reviewer); no
+        API token scope grants it. `404 not-configured` without a grants file.
+      responses:
+        "200":
+          description: The grants.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuditorGrantList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotConfigured"}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      operationId: createAuditorGrant
+      tags: [admin]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Grant an External Auditor read access to named runs
+      description: |
+        Creates a grant for a signed-in person (`subject` or `email`; it opens runs only while
+        the roles file gives that person the role `External Auditor`) or a new grant token
+        (`token: true`). Every run named must be in the
+        ledger. The token is in this response only (`201`) and is never stored or shown again;
+        a replay of the same `Idempotency-Key` answers without it. `409 conflict` when a grant
+        has that name (names are kept after revocation). Needs `auditors:grant`. Audited as
+        `grant.create` with the SHA-256 of the grant as stored (the token's hash, never the token).
+      parameters:
+        - $ref: "#/components/parameters/XCSRFToken"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AuditorGrantInput"}
+      responses:
+        "201":
+          description: The grant was created; `token` is shown this once.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+            Location: {$ref: "#/components/headers/Location"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuditorGrantCreated"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotConfigured"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/IdempotencyKeyReused"}
+        "503": {$ref: "#/components/responses/AuditUnavailable"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/grants/{name}/revoke:
+    post:
+      operationId: revokeAuditorGrant
+      tags: [admin]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: Revoke an External Auditor grant
+      description: |
+        Revokes the grant now: its token stops working on the next request and its holder's
+        access to the grant's runs ends. `404` for an unknown grant, `409 conflict` when it was
+        already revoked. No body. Needs `auditors:grant`. Audited as `grant.revoke`.
+      parameters:
+        - $ref: "#/components/parameters/GrantName"
+        - $ref: "#/components/parameters/XCSRFToken"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The grant as stored now.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuditorGrant"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotConfigured"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/IdempotencyKeyReused"}
+        "503": {$ref: "#/components/responses/AuditUnavailable"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/admin/roles:
+    get:
+      operationId: getRoles
+      tags: [admin]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      summary: The roles file and each role's permissions (read only)
+      description: |
+        Who has which role in the server's roles file, and what each role grants (ADR-0013 §1,
+        PRD §9.11). Read only: the roles file is edited on the server. Needs `users:admin` (PRD
+        "Manage users and roles": Owner, Admin), which only a roles file gives; no API token scope
+        grants it.
+      responses:
+        "200":
+          description: The role assignments and the role table.
+          headers:
+            X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RolesView"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
     sessionCookie:
@@ -1476,6 +2174,14 @@ components:
       schema:
         type: string
         pattern: "^run_[0-9a-f]{32}$"
+    JobId:
+      name: jobId
+      in: path
+      required: true
+      description: A pack job ID (ADR-0024).
+      schema:
+        type: string
+        pattern: "^job_[0-9a-f]{24}$"
     Week:
       name: week
       in: query
@@ -1505,6 +2211,65 @@ components:
       required: false
       description: An `ETag` from an earlier response. When it matches the current response, the answer is `304` with no body. `*` always matches.
       schema: {type: string}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Optional (FR-API-03; draft-ietf-httpapi-idempotency-key-header-09): one RFC 9651
+        Structured Field String of 1 to 255 printable ASCII characters, in double quotes, e.g.
+        `"8e03978e-40d5-43e8-bc93-6894a57f9324"`; anything else (unquoted, empty, repeated) is
+        `400`. Keys are per caller. A key the same caller used in the last 24 hours with the same
+        method, path and body replays the stored response with `Idempotent-Replayed: true` and
+        changes nothing; with another method, path or body it is `422 idempotency-key-reused`;
+        while the first request is still running it is `409 idempotency-in-progress`. Server
+        errors (5xx) are not stored. Keys are kept in memory per organisation and are lost when
+        the server restarts (a pack job keeps its key in its own record instead: see
+        `createPackJob`).
+      schema: {type: string, maxLength: 257}
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: |
+        The resource's current `ETag` (from `GET`, or from the list's `etag`), or `*`. Without it
+        the answer is `428 precondition-required`; when the resource has changed since, `412
+        precondition-failed` and nothing is changed.
+      schema: {type: string}
+    XCSRFToken:
+      name: X-CSRF-Token
+      in: header
+      required: false
+      description: |
+        Required on every write authenticated by the session cookie: the session's `csrfToken`
+        from `GET /api/v1/me` (ADR-0023 §1). The request must also come from the server's own
+        origin (`Origin`, or `Sec-Fetch-Site: same-origin` when the browser sends no `Origin`).
+        Otherwise `403 csrf-refused`. Not needed with an API token.
+      schema: {type: string, maxLength: 64}
+    RouteName:
+      name: name
+      in: path
+      required: true
+      description: The alert route's name.
+      schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
+    GrantName:
+      name: name
+      in: path
+      required: true
+      description: The grant's name.
+      schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
+    FixtureName:
+      name: name
+      in: path
+      required: true
+      description: The fixture set's `metadata.name`.
+      schema: {type: string}
+    FixtureVersion:
+      name: version
+      in: path
+      required: true
+      description: The fixture set's `metadata.version`.
+      schema: {type: string, pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$"}
   headers:
     XRequestId:
       description: |
@@ -1523,7 +2288,7 @@ components:
         (`sha-256=:<base64>:`). The same digest as the `ETag`, in another encoding.
       schema: {type: string, pattern: "^sha-256=:[A-Za-z0-9+/]{43}=:$"}
     ContentDisposition:
-      description: '`attachment; filename="<name>"` with an ASCII file name: `<runId>.zip`, `<runId>-report.pdf`, `weekly-<week>.pdf` or `change-event-<id>.json` / `.html`.'
+      description: '`attachment; filename="<name>"` with an ASCII file name: `<runId>.zip`, `<bundleId>.zip` (a pack job), `<runId>-report.pdf`, `weekly-<week>.pdf` or `change-event-<id>.json` / `.html`.'
       schema: {type: string, pattern: "^attachment; filename=\"[A-Za-z0-9_.-]+\"$"}
     ContentSecurityPolicy:
       description: Set on every response. JSON responses allow nothing; the report allows inline styles only.
@@ -1531,6 +2296,15 @@ components:
     XContentTypeOptions:
       description: Always `nosniff`.
       schema: {type: string, enum: [nosniff]}
+    ResourceVersion:
+      description: |
+        Strong entity tag naming the resource's current version (the SHA-256 of the canonical JSON
+        of its secret-free view, in hex, in double quotes). Send it back in `If-Match` to change or
+        delete the resource. Unlike the read-only lists' `ETag`, it is not a digest of the body.
+      schema: {type: string, pattern: "^\"[0-9a-f]{64}\"$"}
+    Location:
+      description: The path of the created or registered resource.
+      schema: {type: string, pattern: "^/api/v1/"}
   responses:
     Unauthenticated:
       description: |
@@ -1556,7 +2330,9 @@ components:
         it, a person the roles file does not name, or any person while the roles file cannot be
         read; or an External Auditor whose active grants do not name this run, or who calls an
         operation no grant opens. Problem type `forbidden`. The detail names the missing
-        permission, or says that the auditor grant does not cover the request.
+        permission, or says that the auditor grant does not cover the request. A write
+        authenticated by the session cookie without the session's `X-CSRF-Token`, or from a
+        foreign origin, is also `403`, with problem type `csrf-refused` (ADR-0023 §1).
       headers:
         X-Request-Id: {$ref: "#/components/headers/XRequestId"}
         WWW-Authenticate:
@@ -1571,7 +2347,7 @@ components:
             status: 403
             detail: "the role \"External Auditor\" does not grant the permission \"read\""
     Error:
-      description: Any other error, for example 403 (Host header not allowed) or 405 (this API is read-only).
+      description: Any other error, for example 403 (Host header not allowed), 405 (the resource does not support the method) or 413 (a write's body is larger than 64 KiB).
       headers:
         X-Request-Id: {$ref: "#/components/headers/XRequestId"}
       content:
@@ -1644,6 +2420,55 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+    NotConfigured:
+      description: |
+        No such resource (problem type `not-found`), or the server does not manage this kind of
+        file (problem type `not-configured`: no `--alert-routes` or `--auditor-grants`).
+      headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    Conflict:
+      description: |
+        The write conflicts with the stored state (problem type `conflict`: the name is taken, or
+        the grant was already revoked), or a request with the same `Idempotency-Key` is still
+        running (`idempotency-in-progress`). Nothing was changed.
+      headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    UnsupportedMediaType:
+      description: The request body is not `application/json` (problem type `unsupported-media-type`).
+      headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    IdempotencyKeyReused:
+      description: |
+        The `Idempotency-Key` was used by the same caller for a request with another method, path
+        or body (problem type `idempotency-key-reused`). Nothing was changed.
+      headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    PreconditionFailed:
+      description: '`If-Match` does not name the resource''s current `ETag` (problem type `precondition-failed`). Read it again and retry.'
+      headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    PreconditionRequired:
+      description: The request has no `If-Match` (problem type `precondition-required`, RFC 6585 §3).
+      headers:
+        X-Request-Id: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
   schemas:
     AuditOutcome:
       type: string
@@ -1671,13 +2496,21 @@ components:
         route: {type: string, description: "The route template, e.g. /api/v1/runs/{runId}; absent when no route matched."}
         resources:
           type: object
-          description: The IDs the path named, by wildcard name (`runId`); a value of the wrong form is `(invalid)`.
+          description: The IDs the path named, by wildcard name (`runId`, `name`, `version`); a value of the wrong form is `(invalid)`.
           additionalProperties: {type: string}
         clientIp: {type: string, description: "The peer address the server saw (no forwarding header is trusted)."}
         userAgent: {type: string, maxLength: 200}
         status: {type: integer, description: "HTTP status; 0 for a started entry."}
         outcome: {$ref: "#/components/schemas/AuditOutcome"}
+        reason:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{0,31}$"
+          description: |
+            A refused or failed SAML sign-in's reason category (ADR-0025), e.g. `signature`,
+            `audience`, `expired`, `replay`, `in-response-to`, `no-request`, `not-allowed`. Never
+            anything quoted from the request or the assertion. Absent on every other entry.
         requestId: {type: string, pattern: "^[0-9a-f]{32}$"}
+        change: {$ref: "#/components/schemas/AuditChange"}
     AuditPage:
       type: object
       additionalProperties: false
@@ -1752,6 +2585,21 @@ components:
             - https://evidencemesh.io/problems/pack-too-large
             - https://evidencemesh.io/problems/fixture-registry-unverified
             - https://evidencemesh.io/problems/audit-unavailable
+            - https://evidencemesh.io/problems/csrf-refused
+            - https://evidencemesh.io/problems/idempotency-key-reused
+            - https://evidencemesh.io/problems/idempotency-in-progress
+            - https://evidencemesh.io/problems/conflict
+            - https://evidencemesh.io/problems/immutable
+            - https://evidencemesh.io/problems/precondition-failed
+            - https://evidencemesh.io/problems/precondition-required
+            - https://evidencemesh.io/problems/unsupported-media-type
+            - https://evidencemesh.io/problems/not-configured
+            - https://evidencemesh.io/problems/signing-unavailable
+            - https://evidencemesh.io/problems/job-not-finished
+            - https://evidencemesh.io/problems/job-finished
+            - https://evidencemesh.io/problems/too-many-jobs
+            - https://evidencemesh.io/problems/jobs-unavailable
+            - https://evidencemesh.io/problems/rate-limited
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
@@ -1761,6 +2609,162 @@ components:
             extension member). Every problem this server sends has it.
           type: string
           pattern: "^[0-9a-f]{32}$"
+    AuditChange:
+      description: |
+        What a write changed (ADR-0023 §6): the target and the SHA-256 of its secret-free
+        representation before and after (RFC 8785 canonical JSON). `before` is absent for a
+        creation, `after` for a deletion; equal hashes mean nothing changed (a refused write, a
+        replay or a test send). Never a body, a URL or a secret.
+      type: object
+      additionalProperties: false
+      required: [target]
+      properties:
+        target: {type: string, pattern: "^[a-z][a-z-]{0,31}:[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$", description: "kind:name, e.g. alert-route:ops, grant:acme-q4, fixture:sim-chat-core@1.0.0."}
+        before: {type: string, pattern: "^sha256:[0-9a-f]{64}$"}
+        after: {type: string, pattern: "^sha256:[0-9a-f]{64}$"}
+    AlertRouteMatch:
+      description: The route's filter. An empty list matches everything.
+      type: object
+      additionalProperties: false
+      properties:
+        providers: {type: array, maxItems: 50, items: {type: string}}
+        evidenceTypes: {type: array, maxItems: 50, items: {type: string}}
+        streams: {type: array, maxItems: 50, items: {type: string}}
+        kinds: {type: array, maxItems: 50, items: {type: string}}
+        states: {type: array, maxItems: 50, items: {type: string}}
+        minSeverity: {type: string, enum: [info, low, medium, high]}
+    AlertRouteDestination:
+      description: Where the route sends alerts, without secrets.
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind: {type: string, enum: [webhook, chat, email]}
+        urlFingerprint: {type: string, pattern: "^sha256:[0-9a-f]{16}$", description: "Webhook: the first 16 hex digits of the URL's SHA-256. The URL itself is write-only."}
+        urlLast4: {type: string, maxLength: 4, description: "Webhook: the URL's last four characters."}
+        secretEnv: {type: string, description: "Webhook: the environment variable on the server that holds the signing secret (default EVIDENCEMESH_ALERT_SECRET)."}
+        chatFormat: {type: string, enum: [slack, teams]}
+        urlEnv: {type: string, description: "Chat: the environment variable on the server that holds the chat webhook URL."}
+        to: {type: array, items: {type: string}, description: "Email: the recipients."}
+    AlertRoute:
+      type: object
+      additionalProperties: false
+      required: [name, match, destination]
+      properties:
+        name: {type: string}
+        match: {$ref: "#/components/schemas/AlertRouteMatch"}
+        destination: {$ref: "#/components/schemas/AlertRouteDestination"}
+        etag: {type: string, pattern: "^\"[0-9a-f]{64}\"$", description: "The value If-Match must name to change or delete the route."}
+    AlertRouteList:
+      type: object
+      additionalProperties: false
+      required: [routes]
+      properties:
+        routes: {type: array, items: {$ref: "#/components/schemas/AlertRoute"}}
+    AlertRouteInput:
+      description: Exactly one of `webhook`, `chat` and `email`.
+      type: object
+      additionalProperties: false
+      properties:
+        name: {type: string, description: "Required on create; on PUT absent or equal to the path's."}
+        match: {$ref: "#/components/schemas/AlertRouteMatch"}
+        webhook:
+          type: object
+          additionalProperties: false
+          properties:
+            url: {type: string, maxLength: 2048, description: "https URL (write-only) of a public receiver: a host written as a non-public address or localhost is 400 (ADR-0023 §5a). On PUT, leave it out to keep the stored URL."}
+            secretEnv: {type: string, pattern: "^EVIDENCEMESH_ALERT_[A-Z0-9_]{1,100}$"}
+        chat:
+          type: object
+          additionalProperties: false
+          required: [format, urlEnv]
+          properties:
+            format: {type: string, enum: [slack, teams]}
+            urlEnv: {type: string, pattern: "^EVIDENCEMESH_ALERT_[A-Z0-9_]{1,100}$"}
+        email:
+          type: object
+          additionalProperties: false
+          required: [to]
+          properties:
+            to: {type: array, minItems: 1, maxItems: 20, items: {type: string}}
+    AlertTestResult:
+      type: object
+      additionalProperties: false
+      required: [route, alertId, outcome]
+      properties:
+        route: {type: string}
+        alertId: {type: string}
+        outcome: {type: string, enum: [delivered, failed]}
+        httpStatus: {type: integer, description: "The destination's HTTP status, when it answered."}
+        errorClass: {type: string}
+        error: {type: string, description: "Why the delivery failed, redacted (no URL, no secret)."}
+    AuditorGrant:
+      description: An External Auditor grant as the API shows it; never its token.
+      type: object
+      additionalProperties: false
+      required: [name, holder, runs, auditLog, created, expires, status]
+      properties:
+        name: {type: string}
+        holder: {type: string, enum: [subject, email, token]}
+        subject: {type: string}
+        email: {type: string}
+        tokenFingerprint: {type: string, pattern: "^[0-9a-f]{16}$", description: "The first 16 hex digits of the token's stored SHA-256."}
+        runs: {type: array, items: {type: string, pattern: "^run_[0-9a-f]{32}$"}}
+        auditLog: {type: boolean}
+        created: {type: string, format: date-time}
+        expires: {type: string, format: date-time}
+        revoked: {type: string, format: date-time}
+        status: {type: string, enum: [active, expired, revoked]}
+    AuditorGrantList:
+      type: object
+      additionalProperties: false
+      required: [grants]
+      properties:
+        grants: {type: array, items: {$ref: "#/components/schemas/AuditorGrant"}}
+    AuditorGrantInput:
+      description: "Exactly one holder: `subject`, `email`, or `token: true`."
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
+        subject: {type: string, maxLength: 256}
+        email: {type: string, maxLength: 256}
+        token: {type: boolean}
+        runs: {type: array, items: {type: string, pattern: "^run_[0-9a-f]{32}$"}}
+        auditLog: {type: boolean, description: "Also give audit:read (the organisation's audit log)."}
+        expiresInDays: {type: integer, minimum: 0, maximum: 365, description: "0 or absent: 30 days."}
+    AuditorGrantCreated:
+      type: object
+      additionalProperties: false
+      required: [grant]
+      properties:
+        grant: {$ref: "#/components/schemas/AuditorGrant"}
+        token: {type: string, pattern: "^ema_[A-Za-z0-9_-]{43}$", description: "The grant token, only in this response for a token grant. Not stored; cannot be shown again."}
+    RolesView:
+      type: object
+      additionalProperties: false
+      required: [people, roles]
+      properties:
+        people:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [role]
+            properties:
+              subject: {type: string}
+              email: {type: string}
+              role: {type: string, enum: [Owner, Admin, Quality Reviewer, Analyst, Viewer, External Auditor]}
+        roles:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [role, permissions]
+            properties:
+              role: {type: string}
+              permissions: {type: array, items: {type: string}}
     JSONFeed:
       description: |
         JSON Feed 1.1 (https://www.jsonfeed.org/version/1.1/, accessed 2026-12-16). Only the
@@ -1831,6 +2835,24 @@ components:
             candidateBecause:
               type: array
               items: {type: string}
+    AuthMethods:
+      type: object
+      additionalProperties: false
+      required: [methods]
+      properties:
+        methods:
+          type: array
+          items: {$ref: "#/components/schemas/AuthMethod"}
+    AuthMethod:
+      type: object
+      additionalProperties: false
+      required: [method, loginPath]
+      properties:
+        method: {type: string, enum: [oidc, saml]}
+        loginPath: {type: string, enum: [/auth/login, /auth/saml/login]}
+        entityId: {type: string, description: "SAML only: this server's SP entity ID (the Audience of every assertion)."}
+        metadataUrl: {type: string, description: "SAML only: the SP metadata URL (GET /auth/saml/metadata)."}
+        acsUrl: {type: string, description: "SAML only: the assertion consumer service URL (POST /auth/saml/acs)."}
     Health:
       type: object
       additionalProperties: false
@@ -1862,6 +2884,7 @@ components:
             email: {type: string}
             name: {type: string}
             expiresAt: {type: string, format: date-time, description: "When the session ends unless it is used again (idle timeout), capped by the absolute timeout."}
+            csrfToken: {type: string, pattern: "^[A-Za-z0-9_-]{43}$", description: "The session's CSRF token: send it as X-CSRF-Token on every write (ADR-0023 §1). It is the same for the whole session."}
             role:
               description: The person's role in the server's roles file. Absent when the server has no roles file (every allowed person then has `read`) or the file does not name the person (no permission).
               type: string
@@ -2350,10 +3373,24 @@ components:
     RunDetail:
       type: object
       additionalProperties: false
-      required: [ledger, run, pack, manifest, verification, trust, drift]
+      required: [ledger, run, pack, manifest, verification, trust, drift, plan, planChanged]
       properties:
         ledger: {$ref: "#/components/schemas/LedgerState"}
         run: {$ref: "#/components/schemas/RunSummary"}
+        plan:
+          description: >-
+            The run's test plan as pre-registered before seeding, and check V23 "Plan precedes seed" (ADR-0026). Null for a pack
+            sealed under a rule set without plan-before-seed that records no plan version.
+          oneOf:
+            - {$ref: "#/components/schemas/RunPlan"}
+            - {type: "null"}
+        planChanged:
+          description: >-
+            Set when this run's plan version differs from that of the stream's previous run in the ledger (gaps skipped;
+            ADR-0026). Drift states restart at a plan change and runs are not compared across it.
+          oneOf:
+            - {$ref: "#/components/schemas/PlanChange"}
+            - {type: "null"}
         drift:
           description: What this run's own ledger entry recorded about drift (signatures observed, transitions made), sorted by signature. Nothing from other runs.
           type: array
@@ -2531,6 +3568,57 @@ components:
                   - {type: "null"}
               payloadSha256: {type: string, pattern: "^[0-9a-f]{64}$"}
               counted: {type: boolean, description: "false: the signer was not valid at that time, so the event changes nothing."}
+    RunPlan:
+      description: A run's pre-registered test plan (ADR-0026) and the outcome of check V23.
+      type: object
+      additionalProperties: false
+      required: [version, preRegisteredAt, firstSeedRequestAt, planPrecedesSeed]
+      properties:
+        version:
+          description: The plan version the pack records (pre-registration, else manifest); null when it records none.
+          oneOf:
+            - {$ref: "#/components/schemas/PlanVersionRef"}
+            - {type: "null"}
+        preRegisteredAt:
+          description: RFC 3161 time of the pre-registration's time-stamp token; null when not established.
+          type: [string, "null"]
+          format: date-time
+        firstSeedRequestAt:
+          description: First seed request recorded in the seed record (plan.seedRecord), by the publisher's clock; null when absent.
+          type: [string, "null"]
+          format: date-time
+        planPrecedesSeed:
+          type: object
+          additionalProperties: false
+          required: [status, detail]
+          properties:
+            status:
+              description: V23's outcome; not-checked when the verification report has no V23.
+              type: string
+              enum: [pass, fail, not-checked]
+            detail: {type: string}
+    PlanVersionRef:
+      description: A version of a stream's test plan (manifest.planVersion, EVIDENCE_PACK_SPEC).
+      type: object
+      additionalProperties: false
+      required: [version, stream, definitionSha256, subjectSha256, supersedes]
+      properties:
+        version: {type: string, pattern: "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"}
+        stream: {type: string}
+        definitionSha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+        subjectSha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+        supersedes:
+          description: definitionSha256 of the plan version this one replaces; null for a stream's first plan.
+          type: [string, "null"]
+          pattern: "^[0-9a-f]{64}$"
+    PlanChange:
+      description: A change of a stream's test plan version between two runs; an empty string means that run recorded no plan version.
+      type: object
+      additionalProperties: false
+      required: [from, to]
+      properties:
+        from: {type: string}
+        to: {type: string}
     RunDrift:
       type: object
       additionalProperties: false
@@ -2554,7 +3642,7 @@ components:
     DriftEvent:
       type: object
       additionalProperties: false
-      required: [seq, stream, signature, rule, from, to, runId, at, configChanged]
+      required: [seq, stream, signature, rule, from, to, runId, at, configChanged, planChanged]
       properties:
         seq: {type: integer, minimum: 0, description: "Ledger entry that recorded the event."}
         stream: {type: string}
@@ -2574,6 +3662,13 @@ components:
             provider side can explain the transition.
           type: array
           items: {type: string}
+        planChanged:
+          description: >-
+            Set when the run that recorded the event ran a different test plan version from the stream's previous conclusive
+            run (ADR-0026): the transition crosses a plan change and is not a comparison of like with like.
+          oneOf:
+            - {$ref: "#/components/schemas/PlanChange"}
+            - {type: "null"}
     DriftEventList:
       type: object
       additionalProperties: false
@@ -2978,7 +4073,7 @@ components:
         httpStatus: {type: integer, description: "The receiver's HTTP status, when it answered."}
         errorClass:
           type: string
-          enum: [network, timeout, http-408, rate-limited, http-5xx, http-4xx, http-other, smtp-transient, smtp-permanent, rejected, other]
+          enum: [network, timeout, http-408, rate-limited, http-5xx, http-4xx, http-other, smtp-transient, smtp-permanent, rejected, destination-refused, other]
         error: {type: string, maxLength: 303, description: "Redacted error text."}
         retryInMs: {type: integer, minimum: 1}
         notBefore: {type: string, format: date-time, description: "From the receiver's Retry-After."}
@@ -3378,6 +4473,122 @@ components:
                   meaning: {type: string}
             note: {type: string}
         wording: {type: string, description: "What a period pack is and is not (the pack index's wording)."}
+    PackJobRequest:
+      description: |
+        What a pack job builds. `period-pack`: `from` and `to` (RFC 3339 in whole seconds, both
+        inclusive, as `emctl bundle`) and optional `streams` (distinct; default every stream).
+        `run-pack`: `runId` only. Unknown fields are `400`: there is no field that excludes a
+        run and no field that carries a key.
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind: {type: string, enum: [period-pack, run-pack]}
+        from: {type: string, format: date-time, maxLength: 64}
+        to: {type: string, format: date-time, maxLength: 64}
+        streams: {type: array, items: {type: string}, minItems: 1}
+        runId: {$ref: "#/components/schemas/RunId"}
+    PackJobState:
+      type: string
+      enum: [queued, running, succeeded, failed, cancelled]
+    PackJob:
+      description: A server-side pack job (ADR-0024).
+      type: object
+      additionalProperties: false
+      required: [jobId, kind, state, step, stepsDone, stepsTotal, steps, createdAt, startedAt, finishedAt, expiresAt, createdBy,
+        request, result, error, wording, links]
+      properties:
+        jobId: {type: string, pattern: "^job_[0-9a-f]{24}$"}
+        kind: {type: string, enum: [period-pack, run-pack]}
+        state: {$ref: "#/components/schemas/PackJobState"}
+        step: {type: string, description: "The step the job is in, or the last one it reached."}
+        stepsDone: {type: integer, minimum: 0}
+        stepsTotal: {type: integer, minimum: 1}
+        steps: {type: array, items: {type: string}, description: "The job's steps in order, after queued."}
+        createdAt: {type: string, format: date-time}
+        startedAt:
+          oneOf:
+            - {type: string, format: date-time}
+            - {type: "null"}
+        finishedAt:
+          oneOf:
+            - {type: string, format: date-time}
+            - {type: "null"}
+        expiresAt:
+          description: When a finished job and its result are deleted; null while it runs.
+          oneOf:
+            - {type: string, format: date-time}
+            - {type: "null"}
+        createdBy:
+          type: object
+          additionalProperties: false
+          required: [authMethod, subject]
+          properties:
+            authMethod: {type: string, enum: [session, token]}
+            subject: {type: string}
+        request: {$ref: "#/components/schemas/PackJobRequest"}
+        result:
+          oneOf:
+            - $ref: "#/components/schemas/PackJobResult"
+            - type: "null"
+        error:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [type, detail]
+              properties:
+                type: {type: string, format: uri}
+                detail: {type: string}
+            - type: "null"
+        wording: {type: string, description: "What the result is and is not."}
+        links:
+          type: object
+          additionalProperties: false
+          required: [self, download]
+          properties:
+            self: {type: string}
+            download: {type: string}
+    PackJobResult:
+      type: object
+      additionalProperties: false
+      required: [filename, bytes, sha256, download, bundleId, runId, runs, signingKeyId, verify]
+      properties:
+        filename: {type: string, pattern: "^(bundle_[0-9a-f]{32}|run_[0-9a-f]{32})\\.zip$"}
+        bytes: {type: integer, minimum: 1}
+        sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+        download: {type: string}
+        bundleId:
+          description: The period pack's bundleId; null for a run pack.
+          oneOf:
+            - {type: string, pattern: "^bundle_[0-9a-f]{32}$"}
+            - {type: "null"}
+        runId:
+          description: The exported run; null for a period pack.
+          oneOf:
+            - $ref: "#/components/schemas/RunId"
+            - {type: "null"}
+        runs: {type: integer, minimum: 1}
+        signingKeyId:
+          description: The key that signed the period pack's index (SHA-256 of the raw Ed25519 public key); null for a run pack.
+          oneOf:
+            - {type: string, pattern: "^[0-9a-f]{64}$"}
+            - {type: "null"}
+        verify:
+          type: object
+          additionalProperties: false
+          required: [command, variables, note]
+          properties:
+            command: {type: string, description: "The emverify command that checks the downloaded ZIP offline."}
+            variables:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [name, meaning]
+                properties:
+                  name: {type: string, pattern: "^EM_[A-Z_]+$"}
+                  meaning: {type: string}
+            note: {type: string}
     WeeklyStatus:
       type: string
       enum: [drift-detected, under-confirmation, pass, inconclusive, not-tested]

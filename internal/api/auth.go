@@ -18,7 +18,6 @@ import (
 	"github.com/hassaankhalid225/evidence-mesh/internal/authz"
 	"github.com/hassaankhalid225/evidence-mesh/internal/grant"
 	"github.com/hassaankhalid225/evidence-mesh/internal/oidc"
-	"github.com/hassaankhalid225/evidence-mesh/internal/orgs"
 )
 
 // Authentication (ADR-0010). Two optional methods: OIDC sign-in for people with a server-side
@@ -78,6 +77,8 @@ type identity struct {
 	name          string
 	tokenName     string
 	expiresAt     time.Time
+	// csrf is a session's CSRF token (ADR-0023 §1), shown by /me and required on every write.
+	csrf string
 	// Authorisation (ADR-0013), filled in by resolvePermissions.
 	scopes  []authz.Permission // token: its scopes
 	role    authz.Role         // session: the role from the roles file ("" when none)
@@ -97,13 +98,24 @@ type identityKey struct{}
 
 type session struct {
 	org                  string // the organisation the session is bound to (ADR-0018 §3)
+	method               string // how the person signed in: "oidc" or "saml" (ADR-0025)
 	subject, email, name string
 	emailVerified        bool // for email entries of the roles file
 	created, lastSeen    time.Time
+	// csrf is the session's CSRF token (synchronizer token pattern, ADR-0023 §1): random, made by
+	// startSession for every sign-in method, given to the web app by GET /api/v1/me and required
+	// in X-CSRF-Token on every write.
+	csrf string
+	// notAfter, when set, ends the session earlier than the absolute timeout: a SAML
+	// AuthnStatement's SessionNotOnOrAfter (SAML profiles §4.1.4.3).
+	notAfter time.Time
 }
 
 func (s *session) expiry() time.Time {
 	idle, abs := s.lastSeen.Add(SessionIdleTimeout), s.created.Add(SessionAbsoluteTimeout)
+	if !s.notAfter.IsZero() && s.notAfter.Before(abs) {
+		abs = s.notAfter
+	}
 	if idle.Before(abs) {
 		return idle
 	}
@@ -114,20 +126,23 @@ type pendingLogin struct {
 	nonce, verifier, next string
 	org                   string   // the organisation asked for with ?org= ("" when none)
 	binding               [32]byte // SHA-256 of the login cookie value
+	client                string   // loginClient of the start (per-client limit)
 	created               time.Time
 }
 
-// authState is the sign-in state the organisations share: the OIDC client, the allow-list and
-// the sessions. Each organisation's own credential files (tokens, roles, grants) are in its
-// orgServer.
+// authState is the sign-in state the organisations share: the OIDC client, the allow-list, the
+// SAML service provider and the sessions. Each organisation's own credential files (tokens,
+// roles, grants) are in its orgServer.
 type authState struct {
 	provider *oidc.Provider
 	allow    allowList
+	saml     *samlState      // nil: no SAML sign-in (ADR-0025)
 	origins  map[string]bool // for POST /auth/logout
 
 	mu       sync.Mutex
 	sessions map[[32]byte]*session // keyed by SHA-256 of the session ID
 	pending  map[string]*pendingLogin
+	buckets  map[string]*loginBucket // sign-in start rate per client (loginlimit.go)
 }
 
 type allowList struct {
@@ -163,6 +178,9 @@ func newAllowList(o *OIDCOptions) (allowList, error) {
 	for _, s := range o.AllowSubjects {
 		if s == "" {
 			return a, errors.New("api: allowed subject must not be empty")
+		}
+		if strings.HasPrefix(s, samlSubjectPrefix) {
+			return a, fmt.Errorf("api: allowed OIDC subject %q starts with %q, which names SAML sign-ins (ADR-0025)", s, samlSubjectPrefix)
 		}
 		a.subjects[s] = true
 	}
@@ -216,7 +234,15 @@ func newAuth(opts *Options, enabled bool) (*authState, error) {
 	if !enabled {
 		return nil, nil
 	}
-	a := &authState{sessions: map[[32]byte]*session{}, pending: map[string]*pendingLogin{}, origins: map[string]bool{}}
+	a := &authState{sessions: map[[32]byte]*session{}, pending: map[string]*pendingLogin{}, origins: map[string]bool{},
+		buckets: map[string]*loginBucket{}}
+	if opts.SAML != nil {
+		var err error
+		if a.saml, err = newSAMLState(opts.SAML, opts.Now()); err != nil {
+			return nil, err
+		}
+		a.origins[normOrigin(a.saml.acs.Scheme, a.saml.acs.Host)] = true
+	}
 	if o := opts.OIDC; o != nil {
 		ru, err := oidc.CheckURL(o.RedirectURL)
 		if err != nil {
@@ -232,9 +258,12 @@ func newAuth(opts *Options, enabled bool) (*authState, error) {
 			RedirectURL: o.RedirectURL, HTTPClient: o.HTTPClient, Now: opts.Now}); err != nil {
 			return nil, fmt.Errorf("api: %w", err)
 		}
-		// Origins allowed to POST /auth/logout: the redirect URL's, and each allowed Host (https;
-		// http too for loopback hosts, which is how a local listener is reached).
+		// Origins allowed to POST /auth/logout: the redirect URL's (and the SAML ACS URL's, above).
 		a.origins[normOrigin(ru.Scheme, ru.Host)] = true
+	}
+	if a.people() {
+		// And each allowed Host (https; http too for loopback hosts, which is how a local
+		// listener is reached).
 		for _, h := range opts.AllowedHosts {
 			a.origins[normOrigin("https", h)] = true
 			host, _, err := net.SplitHostPort(h)
@@ -248,6 +277,9 @@ func newAuth(opts *Options, enabled bool) (*authState, error) {
 	}
 	return a, nil
 }
+
+// people reports whether people can sign in (OIDC or SAML), so sessions exist.
+func (a *authState) people() bool { return a != nil && (a.provider != nil || a.saml != nil) }
 
 // AuthEnabled reports whether any authentication method is configured.
 func (s *Server) AuthEnabled() bool { return s.auth != nil }
@@ -264,7 +296,7 @@ func (s *Server) DiscoverOIDC(ctx context.Context) error {
 
 // isPublic reports whether path is served without authentication.
 func isPublic(p string) bool {
-	return p == "/api/v1/health" || p == "/api/v1/openapi.yaml" || strings.HasPrefix(p, "/auth/")
+	return p == "/api/v1/health" || p == "/api/v1/openapi.yaml" || p == PathAuthMethods || strings.HasPrefix(p, "/auth/")
 }
 
 func unauthenticated(detail string) *Problem {
@@ -301,7 +333,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*orgServe
 		o.resolvePermissions(id)
 		return o, id, nil
 	}
-	if a.provider != nil {
+	if a.people() {
 		if c, err := r.Cookie(SessionCookie); err == nil {
 			if id := s.lookupSession(c.Value); id != nil {
 				if o := s.byID[id.org]; o != nil {
@@ -339,11 +371,15 @@ func (s *Server) authenticateGrant(r *http.Request, tok string) (*orgServer, *id
 }
 
 func (s *Server) authHint() string {
+	login := PathLogin
+	if s.auth.provider == nil {
+		login = PathSAMLLogin
+	}
 	switch {
-	case s.auth.provider != nil && s.anyTokens():
-		return "sign in at " + PathLogin + " or send Authorization: Bearer <API token>"
-	case s.auth.provider != nil:
-		return "sign in at " + PathLogin
+	case s.auth.people() && s.anyTokens():
+		return "sign in at " + login + " or send Authorization: Bearer <API token>"
+	case s.auth.people():
+		return "sign in at " + login
 	default:
 		return "send Authorization: Bearer <API token>"
 	}
@@ -377,7 +413,15 @@ func (s *Server) lookupSession(cookieValue string) *identity {
 		return nil
 	}
 	ss.lastSeen = now
-	return &identity{org: ss.org, method: "session", subject: ss.subject, email: ss.email, emailVerified: ss.emailVerified, name: ss.name, expiresAt: ss.expiry()}
+	if ss.csrf == "" {
+		// A session stored by a path other than startSession still gets a CSRF token, so that no
+		// sign-in method can leave the web app unable to write (or writing without one).
+		if t, err := newCSRFToken(); err == nil {
+			ss.csrf = t
+		}
+	}
+	return &identity{org: ss.org, method: "session", subject: ss.subject, email: ss.email, emailVerified: ss.emailVerified, name: ss.name,
+		expiresAt: ss.expiry(), csrf: ss.csrf}
 }
 
 func setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) {
@@ -411,24 +455,16 @@ func safeNext(next string) string {
 // handleLogin starts the authorization code flow: state, nonce and PKCE verifier are kept
 // server-side; the browser gets a short-lived cookie that binds the flow to it.
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) *Problem {
-	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return badRequest("malformed query string")
+	// next, and the organisation asked for (ADR-0018 §3): whether it exists and names the person
+	// is decided at the callback, with the same answer for both.
+	next, org, p := s.loginQuery(r)
+	if p != nil {
+		return p
 	}
-	for k, v := range q {
-		switch {
-		case !s.multi && (k != "next" || len(v) != 1):
-			return badRequest("the only query parameter is next, given once")
-		case s.multi && ((k != "next" && k != "org") || len(v) != 1):
-			return badRequest("the query parameters are next and org, each given at most once")
-		}
-	}
-	next := safeNext(q.Get("next"))
-	// The organisation asked for (ADR-0018 §3). Whether it exists and names the person is decided
-	// at the callback, with the same answer for both, so organisations cannot be enumerated here.
-	org := q.Get("org")
-	if _, given := q["org"]; given && !orgs.IDRE.MatchString(org) {
-		return badRequest("org must be an organisation ID")
+	// Per-client limits first, before discovery or any state (loginlimit.go).
+	client, p := s.admitLogin(w, r, s.opts.Now())
+	if p != nil {
+		return p
 	}
 	state, err1 := oidc.RandomString(32)
 	nonce, err2 := oidc.RandomString(32)
@@ -459,7 +495,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) *Problem {
 		s.log.Warn("sign-in refused: too many sign-ins in progress", "limit", MaxPendingLogins)
 		return newProblem(http.StatusServiceUnavailable, ProblemBusy, "too many sign-ins in progress; try again in a few minutes")
 	}
-	a.pending[state] = &pendingLogin{nonce: nonce, verifier: verifier, next: next, org: org, binding: sha256.Sum256([]byte(binding)), created: now}
+	a.pending[state] = &pendingLogin{nonce: nonce, verifier: verifier, next: next, org: org, binding: sha256.Sum256([]byte(binding)), client: client, created: now}
 	a.mu.Unlock()
 	setCookie(w, loginCookie, binding, PendingLoginTTL)
 	w.Header().Set("Location", authURL)
@@ -551,6 +587,18 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 		// Who tried to sign in, for the entries below (refused or succeeded).
 		rec.authMethod, rec.subject, rec.email = auditlog.AuthNone, claims.Subject, claims.Email
 	}
+	// Subjects starting with "saml:" are SAML sign-ins (ADR-0025 §5): an OIDC sub of that form
+	// could otherwise match a roles-file or grant entry meant for a SAML NameID. Bare OIDC subs
+	// stay as they are, so existing roles files keep working.
+	if strings.HasPrefix(claims.Subject, samlSubjectPrefix) {
+		if rec != nil {
+			rec.outcome = auditlog.OutcomeRefused
+		}
+		s.log.Warn("sign-in refused", "reason", "the OIDC subject starts with \"saml:\", which names SAML sign-ins", "subject", claims.Subject)
+		clearCookie(w, loginCookie)
+		writePage(w, http.StatusForbidden, "Not allowed", "This account is not allowed to use this EvidenceMesh server. Ask its operator for access.", false)
+		return nil
+	}
 	rule, refusal := s.auth.allow.match(claims)
 	if rule == "" {
 		if rec != nil {
@@ -574,23 +622,48 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 		writePage(w, http.StatusForbidden, "Not allowed", "This account is not allowed to use this EvidenceMesh server. Ask its operator for access.", false)
 		return nil
 	}
+	ss := &session{org: org, method: "oidc", subject: claims.Subject, email: claims.Email, emailVerified: claims.EmailVerified, name: claims.Name}
+	if p := s.startSession(w, r, ss); p != nil {
+		return p
+	}
+	s.log.Info("sign-in succeeded", "method", "oidc", "subject", claims.Subject, "email", claims.Email, "rule", rule, "org", org)
+	if rec != nil {
+		// Recorded in the organisation's log: the session belongs to it from now on.
+		rec.authMethod, rec.authOrg = auditlog.AuthSession, s.byID[org]
+	}
+	clearCookie(w, loginCookie)
+	w.Header().Set("Location", pending.next)
+	w.WriteHeader(http.StatusSeeOther)
+	return nil
+}
+
+// startSession stores ss as a new session with a fresh random ID and sets the session cookie.
+// It also makes the session's CSRF token (ADR-0023 §1), so every sign-in method (OIDC, SAML)
+// gives the web app a token for its writes. A session cookie this browser already holds is ended
+// first (one browser, one session, and no session fixation). The caller writes the redirect.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, ss *session) *Problem {
 	id, err := oidc.RandomString(32)
 	if err != nil {
 		s.log.Error("sign-in: random", "err", err)
 		return internalError()
 	}
+	if ss.csrf, err = newCSRFToken(); err != nil {
+		s.log.Error("sign-in: random", "err", err)
+		return internalError()
+	}
 	key, _ := sessionKey(id)
+	now := s.opts.Now()
+	ss.created, ss.lastSeen = now, now
 	a := s.auth
 	a.mu.Lock()
-	// A cookie from an earlier session in this browser is ended: one browser, one session.
 	if old, err := r.Cookie(SessionCookie); err == nil {
 		if k, ok := sessionKey(old.Value); ok {
 			delete(a.sessions, k)
 		}
 	}
 	if len(a.sessions) >= MaxSessions {
-		for k, ss := range a.sessions {
-			if !now.Before(ss.expiry()) {
+		for k, other := range a.sessions {
+			if !now.Before(other.expiry()) {
 				delete(a.sessions, k)
 			}
 		}
@@ -600,19 +673,14 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 		s.log.Error("sign-in refused: session limit reached", "limit", MaxSessions)
 		return newProblem(http.StatusServiceUnavailable, ProblemBusy, "too many active sessions")
 	}
-	a.sessions[key] = &session{org: org, subject: claims.Subject, email: claims.Email, emailVerified: claims.EmailVerified, name: claims.Name, created: now, lastSeen: now}
+	a.sessions[key] = ss
 	a.mu.Unlock()
-	s.log.Info("sign-in succeeded", "subject", claims.Subject, "email", claims.Email, "rule", rule, "org", org)
-	if rec != nil {
-		// Recorded in the organisation's log: the session belongs to it from now on.
-		rec.authMethod, rec.authOrg = auditlog.AuthSession, s.byID[org]
-	}
-	clearCookie(w, loginCookie)
 	setCookie(w, SessionCookie, id, SessionAbsoluteTimeout)
-	w.Header().Set("Location", pending.next)
-	w.WriteHeader(http.StatusSeeOther)
 	return nil
 }
+
+// newCSRFToken is a session's CSRF token: 32 random bytes, base64url without padding.
+func newCSRFToken() (string, error) { return oidc.RandomString(32) }
 
 // handleLogout ends the session. Cross-site request forgery defence: the Origin header must be
 // one of the server's own origins (SameSite=Lax alone does not stop a same-site sibling).
@@ -655,6 +723,9 @@ func (s *orgServer) handleMe(w http.ResponseWriter, r *http.Request) *Problem {
 		Role: string(id.role), Permissions: authz.Sorted(id.perms)}
 	if id.method == "token" {
 		out.Scopes = authz.Sorted(id.scopes)
+	}
+	if id.method == "session" {
+		out.CSRFToken = id.csrf
 	}
 	if id.method == "grant" || (id.role == authz.ExternalAuditor && s.creds.grants != nil) {
 		// Only the caller's own active grants: what it may read, and until when.

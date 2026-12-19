@@ -291,3 +291,15 @@ func TestExpand(t *testing.T) {
 		}
 	}
 }
+
+func TestRoleEntriesSorted(t *testing.T) {
+	tb, err := ParseRoles([]byte(`{"version":1,"people":[{"email":"B@x.com","role":"Viewer"},{"subject":"z","role":"Owner"},{"email":"a@x.com","role":"Admin"},{"subject":"a","role":"Analyst"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := tb.Entries()
+	want := []RoleAssign{{Subject: "a", Role: Analyst}, {Subject: "z", Role: Owner}, {Email: "a@x.com", Role: Admin}, {Email: "b@x.com", Role: Viewer}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+}

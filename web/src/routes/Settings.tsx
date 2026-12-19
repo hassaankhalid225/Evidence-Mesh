@@ -1,12 +1,15 @@
 // Settings: how this dashboard looks and behaves for the person using it. Every choice is kept in
 // this browser only (localStorage) and is never sent to the server; nothing here changes test
 // results, the ledger or what other people see.
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { authMethodsQuery, meQuery } from "../api/queries";
 import type { ReactNode } from "react";
-import { Empty, PageHeader, Section, secondaryButtonClass } from "../components/Page";
+import { CopyButton } from "../components/CopyButton";
+import { Empty, Field, Fields, PageHeader, Section, secondaryButtonClass } from "../components/Page";
 import { clearHiddenColumns } from "../lib/columns";
 import { browserTimeZone, formatLocal, formatUTC, zoneOffsetNow } from "../lib/format";
-import { NAV_ITEMS } from "../lib/nav";
+import { ADMIN_PERMS, NAV_ITEMS } from "../lib/nav";
 import {
   PAGE_SIZES,
   REFRESH_INTERVALS,
@@ -154,6 +157,56 @@ function SavedViewsList() {
   );
 }
 
+/** Settings → Administration: offered only to callers with an administration permission. */
+function AdministrationLink() {
+  const me = useQuery(meQuery());
+  const perms = me.data?.permissions ?? [];
+  if (!ADMIN_PERMS.some((p) => perms.includes(p))) return null;
+  return (
+    <Section
+      title="Administration"
+      id="settings-admin"
+      description="Server settings that affect everyone: auditor grants, alert routes, signing keys, the audit log and roles. Changes there are recorded in the audit log."
+    >
+      <Link to="/admin" className={secondaryButtonClass}>
+        Open Administration
+      </Link>
+    </Section>
+  );
+}
+
+/**
+ * The server's SAML service provider details (ADR-0025), read only: what an identity provider's
+ * administrator enters to register this server. Shown only when the server offers SAML sign-in.
+ */
+function SamlDetails() {
+  const methods = useQuery(authMethodsQuery());
+  const saml = methods.data?.methods.find((m) => m.method === "saml");
+  if (!saml?.entityId) return null;
+  const rows: [string, string | undefined][] = [
+    ["SP entity ID", saml.entityId],
+    ["SP metadata URL", saml.metadataUrl],
+    ["Assertion consumer service (HTTP-POST)", saml.acsUrl],
+  ];
+  return (
+    <Section
+      title="Single sign-on (SAML)"
+      id="settings-saml"
+      description="Set by the server's operator (emserver --saml-* flags); read only here. Give these to your identity provider's administrator, or the metadata URL alone."
+    >
+      <Fields>
+        {rows.map(([label, value]) =>
+          value ? (
+            <Field key={label} label={label}>
+              <span className="font-mono break-all">{value}</span> <CopyButton value={value} what={label} />
+            </Field>
+          ) : null,
+        )}
+      </Fields>
+    </Section>
+  );
+}
+
 export function SettingsPage() {
   const prefs = usePrefs();
   const zone = browserTimeZone();
@@ -286,6 +339,9 @@ export function SettingsPage() {
       >
         <SavedViewsList />
       </Section>
+
+      <SamlDetails />
+      <AdministrationLink />
     </>
   );
 }

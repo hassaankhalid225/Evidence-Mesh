@@ -215,27 +215,7 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		}
 	}
 
-	// Seed every set against a correctly behaving tenant, then (optionally) switch the provider's
-	// behaviour — the situation EvidenceMesh exists to detect: the collector is unchanged, the
-	// provider changed underneath it.
-	env, err := startSim("demo-tenant", sim.DefaultProfile())
-	if err != nil {
-		return err
-	}
-	defer env.stop()
-	store := capture.NewMemory()
-	gts := map[string]*provider.GroundTruth{}
-	for _, s := range sets {
-		if gts[s.Metadata.Name], err = seedSet(ctx, env.prov, s, store, stdout); err != nil {
-			return err
-		}
-	}
-	switchBehaviour(env, profile, stdout)
-
 	if *storeDir != "" {
-		if *ledgerPath != "" {
-			return errors.New("use either --store or --ledger, not both")
-		}
 		if *ledgerPath, err = openStore(*storeDir); err != nil {
 			return err
 		}
@@ -250,13 +230,39 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		}
 		ledger = lf
 	}
+
+	// Pre-register every set's test plan, then seed it against a correctly behaving tenant
+	// (ADR-0026: the plan is signed and time-stamped before the first seed request), then
+	// (optionally) switch the provider's behaviour — the situation EvidenceMesh exists to detect:
+	// the collector is unchanged, the provider changed underneath it.
+	env, err := startSim("demo-tenant", sim.DefaultProfile())
+	if err != nil {
+		return err
+	}
+	defer env.stop()
+	store := capture.NewMemory()
+	prepared := make([]*preparedSet, 0, len(sets))
+	defer func() {
+		for _, p := range prepared {
+			p.cleanup()
+		}
+	}()
+	for _, s := range sets {
+		p, err := prepareSet(ctx, setRun{Prov: env.prov, Set: s, Captures: store,
+			Pub: pub, PackDir: filepath.Join(*out, s.Metadata.Name), Store: *storeDir, Ledger: ledger, Profile: reqProfile, SimProfile: profile.Name,
+			PathB: *pathB, Recipe: userRecipe}, stdout)
+		if err != nil {
+			return err
+		}
+		prepared = append(prepared, p)
+	}
+	switchBehaviour(env, profile, stdout)
+
 	sum := demoSummary{Drift: *driftName, KeyID: pub.Signer.KeyID(), TSA: pub.TSA.Name(), Verdict: "PASS"}
 	rank := map[string]int{"PASS": 0, "WARN": 1, "INCONCLUSIVE": 2, "SEED_INCOMPLETE": 3, "FAIL": 4}
-	for _, s := range sets {
-		name := s.Metadata.Name
-		res, err := runSet(ctx, setRun{Prov: env.prov, Set: s, GroundTruth: gts[name], Captures: store,
-			Pub: pub, PackDir: filepath.Join(*out, name), Store: *storeDir, Ledger: ledger, Profile: reqProfile, SimProfile: profile.Name,
-			PathB: *pathB, Recipe: userRecipe}, stdout)
+	for _, p := range prepared {
+		name := p.r.Set.Metadata.Name
+		res, err := p.run(ctx, stdout)
 		if err != nil {
 			return err
 		}
@@ -281,17 +287,6 @@ func cmdDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	return nil
 }
 
-// seedSet seeds one fixture set into a simulated tenant that behaves correctly, and returns the
-// ground truth.
-func seedSet(ctx context.Context, prov provider.Provider, s *fixture.Set, captures capture.Store, stdout io.Writer) (*provider.GroundTruth, error) {
-	_, gt, err := campaign.Seed(ctx, prov, s, captures, time.Now)
-	if err != nil {
-		return nil, fmt.Errorf("seed %s: %w", s.Metadata.Name, err)
-	}
-	fmt.Fprintf(stdout, "seeded   %-18s %4d items\n", s.Metadata.Name, len(gt.Items))
-	return gt, nil
-}
-
 // switchBehaviour changes the simulated provider's behaviour after seeding.
 func switchBehaviour(env *simEnv, p sim.Profile, stdout io.Writer) {
 	env.srv.SetProfile(p)
@@ -308,12 +303,11 @@ func openStore(dir string) (string, error) {
 	return bundle.Store{Root: dir}.LedgerPath(), nil
 }
 
-// setRun is one seeded fixture set, ready to be run into an evidence pack.
+// setRun is one fixture set to pre-register, seed and run into an evidence pack (ADR-0026).
 type setRun struct {
-	Prov        provider.Provider
-	Set         *fixture.Set
-	GroundTruth *provider.GroundTruth
-	Captures    capture.Store
+	Prov     provider.Provider
+	Set      *fixture.Set
+	Captures capture.Store
 	// Pub signs and time-stamps the pack and supplies the key history it ships.
 	Pub *publisher
 	// PackDir is where the pack is written when Store is empty.
@@ -351,13 +345,21 @@ type setResult struct {
 	Events  []drift.Event
 }
 
-// runSet runs one seeded fixture set into a store: plan, collect, reconcile and seal a signed pack,
-// move it into the run store, verify it, and append the run to the drift ledger. `emctl demo` and
-// `emctl schedule` both run fixture sets through this one function; `emctl seed`, `collect` and
-// `reconcile` run the same pieces (setConfig, campaign steps, finishSet) as separate steps.
-func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error) {
+// preparedSet is a fixture set whose test plan is pre-registered (signed and time-stamped into its
+// pack directory) and whose fixture is seeded under it (ADR-0026). run finishes it.
+type preparedSet struct {
+	r       setRun
+	dir     string
+	pre     *campaign.PreRegistered
+	cleanup func() // removes a pending store directory that was never sealed; a no-op after
+}
+
+// prepareSet creates the set's pack directory (a uniquely named pending directory in the store,
+// or r.PackDir), pre-registers the set's test plan into it, versioned against the stream's latest
+// plan in the ledger, and seeds the fixture.
+func prepareSet(ctx context.Context, r setRun, stdout io.Writer) (*preparedSet, error) {
 	name := r.Set.Metadata.Name
-	dir := r.PackDir
+	p := &preparedSet{r: r, dir: r.PackDir, cleanup: func() {}}
 	if r.Store != "" {
 		// A fresh, uniquely named directory: several processes may write runs of the same fixture
 		// set into one store (ADR-0014), and none may remove another's half-written pack. The
@@ -367,20 +369,91 @@ func runSet(ctx context.Context, r setRun, stdout io.Writer) (*setResult, error)
 			return nil, err
 		}
 		// Removes a failed run's leftovers; a no-op once the pack is renamed into place.
-		defer func() { _ = os.RemoveAll(pending) }()
-		dir = pending
-	} else if err := os.RemoveAll(dir); err != nil {
+		p.dir, p.cleanup = pending, func() { _ = os.RemoveAll(pending) }
+	} else if err := os.RemoveAll(p.dir); err != nil {
 		return nil, err
 	}
-	cfg, err := setConfig(r, dir, stdout)
+	cfg, exp, err := setConfig(r, p.dir, stdout)
 	if err != nil {
+		p.cleanup()
 		return nil, err
 	}
-	o, err := campaign.Run(ctx, cfg)
+	if cfg.PreviousPlan, err = latestPlan(r.Ledger, bundle.StreamID(cfg.Recipe.Provider, exp.Metadata.EvidenceType, name, cfg.Recipe.Name)); err != nil {
+		p.cleanup()
+		return nil, err
+	}
+	if p.pre, err = campaign.PreRegister(ctx, cfg, exp); err != nil {
+		p.cleanup()
+		return nil, fmt.Errorf("pre-register %s: %w", name, err)
+	}
+	pv := p.pre.PreRegistration().PlanVersion
+	fmt.Fprintf(stdout, "prereg   %-18s plan %s signed and time-stamped %s, before seeding%s\n",
+		name, pv.Version, p.pre.Time().UTC().Format(time.RFC3339), supersedesNote(pv))
+	gt, err := p.pre.Seed(ctx)
+	if err != nil {
+		p.cleanup()
+		return nil, fmt.Errorf("seed %s: %w", name, err)
+	}
+	fmt.Fprintf(stdout, "seeded   %-18s %4d items\n", name, len(gt.Items))
+	return p, nil
+}
+
+// supersedesNote says which plan definition a plan version supersedes, if any.
+func supersedesNote(pv evidence.PlanVersion) string {
+	if pv.Supersedes == "" {
+		return ""
+	}
+	return " (supersedes plan definition " + short(pv.Supersedes) + ")"
+}
+
+// latestPlan is the stream's latest plan version in the ledger (ADR-0026), nil without a ledger or
+// a plan recorded for the stream.
+func latestPlan(l ledgerAppender, stream string) (*evidence.PlanVersion, error) {
+	if lf, ok := l.(*drift.LedgerFile); ok {
+		led, err := lf.Update(func(*drift.Ledger) error { return nil })
+		if err != nil {
+			return nil, fmt.Errorf("ledger: %w", err)
+		}
+		return led.LatestPlan(stream), nil
+	}
+	return nil, nil
+}
+
+// run commits the seed record (plan.json), collects, reconciles and seals the pack, moves it into
+// the run store, verifies it, and appends the run to the drift ledger.
+func (p *preparedSet) run(ctx context.Context, stdout io.Writer) (*setResult, error) {
+	defer p.cleanup()
+	name := p.r.Set.Metadata.Name
+	planned, err := p.pre.CommitPlan(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("plan %s: %w", name, err)
+	}
+	col, err := planned.Collect(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("run %s: %w", name, err)
 	}
-	return finishSet(name, r.Store, r.Ledger, dir, o, stdout)
+	o, err := planned.Finish(ctx, col)
+	if err != nil {
+		return nil, fmt.Errorf("run %s: %w", name, err)
+	}
+	return finishSet(name, p.r.Store, p.r.Ledger, p.dir, o, stdout)
+}
+
+// runSet runs one fixture set into a store: pre-register its plan, seed, commit the seed record,
+// collect, reconcile and seal a signed pack, move it into the run store, verify it, and append the
+// run to the drift ledger. `emctl schedule` runs fixture sets through this one function (`emctl
+// demo` runs the same two halves, prepareSet and run, with the behaviour switched in between);
+// `emctl seed`, `collect` and `reconcile` run the same pieces (setConfig, campaign steps,
+// finishSet) as separate steps. afterSeed, if not nil, runs between seeding and the plan commit.
+func runSet(ctx context.Context, r setRun, afterSeed func(), stdout io.Writer) (*setResult, error) {
+	p, err := prepareSet(ctx, r, stdout)
+	if err != nil {
+		return nil, err
+	}
+	if afterSeed != nil {
+		afterSeed()
+	}
+	return p.run(ctx, stdout)
 }
 
 // simTenantSettings are the tenant settings recorded in every simulated run's configuration.
@@ -388,44 +461,47 @@ func simTenantSettings() map[string]string {
 	return map[string]string{"retention": "none (simulated tenant)", "holds": "none"}
 }
 
-// setConfig is the campaign configuration of one seeded fixture set with its pack in dir: the
-// recipe (r.Recipe, or the simulator's built-in recipe file), the listing caps documented for
-// the simulated behaviour (registered in the plan), the limitations registry the run used, the
-// drift-transition preview (rule set rs-1.7.0), the optional second path and requirement
-// profile, and the publisher.
-func setConfig(r setRun, dir string, stdout io.Writer) (campaign.Config, error) {
+// setConfig is the campaign configuration of one fixture set with its pack in dir, and its
+// expansion: the recipe (r.Recipe, or the simulator's built-in recipe file), the listing caps
+// documented for the simulated behaviour and the fixture's item kinds (registered in the plan
+// before seeding), the limitations registry the run used, the drift-transition preview (rule set
+// rs-1.7.0 and later), the optional second path and requirement profile, and the publisher.
+func setConfig(r setRun, dir string, stdout io.Writer) (campaign.Config, *fixture.Expanded, error) {
 	name := r.Set.Metadata.Name
+	exp, err := campaign.Expand(r.Prov, r.Set)
+	if err != nil {
+		return campaign.Config{}, nil, fmt.Errorf("%s: %w", name, err)
+	}
 	rec := r.Recipe
 	if rec == nil {
 		builtin, err := simRecipe(r.Set)
 		if err != nil {
-			return campaign.Config{}, err
+			return campaign.Config{}, nil, err
 		}
 		rec = &builtin
 	}
-	lims := limits.CapLimitations(r.GroundTruth, rec.Method, r.SimProfile)
+	lims := limits.CapLimitations(campaign.ExpectedGroundTruth(r.Prov, exp), rec.Method, r.SimProfile)
 	for _, l := range lims {
 		fmt.Fprintf(stdout, "limits   %-18s plan registers the documented listing cap %s (%s)\n", name, l.ID, l.Scope())
 	}
 	var pathB *provider.Recipe
 	if r.PathB != "" {
-		var err error
 		if pathB, err = simPathB(r.Set, r.PathB); err != nil {
-			return campaign.Config{}, err
+			return campaign.Config{}, nil, err
 		}
 		fmt.Fprintf(stdout, "paths    %-18s path A %s (%s), path B %s (%s)\n", name, rec.Name, rec.Method, pathB.Name, pathB.Method)
 	}
 	regHash, err := limits.Hash()
 	if err != nil {
-		return campaign.Config{}, err
+		return campaign.Config{}, nil, err
 	}
 	return campaign.Config{
-		Provider: r.Prov, GroundTruth: r.GroundTruth, Recipe: *rec, PathB: pathB, Store: r.Captures, Limitations: lims,
+		Provider: r.Prov, Recipe: *rec, PathB: pathB, Store: r.Captures, Limitations: lims,
 		Registry:     &evidence.RegistryRef{Version: limits.Version, Hash: regHash},
 		DriftPreview: driftPreview(r.Ledger),
 		Signer:       r.Pub.Signer, TSA: r.Pub.TSA, TSARootPEM: r.Pub.TSARoot, KeyHistory: r.Pub.History, PackDir: dir,
 		TenantSettings: simTenantSettings(), RequirementProfile: r.Profile,
-	}, nil
+	}, exp, nil
 }
 
 // finishSet takes a sealed pack in dir: it moves it into the run store (store not empty) as
@@ -505,12 +581,14 @@ func mkdirUnique(parent, prefix string) (string, error) {
 // driftPreview returns the campaign hook that previews a run against the ledger it will be
 // recorded in (nil without a ledger). The observation carries no time or manifest hash yet: they
 // do not change the transitions (drift.Ledger.Preview).
-func driftPreview(l ledgerAppender) func(string, *reconcile.Result) (*evidence.DriftRecord, error) {
+func driftPreview(l ledgerAppender) func(string, *evidence.PlanVersion, *reconcile.Result) (*evidence.DriftRecord, error) {
 	if l == nil {
 		return nil
 	}
-	return func(stream string, res *reconcile.Result) (*evidence.DriftRecord, error) {
-		p, err := l.Preview(drift.ObservationFromResult(stream, "run_preview", "", "", res))
+	return func(stream string, pv *evidence.PlanVersion, res *reconcile.Result) (*evidence.DriftRecord, error) {
+		o := drift.ObservationFromResult(stream, "run_preview", "", "", res)
+		o.Plan = pv // a plan change is a comparison boundary (ADR-0026), in the preview as in the ledger
+		p, err := l.Preview(o)
 		if err != nil {
 			return nil, err
 		}
@@ -526,18 +604,43 @@ func recordRun(l ledgerAppender, dir string, o *campaign.Outcome, rep *evidence.
 		return nil, err
 	}
 	m := o.Manifest
+	var change *drift.PlanChange
+	if pv := m.PlanVersion; pv != nil {
+		prev, err := latestPlan(l, pv.Stream)
+		if err != nil {
+			return nil, err
+		}
+		if prev != nil {
+			change = drift.ChangeOf(prev, pv)
+		}
+	}
 	e, err := l.Append(bundle.Observation(m, mb, rep.ManifestTime, o.Result))
 	if err != nil {
 		return nil, err
+	}
+	if change != nil {
+		fmt.Fprintf(stdout, "plan     %-18s test plan changed: %s -> %s; drift states restart and runs are not compared across the change (ADR-0026)\n",
+			m.Fixture.Name, planOrNone(change.From), planOrNone(change.To))
 	}
 	for _, ev := range e.Events {
 		note := ""
 		if len(ev.ConfigChanged) > 0 {
 			note = "  [our configuration changed: " + strings.Join(ev.ConfigChanged, ", ") + "]"
 		}
+		if pc := ev.PlanChanged; pc != nil {
+			note += "  [test plan changed: " + planOrNone(pc.From) + " -> " + planOrNone(pc.To) + "; compared across a plan change]"
+		}
 		fmt.Fprintf(stdout, "drift    %-18s %-10s -> %-10s %s%s\n", m.Fixture.Name, orNew(ev.From), ev.To, ev.Signature, note)
 	}
 	return e.Events, nil
+}
+
+// planOrNone names a plan version, or says the run had none pre-registered (ADR-0026).
+func planOrNone(v string) string {
+	if v == "" {
+		return "none pre-registered"
+	}
+	return v
 }
 
 func orNew(s drift.Status) string {

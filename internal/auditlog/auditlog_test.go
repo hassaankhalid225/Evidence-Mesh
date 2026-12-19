@@ -457,3 +457,69 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 		t.Fatal("non-canonical entry decoded")
 	}
 }
+
+// A write's change record (ADR-0023 §6): kind:name and two sha256 hashes, never a credential.
+func TestChangeValidate(t *testing.T) {
+	h := "sha256:" + strings.Repeat("ab", 32)
+	ok := []auditlog.Change{
+		{Target: "alert-route:ops", After: h},
+		{Target: "grant:acme-q1", Before: h, After: h},
+		{Target: "fixture:sim-chat-core@1.0.0", Before: h},
+	}
+	for _, c := range ok {
+		e := audittest.Entry(1)
+		e.Change = &c
+		b, err := auditlog.Encode(e)
+		if err != nil {
+			t.Fatalf("%+v: %v", c, err)
+		}
+		back, err := auditlog.Decode(b)
+		if err != nil || back.Change == nil || *back.Change != c {
+			t.Fatalf("round trip %+v: %v", back.Change, err)
+		}
+	}
+	bad := []auditlog.Change{
+		{Target: "alert-route:ops"},                         // no hash
+		{Target: "ops", After: h},                           // no kind
+		{Target: "grant:emt_abcdef", After: h},              // credential-like name
+		{Target: "grant:EMA_abcdef", After: h},              // credential-like name, any case
+		{Target: "grant:a b", After: h},                     // space
+		{Target: "grant:x", After: strings.Repeat("a", 64)}, // no sha256: prefix
+		{Target: "grant:x", Before: "sha256:" + strings.Repeat("A", 64)},
+	}
+	for _, c := range bad {
+		e := audittest.Entry(1)
+		e.Change = &c
+		if _, err := auditlog.Encode(e); err == nil {
+			t.Errorf("%+v accepted", c)
+		}
+	}
+}
+
+// TestReason: a sign-in's reason category (ADR-0025) round-trips, an entry without one encodes
+// exactly as before the field existed, and anything but a lowercase category word is refused.
+func TestReason(t *testing.T) {
+	e := audittest.Entry(1)
+	e.Org = "acme"
+	plain, err := auditlog.Encode(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain), "reason") {
+		t.Fatalf("an entry without a reason mentions one: %s", plain)
+	}
+	e.Reason = "in-response-to"
+	b, err := auditlog.Encode(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back, err := auditlog.Decode(b); err != nil || back.Reason != "in-response-to" {
+		t.Fatalf("decode: %v %+v", err, back)
+	}
+	for _, bad := range []string{"Signature", "has space", "x<y>", strings.Repeat("a", 33), "-x"} {
+		e.Reason = bad
+		if _, err := auditlog.Encode(e); err == nil {
+			t.Errorf("reason %q accepted", bad)
+		}
+	}
+}

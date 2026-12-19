@@ -40,6 +40,7 @@ type testOrg struct {
 	tokens   string
 	roles    string
 	grants   string
+	routes   string // alert routes file (ADR-0023); created by the first write
 	token    string // API token with read and alerts:admin
 	grantTok string // grant token for the store's chat run 1
 	owner    string // subject the roles file makes Owner
@@ -57,7 +58,7 @@ func newTestOrg(t *testing.T, id, name string, extraRuns int) *testOrg {
 	dir := t.TempDir()
 	o := &testOrg{id: id, name: name, ts: ts, root: withDeliveryHistory(t, ts.root), watch: newWatchDir(t),
 		tokens: filepath.Join(dir, "tokens.jsonl"), roles: filepath.Join(dir, "roles.json"), grants: filepath.Join(dir, "grants.jsonl"),
-		owner: id + "-owner", auditor: id + "-auditor", runs: append(append([]string(nil), ts.chat...), ts.mail)}
+		routes: filepath.Join(dir, "alert-routes.yaml"), owner: id + "-owner", auditor: id + "-auditor", runs: append(append([]string(nil), ts.chat...), ts.mail)}
 	var err error
 	if o.token, err = apitoken.AddScoped(o.tokens, id+"-ci", fixedNow, time.Time{}, []string{"read", "alerts:admin"}); err != nil {
 		t.Fatal(err)
@@ -80,7 +81,7 @@ func newTestOrg(t *testing.T, id, name string, extraRuns int) *testOrg {
 
 func (o *testOrg) options() OrgOptions {
 	return OrgOptions{ID: o.id, Name: o.name, Store: o.root, WatchDir: o.watch, APITokensFile: o.tokens, RolesFile: o.roles,
-		AuditorGrantsFile: o.grants}
+		AuditorGrantsFile: o.grants, AlertRoutesFile: o.routes}
 }
 
 // testOIDC is sign-in configuration that admits every test subject; the fake identity provider
@@ -115,7 +116,7 @@ func twoOrgs(t *testing.T, edit func(*Options)) (*Server, *testOrg, *testOrg) {
 func singleStore(t *testing.T, o *testOrg) *Server {
 	t.Helper()
 	return newServer(t, o.root, Options{OIDC: testOIDC(nil), WatchDir: o.watch, APITokensFile: o.tokens, RolesFile: o.roles,
-		AuditorGrantsFile: o.grants})
+		AuditorGrantsFile: o.grants, AlertRoutesFile: o.routes})
 }
 
 // addOrgSession creates a session bound to organisation org directly and returns its cookie value.
@@ -216,8 +217,22 @@ func routeTargets(t *testing.T, s *Server, a, b *testOrg) []string {
 		"/api/v1/feed.rss":         {"x=1"},
 		"/api/v1/health":           {"x=1"},
 		"/api/v1/openapi.yaml":     {"x=1"},
+		"/api/v1/auth/methods":     {"x=1"},
 		"/api/v1/audit":            {"limit=1", "outcome=started&limit=2", "subject=" + a.owner, "subject=" + b.owner},
 		"/api/v1/audit/export":     {"x=1"},
+		// The write routes' GETs (ADR-0023); their writes are checked by TestOrgWritesIsolated.
+		"/api/v1/fixtures/{name}/{version}": {"x=1"},
+		"/api/v1/alerts/routes":             {"x=1"},
+		"/api/v1/alerts/routes/{name}":      {"x=1"},
+		"/api/v1/alerts/routes/{name}/test": {"x=1"},
+		"/api/v1/grants":                    {"x=1"},
+		"/api/v1/grants/{name}/revoke":      {"x=1"},
+		"/api/v1/admin/roles":               {"x=1"},
+		// Pack jobs (ADR-0024): this table sends GET, so the create and cancel routes answer 405
+		// on both servers; TestOrgPackJobIsolation creates a job of B and asks for it as A.
+		"/api/v1/packs/jobs":                  {"x=1"},
+		"/api/v1/packs/jobs/{jobId}":          {"x=1"},
+		"/api/v1/packs/jobs/{jobId}/download": {"x=1"},
 	}
 	var out []string
 	for _, rt := range s.routes {
@@ -226,11 +241,22 @@ func routeTargets(t *testing.T, s *Server, a, b *testOrg) []string {
 			t.Fatalf("route %s %s has no cross-organisation test queries; add them here", rt.Method, rt.Pattern)
 		}
 		paths := []string{rt.Pattern}
+		if strings.Contains(rt.Pattern, "{name}") {
+			// Each organisation's own names: a's and b's grant, an alert route and a fixture set.
+			paths = nil
+			for _, n := range []string{"a-grant", "b-grant", "ops", "sim-chat-core"} {
+				paths = append(paths, strings.NewReplacer("{name}", n, "{version}", "1.0.0").Replace(rt.Pattern))
+			}
+		}
 		if strings.Contains(rt.Pattern, "{runId}") {
 			paths = nil
 			for _, id := range ids {
 				paths = append(paths, strings.ReplaceAll(rt.Pattern, "{runId}", id))
 			}
+		}
+		if strings.Contains(rt.Pattern, "{jobId}") {
+			paths = []string{strings.ReplaceAll(rt.Pattern, "{jobId}", "job_0123456789abcdef01234567"),
+				strings.ReplaceAll(rt.Pattern, "{jobId}", "job_x")}
 		}
 		for _, p := range paths {
 			out = append(out, p, p+"?org=b", p+"?org=a")
@@ -303,6 +329,10 @@ func answerOf(t *testing.T, rec *httptest.ResponseRecorder, target string) answe
 		}
 		delete(m, "organisation")
 		delete(m, "organisations")
+		// Each server makes its own random CSRF token for a session (ADR-0023 §1).
+		if _, ok := m["csrfToken"]; ok {
+			m["csrfToken"] = "(random)"
+		}
 		a.body, _ = json.Marshal(m)
 		a.header["ETag"] = ""
 	}
@@ -571,7 +601,7 @@ func TestOrgHandlersRefuseForeignIdentity(t *testing.T) {
 		if rt.Perm == permPublic {
 			continue
 		}
-		target := strings.ReplaceAll(rt.Pattern, "{runId}", noSuchRun)
+		target := strings.NewReplacer("{runId}", noSuchRun, "{name}", "x", "{version}", "1.0.0").Replace(rt.Pattern)
 		req := httptest.NewRequest(rt.Method, target, nil)
 		req = req.WithContext(context.WithValue(req.Context(), identityKey{}, &identity{org: "a", method: "token", perms: authz.Permissions}))
 		rec := httptest.NewRecorder()

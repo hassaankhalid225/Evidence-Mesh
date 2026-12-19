@@ -55,7 +55,9 @@ func TestRoutesDeclarePermissions(t *testing.T) {
 		}
 		want := authz.Read
 		switch r.Pattern {
-		case "/api/v1/health", "/api/v1/openapi.yaml":
+		case "/api/v1/health", "/api/v1/openapi.yaml", "/api/v1/auth/methods":
+			// The sign-in methods (ADR-0025) are public: the sign-in page needs them before anyone
+			// has signed in, and they say only what the /auth routes themselves show.
 			want = permPublic
 		case "/api/v1/me":
 			want = permAuthenticated
@@ -64,15 +66,31 @@ func TestRoutesDeclarePermissions(t *testing.T) {
 			// what a reader already sees and signs, stores and records nothing; a loopback
 			// caller (read only) can export.
 			want = authz.Read
-		case "/api/v1/alerts/deliveries":
-			// The alert delivery history: subscription management (ADR-0013 §1).
+		case "/api/v1/alerts/deliveries", "/api/v1/alerts/routes", "/api/v1/alerts/routes/{name}", "/api/v1/alerts/routes/{name}/test":
+			// The alert delivery history and the alert routes: subscription management (ADR-0013
+			// §1, ADR-0023 §7).
 			want = authz.AlertsAdmin
+		case "/api/v1/grants", "/api/v1/grants/{name}/revoke":
+			// "Grant External Auditor access" (ADR-0023 §7).
+			want = authz.AuditorsGrant
+		case "/api/v1/admin/roles":
+			// "Manage users, SSO, API keys": the read-only roles view (ADR-0023 §7).
+			want = authz.UsersAdmin
+		case "/api/v1/fixtures":
+			// Listing is read; registering is "Request custom scenarios" (ADR-0013 §7b, ADR-0023 §7).
+			if r.Method == http.MethodPost {
+				want = authz.ScenariosRequest
+			}
 		case "/api/v1/audit", "/api/v1/audit/export":
 			// "View/export audit log" (PRD §9.11, ADR-0021).
 			want = authz.AuditRead
 		case "/api/v1/feed.atom", "/api/v1/feed.json", "/api/v1/feed.rss":
 			// The authenticated drift feeds (ADR-0013 §7c): feed:read, implied by read.
 			want = authz.FeedRead
+		case "/api/v1/packs/jobs", "/api/v1/packs/jobs/{jobId}", "/api/v1/packs/jobs/{jobId}/download":
+			// Server-side pack generation (ADR-0024): every job route, reads included, needs
+			// pack:generate; a job's record names its creator and its result is a signed pack.
+			want = authz.PackGenerate
 		case "/api/v1/vendor-feed.json":
 			// The vendor feed preview (ADR-0013 §7c): feed:vendor, never implied.
 			want = authz.FeedVendor
@@ -81,7 +99,7 @@ func TestRoutesDeclarePermissions(t *testing.T) {
 			t.Errorf("%s %s: permission %q, want %q", r.Method, r.Pattern, r.Perm, want)
 		}
 	}
-	if len(s.routes) != 31 {
+	if len(s.routes) != 48 {
 		t.Errorf("%d routes; update this test and the route → permission table in ADR-0013 and API.md", len(s.routes))
 	}
 	h := func(http.ResponseWriter, *http.Request) *Problem { return nil }

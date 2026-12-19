@@ -82,7 +82,10 @@ type Rule struct {
 // deleted seeded item whose kind the provider's catalogue declares deleted items not visible for
 // (seedCheck.notObservable); the catalogue and the 22 rules are unchanged. rs-1.7.0 adds the
 // complete run record checked by V22 (RuleSet.RunRecord); results are computed as under rs-1.6.0.
-const RuleSetVersion = "rs-1.7.0"
+// rs-1.8.0 adds the test plan pre-registered before seeding (ADR-0026, check V23); no rule or
+// verdict changes. A run seeded without a pre-registration is sealed under the rule set before it
+// (SealingRuleSet).
+const RuleSetVersion = "rs-1.8.0"
 
 // rulesRS1 is the 20-rule catalogue of rs-1.0.0 to rs-1.4.0, frozen: packs sealed under those
 // rule sets commit to its hash (catalogueRS1SHA256). Never edit it.

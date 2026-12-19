@@ -5,6 +5,48 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Write API and administration endpoints** (ADR-0023; PRD FR-API-03, F-WEB-05, F-WEB-06,
+  F-ADM-08, FR-FIX-04). The API's first writes, each audited fail-closed in the ADR-0021 log
+  (provisional, OPEN_QUESTIONS 31) with a new optional `change` field: target and SHA-256 of
+  its secret-free state before and after, never a body, URL or secret.
+  - **Protections:** CSRF synchronizer token for session writes (`csrfToken` in `GET /api/v1/me`,
+    sent as `X-CSRF-Token`) plus an own-origin `Origin`/`Sec-Fetch-Site` check (`403
+    csrf-refused`); bearer tokens exempt. Optional `Idempotency-Key`
+    (draft-ietf-httpapi-idempotency-key-header-09): replay, `422` for another body, `409` in
+    flight; 24 h, in memory. JSON bodies only (415), 64 KiB (413), strict decoding.
+  - **Alert routes** (`alerts:admin`): `GET`/`POST /api/v1/alerts/routes`,
+    `GET`/`PUT`/`DELETE /api/v1/alerts/routes/{name}` (`If-Match` required: 428/412),
+    `POST …/{name}/test` (a clearly marked, signed delivery-test alert). Webhook URLs are
+    write-only (fingerprint and last four characters); routes may name only
+    `EVIDENCEMESH_ALERT_*` environment variables. Stored in the existing YAML routes file,
+    written atomically under a file lock (`emserver --alert-routes FILE`, `alertRoutes` per
+    organisation, `--alert-allow-loopback-webhooks` for tests).
+  - **Auditor grants** (`auditors:grant`): `GET`/`POST /api/v1/grants`,
+    `POST /api/v1/grants/{name}/revoke`; a new grant token is shown once (not in a replay).
+    `grant.Add`/`Revoke` now take a file lock, so `emctl grants` and the app can write together.
+  - **Fixture registry:** `POST /api/v1/fixtures` (`scenarios:request`; 201 new, 200 unchanged,
+    `409 immutable`) and `GET /api/v1/fixtures/{name}/{version}`.
+  - **Roles view:** `GET /api/v1/admin/roles` (`users:admin`, read only).
+  - **Web app:** Settings → Administration (`/admin`, F-WEB-06) with a section per area, each
+    shown only with its permission (grants, alert routes, signing keys link, audit log and export
+    link, read-only roles view); `/admin/alert-routes` (create, edit with `If-Match`, delete and
+    test-send after a confirmation dialog, labelled fields with hints) and `/admin/grants` (new
+    grant token shown once with a Copy button, revoke after confirmation). Every write sends the
+    session's CSRF token and its own `Idempotency-Key`. Vitest tests per page; a Playwright spec
+    (`web/e2e/admin.spec.ts`) drives the alert routes page against a real `emserver` and a local
+    receiver that checks the test alert's HMAC, then reads the audit log.
+  - No new permission: each route uses the PRD matrix row that already describes it.
+  - **One write rule** with the pack jobs of ADR-0024: one `Idempotency-Key` parser (an RFC 9651
+    String only; an unquoted key is now `400`) and caller-scoped key, one CSRF rule (the pack job
+    create and cancel now also need the session's CSRF token; `403 csrf-refused` replaces their
+    `origin-not-allowed`), one `If-Match` comparison. A pack job's record still keeps its key for
+    the job's retention, across restarts; a replayed create now carries `Idempotent-Replayed`.
+    A pack job body over 64 KiB is now `413`.
+  - Routes: 36 → 48 (with the four pack job routes of ADR-0024 and ADR-0025's
+    `/api/v1/auth/methods`). OpenAPI, API.md, ADR-0013 tables, THREAT_MODEL §3.8f updated. The contract test now sends writes with bodies; a write
+    may declare 201/202/204 instead of 200.
+  - **Compatibility:** audit entries with `change` need this `emverify`; an older `emverify`
+    rejects them as an unknown field. Older logs and exports still verify.
 - **Rule set `rs-1.7.0`: the run record** (PRD FR-EVD-01 #7, #8, #10, #17; FR-REC-01, FR-REC-03;
   FR-ENG-05). New packs record, in the signed plan and manifest: the known-limitations registry
   they used (`plan.limitationsRegistry` `{version, hash}`, `versions.limitationsRegistry`, new
@@ -43,6 +85,94 @@ versioning: [SemVer](https://semver.org/).
   rows and raw capture unless a documented exception applies.
 - **Per-field clause tags** (PRD FR-EVD-06, partial): `report.FieldClauses` tags every field of
   `plan.json` and `manifest.json`, with a reflection lint; the report layout is unchanged.
+- **Server-side pack generation** (ADR-0024, ADR-0012 slice 2; PRD UJ-4 steps 4–6, F-WEB-04 /
+  FR-WEB-04). `POST /api/v1/packs/jobs` (`202` + `Location`), `GET`/`DELETE
+  /api/v1/packs/jobs/{jobId}`, `GET /api/v1/packs/jobs/{jobId}/download`, all `pack:generate`.
+  A job builds, signs, time-stamps and verifies a period pack (exactly `emctl bundle`'s
+  selection; no run can be excluded) or exports one run's evidence pack as a ZIP. The server
+  verifies every generated ZIP as `emverify` reads it before offering it, and the result carries
+  the exact `emverify` command.
+  - **Signing key:** `emserver --pack-key FILE` or `--kms-key KEY` (AWS KMS, ADR-0020), mutually
+    exclusive, never from a request; it must be valid now in the key history. Without one,
+    generating a period pack answers `503 signing-unavailable`; the preview still works.
+    `--pack-tsa-url` names the RFC 3161 TSA.
+  - **Safety:** `Idempotency-Key` (draft-ietf-httpapi-idempotency-key-header-09; `422` on reuse
+    with another request), `If-Match` with the preview's ETag (`412` when the ledger moved),
+    the write API's CSRF rule for sessions (ADR-0023), fail-closed audit entries for create and
+    cancel, audit entries for reads and downloads.
+  - **Limits:** `--pack-workers`, `--pack-max-jobs` (`429 too-many-jobs`), `--pack-max-bytes`
+    (`pack-too-large`), `--pack-retention` (7 days). Jobs persist in `<store>/jobs/`; one process
+    per store runs them; a restart marks unfinished jobs `failed` (`job-interrupted`).
+  - **Web app:** "Generate pack" on the Packs preview with progress, Cancel, download, SHA-256 and
+    the `emverify` command. Playwright test `web/e2e/generate.spec.ts` verifies the download with
+    `emverify`.
+- **`emctl schedule --kms-key`** signs scheduled runs with an AWS KMS key (ADR-0020 follow-up).
+- **`emctl keys retire-file-key --kms-key`** retires the store's file key with an ADR-0007
+  `retire` event signed by the KMS key, then moves the key files to `keys/retired/`. Packs the
+  file key signed before stay verifiable; anything it signs afterwards fails `emverify`.
+- **SAML 2.0 single sign-on** (ADR-0025; PRD F-ADM-02 / FR-ADM-01). SP-initiated Web Browser SSO
+  next to OIDC, on the same server-side sessions (ADR-0010), roles file (ADR-0013) and
+  organisation binding (ADR-0018).
+  - **`internal/samlsp`:** a small service provider on `github.com/russellhaering/goxmldsig`
+    v1.6.1 and `github.com/beevik/etree` v1.8.1 (new dependencies; `crewjam/saml` was not usable:
+    its last Go-1.24 version has GO-2026-6909). Signed AuthnRequests (HTTP-Redirect, RSA-SHA256);
+    the assertion must be signed (always), RSA ≥ 2048 and SHA-256 or better; one assertion only and
+    signatures only where SAML puts them (signature wrapping refused); comments, DOCTYPE and
+    processing instructions refused; issuer, audience, recipient, destination, InResponseTo and
+    time checks with 2 minutes' skew; replay cache. No IdP-initiated sign-in, no encrypted
+    assertions, no Single Logout.
+  - **`emserver` flags:** `--saml-idp-metadata FILE|URL`, `--saml-acs-url`, `--saml-entity-id`,
+    `--saml-sp-key`, `--saml-sp-cert`, `--saml-email-attribute`, `--saml-name-attribute`. SAML
+    needs `--roles`: only people a roles file names can sign in (subject `saml:<NameID>`, or the
+    email attribute).
+  - **Routes:** `GET /auth/saml/metadata`, `GET /auth/saml/login`, `POST /auth/saml/acs` (browser
+    flow), and the public `GET /api/v1/auth/methods` (OpenAPI and `web/src/api/schema.d.ts`
+    updated; route count 36 with the pack routes). The binding cookie `__Host-em_saml` is single use and lasts 10
+    minutes.
+  - **Audit log:** sign-ins recorded as `auth.saml-sign-in` (`ok`, `refused`, `failed`) with a new
+    optional `reason` field (a category such as `unsigned`, `audience`, `replay`), never assertion
+    content. Entries without a reason keep their canonical JSON.
+  - **Web app:** a `/sign-in` page lists the server's sign-in methods ("Sign in with SSO (SAML)",
+    "Sign in with OpenID Connect"); a 401 and organisation switching now go there. Settings shows
+    the SP entity ID, metadata URL and ACS URL read only.
+  - **Tests:** wrapping, spoofing, unsigned, wrong-key, audience, recipient, expiry, replay and
+    InResponseTo cases in Go; `web/e2e/saml.spec.ts` signs in through `emtestidp`, a test IdP
+    under `internal/` that release builds never include.
+  - **Docs:** ADR-0025, GATE-LOG, `docs/user-guide/ACCESS.md` "Sign-in with SAML 2.0" (Entra ID,
+    Okta, Google Workspace; vendor behaviour **UNVERIFIED**, no live tenant used), API.md,
+    ADR-0013 route table, ADR-0021 `reason`, THREAT_MODEL §3.8b-SAML and R24.
+- **Plan before seed and plan versioning** (ADR-0026; PRD FR-EVD-02; rule set `rs-1.8.0`, check
+  V23). The test plan is now pre-registered **before the first seed request**:
+  `preregistration.json` (signed, DSSE payload type `…pre-registration+json; version=1`, and RFC
+  3161 time-stamped in `preregistration.tsr`) fixes the fixture and seed-plan hashes, the expected
+  ground truth without provider-assigned values (`expectedGroundTruthSha256`), the recipe and any
+  second path, the rule set, limitations, verdict policy, criteria rules and seed verification.
+  `plan.json` becomes the seed record (`plan.seedRecord`) that binds the provider IDs to it.
+  - **V23 "Plan precedes seed"** checks the signature and token, recomputes the definition
+    hashes, the binding of seed record and seeded ground truth, `manifest.planVersion`, and the
+    order (pre-registration time ≤ first seed request ≤ end of seeding; ≤ the seed record's
+    time-stamp). A failure says `PLAN AFTER SEED`. The first seed request is the publisher's
+    clock (limits: METHODOLOGY §3e; OPEN_QUESTIONS 38–39).
+  - **Plan versions:** `planVersion {stream, version, definitionSha256, subjectSha256,
+    supersedes}`; `1.0.0` first, a changed subject the next MAJOR, a changed judgement the next
+    MINOR. The drift ledger enforces the supersedes chain on append and replay; a plan change is
+    a comparison boundary (counts and windows restart, confirmed goes back to suspected, events
+    carry `planChanged`); period packs list `planChanges` (P06) and P08 compares each run's plan
+    version with the ledger.
+  - `emctl seed`, `emctl demo` and `emctl schedule` pre-register first and print the plan version
+    and any plan change. The seed-then-plan flow (`emctl probe`, defect library) seals `rs-1.7.0`
+    packs, which keep the run record (`reconcile.SealingRuleSet`). Older packs verify unchanged.
+  - `rs-1.8.0` is `rs-1.7.0` plus `PlanBeforeSeed`: packs carry both the run record (V22) and the
+    pre-registration (V23). The pre-registration also fixes the limitations registry reference.
+    The drift preview sealed in `manifest.drift` sees the plan change as the ledger does, and
+    records it (`manifest.drift.planChanged`, checked by V22 and P13).
+  - **API and web app:** the run detail gains `plan` (plan version, pre-registration time, first
+    seed request, V23 pass / fail / not-checked) and `planChanged`; drift events gain
+    `planChanged`. OpenAPI and `web/src/api/schema.d.ts` updated; the run page shows a Test plan
+    section.
+  - Committed test packs `internal/evidence/testdata/rulesets/rs-1.8.0/` (`pack/`,
+    `plan-change/`).
+  - Run reports: a closing note of up to three lines is kept on one page.
 - **Tamper-evident audit log** (ADR-0021; PRD F-ADM-05, FR-ADM-03, FR-ADM-05; provisional pending
   the founder's patent-attorney review before public launch). `emserver` records every request
   (refused ones included: 401, 403, 400, 404/405, 429, the Host check), sign-in, sign-in start and
@@ -1036,6 +1166,9 @@ versioning: [SemVer](https://semver.org/).
     server's request ID when it sends one), clearer empty states, print styles for report pages.
 
 ### Changed
+- `make test` / `make check` and the CI `go` job's test step run `go test` with
+  `-timeout 30m` (Go's default is 10 minutes per test binary; `internal/api` under `-race` on a
+  loaded machine needed about 7 minutes alone).
 - The alert delivery history API and web page know the alert kind `watch-source`.
 - `GET /api/v1/me` now lists `feed:read` among the permissions of every caller that has `read`.
 - Report PDFs: header `%PDF-1.7`, Producer `EvidenceMesh internal/report/pdf v2`; text widths
@@ -1091,6 +1224,35 @@ versioning: [SemVer](https://semver.org/).
   `capture.FS`); `evidence.Verify(dir)` and `bundle.Verify(dir)` are unchanged wrappers.
 
 ### Security
+- **Alert webhooks reach public addresses only** (ADR-0023 §5a; closes THREAT_MODEL R26, SSRF).
+  The test-send (`POST /api/v1/alerts/routes/{name}/test`) and every `emctl` delivery to a route
+  of a routes file connect only to globally reachable addresses: loopback, RFC 1918, link-local
+  (the cloud metadata address included), CGNAT, unique-local, NAT64/6to4/Teredo, documentation,
+  reserved and multicast addresses are refused (IANA special-purpose registries). The check is
+  made by the dialer on the address it resolves and connects to, and again in
+  `net.Dialer.Control`, so DNS rebinding cannot pass; these deliveries use no proxy and follow no
+  redirect. A refused delivery is the new error class `destination-refused` (not retried), naming
+  the kind of address only. The API also refuses a route whose host is written as a non-public
+  address or `localhost` (`400`). `emserver --alert-allow-loopback-webhooks` (tests) is the one
+  exception: loopback, for a URL written as loopback. **Breaking:** a routes-file webhook to an
+  internal SIEM is now refused; give it with `--webhook` / `--alert-webhook` (the operator's own,
+  not restricted). Routes-file deliveries no longer use `HTTPS_PROXY`.
+- **Sign-in start limits** (security review of the SAML change, ADR-0025 §9; ADR-0010 note).
+  `GET /auth/login` and `GET /auth/saml/login` could be called without credentials until the
+  1000 pending sign-ins were taken, locking everyone out for 10 minutes. Both now share a
+  per-client limit: 20 starts at once then one every 3 s, and at most 50 sign-ins in progress per
+  client; beyond that `429 rate-limited` with `Retry-After`, audited as `rate-limited`. Clients are
+  told apart by TCP peer (IPv6 by /64); new `emserver --trusted-proxy ADDR|CIDR` (repeatable) uses
+  the rightmost untrusted `X-Forwarded-For` entry behind a named proxy, for these limits only.
+- SAML: a failed sign-in's server-log detail is at most 200 printable ASCII bytes and no longer
+  repeats element or attribute names, parser messages or XML-signature library errors taken from
+  the posted response.
+- OIDC sign-ins whose subject starts with `saml:` are refused (and `--oidc-allow-subject saml:…`
+  is a start-up error), so an OIDC subject can never match a roles-file entry meant for a SAML
+  user. Bare OIDC subjects are unchanged.
+- SAML: an assertion of more than 900 elements is refused as `malformed` with that limit named
+  (goxmldsig's namespace traversal stops at 1000 nodes); an attribute may have at most 800
+  values (was 1000, which could not be reached).
 - The M365, Slack and Gmail HTTP clients never follow redirects, so credentials go only to the
   origin they were checked against.
 - CI: GitHub Actions pinned to commit SHAs; govulncheck pinned to v1.11.0.

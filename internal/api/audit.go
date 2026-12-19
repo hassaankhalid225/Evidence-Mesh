@@ -63,11 +63,13 @@ type auditRecord struct {
 	route     string     // the matched route template ("" when none matched)
 	action    string
 	resources map[string]string
+	change    *auditlog.Change // set by a write handler (ADR-0023 §6)
 
 	// Set by the /auth handlers for sign-in and sign-out entries.
 	subject, email string
 	authMethod     string
 	outcome        string // overrides the outcome derived from the status
+	reason         string // a refused or failed sign-in's reason category (ADR-0025)
 	authOrg        *orgServer
 }
 
@@ -86,20 +88,53 @@ func (s *Server) newAuditRecord(r *http.Request) *auditRecord {
 }
 
 // matched records the route a request matched, its action and the IDs its path names. Only a
-// {runId} of the run ID form is kept; anything else is "(invalid)" (and the handler answers 404).
+// {runId} of the run ID form and a {jobId} of the job ID form are kept; anything else is
+// "(invalid)" (and the handler answers 400).
 func (rec *auditRecord) matched(r *http.Request, pattern, action string) {
 	if rec == nil {
 		return
 	}
 	rec.route, rec.action = pattern, action
-	if strings.Contains(pattern, "{runId}") {
-		v := r.PathValue("runId")
-		if !runIDRE.MatchString(v) {
+	for _, w := range pathIDs {
+		if strings.Contains(pattern, "{"+w.name+"}") {
+			v := r.PathValue(w.name)
+			if !w.re.MatchString(v) {
+				v = "(invalid)"
+			}
+			if rec.resources == nil {
+				rec.resources = map[string]string{}
+			}
+			rec.resources[w.name] = v
+		}
+	}
+	// The names the write routes take (ADR-0023): an alert route, a grant, a fixture set and its
+	// version. A value is kept only in its expected form and when nothing in it looks like a
+	// credential; anything else is "(invalid)".
+	for _, k := range []string{"name", "version"} {
+		if !strings.Contains(pattern, "{"+k+"}") {
+			continue
+		}
+		v := r.PathValue(k)
+		if !auditNameRE.MatchString(v) || auditlog.SanitizeUserAgent(v) != v || tokenLikeRE.MatchString(v) {
 			v = "(invalid)"
 		}
-		rec.resources = map[string]string{"runId": v}
+		if rec.resources == nil {
+			rec.resources = map[string]string{}
+		}
+		rec.resources[k] = v
 	}
 }
+
+var (
+	auditNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	tokenLikeRE = regexp.MustCompile(`(?i)^em[ta]_`)
+)
+
+// pathIDs are the path wildcards the audit log records, with the form a value must have.
+var pathIDs = []struct {
+	name string
+	re   *regexp.Regexp
+}{{"runId", runIDRE}, {"jobId", jobIDRE}}
 
 // auditUnauthenticated records, for a request refused before it reached an organisation (no or a
 // bad credential), the route it would have matched: every organisation has the same route table,
@@ -115,17 +150,24 @@ func (s *Server) auditUnauthenticated(rec *auditRecord, r *http.Request) {
 			continue
 		}
 		rec.route, rec.action = rt.Pattern, rt.Action
-		if i := strings.Index(rt.Pattern, "{runId}"); i >= 0 {
+		segs := strings.Split(r.URL.Path, "/")
+		for _, w := range pathIDs {
+			i := strings.Index(rt.Pattern, "{"+w.name+"}")
+			if i < 0 {
+				continue
+			}
 			idx := strings.Count(rt.Pattern[:i], "/")
-			segs := strings.Split(r.URL.Path, "/")
 			v := ""
 			if idx < len(segs) {
 				v = segs[idx]
 			}
-			if !runIDRE.MatchString(v) {
+			if !w.re.MatchString(v) {
 				v = "(invalid)"
 			}
-			rec.resources = map[string]string{"runId": v}
+			if rec.resources == nil {
+				rec.resources = map[string]string{}
+			}
+			rec.resources[w.name] = v
 		}
 		return
 	}
@@ -153,6 +195,11 @@ func (rec *auditRecord) entry(status int) auditlog.Entry {
 	if rec.outcome != "" {
 		e.Outcome = rec.outcome
 	}
+	if rec.change != nil && status != 0 {
+		c := *rec.change
+		e.Change = &c
+	}
+	e.Reason = rec.reason
 	return e
 }
 

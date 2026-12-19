@@ -1,12 +1,21 @@
-// Packs (UJ-4, F-WEB-04, ADR-0012 slice 1): a read-only preview of the period Validation Evidence
-// Pack. The server builds and signs nothing; the page shows what `emctl bundle` would put in the
-// pack and the commands that build and check it. Runs cannot be removed: there is no control for
-// it here and no API parameter for it (FR-EVD-07). Only the period and the streams change the pack.
-import { useQuery } from "@tanstack/react-query";
+// Packs (UJ-4, F-WEB-04, ADR-0012): a preview of the period Validation Evidence Pack, and (slice 2,
+// ADR-0024) "Generate pack": the server builds, signs and verifies the pack in a job, the page shows
+// its progress, then the download and the exact emverify command to check it offline. The page
+// also shows the commands that build and check the pack with `emctl bundle`. Runs cannot be
+// removed: there is no control for it here and no API parameter for it (FR-EVD-07). Only the
+// period and the streams change the pack.
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import type { PackPreview, PackRun } from "../api/client";
-import { packPreviewQuery, streamsQuery } from "../api/queries";
+import {
+  api,
+  newIdempotencyKey,
+  packJobDownloadUrl,
+  type PackJob,
+  type PackPreview,
+  type PackRun,
+} from "../api/client";
+import { keys, meQuery, packJobDone, packJobQuery, packPreviewQuery, streamsQuery } from "../api/queries";
 import { Badge, DriftStatusBadge, VerdictBadge } from "../components/Badge";
 import { Hash } from "../components/Hash";
 import { CopyIcon, GapIcon, LockIcon, QuestionIcon, WarnIcon } from "../components/icons";
@@ -25,6 +34,7 @@ import {
   thNum,
 } from "../components/Page";
 import { HelpTip } from "../components/HelpTip";
+import { ProblemAlert } from "../components/Problem";
 import { QueryView } from "../components/QueryView";
 import { field } from "../components/StreamFilter";
 import { Time } from "../components/Time";
@@ -514,7 +524,208 @@ function PlanVersions({ p }: { p: PackPreview }) {
   );
 }
 
-function PreviewBody({ p }: { p: PackPreview }) {
+/** The steps of a job as the page names them. */
+const STEP_LABELS: Record<string, string> = {
+  queued: "Waiting for a free worker",
+  checking: "Checking the ledger and the signing key",
+  building: "Building and signing the pack",
+  reading: "Reading the run pack",
+  archiving: "Writing the ZIP archive",
+  verifying: "Verifying the finished pack",
+  done: "Done",
+};
+
+const stepLabel = (step: string) => STEP_LABELS[step] ?? step;
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} bytes`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+/** A pack job's progress, and its result once it has one. */
+function JobStatus({ jobId, onCancelled }: { jobId: string; onCancelled: (j: PackJob) => void }) {
+  const job = useQuery(packJobQuery(jobId));
+  const queryClient = useQueryClient();
+  const cancel = useMutation({
+    mutationFn: () => api.cancelPackJob(jobId),
+    onSuccess: (j) => {
+      queryClient.setQueryData(keys.packJob(jobId), j);
+      onCancelled(j);
+    },
+  });
+  return (
+    <QueryView query={job} label="the pack job">
+      {(j) => {
+        const running = !packJobDone(j.state);
+        return (
+          <div className="space-y-3" data-job-state={j.state}>
+            <p role="status" aria-live="polite" className="text-sm">
+              {j.state === "succeeded"
+                ? "The pack is ready and passed the server's own verification."
+                : j.state === "failed"
+                  ? "Generating the pack failed."
+                  : j.state === "cancelled"
+                    ? "The job was cancelled; nothing was offered for download."
+                    : `Step ${Math.min(j.stepsDone + 1, j.stepsTotal)} of ${j.stepsTotal}: ${stepLabel(j.step)}.`}
+            </p>
+            {running ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <progress
+                  max={j.stepsTotal}
+                  value={j.stepsDone}
+                  aria-label="Pack generation progress"
+                  className="h-2 w-64 max-w-full"
+                />
+                <button
+                  type="button"
+                  className={secondaryButtonClass}
+                  disabled={cancel.isPending}
+                  onClick={() => cancel.mutate()}
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : null}
+            {cancel.isError ? <ProblemAlert error={cancel.error} title="The job could not be cancelled" /> : null}
+            {j.state === "failed" && j.error ? (
+              <div role="alert" className="rounded-md border-2 border-fail-border bg-fail-bg p-3 text-sm text-fail-fg">
+                <p className="font-semibold">
+                  <code className="font-mono">{j.error.type.replace("https://evidencemesh.io/problems/", "")}</code>
+                </p>
+                <p>{j.error.detail}</p>
+              </div>
+            ) : null}
+            {j.state === "succeeded" && j.result ? <JobResult j={j} /> : null}
+            <p className="text-xs text-muted">
+              Job <code className="font-mono">{j.jobId}</code>, created <Time iso={j.createdAt} /> by{" "}
+              <code className="font-mono">{j.createdBy.subject}</code>
+              {j.expiresAt ? (
+                <>
+                  ; kept until <Time iso={j.expiresAt} />
+                </>
+              ) : null}
+              .
+            </p>
+          </div>
+        );
+      }}
+    </QueryView>
+  );
+}
+
+function JobResult({ j }: { j: PackJob }) {
+  const r = j.result;
+  if (!r) return null;
+  return (
+    <div className="space-y-3">
+      <p>
+        <a className={buttonClass} href={packJobDownloadUrl(j.jobId)} download={r.filename}>
+          Download {r.filename}
+        </a>{" "}
+        <span className="text-sm text-muted">
+          {formatBytes(r.bytes)}, {r.runs} run{r.runs === 1 ? "" : "s"}
+        </span>
+      </p>
+      <p className="text-sm">
+        SHA-256 <Hash value={r.sha256} what="SHA-256 of the ZIP" />
+        {r.signingKeyId ? (
+          <>
+            {" "}
+            · index signed by key <Hash value={r.signingKeyId} copy={false} />
+          </>
+        ) : null}
+      </p>
+      <Command title="Check it offline (emverify)" text={r.verify.command} id="pack-job-verify" />
+      <dl className="grid max-w-4xl gap-x-6 gap-y-1 text-sm sm:grid-cols-[max-content_1fr]">
+        {r.verify.variables.map((v) => (
+          <div key={v.name} className="contents">
+            <dt>
+              <code className="font-mono">{v.name}</code>
+            </dt>
+            <dd>{v.meaning}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="max-w-3xl text-sm">{r.verify.note}</p>
+      <blockquote className="border-l-4 border-border-strong pl-3 text-sm">{j.wording}</blockquote>
+    </div>
+  );
+}
+
+/**
+ * "Generate pack" (ADR-0024): for callers with pack:generate. The request carries the preview's
+ * ETag as If-Match, so the server builds exactly the selection on screen (412 if the ledger moved),
+ * and an Idempotency-Key, so a retried click returns the same job instead of a second one.
+ */
+function GeneratePack({ p, etag }: { p: PackPreview; etag: string | null }) {
+  // The selection exactly as the preview states it: the streams only when they were chosen.
+  const streams = p.selection.streamsRequested ? p.selection.streams : [];
+  const me = useQuery(meQuery());
+  const [idemKey, setIdemKey] = useState(newIdempotencyKey);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const create = useMutation({
+    mutationFn: () =>
+      api.createPackJob(
+        {
+          kind: "period-pack",
+          from: p.period.from,
+          to: p.period.to,
+          ...(streams.length > 0 ? { streams } : {}),
+        },
+        { idempotencyKey: idemKey, ifMatch: etag },
+      ),
+    onSuccess: (j) => setJobId(j.jobId),
+  });
+  const allowed = me.data?.permissions.includes("pack:generate") ?? false;
+  if (!allowed) {
+    return (
+      <p className="text-sm text-muted">
+        Generating the pack on the server needs the permission <code className="font-mono">pack:generate</code>{" "}
+        (roles Owner, Admin and Quality Reviewer, or an API token with that scope). You can build it with the command
+        below instead.
+      </p>
+    );
+  }
+  const blocked = p.blockers.length > 0;
+  return (
+    <div className="space-y-3">
+      <p className="max-w-3xl text-sm">
+        The server builds this exact pack (the runs listed below, none excluded), signs its index with the server&apos;s
+        pack key, time-stamps it, and verifies the finished ZIP before offering it. Check it yourself with emverify
+        afterwards.
+      </p>
+      {jobId === null || create.isPending ? (
+        <button
+          type="button"
+          className={buttonClass}
+          disabled={blocked || create.isPending}
+          onClick={() => create.mutate()}
+        >
+          {create.isPending ? "Starting…" : "Generate pack"}
+        </button>
+      ) : (
+        <button
+          type="button"
+          className={secondaryButtonClass}
+          onClick={() => {
+            // A new pack is a new request: a new idempotency key.
+            setIdemKey(newIdempotencyKey());
+            setJobId(null);
+            create.reset();
+          }}
+        >
+          Generate another
+        </button>
+      )}
+      {blocked ? <p className="text-sm">The problems above must be solved before the pack can be generated.</p> : null}
+      {create.isError ? <ProblemAlert error={create.error} title="The pack could not be generated" /> : null}
+      {jobId ? <JobStatus jobId={jobId} onCancelled={() => setIdemKey(newIdempotencyKey())} /> : null}
+    </div>
+  );
+}
+
+function PreviewBody({ p, etag }: { p: PackPreview; etag: string | null }) {
   return (
     <>
       <p className="mb-2 text-lg">
@@ -543,6 +754,9 @@ function PreviewBody({ p }: { p: PackPreview }) {
       ) : null}
       <Completeness p={p} />
       <Tiles p={p} />
+      <Section title="Generate the pack on the server" id="pack-generate-heading">
+        <GeneratePack p={p} etag={etag} />
+      </Section>
       <Section title="Build and check the pack" id="pack-commands-heading">
         <p className="mb-3 max-w-3xl text-sm">{p.commands.note}</p>
         <Command title="Build (emctl bundle)" text={p.commands.bundle} id="pack-cmd-bundle" />
@@ -606,7 +820,9 @@ function Preview({ search }: { search: PacksSearch }) {
   }
   return (
     <QueryView query={preview} label="the pack preview">
-      {(p) => <PreviewBody p={p} />}
+      {(t) => (
+        <PreviewBody key={`${period.from}|${period.to}|${streams ?? ""}`} p={t.data} etag={t.etag} />
+      )}
     </QueryView>
   );
 }
@@ -620,9 +836,10 @@ export function PacksPage() {
         summary="Preview the validation evidence of a period before it is built."
         help={<HelpTip term="periodPack" label="a period pack" />}
       >
-        Preview what a period pack would contain: every run of the chosen days and streams, with its verdict, and the
-        commands that build and check the pack. The server only reads; the pack is built and signed by{" "}
-        <code className="font-mono">emctl bundle</code> on a machine that holds the publisher&apos;s signing key.
+        Preview what a period pack would contain: every run of the chosen days and streams, with its verdict. Generate
+        it on the server (with the permission <code className="font-mono">pack:generate</code>, when the server has a
+        pack signing key), or build it with <code className="font-mono">emctl bundle</code> on a machine that holds
+        the publisher&apos;s signing key.
       </PageHeader>
       <PeriodForm key={`${search.from ?? ""}|${search.to ?? ""}|${search.streams ?? ""}`} search={search} />
       <Preview search={search} />

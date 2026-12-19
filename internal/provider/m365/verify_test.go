@@ -270,12 +270,6 @@ func (c *campaignClock) Sleep(ctx context.Context, d time.Duration) error {
 func runCampaign(t *testing.T, mutate func(r *rig, gt *provider.GroundTruth)) *campaign.Outcome {
 	t.Helper()
 	r := newRig(t)
-	gt := r.seed(t)
-	if mutate != nil {
-		r.g.mu.Lock()
-		mutate(r, gt)
-		r.g.mu.Unlock()
-	}
 	clk := &campaignClock{now: time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)}
 	seed := sha256.Sum256([]byte("m365-verify-test"))
 	signer, err := evidence.NewFileSignerFromSeed(seed[:])
@@ -286,9 +280,17 @@ func runCampaign(t *testing.T, mutate func(r *rig, gt *provider.GroundTruth)) *c
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := campaign.Run(context.Background(), campaign.Config{
-		Provider: r.p, GroundTruth: gt, Recipe: recipe(), Store: r.store, Signer: signer, TSA: tsa, PackDir: t.TempDir(),
+	// Plan before seed (ADR-0026): the plan is pre-registered, the core fixture seeded under it,
+	// the fake changed (mutate), and the seed record committed before collection.
+	out, err := campaign.RunPreRegistered(context.Background(), campaign.Config{
+		Provider: r.p, Recipe: recipe(), Store: r.store, Signer: signer, TSA: tsa, PackDir: t.TempDir(),
 		Limitations: Limitations(), Now: clk.Now, Sleep: clk.Sleep,
+	}, loadCore(t), func(gt *provider.GroundTruth) {
+		if mutate != nil {
+			r.g.mu.Lock()
+			mutate(r, gt)
+			r.g.mu.Unlock()
+		}
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -301,6 +303,18 @@ func runCampaign(t *testing.T, mutate func(r *rig, gt *provider.GroundTruth)) *c
 // deleted messages listed as not observable.
 func TestCampaignSeedVerificationPass(t *testing.T) {
 	out := runCampaign(t, nil)
+	// The pack verifies, V23 included: the plan was pre-registered before the first seed request,
+	// and the connector's seeded ground truth is exactly what the pre-registration expected
+	// (ADR-0026; the expected-ground-truth commitment leaves out only provider IDs and captured
+	// values).
+	rep := evidence.Verify(out.PackDir, evidence.VerifyOptions{})
+	v23 := false
+	for _, c := range rep.Checks {
+		v23 = v23 || (c.ID == "V23" && c.OK)
+	}
+	if !rep.OK || !v23 {
+		t.Fatalf("pack does not verify with V23:\n%s", rep.Text())
+	}
 	raw, err := os.ReadFile(filepath.Join(out.PackDir, evidence.FilePlan))
 	if err != nil {
 		t.Fatal(err)

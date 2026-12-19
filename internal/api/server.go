@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"path"
 	"strings"
 	"time"
@@ -88,6 +89,10 @@ type Options struct {
 	WatchDir string
 	// OIDC, when set, enables sign-in for people (ADR-0010) and the /auth/* routes.
 	OIDC *OIDCOptions
+	// SAML, when set, enables SAML 2.0 single sign-on for people (ADR-0025) and the /auth/saml/*
+	// routes. Like OIDC it starts a server-side session; unlike OIDC it has no allow-list: a
+	// person may sign in only when a roles file names them, so it needs one.
+	SAML *SAMLOptions
 	// APITokensFile, when set, enables API tokens: the JSON Lines file of token hashes written by
 	// `emctl tokens` (internal/apitoken). It is re-read when it changes.
 	APITokensFile string
@@ -102,6 +107,23 @@ type Options struct {
 	// (Authorization: Bearer ema_…) needs neither OIDC nor a roles file. Expiry is checked on
 	// every request against Now.
 	AuditorGrantsFile string
+	// AlertRoutesFile, when set, is the alert routes file (YAML, the one `emctl alerts --routes` and
+	// `emctl schedule --routes` read) that GET/POST/PUT/DELETE /api/v1/alerts/routes manage
+	// (ADR-0023). Unset: those routes answer 404 not-configured.
+	AlertRoutesFile string
+	// AlertAllowLoopback lets a route written through the API name a webhook on a loopback address
+	// or localhost, over http or https, and lets the test-send connect to loopback for a URL
+	// written that way (tests and local demos). It is the only exception to the destination rule
+	// (ADR-0023 §5a): otherwise a route must be https, may not name a non-public address, and a
+	// test-send connects only to public addresses, checked on the resolved address when it
+	// connects (alert.Destinations).
+	AlertAllowLoopback bool
+	// alertLookup resolves webhook host names for test-sends (tests only; nil: the system resolver).
+	alertLookup func(ctx context.Context, host string) ([]netip.Addr, error)
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For is believed when counting
+	// sign-in starts per client (loginlimit.go). Only those limits use it: the audit log still
+	// records the TCP peer (ADR-0021). Empty: the peer is the client.
+	TrustedProxies []netip.Prefix
 	// SPA is the built web app (index.html and assets/), served without authentication for every
 	// path outside /api/ and /auth/. Nil = no web app (emserver built without the webui tag).
 	SPA fs.FS
@@ -114,9 +136,23 @@ type Options struct {
 	// AuditSigner signs audit tree heads on demand (GET /api/v1/audit/export). Nil: the export
 	// answers 503 audit-unavailable; listing still works.
 	AuditSigner evidence.Signer
+	// PackSigner signs the period Validation Evidence Packs generated on the server (ADR-0024): a
+	// file key (emserver --pack-key) or an AWS KMS key (--kms-key, ADR-0020). It signs only while
+	// the organisation's key history says it may. Nil: creating a period-pack job answers 503
+	// signing-unavailable; the preview and run-pack exports still work. Never a key sent in a
+	// request: no route accepts key material.
+	PackSigner evidence.Signer
+	// PackTSA time-stamps generated packs (emserver --pack-tsa-url). Nil: each organisation's
+	// store development TSA (<store>/keys/dev-tsa-*.pem) when it has one, else 503.
+	PackTSA evidence.Timestamper
+	// PackTSARootPEM is the TSA root shipped in packs PackTSA stamps; nil for a production TSA,
+	// whose root verifiers obtain independently.
+	PackTSARootPEM []byte
+	// PackJobs bounds the pack job runner (workers, jobs per organisation, result size, retention).
+	PackJobs PackJobLimits
 }
 
-// Server is the read-only HTTP API over one run store, or over several organisations' run stores
+// Server is the HTTP API over one run store, or over several organisations' run stores
 // (NewMulti, ADR-0018). It is safe for concurrent use.
 //
 // The Server itself is the front: security headers, the Host check, the web app's files, the
@@ -135,6 +171,8 @@ type Server struct {
 	// audit receives the entries of requests that reach no organisation (ADR-0021): the
 	// organisation's log on a single-store server, the server's own log with several.
 	audit *auditlog.Log
+	// runner runs pack generation jobs for every organisation (ADR-0024).
+	runner *jobRunner
 }
 
 type route struct {
@@ -157,8 +195,11 @@ func New(storeDir string, opts Options) (*Server, error) {
 	if storeDir == "" {
 		return nil, errors.New("api: store directory is required")
 	}
-	if opts.RolesFile != "" && opts.OIDC == nil {
-		return nil, errors.New("api: a roles file needs OIDC sign-in (roles are for people; API tokens have scopes)")
+	if opts.RolesFile != "" && opts.OIDC == nil && opts.SAML == nil {
+		return nil, errors.New("api: a roles file needs OIDC or SAML sign-in (roles are for people; API tokens have scopes)")
+	}
+	if opts.SAML != nil && opts.RolesFile == "" {
+		return nil, errors.New("api: SAML sign-in needs a roles file: a person may sign in only when it names them (ADR-0025)")
 	}
 	if opts.AuditLog == nil {
 		opts.AuditLog = memoryAuditLog(orgs.DefaultID)
@@ -168,7 +209,7 @@ func New(storeDir string, opts Options) (*Server, error) {
 	}
 	org := OrgOptions{ID: orgs.DefaultID, Store: storeDir, TrustedKeysPEM: opts.TrustedKeysPEM, TSARootsPEM: opts.TSARootsPEM,
 		KeyHistory: opts.KeyHistory, WatchDir: opts.WatchDir, APITokensFile: opts.APITokensFile, RolesFile: opts.RolesFile,
-		AuditorGrantsFile: opts.AuditorGrantsFile, AuditLog: opts.AuditLog}
+		AuditorGrantsFile: opts.AuditorGrantsFile, AlertRoutesFile: opts.AlertRoutesFile, AuditLog: opts.AuditLog}
 	return build([]OrgOptions{org}, opts, false)
 }
 
@@ -199,7 +240,8 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 			return nil, fmt.Errorf("api: web app has no index.html: %w", err)
 		}
 	}
-	s := &Server{opts: opts, log: opts.Logger, multi: multi, byID: map[string]*orgServer{}, audit: opts.AuditLog}
+	s := &Server{opts: opts, log: opts.Logger, multi: multi, byID: map[string]*orgServer{}, audit: opts.AuditLog,
+		runner: newJobRunner(opts.PackJobs)}
 	if multi {
 		if err := checkOrgs(list, opts); err != nil {
 			return nil, err
@@ -216,20 +258,35 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 		credentials = credentials || o.APITokensFile != "" || o.AuditorGrantsFile != ""
 	}
 	var err error
-	if s.auth, err = newAuth(&opts, opts.OIDC != nil || credentials); err != nil {
+	if s.auth, err = newAuth(&opts, opts.OIDC != nil || opts.SAML != nil || credentials); err != nil {
 		return nil, err
 	}
 	verify := make(chan struct{}, opts.MaxConcurrentVerify)
 	for _, oo := range list {
 		o, err := newOrgServer(oo, opts, multi, s.auth != nil, verify)
 		if err != nil {
+			s.releaseJobs()
 			return nil, err
+		}
+		if s.auth != nil {
+			o.origins = s.auth.origins
+		}
+		o.runner = s.runner
+		// A server with a pack signing key takes the store's jobs directory now when it exists, so
+		// jobs a previous process left queued or running are marked failed at start (ADR-0024
+		// "Restart"). A server without one does not: started first, it would otherwise hold the
+		// directory and leave the signing server over the same store unable to generate.
+		if opts.PackSigner != nil {
+			if _, err := o.ownJobs(false); err != nil {
+				s.releaseJobs()
+				return nil, fmt.Errorf("api: organisation %q: pack jobs: %w", o.id, err)
+			}
 		}
 		s.orgs = append(s.orgs, o)
 		s.byID[o.id] = o
 	}
 	if multi {
-		if err := checkOrgCredentials(s.orgs, opts.OIDC != nil); err != nil {
+		if err := checkOrgCredentials(s.orgs, opts.OIDC != nil || opts.SAML != nil); err != nil {
 			return nil, err
 		}
 	}
@@ -240,12 +297,20 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 			public = append(public, rt)
 		}
 	}
+	// The sign-in flows are not part of the JSON API contract (openapi.yaml); see API.md.
 	if s.auth != nil && s.auth.provider != nil {
-		// The sign-in flow is not part of the JSON API contract (openapi.yaml); see API.md.
 		public = append(public,
 			route{http.MethodGet, PathLogin, permPublic, s.handleLogin, "auth.login"},
-			route{http.MethodGet, PathCallback, permPublic, s.handleCallback, "auth.sign-in"},
-			route{http.MethodPost, PathLogout, permPublic, s.handleLogout, "auth.sign-out"})
+			route{http.MethodGet, PathCallback, permPublic, s.handleCallback, "auth.sign-in"})
+	}
+	if s.auth != nil && s.auth.saml != nil {
+		public = append(public,
+			route{http.MethodGet, PathSAMLMetadata, permPublic, s.handleSAMLMetadata, "auth.saml-metadata"},
+			route{http.MethodGet, PathSAMLLogin, permPublic, s.handleSAMLLogin, "auth.saml-login"},
+			route{http.MethodPost, PathSAMLACS, permPublic, s.handleSAMLACS, "auth.saml-sign-in"})
+	}
+	if s.auth.people() {
+		public = append(public, route{http.MethodPost, PathLogout, permPublic, s.handleLogout, "auth.sign-out"})
 	}
 	s.public = http.NewServeMux()
 	for _, rt := range public {
@@ -270,7 +335,8 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 				continue // served by the front, with no organisation
 			}
 			h, perm, runScoped := rt.Handler, rt.Perm, grantRoutes[rt.Pattern]
-			pattern, action, closed := rt.Pattern, rt.Action, failClosed(rt.Method, rt.Pattern)
+			pattern, action, closed, write := rt.Pattern, rt.Action, failClosed(rt.Method, rt.Pattern), isWrite(rt.Method)
+			durable := durableIdem[rt.Method+" "+rt.Pattern]
 			// The one place permissions are enforced (ADR-0013): every route goes through authorize
 			// before its handler runs. The audit record learns the route first, so a refusal is
 			// recorded with it (ADR-0021).
@@ -278,6 +344,11 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 				auditFrom(r.Context()).matched(r, pattern, action)
 				if p := o.authorize(w, r, perm, runScoped); p != nil {
 					writeProblem(w, p)
+					return
+				}
+				if write {
+					// CSRF, the fail-closed audit entry, the body limit and idempotency (ADR-0023).
+					o.serveWrite(w, r, h, durable)
 					return
 				}
 				if closed {
@@ -301,6 +372,8 @@ func (s *Server) routeTable(o *orgServer) []route {
 	return []route{
 		{http.MethodGet, "/api/v1/health", permPublic, s.handleHealth, "health.read"},
 		{http.MethodGet, "/api/v1/openapi.yaml", permPublic, s.handleOpenAPI, "openapi.read"},
+		// How people sign in (ADR-0025): for the web app's sign-in page and Settings. Public.
+		{http.MethodGet, PathAuthMethods, permPublic, s.handleAuthMethods, "auth.methods-read"},
 		{http.MethodGet, "/api/v1/me", permAuthenticated, o.handleMe, "me.read"},
 		{http.MethodGet, "/api/v1/streams", authz.Read, o.handleStreams, "streams.list"},
 		{http.MethodGet, "/api/v1/runs", authz.Read, o.handleRuns, "runs.list"},
@@ -318,6 +391,12 @@ func (s *Server) routeTable(o *orgServer) []route {
 		{http.MethodGet, "/api/v1/drift/issues/change-event", authz.Read, o.handleChangeEvent, "drift.change-event-export"},
 		{http.MethodGet, "/api/v1/gaps", authz.Read, o.handleGaps, "gaps.list"},
 		{http.MethodGet, "/api/v1/packs/preview", authz.Read, o.handlePackPreview, "packs.preview"},
+		// Server-side pack generation (ADR-0024): "Generate packs" in the PRD §9.11 matrix. The
+		// create and cancel are fail-closed writes (ADR-0021) under the write rules of ADR-0023.
+		{http.MethodPost, "/api/v1/packs/jobs", authz.PackGenerate, o.handleCreatePackJob, "packs.job-create"},
+		{http.MethodGet, "/api/v1/packs/jobs/{jobId}", authz.PackGenerate, o.handlePackJob, "packs.job-read"},
+		{http.MethodDelete, "/api/v1/packs/jobs/{jobId}", authz.PackGenerate, o.handleCancelPackJob, "packs.job-cancel"},
+		{http.MethodGet, "/api/v1/packs/jobs/{jobId}/download", authz.PackGenerate, o.handlePackJobDownload, "packs.job-download"},
 		{http.MethodGet, "/api/v1/heads", authz.Read, o.handleHeads, "heads.read"},
 		// The publisher key history is public trust material (F-EVD-10): any reader may see it.
 		{http.MethodGet, "/api/v1/keys/history", authz.Read, o.handleKeyHistory, "keys.history-read"},
@@ -325,6 +404,10 @@ func (s *Server) routeTable(o *orgServer) []route {
 		// The fixture registry lists names, versions and hashes of the fixture sets runs used:
 		// part of what a reader of the results already sees in each run's manifest.
 		{http.MethodGet, "/api/v1/fixtures", authz.Read, o.handleFixtures, "fixtures.list"},
+		{http.MethodGet, "/api/v1/fixtures/{name}/{version}", authz.Read, o.handleFixture, "fixture.read"},
+		// Registering a fixture set version (FR-FIX-04): "Request custom scenarios" (ADR-0013 §7b,
+		// ADR-0023 §7). Append-only: a registered version is never changed or removed.
+		{http.MethodPost, "/api/v1/fixtures", authz.ScenariosRequest, o.handleRegisterFixture, "fixture.register"},
 		{http.MethodGet, "/api/v1/changes", authz.Read, o.handleChanges, "changes.list"},
 		{http.MethodGet, "/api/v1/feed.atom", authz.FeedRead, o.handleFeed, "feed.atom"},
 		{http.MethodGet, "/api/v1/feed.json", authz.FeedRead, o.handleJSONFeed, "feed.json"},
@@ -338,11 +421,45 @@ func (s *Server) routeTable(o *orgServer) []route {
 		// The alert delivery history names the configured destinations and how they answer:
 		// subscription management (ADR-0013 §1, "Manage subscriptions"), not a test result.
 		{http.MethodGet, "/api/v1/alerts/deliveries", authz.AlertsAdmin, o.handleAlertDeliveries, "alerts.deliveries-list"},
+		// Alert routes (F-WEB-05): subscription management, the same row (ADR-0023 §7).
+		{http.MethodGet, "/api/v1/alerts/routes", authz.AlertsAdmin, o.handleAlertRoutes, "alerts.routes-list"},
+		{http.MethodPost, "/api/v1/alerts/routes", authz.AlertsAdmin, o.handleCreateAlertRoute, "alerts.route-create"},
+		{http.MethodGet, "/api/v1/alerts/routes/{name}", authz.AlertsAdmin, o.handleAlertRoute, "alerts.route-read"},
+		{http.MethodPut, "/api/v1/alerts/routes/{name}", authz.AlertsAdmin, o.handleUpdateAlertRoute, "alerts.route-update"},
+		{http.MethodDelete, "/api/v1/alerts/routes/{name}", authz.AlertsAdmin, o.handleDeleteAlertRoute, "alerts.route-delete"},
+		{http.MethodPost, "/api/v1/alerts/routes/{name}/test", authz.AlertsAdmin, o.handleTestAlertRoute, "alerts.route-test"},
+		// External Auditor grants (F-ADM-08): "Grant External Auditor access" (ADR-0023 §7).
+		{http.MethodGet, "/api/v1/grants", authz.AuditorsGrant, o.handleGrants, "grants.list"},
+		{http.MethodPost, "/api/v1/grants", authz.AuditorsGrant, o.handleCreateGrant, "grant.create"},
+		{http.MethodPost, "/api/v1/grants/{name}/revoke", authz.AuditorsGrant, o.handleRevokeGrant, "grant.revoke"},
+		// The roles file, read-only (F-WEB-06): "Manage users, SSO, API keys" (ADR-0023 §7).
+		{http.MethodGet, "/api/v1/admin/roles", authz.UsersAdmin, o.handleRoles, "roles.read"},
 		// The tamper-evident audit log of this organisation (ADR-0021): "View/export audit log" in
 		// the PRD §9.11 matrix. Both routes are fail-closed: each view is itself recorded before
 		// it is served (F-ADM-08).
 		{http.MethodGet, "/api/v1/audit", authz.AuditRead, o.handleAudit, "audit.list"},
 		{http.MethodGet, "/api/v1/audit/export", authz.AuditRead, o.handleAuditExport, "audit.export"},
+	}
+}
+
+// Close stops the pack job runner: no new job starts, running and queued jobs are cancelled and
+// recorded as failed ("interrupted"), and each store's jobs directory is released. It waits for
+// the jobs to stop until ctx ends. The HTTP handler keeps answering reads.
+func (s *Server) Close(ctx context.Context) error {
+	err := s.runner.close(ctx)
+	s.releaseJobs()
+	return err
+}
+
+// releaseJobs releases every organisation's jobs directory lock.
+func (s *Server) releaseJobs() {
+	for _, o := range s.orgs {
+		o.jobs.mu.Lock()
+		if o.jobs.lock != nil {
+			_ = o.jobs.lock.Release()
+			o.jobs.lock = nil
+		}
+		o.jobs.mu.Unlock()
 	}
 }
 
@@ -465,7 +582,7 @@ func serveRoute(w http.ResponseWriter, r *http.Request, mux *http.ServeMux) {
 		}
 		if rec.status == http.StatusMethodNotAllowed {
 			writeProblem(w, newProblem(http.StatusMethodNotAllowed, ProblemMethodNotAllowed,
-				"this API is read-only; the resource supports: "+rec.header.Get("Allow")))
+				"the resource supports: "+rec.header.Get("Allow")))
 			return
 		}
 		writeProblem(w, notFound("no such resource"))
@@ -504,6 +621,27 @@ func writeJSON(w http.ResponseWriter, v any) *Problem {
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(append(b, '\n'))
 	return nil
+}
+
+// writeJSONStatus writes v as compact JSON with status (201 Created for a new resource).
+func writeJSONStatus(w http.ResponseWriter, status int, v any) *Problem {
+	b, err := jsonLine(v)
+	if err != nil {
+		return internalError()
+	}
+	w.Header().Set("Content-Type", mediaJSON)
+	w.WriteHeader(status)
+	_, _ = w.Write(b)
+	return nil
+}
+
+// jsonLine is v's compact JSON and a newline, as writeJSON sends it.
+func jsonLine(v any) ([]byte, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
 }
 
 // acquire takes a verification slot, or gives up when the client goes away.

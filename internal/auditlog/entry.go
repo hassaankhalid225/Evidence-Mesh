@@ -130,22 +130,67 @@ type Entry struct {
 	// Resources are the IDs the path named, by wildcard name (only values of the expected form;
 	// anything else is recorded as "(invalid)").
 	Resources map[string]string `json:"resources,omitempty"`
+	// Change is set on the final entry of a write that changed (or tried to change) a stored
+	// resource (ADR-0023): which resource, and the SHA-256 of its secret-free representation
+	// before and after. Never the resource itself, and never a secret.
+	Change *Change `json:"change,omitempty"`
 
 	// From where.
 	ClientIP  string `json:"clientIp,omitempty"`  // the peer address the server saw (no forwarding header is trusted)
 	UserAgent string `json:"userAgent,omitempty"` // truncated, printable ASCII, credential-like text removed
 
 	// Result.
-	Status    int    `json:"status"` // HTTP status; 0 for a "started" entry
-	Outcome   string `json:"outcome"`
+	Status  int    `json:"status"` // HTTP status; 0 for a "started" entry
+	Outcome string `json:"outcome"`
+	// Reason is the category of a refused or failed sign-in (ADR-0025): a fixed word such as
+	// "signature", "audience" or "replay", never anything quoted from the request or assertion.
+	// Absent on every other entry (entries written before it existed are unchanged).
+	Reason    string `json:"reason,omitempty"`
 	RequestID string `json:"requestId,omitempty"`
 }
+
+// Change says what a write did to one stored resource (ADR-0023 §6). Target names the resource as
+// "kind:name" (e.g. "alert-route:ops", "grant:acme-q1", "fixture:sim-chat-core@1.0.0"). Before and
+// After are "sha256:" and 64 lower-case hex digits: the hash of the resource's secret-free
+// representation (the same one the API returns, with write-only secrets replaced by their
+// fingerprint). Before is empty for a resource the write created, After for one it deleted; both
+// are equal when nothing changed (an idempotent repeat, a refused write).
+type Change struct {
+	Target string `json:"target"`
+	Before string `json:"before,omitempty"`
+	After  string `json:"after,omitempty"`
+}
+
+var (
+	changeTargetRE = regexp.MustCompile(`^[a-z][a-z-]{0,31}:[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$`)
+	changeHashRE   = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+)
+
+// Validate checks a change's form. A target name that looks like a credential (an EvidenceMesh
+// token prefix) is refused: names are chosen by clients, and the log must never hold a token.
+func (c Change) Validate() error {
+	_, name, _ := strings.Cut(c.Target, ":")
+	switch {
+	case !changeTargetRE.MatchString(c.Target):
+		return fmt.Errorf("auditlog: change target %q is not kind:name", c.Target)
+	case tokenPrefixRE.MatchString(name):
+		return errors.New("auditlog: change target looks like a credential")
+	case c.Before != "" && !changeHashRE.MatchString(c.Before), c.After != "" && !changeHashRE.MatchString(c.After):
+		return errors.New("auditlog: change hashes must be sha256: and 64 lower-case hex digits")
+	case c.Before == "" && c.After == "":
+		return errors.New("auditlog: a change has a before or an after hash")
+	}
+	return nil
+}
+
+var tokenPrefixRE = regexp.MustCompile(`(?i)^em[ta]_`)
 
 var (
 	orgRE       = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,62}|_server)$`)
 	actionRE    = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`)
 	methodRE    = regexp.MustCompile(`^[A-Z]{1,10}$`)
 	requestIDRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	reasonRE    = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	resKeyRE    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,31}$`)
 	// credentialRE finds text that looks like a credential: EvidenceMesh API and grant tokens,
 	// bearer/basic values, and long runs of base64url-like characters (session IDs, JWT parts).
@@ -203,8 +248,15 @@ func (e Entry) Validate() error {
 		return fmt.Errorf("auditlog: unknown outcome %q", e.Outcome)
 	case (e.Outcome == OutcomeStarted) != (e.Status == 0):
 		return errors.New("auditlog: a started entry has status 0, and only it")
+	case e.Reason != "" && !reasonRE.MatchString(e.Reason):
+		return fmt.Errorf("auditlog: reason %q is not a reason category", e.Reason)
 	case e.RequestID != "" && !requestIDRE.MatchString(e.RequestID):
 		return errors.New("auditlog: request ID is not 32 lowercase hex digits")
+	}
+	if e.Change != nil {
+		if err := e.Change.Validate(); err != nil {
+			return err
+		}
 	}
 	if len(e.Resources) > 8 {
 		return errors.New("auditlog: too many resources")

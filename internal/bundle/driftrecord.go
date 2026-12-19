@@ -26,6 +26,9 @@ const p13Title = "Run manifests' drift transitions match the ledger"
 //     append, so the manifest's transitions describe the state the run was previewed against and
 //     the ledger's are authoritative.
 //
+// In the exact case the record's planChanged (rule sets with plan-before-seed, ADR-0026) must also
+// equal the plan change the tracker treated the entry as (drift.Ledger.ComparisonPlanChanges).
+//
 // Runs without a drift record are not checked (earlier rule sets, or runs sealed without a ledger).
 func checkDriftRecords(rep *Report, l *drift.Ledger) {
 	seq := map[string]int{}
@@ -34,6 +37,7 @@ func checkDriftRecords(rep *Report, l *drift.Ledger) {
 			seq[e.Observation.RunID] = i
 		}
 	}
+	planChanges := l.ComparisonPlanChanges()
 	checked, stale := 0, []string{}
 	var bad []string
 	for _, r := range rep.Runs {
@@ -78,6 +82,14 @@ func checkDriftRecords(rep *Report, l *drift.Ledger) {
 			if !reflect.DeepEqual(got, d.Transitions) {
 				bad = append(bad, fmt.Sprintf("%s: the manifest records %d transition(s), the ledger entry %d", m.RunID, len(d.Transitions), len(got)))
 			}
+			// The plan change the run's transitions were computed across (ADR-0026).
+			var want *evidence.DriftPlanChange
+			if c := planChanges[e.Seq]; c != nil {
+				want = &evidence.DriftPlanChange{From: c.From, To: c.To}
+			}
+			if !reflect.DeepEqual(want, d.PlanChanged) {
+				bad = append(bad, fmt.Sprintf("%s: the manifest records plan change %s, the ledger %s", m.RunID, planChangeText(d.PlanChanged), planChangeText(want)))
+			}
 		}
 	}
 	detail := fmt.Sprintf("%d run(s) record drift transitions", checked)
@@ -99,4 +111,12 @@ func firstRun(id string) string {
 		return "no run"
 	}
 	return id
+}
+
+// planChangeText names a plan change, or none.
+func planChangeText(c *evidence.DriftPlanChange) string {
+	if c == nil {
+		return "none"
+	}
+	return fmt.Sprintf("%q -> %q", c.From, c.To)
 }

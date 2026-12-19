@@ -39,7 +39,10 @@ const (
 	ClassSMTPTemp    = "smtp-transient"
 	ClassSMTPPerm    = "smtp-permanent"
 	ClassRejected    = "rejected" // the message cannot be sent as it is (too large, bad config): not retried
-	ClassOther       = "other"    // anything else: retried
+	// ClassDestinationRefused: the destination resolves to an address alerts may not reach
+	// (private, loopback, link-local, …; destination.go): not retried.
+	ClassDestinationRefused = "destination-refused"
+	ClassOther              = "other" // anything else: retried
 )
 
 // HTTPError is a non-2xx answer from a receiver.
@@ -72,6 +75,8 @@ func Classify(err error) (class string, status int, retryable bool, retryAfter s
 	var te *textproto.Error
 	var ne net.Error
 	switch {
+	case errors.Is(err, ErrDestinationRefused):
+		return ClassDestinationRefused, 0, false, ""
 	case errors.As(err, &pe):
 		return ClassRejected, 0, false, ""
 	case errors.As(err, &he):

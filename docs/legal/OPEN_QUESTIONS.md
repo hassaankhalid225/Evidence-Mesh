@@ -198,3 +198,37 @@ Source details are in `docs/research/02-provider-apis.md`. All sources were acce
     entries with tree heads signed on demand, following 05-ip.md design-around 1, *provisionally*.
     The founder must have a patent attorney check US8510566B1 (status and claims) and Guardtime's
     KSI family before public launch; ADR-0021 "How to reverse" lists the fallback designs.
+
+### Added 2026-12-18 with server-side pack generation (ADR-0024)
+
+34. **Signing in the customer's name on a hosted server.** With `emserver --kms-key` the server
+    signs period packs with the publisher key of the organisation whose store it serves. When
+    EvidenceMesh hosts that server (or the KMS key) for a customer, who is the "publisher" of the
+    pack, and what must the contract say about signing authority, key custody (whose AWS account
+    holds the key), who may trigger a signature (`pack:generate`), and liability for a pack signed
+    by a compromised server? Not legal advice; needs counsel before a hosted offering.
+35. **Generated packs kept on the server.** A generated pack (every run pack of the period,
+    including raw provider items from test tenants) is kept in the store's `jobs/` directory for
+    the retention period (7 days by default) and can be downloaded by any `pack:generate` caller
+    of that organisation. Open: whether data-processing terms must name this copy and its
+    retention, and whether customers need a shorter or zero retention option.
+
+### Added 2026-12-18 with plan-before-seed and plan versioning (ADR-0026)
+
+_(Items 32–33 and 36–37 are reserved: not used on this branch.)_
+
+38. **Does pre-registration as built meet "in advance" for a customer's accreditation?** Under
+    `rs-1.8.0` the test definition, including the expected ground truth and the acceptance rules,
+    is signed and RFC 3161 time-stamped before the first seed request (V23). FSR Code 24.8.1 asks
+    for acceptance criteria "established in advance of the experimental part of the validation
+    study". Whether an assessor (UKAS or another accreditation body) treats this pre-registration,
+    made by the tool's publisher rather than by the customer, as the customer's own
+    "established in advance" is not known. Ask an assessor or a customer's quality manager.
+    Wording rule still applies: the pack is validation evidence for the customer's own
+    verification, not a statement that a method is valid.
+39. **Provider audit logs to corroborate seed times.** V23 proves the pre-registration's time with
+    a trusted time-stamp, but the first seed request time is the publisher's clock. The providers'
+    own creation times or audit logs (Microsoft Purview audit, Google Workspace admin audit, Slack
+    audit logs) could corroborate it independently. Open: whether their terms allow using those
+    records as evidence in packs, which extra scopes or plans that needs (Slack audit logs need an
+    Enterprise plan: UNVERIFIED), and whether it conflicts with least-privilege (CLAUDE.md rule 7).

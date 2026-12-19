@@ -118,6 +118,61 @@ function explain(err: ApiError): Explanation {
       return { heading: "The request was refused.", tone: "warn", body: <p>A filter or parameter is not valid.</p> };
     case "busy":
       return { heading: "The server is busy.", tone: "warn", body: <p>Try again in a moment.</p> };
+    case "csrf-refused":
+      return {
+        heading: "The change was refused as a possible cross-site request.",
+        tone: "warn",
+        body: (
+          <p>
+            Changes must come from this server&apos;s own pages with your session&apos;s security token. Reload the page
+            and try again; if it keeps happening, sign in again.
+          </p>
+        ),
+      };
+    case "not-configured":
+      return { heading: "Not set up on this server.", tone: "info", body: <p>The operator has not enabled this feature.</p> };
+    case "conflict":
+      return { heading: "That conflicts with what is stored.", tone: "warn", body: <p>Nothing was changed.</p> };
+    case "immutable":
+      return {
+        heading: "That version is already registered with other content.",
+        tone: "warn",
+        body: <p>A registered fixture set version cannot change. Register the changed set under a new version.</p>,
+      };
+    case "precondition-failed":
+      // A pack job's If-Match is the preview's ETag (ADR-0024); elsewhere it is the resource's version.
+      if (err.path.includes("/packs/jobs")) {
+        return {
+          heading: "The preview has changed since you looked at it.",
+          tone: "warn",
+          body: <p>New results reached the ledger. Look at the preview again, then generate the pack from it.</p>,
+        };
+      }
+      return {
+        heading: "Someone changed this in the meantime.",
+        tone: "warn",
+        body: <p>Nothing was changed. Load it again to see the current version, then repeat your change.</p>,
+      };
+    case "idempotency-key-reused":
+    case "idempotency-in-progress":
+      return {
+        heading: "The same request is already being handled.",
+        tone: "warn",
+        body: <p>Wait a moment and reload; nothing was applied twice.</p>,
+      };
+    case "signing-unavailable":
+      return {
+        heading: "This server cannot sign a pack now.",
+        tone: "info",
+        body: (
+          <p>
+            Generating a period pack needs the server&apos;s pack signing key, valid in the publisher key history. The
+            preview and its <code className="font-mono">emctl bundle</code> command still work.
+          </p>
+        ),
+      };
+    case "too-many-jobs":
+      return { heading: "Too many packs are being generated.", tone: "warn", body: <p>Try again in a minute.</p> };
     case "host-not-allowed":
       return {
         heading: "The server refused this host name.",
@@ -194,7 +249,9 @@ export function ProblemAlert({ error, title }: { error: unknown; title?: string 
               <>
                 <dt className="font-semibold">Request</dt>
                 <dd>
-                  <code className="font-mono break-all">GET {err.path}</code>
+                  <code className="font-mono break-all">
+                    {err.method} {err.path}
+                  </code>
                 </dd>
               </>
             ) : null}

@@ -14,6 +14,9 @@ export type NavPath =
   | "/alerts"
   | "/help"
   | "/audit"
+  | "/admin"
+  | "/admin/alert-routes"
+  | "/admin/grants"
   | "/settings";
 
 export type NavIconName =
@@ -29,6 +32,8 @@ export type NavIconName =
   | "alerts"
   | "help"
   | "audit"
+  | "admin"
+  | "grants"
   | "settings";
 
 export interface NavItem {
@@ -44,7 +49,12 @@ export interface NavItem {
    * to callers that have it, whatever else they may or may not read.
    */
   perm?: string;
+  /** The page is offered to callers with any one of these permissions (each of its sections checks its own). */
+  anyPerm?: readonly string[];
 }
+
+/** The permissions behind the Administration area's sections (ADR-0023, F-WEB-06). */
+export const ADMIN_PERMS = ["auditors:grant", "alerts:admin", "users:admin", "audit:read"] as const;
 
 export interface NavGroup {
   id: string;
@@ -127,6 +137,14 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: "alerts",
         key: "a",
       },
+      {
+        to: "/admin/alert-routes",
+        label: "Alert routes",
+        description: "Who gets which alert: create, edit, test-send and delete routes",
+        icon: "alerts",
+        key: "t",
+        perm: "alerts:admin",
+      },
     ],
   },
   {
@@ -147,6 +165,22 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: "audit",
         key: "u",
         perm: "audit:read",
+      },
+      {
+        to: "/admin",
+        label: "Administration",
+        description: "Auditor grants, alert routes, signing keys, audit log export and roles",
+        icon: "admin",
+        key: "m",
+        anyPerm: ADMIN_PERMS,
+      },
+      {
+        to: "/admin/grants",
+        label: "Auditor grants",
+        description: "Time-boxed read access for External Auditors to named runs",
+        icon: "grants",
+        key: "e",
+        perm: "auditors:grant",
       },
       {
         to: "/settings",
@@ -171,7 +205,11 @@ export const AUDITOR_PATHS: readonly NavPath[] = ["/help", "/settings"];
  */
 export function visibleNav(permissions: readonly string[], restricted: boolean): NavGroup[] {
   const allowed = (i: NavItem) =>
-    i.perm ? permissions.includes(i.perm) : !restricted || AUDITOR_PATHS.includes(i.to);
+    i.perm
+      ? permissions.includes(i.perm)
+      : i.anyPerm
+        ? i.anyPerm.some((p) => permissions.includes(p))
+        : !restricted || AUDITOR_PATHS.includes(i.to);
   return NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(allowed) })).filter((g) => g.items.length > 0);
 }
 

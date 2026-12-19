@@ -23,3 +23,55 @@ fd2d01d61c26c34ed26fee433ce335669827bbb4:internal/kmssign/kmsfake/kmsfake.go:gen
 # The same public hash in the rs-1.7.0 test packs (standard run and drift-record run).
 c57ed88cc66be09cbf25110072e88846121ae8e0:internal/evidence/testdata/rulesets/rs-1.7.0/pack/manifest.json:generic-api-key:1
 c57ed88cc66be09cbf25110072e88846121ae8e0:internal/evidence/testdata/rulesets/rs-1.7.0/drift-record/pack/manifest.json:generic-api-key:1
+# The rs-1.8.0 test packs (ADR-0026): public key IDs (SHA-256 of public keys) in the DSSE
+# envelopes and key histories, and the public apiMeta hash in manifest.json. No secret.
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/pack/keys/history.jsonl:generic-api-key:1
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/pack/manifest.dsse.json:generic-api-key:6
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/pack/manifest.json:generic-api-key:1
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/pack/plan.dsse.json:generic-api-key:6
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/pack/preregistration.dsse.json:generic-api-key:6
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/keys/history.jsonl:generic-api-key:1
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/manifest.dsse.json:generic-api-key:6
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/manifest.json:generic-api-key:1
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/plan.dsse.json:generic-api-key:6
+03e3311e22532f3f0f9347367f37c4a4aa8e5f96:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/preregistration.dsse.json:generic-api-key:6
+# The rs-1.7.0 test packs: public key IDs (SHA-256 of public keys) in the DSSE envelopes and key
+# histories, and the public apiMeta hash in manifest.json, as first committed (c57ed88) and as on
+# the session branch (e580e0f). No secret.
+c57ed88cc66be09cbf25110072e88846121ae8e0:internal/evidence/testdata/rulesets/rs-1.7.0/drift-record/pack/keys/history.jsonl:generic-api-key:1
+c57ed88cc66be09cbf25110072e88846121ae8e0:internal/evidence/testdata/rulesets/rs-1.7.0/drift-record/pack/manifest.dsse.json:generic-api-key:6
+c57ed88cc66be09cbf25110072e88846121ae8e0:internal/evidence/testdata/rulesets/rs-1.7.0/drift-record/pack/plan.dsse.json:generic-api-key:6
+c57ed88cc66be09cbf25110072e88846121ae8e0:internal/evidence/testdata/rulesets/rs-1.7.0/pack/keys/history.jsonl:generic-api-key:1
+c57ed88cc66be09cbf25110072e88846121ae8e0:internal/evidence/testdata/rulesets/rs-1.7.0/pack/manifest.dsse.json:generic-api-key:6
+c57ed88cc66be09cbf25110072e88846121ae8e0:internal/evidence/testdata/rulesets/rs-1.7.0/pack/plan.dsse.json:generic-api-key:6
+e580e0f8e5fc7a274a1d1cda3042e8eddd5e4f55:internal/evidence/testdata/rulesets/rs-1.7.0/drift-record/pack/keys/history.jsonl:generic-api-key:1
+e580e0f8e5fc7a274a1d1cda3042e8eddd5e4f55:internal/evidence/testdata/rulesets/rs-1.7.0/drift-record/pack/manifest.dsse.json:generic-api-key:6
+e580e0f8e5fc7a274a1d1cda3042e8eddd5e4f55:internal/evidence/testdata/rulesets/rs-1.7.0/drift-record/pack/manifest.json:generic-api-key:1
+e580e0f8e5fc7a274a1d1cda3042e8eddd5e4f55:internal/evidence/testdata/rulesets/rs-1.7.0/drift-record/pack/plan.dsse.json:generic-api-key:6
+e580e0f8e5fc7a274a1d1cda3042e8eddd5e4f55:internal/evidence/testdata/rulesets/rs-1.7.0/pack/keys/history.jsonl:generic-api-key:1
+e580e0f8e5fc7a274a1d1cda3042e8eddd5e4f55:internal/evidence/testdata/rulesets/rs-1.7.0/pack/manifest.dsse.json:generic-api-key:6
+e580e0f8e5fc7a274a1d1cda3042e8eddd5e4f55:internal/evidence/testdata/rulesets/rs-1.7.0/pack/manifest.json:generic-api-key:1
+e580e0f8e5fc7a274a1d1cda3042e8eddd5e4f55:internal/evidence/testdata/rulesets/rs-1.7.0/pack/plan.dsse.json:generic-api-key:6
+# An example Idempotency-Key value (a UUID) in an error message of the API. No secret.
+0e67424820bff1d0865a4c9db2d91148ff8e383c:internal/api/idempotency.go:generic-api-key:29
+# The regenerated rs-1.8.0 test packs (rs-1.7.0 plus PlanBeforeSeed): public key IDs in the DSSE
+# envelopes and key histories, and the public apiMeta hash in manifest.json. No secret.
+589360f29467d9c175121c1b8211254ca07aa3ef:internal/evidence/testdata/rulesets/rs-1.8.0/pack/keys/history.jsonl:generic-api-key:1
+589360f29467d9c175121c1b8211254ca07aa3ef:internal/evidence/testdata/rulesets/rs-1.8.0/pack/manifest.dsse.json:generic-api-key:6
+589360f29467d9c175121c1b8211254ca07aa3ef:internal/evidence/testdata/rulesets/rs-1.8.0/pack/manifest.json:generic-api-key:1
+589360f29467d9c175121c1b8211254ca07aa3ef:internal/evidence/testdata/rulesets/rs-1.8.0/pack/plan.dsse.json:generic-api-key:6
+589360f29467d9c175121c1b8211254ca07aa3ef:internal/evidence/testdata/rulesets/rs-1.8.0/pack/preregistration.dsse.json:generic-api-key:6
+589360f29467d9c175121c1b8211254ca07aa3ef:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/keys/history.jsonl:generic-api-key:1
+589360f29467d9c175121c1b8211254ca07aa3ef:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/manifest.dsse.json:generic-api-key:6
+589360f29467d9c175121c1b8211254ca07aa3ef:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/manifest.json:generic-api-key:1
+589360f29467d9c175121c1b8211254ca07aa3ef:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/plan.dsse.json:generic-api-key:6
+589360f29467d9c175121c1b8211254ca07aa3ef:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/preregistration.dsse.json:generic-api-key:6
+# A placeholder EC key header with the body "AAAA" (not a key) in a SAML flag-error test.
+fd1c98aacfec797e282fba4f62373c926c2a7428:cmd/emserver/saml_test.go:private-key:54
+# Example Idempotency-Key UUIDs and placeholder route secrets in the write API code and tests (not secrets).
+95e3083b6fbe605f3d2a01eac74313e2945c2da6:internal/api/write.go:generic-api-key:272
+95e3083b6fbe605f3d2a01eac74313e2945c2da6:internal/api/write_test.go:generic-api-key:248
+95e3083b6fbe605f3d2a01eac74313e2945c2da6:internal/api/write_test.go:generic-api-key:271
+95e3083b6fbe605f3d2a01eac74313e2945c2da6:internal/api/write_test.go:generic-api-key:611
+# A made-up token fingerprint in an admin page test fixture (not a secret).
+2233ca31b729255de7f0dcffbdab09730f913715:web/src/routes/admin.test.tsx:generic-api-key:51

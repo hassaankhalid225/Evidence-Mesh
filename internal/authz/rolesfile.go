@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -188,6 +189,40 @@ func (s *RoleSet) Lookup(subject, email string, emailVerified bool) (Role, bool,
 	}
 	r, ok := s.table.Lookup(subject, email, emailVerified)
 	return r, ok, nil
+}
+
+// Entries returns every assignment in the file (re-read first if it changed): subject entries
+// sorted by subject, then email entries sorted by (lower-cased) address. It is for the read-only
+// roles view of the admin area (ADR-0023); the file is still edited on the server host.
+func (s *RoleSet) Entries() ([]RoleAssign, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st, err := os.Stat(s.path); err != nil || s.info == nil || !sameFile(st, s.info) {
+		s.reload()
+	}
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.table.Entries(), nil
+}
+
+// Entries returns the table's assignments in a fixed order (see RoleSet.Entries).
+func (t *RoleTable) Entries() []RoleAssign {
+	out := make([]RoleAssign, 0, t.Len())
+	for sub, r := range t.bySubject {
+		out = append(out, RoleAssign{Subject: sub, Role: r})
+	}
+	for e, r := range t.byEmail {
+		out = append(out, RoleAssign{Email: e, Role: r})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if (a.Subject == "") != (b.Subject == "") {
+			return a.Subject != ""
+		}
+		return a.Subject+a.Email < b.Subject+b.Email
+	})
+	return out
 }
 
 func sameFile(a, b os.FileInfo) bool {

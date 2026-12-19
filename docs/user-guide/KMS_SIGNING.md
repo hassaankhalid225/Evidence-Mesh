@@ -1,7 +1,9 @@
 # Signing with a key in AWS KMS
 
 _PRD FR-EVD-10, FR-EVD-11. ADR-0020 (design and sources), ADR-0008 (digest statements), ADR-0007
-(key history). Commands: `emctl keys add-kms`, `emctl demo|bundle|heads --kms-key`._
+(key history), ADR-0024 (server-side packs, retiring the file key). Commands: `emctl keys
+add-kms`, `emctl demo|bundle|heads|schedule --kms-key`, `emctl keys retire-file-key`, `emserver
+--kms-key`._
 
 **Status:** built and tested against a local contract fake of AWS KMS only. It has not been run
 against a real AWS account yet; ADR-0020 "Not verified" lists what a first live run must check.
@@ -93,7 +95,13 @@ Add `--kms-key` to the commands that sign:
 emctl demo   --store <store> --kms-key alias/evidencemesh-signing
 emctl bundle --store <store> --out <pack> --kms-key alias/evidencemesh-signing
 emctl heads  --store <store> --kms-key alias/evidencemesh-signing
+emctl schedule --spec <spec.yaml> --store <store> --kms-key alias/evidencemesh-signing
+emserver --store <store> --api-tokens <tokens> --kms-key alias/evidencemesh-signing
 ```
+
+`emserver --kms-key` signs the period packs that `pack:generate` callers generate on the server
+(ADR-0024; `docs/user-guide/PERIOD_PACKS.md`). The server makes the same history check before
+every pack and answers `503 signing-unavailable` when the key may not sign.
 
 `--kms-key` accepts a key ID, key ARN, alias name (`alias/…`) or alias ARN. `emctl`:
 
@@ -106,14 +114,31 @@ emctl heads  --store <store> --kms-key alias/evidencemesh-signing
 - stops with the KMS error (for example `ThrottlingException`, `AccessDeniedException`) after at
   most 3 attempts per call. Nothing is written when a signature fails.
 
-`--key` and `--kms-key` cannot be combined. `emctl schedule` still signs with the store's file key.
+`--key` and `--kms-key` cannot be combined (`emserver`: `--pack-key` and `--kms-key`).
 
 ## 6. The file key afterwards
 
 `emctl keys add-kms` leaves the file key valid: it still signs when `--kms-key` is not given, and
-`emctl keys revoke` and `emctl keys rotate` still sign with it. There is no command yet that
-retires the file key with a retire event signed by the KMS key (a follow-up, ADR-0020 §8). Until
-then, keep the file key directory offline once the KMS key signs everything.
+`emctl keys revoke` and `emctl keys rotate` still sign with it. Once every signer uses the KMS key
+(scheduler, `bundle`, `heads`, `emserver`), retire the file key:
+
+```
+emctl keys retire-file-key --dir <store>/keys --kms-key alias/evidencemesh-signing \
+  [--reason "signing moved to AWS KMS"] [--tsa-url <tsa>]
+```
+
+It appends a `retire` event for the file key to the history, **signed by the KMS key** and
+time-stamped (ADR-0024 §8). It refuses unless the KMS key may sign now and the file key is in the
+history and not already retired or revoked. It waits for the next whole second first, so a run the
+file key signed a moment earlier still verifies. It then moves the file key to
+`<store>/keys/retired/`. Afterwards:
+
+- runs and packs the file key signed before retirement still verify;
+- anything the file key signs after retirement fails `emverify` ("after it was retired");
+- `emctl keys show` still lists the history; commands that sign need `--kms-key`.
+
+Publish the updated `history.jsonl` (for example with `emctl public --key-history`) so verifiers
+see the retirement.
 
 ## Verifying
 

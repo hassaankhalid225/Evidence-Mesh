@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Offline end-to-end demo and CI acceptance check:
-#   seed -> pre-registered signed plan -> collect -> reconcile -> signed, timestamped pack -> verify
+#   pre-registered signed plan -> seed -> signed seed record -> collect -> reconcile -> signed,
+#   timestamped pack -> verify
 # then proves three things a reviewer cares about:
 #   1. a clean run PASSes and verifies with independently supplied trust,
 #   2. a single changed byte in a pack is detected, and one collected message is proven part of the
@@ -55,7 +56,12 @@ if "$BIN/emctl" reconcile --out "$STEPS" 2>/dev/null; then fail "reconcile ran b
 "$BIN/emctl" reconcile --out "$STEPS"
 [[ "$(verdict_of "$STEPS")" == FAIL ]] || fail "step-by-step run did not detect the page boundary loss"
 if "$BIN/emctl" collect --out "$STEPS" 2>/dev/null; then fail "a second collect of the same run was accepted"; fi
-"$BIN/emverify" --key "$STEPS/keys/signing-key.pub.pem" --tsa-root "$STEPS/dev-tsa-root.pem" "$STEPS/sim-mail-core" | tail -1
+"$BIN/emverify" --key "$STEPS/keys/signing-key.pub.pem" --tsa-root "$STEPS/dev-tsa-root.pem" "$STEPS/sim-mail-core" >"$WORK/steps-verify.txt" \
+  || { cat "$WORK/steps-verify.txt"; fail "the step-by-step pack does not verify"; }
+tail -1 "$WORK/steps-verify.txt"
+# The step-by-step run records the run record (V22) and the pre-registration (V23) too.
+grep -E '^\[PASS\] V22' "$WORK/steps-verify.txt" || fail "V22: the step-by-step run has no valid run record"
+grep -E '^\[PASS\] V23' "$WORK/steps-verify.txt" || fail "V23: the step-by-step run was not pre-registered"
 
 step "3. Verify offline with independently supplied key and TSA root"
 KEY="$WORK/clean/keys/signing-key.pub.pem"
@@ -63,6 +69,12 @@ ROOT="$WORK/clean/dev-tsa-root.pem"
 for pack in "$WORK"/clean/sim-*; do
   "$BIN/emverify" --key "$KEY" --tsa-root "$ROOT" "$pack" | tail -1
 done
+# The run record is sealed and checked (V22), and the plan was pre-registered (signed and
+# time-stamped) before the first seed request (V23, ADR-0026).
+"$BIN/emverify" --key "$KEY" --tsa-root "$ROOT" "$WORK/clean/sim-mail-core" >"$WORK/clean-verify.txt" \
+  || { cat "$WORK/clean-verify.txt"; fail "the clean mail pack does not verify"; }
+grep -E '^\[PASS\] V22' "$WORK/clean-verify.txt" || fail "V22: the run record was not verified"
+grep -E '^\[PASS\] V23' "$WORK/clean-verify.txt" || fail "V23: the plan was not shown to precede seeding"
 
 step "4. Tamper with one byte of a collected record: verification must fail"
 cp -r "$WORK/clean/sim-mail-core" "$WORK/tampered"

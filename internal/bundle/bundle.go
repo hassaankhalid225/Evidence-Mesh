@@ -48,6 +48,20 @@ type RunRef struct {
 	At             string            `json:"at"`
 	Verdict        reconcile.Verdict `json:"verdict"`
 	ManifestSHA256 string            `json:"manifestSha256"`
+	// Plan is the run's test plan version as the ledger records it (ADR-0026); absent for a run
+	// whose plan was not pre-registered before seeding. P08 compares it with the run pack.
+	Plan *evidence.PlanVersion `json:"plan,omitempty"`
+}
+
+// PlanChangeRef lists one plan change in the period (ADR-0026): a run whose test plan differs
+// from that of its stream's previous run (in or before the period). Its drift transitions carry
+// the same change (drift.Event.PlanChanged), so results on either side are never compared
+// silently.
+type PlanChangeRef struct {
+	Stream string `json:"stream"`
+	RunID  string `json:"runId"`
+	At     string `json:"at"`
+	drift.PlanChange
 }
 
 // StreamSummary counts verdicts per stream in the period.
@@ -93,8 +107,10 @@ type Index struct {
 	DriftEvents []drift.Event   `json:"driftEvents"`
 	OpenIssues  []drift.Issue   `json:"openIssuesAtPeriodEnd"`
 	// Gaps are the recorded gaps in the period (absent when there are none).
-	Gaps    []GapRef `json:"gaps,omitempty"`
-	Wording string   `json:"wording"`
+	Gaps []GapRef `json:"gaps,omitempty"`
+	// PlanChanges are the test plan changes in the period (ADR-0026; absent when there are none).
+	PlanChanges []PlanChangeRef `json:"planChanges,omitempty"`
+	Wording     string          `json:"wording"`
 }
 
 // Wording states what a period pack is.
@@ -122,7 +138,14 @@ type BuildInput struct {
 	TSARootPEM []byte
 	KeyHistory []byte // publisher key history to ship (keys/history.jsonl), optional
 	Now        time.Time
+	// BundleID, when set, is the pack's bundleId ("bundle_" and 32 lowercase hex digits); empty
+	// means a random one. emserver derives it from the generation job's ID (ADR-0024), so the same
+	// job always names the same pack and a rebuild with the same inputs gives the same index.
+	BundleID string
 }
+
+// BundleIDRE is the form of a bundle ID.
+var BundleIDRE = regexp.MustCompile(`^bundle_[0-9a-f]{32}$`)
 
 func inPeriod(at string, from, to time.Time) (bool, error) {
 	t, err := time.Parse(time.RFC3339Nano, at)
@@ -188,6 +211,8 @@ type derived struct {
 	Open    []drift.Issue
 	Gaps    []GapRef // nil when the period has none
 	Streams []string
+	// PlanChanges are the plan changes in the period (nil when none).
+	PlanChanges []PlanChangeRef
 }
 
 // derive computes everything in the index that follows from the ledger: run list, summary, gaps,
@@ -213,7 +238,7 @@ func derive(l *drift.Ledger, from, to time.Time, streams []string) (*derived, er
 			gapSlots[o.Stream] += o.Gap.Slots
 			continue
 		}
-		runs = append(runs, RunRef{RunID: o.RunID, Stream: o.Stream, At: o.At, Verdict: o.Verdict, ManifestSHA256: o.ManifestSHA256})
+		runs = append(runs, RunRef{RunID: o.RunID, Stream: o.Stream, At: o.At, Verdict: o.Verdict, ManifestSHA256: o.ManifestSHA256, Plan: o.Plan})
 		s := sums[o.Stream]
 		if s == nil {
 			s = &StreamSummary{Stream: o.Stream, FirstRun: o.At}
@@ -262,7 +287,22 @@ func derive(l *drift.Ledger, from, to time.Time, streams []string) (*derived, er
 			open = append(open, i)
 		}
 	}
-	return &derived{Entries: entries, Runs: runs, Summary: summary, Events: events, Open: open, Gaps: gaps, Streams: streams}, nil
+	return &derived{Entries: entries, Runs: runs, Summary: summary, Events: events, Open: open, Gaps: gaps, Streams: streams,
+		PlanChanges: planChanges(l, entries)}, nil
+}
+
+// planChanges lists the selected runs whose test plan differs from that of their stream's
+// previous run in the ledger (ADR-0026). A stream's first run is no change.
+func planChanges(l *drift.Ledger, selected []drift.Entry) []PlanChangeRef {
+	all := l.PlanChanges()
+	var out []PlanChangeRef
+	for _, e := range selected {
+		if c := all[e.Seq]; c != nil {
+			o := e.Observation
+			out = append(out, PlanChangeRef{Stream: o.Stream, RunID: o.RunID, At: o.At, PlanChange: *c})
+		}
+	}
+	return out
 }
 
 // Selection is what a period pack for a period and a set of streams contains, computed from a
@@ -281,6 +321,8 @@ type Selection struct {
 	// Streams are the streams the pack covers: the requested ones, or, with none requested, every
 	// stream the ledger records up to the period end (including streams with no run in the period).
 	Streams []string
+	// PlanChanges are the test plan changes in the period (ADR-0026; nil when none).
+	PlanChanges []PlanChangeRef
 }
 
 // Select computes what a period pack built from ledger l for [from, to] (both inclusive) and the
@@ -300,7 +342,7 @@ func Select(l *drift.Ledger, from, to time.Time, streams []string) (*Selection, 
 		return nil, err
 	}
 	return &Selection{From: from, To: to, Entries: d.Entries, Runs: d.Runs, Summary: d.Summary, Events: d.Events,
-		Open: d.Open, Gaps: d.Gaps, Streams: d.Streams}, nil
+		Open: d.Open, Gaps: d.Gaps, Streams: d.Streams, PlanChanges: d.PlanChanges}, nil
 }
 
 var errPeriod = errors.New("bundle: period end must be after period start")
@@ -313,6 +355,13 @@ var errPeriodSeconds = errors.New("bundle: period bounds must be whole seconds")
 func Build(ctx context.Context, in BuildInput) (*Index, error) {
 	if !in.To.After(in.From) {
 		return nil, errPeriod
+	}
+	bundleID := in.BundleID
+	switch {
+	case bundleID == "":
+		bundleID = evidence.NewID("bundle_")
+	case !BundleIDRE.MatchString(bundleID):
+		return nil, fmt.Errorf("bundle: bundle ID %q is not \"bundle_\" and 32 lowercase hex digits", bundleID)
 	}
 	if _, err := os.Stat(in.OutDir); err == nil {
 		return nil, fmt.Errorf("bundle: %s already exists", in.OutDir)
@@ -336,6 +385,10 @@ func Build(ctx context.Context, in BuildInput) (*Index, error) {
 		return nil, err
 	}
 	for _, r := range runs {
+		// A cancelled context (a cancelled server-side job, ADR-0024) stops the copy between runs.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !runIDRE.MatchString(r.RunID) {
 			return nil, fmt.Errorf("bundle: unexpected run id %q", r.RunID)
 		}
@@ -352,10 +405,10 @@ func Build(ctx context.Context, in BuildInput) (*Index, error) {
 	}
 	sum := sha256.Sum256([]byte(lb.String()))
 	idx := &Index{
-		Schema: Schema, BundleID: evidence.NewID("bundle_"), CreatedAt: in.Now.UTC().Format(time.RFC3339),
+		Schema: Schema, BundleID: bundleID, CreatedAt: in.Now.UTC().Format(time.RFC3339),
 		PeriodFrom: in.From.UTC().Format(time.RFC3339), PeriodTo: in.To.UTC().Format(time.RFC3339), Streams: streams,
 		Ledger: LedgerRef{Entries: len(l.Entries), HeadHash: l.Entries[len(l.Entries)-1].Hash, SHA256: hex.EncodeToString(sum[:])},
-		Runs:   runs, Summary: summary, DriftEvents: events, OpenIssues: open, Gaps: d.Gaps, Wording: Wording,
+		Runs:   runs, Summary: summary, DriftEvents: events, OpenIssues: open, Gaps: d.Gaps, PlanChanges: d.PlanChanges, Wording: Wording,
 	}
 	payload, _, err := evidence.CanonicalSHA256(idx)
 	if err != nil {
@@ -458,5 +511,9 @@ func Observation(m *evidence.Manifest, manifestJSON []byte, at time.Time, res *r
 	sum := sha256.Sum256(manifestJSON)
 	ob := drift.ObservationFromResult(StreamOf(m), m.RunID, at.UTC().Format(time.RFC3339Nano), hex.EncodeToString(sum[:]), res)
 	ob.Config = m.Fingerprint.Components
+	if m.PlanVersion != nil {
+		pv := *m.PlanVersion
+		ob.Plan = &pv
+	}
 	return ob
 }

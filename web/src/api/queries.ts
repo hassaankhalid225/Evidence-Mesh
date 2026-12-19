@@ -4,6 +4,7 @@ import { infiniteQueryOptions, QueryCache, QueryClient, queryOptions, type Query
 import { redirectToLogin } from "../lib/auth";
 import {
   ApiError,
+  admin,
   api,
   type AlertDeliveriesQuery,
   type AuditQuery,
@@ -22,6 +23,7 @@ import {
 export const keys = {
   health: ["health"] as const,
   me: ["me"] as const,
+  authMethods: ["auth", "methods"] as const,
   streams: ["ledger", "streams"] as const,
   runs: (q: RunsQuery) => ["ledger", "runs", q] as const,
   run: (id: string) => ["ledger", "run", id] as const,
@@ -36,15 +38,27 @@ export const keys = {
   changes: (q: ChangesQuery) => ["changes", q] as const,
   weekly: (q: WeeklyQuery) => ["ledger", "weekly", q] as const,
   packPreview: (q: PackPreviewQuery) => ["ledger", "packs", "preview", q] as const,
+  // A pack job (ADR-0024): its own state, not computed from the ledger on each request.
+  packJob: (jobId: string) => ["packs", "jobs", jobId] as const,
   // Not computed from the drift ledger: the alert delivery history is operational data.
   alertDeliveries: (q: AlertDeliveriesQuery) => ["alerts", "deliveries", q] as const,
   // Not computed from the drift ledger: the audit log is the server's own record (ADR-0021).
   audit: (q: PageFilters<AuditQuery>) => ["audit", q] as const,
+  // Administration settings (ADR-0023): not computed from the drift ledger.
+  alertRoutes: ["admin", "alert-routes"] as const,
+  grants: ["admin", "grants"] as const,
+  roles: ["admin", "roles"] as const,
 };
 
 export const healthQuery = () => queryOptions({ queryKey: keys.health, queryFn: ({ signal }) => api.health(signal) });
 /** Who is signed in. 404 (no auth on the server) and 401 are expected answers: never retried. */
 export const meQuery = () => queryOptions({ queryKey: keys.me, queryFn: ({ signal }) => api.me(signal), retry: false });
+/**
+ * How people sign in on this server (public; ADR-0025). Older servers without the route answer
+ * 404: the sign-in page then offers OpenID Connect, the only method they had.
+ */
+export const authMethodsQuery = () =>
+  queryOptions({ queryKey: keys.authMethods, queryFn: ({ signal }) => api.authMethods(signal), retry: false });
 export const streamsQuery = () =>
   queryOptions({ queryKey: keys.streams, queryFn: ({ signal }) => api.streams(signal) });
 export const runsQuery = (q: RunsQuery) =>
@@ -93,9 +107,24 @@ export const changesQuery = (q: ChangesQuery) =>
 export const weeklyQuery = (q: WeeklyQuery) =>
   queryOptions({ queryKey: keys.weekly(q), queryFn: ({ signal }) => api.weekly(q, signal) });
 
-/** The period pack preview (read-only; the server builds and signs nothing). */
+/**
+ * The period pack preview (read-only), with its ETag: generating the pack sends it as If-Match, so
+ * the server builds only the selection the person looked at (412 when the ledger moved since).
+ */
 export const packPreviewQuery = (q: PackPreviewQuery) =>
-  queryOptions({ queryKey: keys.packPreview(q), queryFn: ({ signal }) => api.packPreview(q, signal) });
+  queryOptions({ queryKey: keys.packPreview(q), queryFn: ({ signal }) => api.packPreviewTagged(q, signal) });
+
+/** Whether a pack job has reached a final state. */
+export const packJobDone = (state: string | undefined) =>
+  state === "succeeded" || state === "failed" || state === "cancelled";
+
+/** A pack job, polled every second until it is finished. */
+export const packJobQuery = (jobId: string, pollMs = 1000) =>
+  queryOptions({
+    queryKey: keys.packJob(jobId),
+    queryFn: ({ signal }) => api.packJob(jobId, signal),
+    refetchInterval: (q) => (packJobDone(q.state.data?.state) ? false : pollMs),
+  });
 
 /** The alert delivery history (read only; needs alerts:admin, so 403 is an expected answer). */
 export const alertDeliveriesQuery = (q: AlertDeliveriesQuery) =>
@@ -113,6 +142,14 @@ export const auditQuery = (q: PageFilters<AuditQuery>) =>
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.nextCursor ?? null,
   });
+
+/** Alert routes (alerts:admin), without secrets; 403 and 404 not-configured are expected answers. */
+export const alertRoutesQuery = () =>
+  queryOptions({ queryKey: keys.alertRoutes, queryFn: ({ signal }) => admin.alertRoutes(signal) });
+/** External Auditor grants (auditors:grant), never their tokens. */
+export const grantsQuery = () => queryOptions({ queryKey: keys.grants, queryFn: ({ signal }) => admin.grants(signal) });
+/** The roles file, read only (users:admin). */
+export const rolesQuery = () => queryOptions({ queryKey: keys.roles, queryFn: ({ signal }) => admin.roles(signal) });
 
 /** Problems after which no response computed from the drift ledger may be shown any more. */
 const LEDGER_FATAL = new Set(["ledger-unverified"]);

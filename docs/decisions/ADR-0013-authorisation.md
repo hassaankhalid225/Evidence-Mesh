@@ -60,11 +60,11 @@
 | Permission | Matrix row | Used by a route today |
 |---|---|---|
 | `read` | View overview, runs, drift | every API route except `health`, `openapi.yaml`, `me` and the alert delivery history |
-| `pack:generate` | Generate packs / export Change Events | no (reserved, ADR-0012 slice 2; the Change Event download is `read`, §7a) |
-| `alerts:admin` | Manage subscriptions | `GET /api/v1/alerts/deliveries` (the alert delivery history; added 2026-12-16, see below) |
-| `scenarios:request` | Request custom scenarios | no (reserved) |
-| `auditors:grant` | Grant External Auditor access | no (reserved for an HTTP route; grants are written with `emctl grants` on the server host, §4) |
-| `users:admin` | Manage users, SSO, API keys | no (reserved) |
+| `pack:generate` | Generate packs / export Change Events | the four pack job routes `POST /api/v1/packs/jobs`, `GET`/`DELETE /api/v1/packs/jobs/{jobId}`, `GET /api/v1/packs/jobs/{jobId}/download` (added 2026-12-18, ADR-0024; the Change Event download stays `read`, §7a) |
+| `alerts:admin` | Manage subscriptions | `GET /api/v1/alerts/deliveries` (the alert delivery history; added 2026-12-16, see below); the alert routes, `GET`/`POST /api/v1/alerts/routes`, `GET`/`PUT`/`DELETE …/{name}`, `POST …/{name}/test` (added 2026-12-18, ADR-0023) |
+| `scenarios:request` | Request custom scenarios | `POST /api/v1/fixtures` (fixture registration, §7b; added 2026-12-18, ADR-0023) |
+| `auditors:grant` | Grant External Auditor access | `GET`/`POST /api/v1/grants`, `POST /api/v1/grants/{name}/revoke` (added 2026-12-18, ADR-0023; `emctl grants` on the server host still works, §4) |
+| `users:admin` | Manage users, SSO, API keys | `GET /api/v1/admin/roles` (read-only roles view; added 2026-12-18, ADR-0023) |
 | `audit:read` | View/export audit log | `GET /api/v1/audit`, `GET /api/v1/audit/export` (added 2026-12-18, ADR-0021); also given by an External Auditor grant made with `emctl grants new --audit-log` |
 | `billing:admin` | Billing | no (reserved) |
 
@@ -154,9 +154,10 @@ permission. An active **grant** lets one auditor read the runs it names, and not
   - mode 0600, atomic rewrite;
   - `new --store DIR` checks that the store's verified ledger records every run.
 
-  There is no HTTP route: creating a grant is a write, and write endpoints wait for CSRF
-  protection, idempotency keys and the audit log (Consequences). `auditors:grant` stays
-  reserved for that route.
+  **Amended 2026-12-18 (ADR-0023):** `GET`/`POST /api/v1/grants` and
+  `POST /api/v1/grants/{name}/revoke` create, list and revoke grants from the web app, with
+  `auditors:grant`, CSRF protection, idempotency keys and a fail-closed audit entry; a new grant
+  token is shown once. The file and `emctl grants` are unchanged (both take the same lock).
 - **Scope: runs, and four routes.** A grant opens `GET` (and `HEAD`) of exactly these routes, for
   a `runId` it names (`grantRoutes` in `internal/api/authorize.go`, pinned by
   `TestGrantRoutesPinned`):
@@ -224,7 +225,7 @@ permission. An active **grant** lets one auditor read the runs it names, and not
   - ~~**An audit entry for every view**~~ **Built 2026-12-18 (ADR-0021):** every request of a
     grant holder, opened or refused, is an entry in the organisation's tamper-evident audit log,
     and a grant made with `--audit-log` also gives `audit:read`.
-  - **Granting from the web app or the API** (`auditors:grant`): a write endpoint (see above).
+  - ~~Granting from the web app or the API~~ built 2026-12-18 (ADR-0023).
   - **Period-pack grants:** no server-side packs.
   - Telling the auditor that access was granted, or will expire soon.
 - **Disclosed to a grant holder beyond the run.** The run detail carries `ledger` (`entries`,
@@ -326,6 +327,8 @@ server's operator to give you one".
 | `GET /api/v1/health` | public |
 | `GET /api/v1/openapi.yaml` | public |
 | `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout` | public |
+| `GET /auth/saml/metadata`, `GET /auth/saml/login`, `POST /auth/saml/acs` | public (added 2026-12-18, ADR-0025; only with `--saml-idp-metadata`) |
+| `GET /api/v1/auth/methods` | public (added 2026-12-18, ADR-0025: which sign-in methods the server offers; no data) |
 | `GET /api/v1/me` | any authenticated caller (no permission) |
 | `GET /api/v1/streams` | `read` |
 | `GET /api/v1/runs` | `read` |
@@ -340,9 +343,17 @@ server's operator to give you one".
 | `GET /api/v1/drift/issues/change-event` | `read` (§7a) |
 | `GET /api/v1/gaps` | `read` |
 | `GET /api/v1/packs/preview` | `read` |
+| `POST /api/v1/packs/jobs` | `pack:generate` (added 2026-12-18, ADR-0024; a write: recorded fail-closed before it runs, and a signed-in person's request must carry the session's CSRF token and come from this server's origin, ADR-0023 §1) |
+| `GET /api/v1/packs/jobs/{jobId}` | `pack:generate` (ADR-0024) |
+| `DELETE /api/v1/packs/jobs/{jobId}` | `pack:generate` (ADR-0024; a write, as for `POST`) |
+| `GET /api/v1/packs/jobs/{jobId}/download` | `pack:generate` (ADR-0024; not opened by an auditor grant) |
 | `GET /api/v1/heads` | `read` |
 | `GET /api/v1/keys/history`, `keys/history.jsonl` | `read` (added 2026-12-18: the publisher key history is trust material meant to be public; not opened by an auditor grant, like every route outside §4) |
-| `GET /api/v1/fixtures` | `read` (§7b) |
+| `GET /api/v1/fixtures`, `GET /api/v1/fixtures/{name}/{version}` | `read` (§7b) |
+| `POST /api/v1/fixtures` | `scenarios:request` (§7b; added 2026-12-18, ADR-0023) |
+| `GET`/`POST /api/v1/alerts/routes`, `GET`/`PUT`/`DELETE /api/v1/alerts/routes/{name}`, `POST /api/v1/alerts/routes/{name}/test` | `alerts:admin` (added 2026-12-18, ADR-0023) |
+| `GET`/`POST /api/v1/grants`, `POST /api/v1/grants/{name}/revoke` | `auditors:grant` (added 2026-12-18, ADR-0023; listing names auditors and their runs, so it is not `read`) |
+| `GET /api/v1/admin/roles` | `users:admin` (added 2026-12-18, ADR-0023; read only) |
 | `GET /api/v1/changes` | `read` |
 | `GET /api/v1/feed.atom`, `feed.json`, `feed.rss` | `feed:read`, implied by `read` (§7c; `read` until 2026-12-18) |
 | `GET /api/v1/vendor-feed.json` | `feed:vendor` (§7c), and only with `emserver --vendor-feed` |
@@ -352,7 +363,8 @@ server's operator to give you one".
 
 With `emserver --orgs` (ADR-0018) the table is the same for every organisation. No route takes an
 organisation: an `org` query parameter is refused with 400 by every route's strict query check,
-and `GET /auth/login` alone accepts `org`, to choose the organisation a session binds to.
+and `GET /auth/login` and `GET /auth/saml/login` alone accept `org`, to choose the organisation a
+session binds to.
 
 `/api/v1/me` needs no permission on purpose: it is how a caller who gets 403 elsewhere learns who
 the server thinks they are and what they may do.
@@ -385,7 +397,7 @@ download too, the change is small:
 - the 403 description in `openapi.yaml`;
 - the web control, which would then follow `/me`'s `permissions`.
 
-### 7b. Fixture registry: `read` to list; registering is not an HTTP route yet (added 2026-12-16)
+### 7b. Fixture registry: `read` to list; `scenarios:request` to register (added 2026-12-16, amended 2026-12-18)
 `GET /api/v1/fixtures` (PRD FR-FIX-04) declares `read`. It lists the name, version, provider,
 evidence type and two hashes of each fixture set version the store's runs used. Each run's signed
 manifest already shows a reader the same name, version and hashes, so the list grants nothing
@@ -404,6 +416,10 @@ the store. When `POST /api/v1/fixtures` is built, it should declare `scenarios:r
 
 This is a recommendation for the future route, not a decision built in code. `pack:generate` was
 considered and not chosen: registering a fixture set produces no pack.
+
+**Amended 2026-12-18 (ADR-0023):** `POST /api/v1/fixtures` is built with `scenarios:request`, as
+recommended above, behind the write protections of ADR-0023 (CSRF, idempotency keys, fail-closed
+audit entries). `emctl` registration is unchanged.
 
 ### 7c. Feeds: `feed:read` and `feed:vendor` (amended 2026-12-18)
 
@@ -485,10 +501,12 @@ order of the existing ones is unchanged):
   - its routes declare `pack:generate` (or `alerts:admin`);
   - Owner, Admin and Quality Reviewer and tokens with that scope pass;
   - everyone else, and every unauthenticated caller, gets 403.
-- **Still needed before any write endpoint (ADR-0012 slice 2):**
-  - CSRF protection for session callers;
-  - the tamper-evident audit log (FR-ADM-03): who did what is still only slog lines;
-  - idempotency keys.
+- **Write endpoints (built 2026-12-18, ADR-0023 and ADR-0024):** CSRF protection for session
+  callers (the session's CSRF token and an own-origin check), the tamper-evident audit log
+  (ADR-0021, provisional pending patent-attorney review) and idempotency keys exist, shared by
+  every write: the pack job routes (ADR-0024) and the administration writes (alert routes,
+  grants, fixture registration). They use the permissions already in §1, so the matrix is
+  unchanged.
 - **Not built:**
   - managing roles and tokens from the web app (UJ-6; F-WEB-06): both files are edited on the
     server host, so whoever can write them holds every right, and they belong with the

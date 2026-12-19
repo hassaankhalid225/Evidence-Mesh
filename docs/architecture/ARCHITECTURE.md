@@ -189,8 +189,13 @@ Step by step (code references in brackets):
 4. **Pre-registered plan** — fixes fixture hashes, ground-truth root and hash, recipe, rule set and
    rule catalogue hash, limitations, acceptance criteria and optional baseline schema; it is signed
    (DSSE/Ed25519) and RFC 3161-timestamped **before collection starts** [`evidence.BuildPlan`,
-   `Writer.CommitPlan`]. Note: the PRD (FR-EVD-02) asks for the plan before **seeding**; the code
-   registers it after seeding because the plan commits to the seeded ground truth. See §10.
+   `Writer.CommitPlan`]. Under rule set `rs-1.8.0` (ADR-0026) this plan is the **seed record**:
+   a pre-registration fixing everything known before seeding (fixture and seed-plan hashes,
+   expected ground truth without provider-assigned values, recipe, rule set, limitations,
+   verdict policy, criteria rules, seed verification, plan version) is signed and time-stamped
+   **before step 3** [`evidence.BuildPreRegistration`, `Writer.PreRegister`,
+   `campaign.PreRegister`], and the seed record binds the seeded ground truth to it
+   [`evidence.BuildSeededPlan`]; V23 checks the order and the binding.
    When the provider implements `provider.SeedVerifier`, the plan pre-registers seed
    verification (`seedVerification`), the stability re-read (`stabilityReRead`) and, when the
    provider declares one (`provider.SeedSettler`), its settle window (`seedSettle`).
@@ -434,9 +439,9 @@ Resolved in this session: the RULES.md table is generated from code and checked 
 (`emctl rules --write`), `VERIFYING_EVIDENCE.md` exists, the FDL doc matches the loader, demo
 recipes use the fixture's `evidenceType`, and STATUS.md is current.
 
-1. PRD FR-EVD-02 says the plan is produced before seeding. The code registers it after seeding and
-   before collection, because the plan pins the seeded ground truth. V07 compares the plan time with
-   the manifest time, not with the start of collection (see `VERIFYING_EVIDENCE.md`, limitations).
+1. _(Resolved 2026-12-18, ADR-0026.)_ PRD FR-EVD-02 says the plan is produced before seeding.
+   Under `rs-1.8.0` a pre-registration is signed before seeding and checked by V23; the
+   seed-then-plan flow remains only for `emctl probe` and the defect library (`rs-1.7.0` packs, with the run record).
 2. ADR-0004 / FR-EVD-11 mention a shipped key history; packs ship only `keys/<keyid>.pub.pem`.
 3. _(Resolved.)_ Each collection request now records `startedAt`, `durationMillis` and
    allow-listed response headers (`provider.SafeResponseHeaders`: content metadata, request IDs,

@@ -48,6 +48,9 @@ type Env struct {
 	// PathB, when set, makes later runs dual-path runs (ADR-0017): this recipe is collected as
 	// the second official path.
 	PathB *provider.Recipe
+	// Root, when set, is the key verifiers pin (Strict); nil means Signer. Set it when Signer is
+	// a later key of the history (for example a KMS key that took over from the file root key).
+	Root ed25519.PublicKey
 }
 
 // LoadSet loads fixtures/sim/<name>.yaml.
@@ -122,30 +125,38 @@ func (e *Env) Prepare(t *testing.T, at time.Time, p sim.Profile) *Pending {
 	prov := &sim.Provider{BaseURL: hs.URL, Client: hs.Client(), Tenant: "tenant-b", MaxRetries: 3}
 	mem := capture.NewMemory()
 	ctx := context.Background()
-	_, gt, err := campaign.Seed(ctx, prov, e.Set, mem, e.Clock.Now)
+	// As `emctl demo --store`: the test plan is pre-registered before seeding and versioned
+	// against the stream's latest plan in the store's ledger (ADR-0026).
+	l, err := drift.LoadFile(e.Store.LedgerPath(), drift.DefaultPolicy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.SetProfile(p)
+	recipe := provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: e.Set.Metadata.EvidenceType, Method: "list",
+		PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true}
+	exp, err := campaign.Expand(prov, e.Set)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tmp := filepath.Join(e.Store.Root, bundle.DirRuns, ".pending")
 	regHash, err := limits.Hash()
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := campaign.Run(ctx, campaign.Config{
+	out, err := campaign.RunPreRegistered(ctx, campaign.Config{
 		Registry: &evidence.RegistryRef{Version: limits.Version, Hash: regHash},
-		Provider: prov, GroundTruth: gt, Store: mem, Signer: e.Signer, TSA: e.TSA, TSARootPEM: e.TSA.RootPEM, KeyHistory: e.History,
-		PackDir: tmp, Now: e.Clock.Now, Limitations: e.Limitations, PathB: e.PathB,
-		Recipe: provider.Recipe{Name: "sim-list-all", Provider: "sim", EvidenceType: e.Set.Metadata.EvidenceType, Method: "list",
-			PageSize: 10, IncludeDeleted: true, IncludeHistory: true, DownloadContent: true},
-		DriftPreview: func(stream string, res *reconcile.Result) (*evidence.DriftRecord, error) {
+		Provider: prov, Store: mem, Signer: e.Signer, TSA: e.TSA, TSARootPEM: e.TSA.RootPEM, KeyHistory: e.History,
+		PackDir: tmp, Now: e.Clock.Now, Limitations: e.Limitations, PathB: e.PathB, Recipe: recipe,
+		PreviousPlan: l.LatestPlan(bundle.StreamID("sim", e.Set.Metadata.EvidenceType, e.Set.Metadata.Name, recipe.Name)),
+		DriftPreview: func(stream string, pv *evidence.PlanVersion, res *reconcile.Result) (*evidence.DriftRecord, error) {
 			l, err := drift.LoadFile(e.Store.LedgerPath(), drift.DefaultPolicy)
 			if err != nil {
 				return nil, err
 			}
-			return l.Preview(drift.ObservationFromResult(stream, "run_preview", "", "", res)).Record(stream, drift.DefaultPolicy), nil
+			o := drift.ObservationFromResult(stream, "run_preview", "", "", res)
+			o.Plan = pv
+			return l.Preview(o).Record(stream, drift.DefaultPolicy), nil
 		},
-	})
+	}, exp, func(*provider.GroundTruth) { srv.SetProfile(p) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +230,20 @@ func (e *Env) Strict() evidence.VerifyOptions {
 	if err != nil {
 		panic(err)
 	}
-	return evidence.VerifyOptions{TrustedKeys: []ed25519.PublicKey{e.Signer.Public()}, TSARoots: pool}
+	root := e.Root
+	if root == nil {
+		root = e.Signer.Public()
+	}
+	return evidence.VerifyOptions{TrustedKeys: []ed25519.PublicKey{root}, TSARoots: pool, KeyHistory: e.strictHistory()}
+}
+
+// strictHistory is the history Strict supplies: only with Root set (a later key signs), since
+// the key history is then what links Signer to the pinned root.
+func (e *Env) strictHistory() []byte {
+	if e.Root == nil {
+		return nil
+	}
+	return e.History
 }
 
 // Build seals a period pack for [from, to] into a new temporary directory.

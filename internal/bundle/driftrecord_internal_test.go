@@ -1,11 +1,13 @@
 package bundle
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/hassaankhalid225/evidence-mesh/internal/drift"
 	"github.com/hassaankhalid225/evidence-mesh/internal/evidence"
+	"github.com/hassaankhalid225/evidence-mesh/internal/provider"
 	"github.com/hassaankhalid225/evidence-mesh/internal/reconcile"
 )
 
@@ -55,6 +57,70 @@ func TestCheckDriftRecords(t *testing.T) {
 			checkDriftRecords(rep, l)
 			c := rep.Checks[0]
 			if c.ID != "P13" || c.OK != tc.ok || c.Warning != tc.warn || !strings.Contains(c.Detail, tc.detail) {
+				t.Errorf("P13 %+v", c)
+			}
+		})
+	}
+}
+
+// P13 also checks the plan change a run's drift record names against the ledger replay
+// (ADR-0026): a run first compared under a new plan version must say so, and no other run may.
+func TestCheckDriftRecordsPlanChange(t *testing.T) {
+	const stream = "sim/chat/set/sim-list-all"
+	run := func(n string) string { return "run_" + strings.Repeat(n, 32) }
+	def := func(fixtureVersion string) evidence.PlanDefinition {
+		return evidence.PlanDefinition{
+			Subject: evidence.PlanSubject{Provider: "sim", EvidenceType: "chat", Fixture: evidence.FixtureRef{Name: "set", Version: fixtureVersion},
+				Recipe: provider.Recipe{Name: "sim-list-all"}},
+			Judgement: evidence.PlanJudgement{RuleSet: "rs-1.8.0"},
+		}
+	}
+	v1, err := evidence.NextPlanVersion(nil, def("1.0.0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := evidence.NextPlanVersion(&v1, def("2.0.0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, _ := drift.NewLedger(drift.DefaultPolicy)
+	var records []*evidence.DriftRecord
+	for i, pv := range []evidence.PlanVersion{v1, v2} {
+		o := drift.Observation{Stream: stream, RunID: run(fmt.Sprint(i + 1)), At: fmt.Sprintf("2026-12-01T0%d:00:00Z", i),
+			Verdict: reconcile.Pass, Rules: map[string]string{}, Plan: &pv}
+		records = append(records, l.Preview(o).Record(stream, drift.DefaultPolicy))
+		if _, err := l.Append(o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c := records[1].PlanChanged; c == nil || c.From != "1.0.0" || c.To != "2.0.0" {
+		t.Fatalf("second run's record names plan change %+v", c)
+	}
+	for name, tc := range map[string]struct {
+		mutate func(rs []*evidence.DriftRecord)
+		ok     bool
+		detail string
+	}{
+		"matches":               {func([]*evidence.DriftRecord) {}, true, "every one equals"},
+		"change left out":       {func(rs []*evidence.DriftRecord) { rs[1].PlanChanged = nil }, false, `plan change none, the ledger "1.0.0" -> "2.0.0"`},
+		"other versions":        {func(rs []*evidence.DriftRecord) { rs[1].PlanChanged.From = "1.1.0" }, false, `plan change "1.1.0" -> "2.0.0"`},
+		"change on another run": {func(rs []*evidence.DriftRecord) { rs[0].PlanChanged = &evidence.DriftPlanChange{From: "", To: "1.0.0"} }, false, "the ledger none"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rep := &Report{}
+			for i, r := range records {
+				d := *r
+				if r.PlanChanged != nil {
+					c := *r.PlanChanged
+					d.PlanChanged = &c
+				}
+				rep.Runs = append(rep.Runs, RunResult{RunID: run(fmt.Sprint(i + 1)), Report: &evidence.Report{Manifest: &evidence.Manifest{RunID: run(fmt.Sprint(i + 1)), Drift: &d}}})
+			}
+			rs := []*evidence.DriftRecord{rep.Runs[0].Report.Manifest.Drift, rep.Runs[1].Report.Manifest.Drift}
+			tc.mutate(rs)
+			checkDriftRecords(rep, l)
+			c := rep.Checks[0]
+			if c.ID != "P13" || c.OK != tc.ok || !strings.Contains(c.Detail, tc.detail) {
 				t.Errorf("P13 %+v", c)
 			}
 		})
