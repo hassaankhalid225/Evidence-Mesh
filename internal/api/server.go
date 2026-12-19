@@ -107,6 +107,19 @@ type Options struct {
 	// (Authorization: Bearer ema_…) needs neither OIDC nor a roles file. Expiry is checked on
 	// every request against Now.
 	AuditorGrantsFile string
+	// AlertRoutesFile, when set, is the alert routes file (YAML, the one `emctl alerts --routes` and
+	// `emctl schedule --routes` read) that GET/POST/PUT/DELETE /api/v1/alerts/routes manage
+	// (ADR-0023). Unset: those routes answer 404 not-configured.
+	AlertRoutesFile string
+	// AlertAllowLoopback lets a route written through the API name a webhook on a loopback address
+	// or localhost, over http or https, and lets the test-send connect to loopback for a URL
+	// written that way (tests and local demos). It is the only exception to the destination rule
+	// (ADR-0023 §5a): otherwise a route must be https, may not name a non-public address, and a
+	// test-send connects only to public addresses, checked on the resolved address when it
+	// connects (alert.Destinations).
+	AlertAllowLoopback bool
+	// alertLookup resolves webhook host names for test-sends (tests only; nil: the system resolver).
+	alertLookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	// TrustedProxies are the reverse proxies whose X-Forwarded-For is believed when counting
 	// sign-in starts per client (loginlimit.go). Only those limits use it: the audit log still
 	// records the TCP peer (ADR-0021). Empty: the peer is the client.
@@ -139,7 +152,7 @@ type Options struct {
 	PackJobs PackJobLimits
 }
 
-// Server is the read-only HTTP API over one run store, or over several organisations' run stores
+// Server is the HTTP API over one run store, or over several organisations' run stores
 // (NewMulti, ADR-0018). It is safe for concurrent use.
 //
 // The Server itself is the front: security headers, the Host check, the web app's files, the
@@ -196,7 +209,7 @@ func New(storeDir string, opts Options) (*Server, error) {
 	}
 	org := OrgOptions{ID: orgs.DefaultID, Store: storeDir, TrustedKeysPEM: opts.TrustedKeysPEM, TSARootsPEM: opts.TSARootsPEM,
 		KeyHistory: opts.KeyHistory, WatchDir: opts.WatchDir, APITokensFile: opts.APITokensFile, RolesFile: opts.RolesFile,
-		AuditorGrantsFile: opts.AuditorGrantsFile, AuditLog: opts.AuditLog}
+		AuditorGrantsFile: opts.AuditorGrantsFile, AlertRoutesFile: opts.AlertRoutesFile, AuditLog: opts.AuditLog}
 	return build([]OrgOptions{org}, opts, false)
 }
 
@@ -254,6 +267,9 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 		if err != nil {
 			s.releaseJobs()
 			return nil, err
+		}
+		if s.auth != nil {
+			o.origins = s.auth.origins
 		}
 		o.runner = s.runner
 		// A server with a pack signing key takes the store's jobs directory now when it exists, so
@@ -319,8 +335,8 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 				continue // served by the front, with no organisation
 			}
 			h, perm, runScoped := rt.Handler, rt.Perm, grantRoutes[rt.Pattern]
-			pattern, action, closed := rt.Pattern, rt.Action, failClosed(rt.Method, rt.Pattern)
-			write := rt.Method != http.MethodGet && rt.Method != http.MethodHead
+			pattern, action, closed, write := rt.Pattern, rt.Action, failClosed(rt.Method, rt.Pattern), isWrite(rt.Method)
+			durable := durableIdem[rt.Method+" "+rt.Pattern]
 			// The one place permissions are enforced (ADR-0013): every route goes through authorize
 			// before its handler runs. The audit record learns the route first, so a refusal is
 			// recorded with it (ADR-0021).
@@ -331,10 +347,9 @@ func build(list []OrgOptions, opts Options, multi bool) (*Server, error) {
 					return
 				}
 				if write {
-					if p := s.checkWriteOrigin(r); p != nil {
-						writeProblem(w, p)
-						return
-					}
+					// CSRF, the fail-closed audit entry, the body limit and idempotency (ADR-0023).
+					o.serveWrite(w, r, h, durable)
+					return
 				}
 				if closed {
 					if p := o.auditBefore(r); p != nil {
@@ -377,7 +392,7 @@ func (s *Server) routeTable(o *orgServer) []route {
 		{http.MethodGet, "/api/v1/gaps", authz.Read, o.handleGaps, "gaps.list"},
 		{http.MethodGet, "/api/v1/packs/preview", authz.Read, o.handlePackPreview, "packs.preview"},
 		// Server-side pack generation (ADR-0024): "Generate packs" in the PRD §9.11 matrix. The
-		// create and cancel are fail-closed writes (ADR-0021) with an Origin check for sessions.
+		// create and cancel are fail-closed writes (ADR-0021) under the write rules of ADR-0023.
 		{http.MethodPost, "/api/v1/packs/jobs", authz.PackGenerate, o.handleCreatePackJob, "packs.job-create"},
 		{http.MethodGet, "/api/v1/packs/jobs/{jobId}", authz.PackGenerate, o.handlePackJob, "packs.job-read"},
 		{http.MethodDelete, "/api/v1/packs/jobs/{jobId}", authz.PackGenerate, o.handleCancelPackJob, "packs.job-cancel"},
@@ -389,6 +404,10 @@ func (s *Server) routeTable(o *orgServer) []route {
 		// The fixture registry lists names, versions and hashes of the fixture sets runs used:
 		// part of what a reader of the results already sees in each run's manifest.
 		{http.MethodGet, "/api/v1/fixtures", authz.Read, o.handleFixtures, "fixtures.list"},
+		{http.MethodGet, "/api/v1/fixtures/{name}/{version}", authz.Read, o.handleFixture, "fixture.read"},
+		// Registering a fixture set version (FR-FIX-04): "Request custom scenarios" (ADR-0013 §7b,
+		// ADR-0023 §7). Append-only: a registered version is never changed or removed.
+		{http.MethodPost, "/api/v1/fixtures", authz.ScenariosRequest, o.handleRegisterFixture, "fixture.register"},
 		{http.MethodGet, "/api/v1/changes", authz.Read, o.handleChanges, "changes.list"},
 		{http.MethodGet, "/api/v1/feed.atom", authz.FeedRead, o.handleFeed, "feed.atom"},
 		{http.MethodGet, "/api/v1/feed.json", authz.FeedRead, o.handleJSONFeed, "feed.json"},
@@ -402,6 +421,19 @@ func (s *Server) routeTable(o *orgServer) []route {
 		// The alert delivery history names the configured destinations and how they answer:
 		// subscription management (ADR-0013 §1, "Manage subscriptions"), not a test result.
 		{http.MethodGet, "/api/v1/alerts/deliveries", authz.AlertsAdmin, o.handleAlertDeliveries, "alerts.deliveries-list"},
+		// Alert routes (F-WEB-05): subscription management, the same row (ADR-0023 §7).
+		{http.MethodGet, "/api/v1/alerts/routes", authz.AlertsAdmin, o.handleAlertRoutes, "alerts.routes-list"},
+		{http.MethodPost, "/api/v1/alerts/routes", authz.AlertsAdmin, o.handleCreateAlertRoute, "alerts.route-create"},
+		{http.MethodGet, "/api/v1/alerts/routes/{name}", authz.AlertsAdmin, o.handleAlertRoute, "alerts.route-read"},
+		{http.MethodPut, "/api/v1/alerts/routes/{name}", authz.AlertsAdmin, o.handleUpdateAlertRoute, "alerts.route-update"},
+		{http.MethodDelete, "/api/v1/alerts/routes/{name}", authz.AlertsAdmin, o.handleDeleteAlertRoute, "alerts.route-delete"},
+		{http.MethodPost, "/api/v1/alerts/routes/{name}/test", authz.AlertsAdmin, o.handleTestAlertRoute, "alerts.route-test"},
+		// External Auditor grants (F-ADM-08): "Grant External Auditor access" (ADR-0023 §7).
+		{http.MethodGet, "/api/v1/grants", authz.AuditorsGrant, o.handleGrants, "grants.list"},
+		{http.MethodPost, "/api/v1/grants", authz.AuditorsGrant, o.handleCreateGrant, "grant.create"},
+		{http.MethodPost, "/api/v1/grants/{name}/revoke", authz.AuditorsGrant, o.handleRevokeGrant, "grant.revoke"},
+		// The roles file, read-only (F-WEB-06): "Manage users, SSO, API keys" (ADR-0023 §7).
+		{http.MethodGet, "/api/v1/admin/roles", authz.UsersAdmin, o.handleRoles, "roles.read"},
 		// The tamper-evident audit log of this organisation (ADR-0021): "View/export audit log" in
 		// the PRD §9.11 matrix. Both routes are fail-closed: each view is itself recorded before
 		// it is served (F-ADM-08).
@@ -589,6 +621,27 @@ func writeJSON(w http.ResponseWriter, v any) *Problem {
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(append(b, '\n'))
 	return nil
+}
+
+// writeJSONStatus writes v as compact JSON with status (201 Created for a new resource).
+func writeJSONStatus(w http.ResponseWriter, status int, v any) *Problem {
+	b, err := jsonLine(v)
+	if err != nil {
+		return internalError()
+	}
+	w.Header().Set("Content-Type", mediaJSON)
+	w.WriteHeader(status)
+	_, _ = w.Write(b)
+	return nil
+}
+
+// jsonLine is v's compact JSON and a newline, as writeJSON sends it.
+func jsonLine(v any) ([]byte, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
 }
 
 // acquire takes a verification slot, or gives up when the client goes away.

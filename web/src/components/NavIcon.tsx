@@ -14,6 +14,8 @@ import {
   ReportIcon,
   RunsIcon,
   SettingsIcon,
+  ShieldIcon,
+  UserCheckIcon,
 } from "./icons";
 
 const icons: Record<NavIconName, (p: { className?: string }) => JSX.Element> = {
@@ -29,6 +31,8 @@ const icons: Record<NavIconName, (p: { className?: string }) => JSX.Element> = {
   alerts: BellIcon,
   help: HelpIcon,
   audit: LockIcon,
+  admin: ShieldIcon,
+  grants: UserCheckIcon,
   settings: SettingsIcon,
 };
 

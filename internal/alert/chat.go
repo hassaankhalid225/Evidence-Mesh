@@ -51,7 +51,8 @@ type Chat struct {
 }
 
 // NewChat validates the format and the endpoint (https, or plain http to a loopback host). client
-// may be nil (a 10-second timeout is used). Redirects are not followed.
+// may be nil: Destinations{}.Client(), public addresses only (destination.go). Redirects are not
+// followed.
 func NewChat(format, endpoint string, client *http.Client) (*Chat, error) {
 	var interval time.Duration
 	switch format {

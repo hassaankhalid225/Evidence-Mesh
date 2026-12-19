@@ -42,6 +42,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hassaankhalid225/evidence-mesh/internal/filelock"
 )
 
 // TokenPrefix starts every grant token, so a leaked one is easy to recognise.
@@ -363,13 +365,18 @@ func Add(path string, req Request) (Grant, string, error) {
 	if err := g.check(); err != nil {
 		return Grant{}, "", fmt.Errorf("grant: %w", err)
 	}
+	unlock, err := lockFile(path)
+	if err != nil {
+		return Grant{}, "", err
+	}
+	defer unlock()
 	grants, err := ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Grant{}, "", err
 	}
 	for _, e := range grants {
 		if e.Name == g.Name {
-			return Grant{}, "", fmt.Errorf("grant: a grant named %q already exists (names are kept after revocation); choose another name", g.Name)
+			return Grant{}, "", fmt.Errorf("%w: a grant named %q already exists (names are kept after revocation); choose another name", ErrExists, g.Name)
 		}
 	}
 	if err := writeAtomic(path, Marshal(append(grants, g))); err != nil {
@@ -381,6 +388,11 @@ func Add(path string, req Request) (Grant, string, error) {
 // Revoke records now as the revocation time of the grant named name. It is an error if there
 // is no such grant or it is already revoked.
 func Revoke(path, name string, now time.Time) (Grant, error) {
+	unlock, err := lockFile(path)
+	if err != nil {
+		return Grant{}, err
+	}
+	defer unlock()
 	grants, err := ReadFile(path)
 	if err != nil {
 		return Grant{}, err
@@ -390,7 +402,7 @@ func Revoke(path, name string, now time.Time) (Grant, error) {
 			continue
 		}
 		if g.Revoked != "" {
-			return Grant{}, fmt.Errorf("grant: %q was already revoked at %s", name, g.Revoked)
+			return Grant{}, fmt.Errorf("%w: %q was already revoked at %s", ErrAlreadyRevoked, name, g.Revoked)
 		}
 		rv := now.UTC()
 		if c, _ := time.Parse(time.RFC3339, g.Created); rv.Before(c) {
@@ -402,7 +414,19 @@ func Revoke(path, name string, now time.Time) (Grant, error) {
 		}
 		return grants[i], nil
 	}
-	return Grant{}, fmt.Errorf("grant: no grant named %q in %s", name, path)
+	return Grant{}, fmt.Errorf("%w: no grant named %q in %s", ErrNoSuchGrant, name, path)
+}
+
+// lockFile takes the exclusive lock <path>.lock (internal/filelock, ADR-0014) so that two writers
+// (emctl grants and the HTTP API, ADR-0023) never lose each other's change: each read-modify-write
+// of the grants file happens under it. Readers need no lock: the file is replaced atomically. On a
+// platform without a file lock, writing is refused (filelock.ErrUnsupported).
+func lockFile(path string) (func(), error) {
+	l, err := filelock.Acquire(path + ".lock")
+	if err != nil {
+		return nil, fmt.Errorf("grant: %w", err)
+	}
+	return func() { _ = l.Release() }, nil
 }
 
 // writeAtomic replaces path with b (mode 0600) via a temporary file in the same directory.
@@ -433,6 +457,13 @@ func writeAtomic(path string, b []byte) error {
 	}
 	return nil
 }
+
+// Errors of Add and Revoke, for callers that answer differently to each (the HTTP API, ADR-0023).
+var (
+	ErrExists         = errors.New("grant: name taken")
+	ErrAlreadyRevoked = errors.New("grant: already revoked")
+	ErrNoSuchGrant    = errors.New("grant: no such grant")
+)
 
 // Errors of LookupToken. ErrExpired and ErrRevoked wrap ErrUnknown, so code that only checks
 // ErrUnknown still treats them as invalid tokens.

@@ -28,8 +28,12 @@
 #    identity provider is emtestidp, a test IdP built from internal/samlsp/samltest/emtestidp
 #    (never a release binary), on http://localhost while emserver is on http://127.0.0.1, so the
 #    IdP's form POST to the ACS is cross-site as in production; the SP key and certificate are made
-#    with openssl for this run only. Runs the Playwright tests in web/e2e against them. The
-#    servers are always stopped (trap).
+#    with openssl for this run only. A sixth emserver manages alert routes (ADR-0023, F-WEB-05):
+#    an API token with read and alerts:admin, a routes file, plain-http webhooks to loopback
+#    allowed (--alert-allow-loopback-webhooks, the one exception to the public-destinations
+#    rule), an audit log file, and a local webhook receiver that checks each delivery's HMAC
+#    signature. Runs the Playwright tests in web/e2e against them. The servers are always stopped
+#    (trap).
 #
 # Run timestamps are the wall clock of the machine (only the scheduler clock is fixed), so the
 # tests read dates and run IDs from the API instead of hard-coding them.
@@ -239,6 +243,45 @@ SAML_URL=$(wait_for_line "$WORK/emserver-saml.log" 'addr=http://127\.0\.0\.1:[0-
 grep -q 'SAML sign-in enabled' "$WORK/emserver-saml.log" || { echo "emserver did not enable SAML" >&2; exit 1; }
 echo "SAML emserver at $SAML_URL, test IdP at $SAML_IDP_URL"
 
+echo "== admin emserver (ADR-0023): alert routes managed in the app, a signed test alert to a local receiver"
+ADMIN=$WORK/admin
+mkdir -p "$ADMIN"
+cp -R "$S" "$ADMIN/store" # the test alert's delivery history goes into this copy only
+ADMIN_TOKEN=$("$EMCTL" tokens new --name e2e-admin --file "$ADMIN/tokens.jsonl" --scope read --scope alerts:admin 2>/dev/null)
+# A random signing secret for this run only, in the environment variable the route names.
+EVIDENCEMESH_ALERT_E2E_SECRET=$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')
+export EVIDENCEMESH_ALERT_E2E_SECRET
+# The receiver accepts POST /hook, checks X-EvidenceMesh-Signature (HMAC-SHA256 over
+# "<timestamp>.<raw body>", ALERTS.md) and lists what it received at GET /received.
+node -e '
+const http = require("http"), crypto = require("crypto");
+const secret = process.env.EVIDENCEMESH_ALERT_E2E_SECRET, got = [];
+http.createServer((req, res) => {
+  if (req.method === "GET" && req.url === "/received") {
+    res.writeHead(200, {"Content-Type": "application/json"}); res.end(JSON.stringify(got)); return;
+  }
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    const body = Buffer.concat(chunks), ts = req.headers["x-evidencemesh-timestamp"] || "";
+    const want = "v1=" + crypto.createHmac("sha256", secret).update(ts + ".").update(body).digest("hex");
+    const sig = String(req.headers["x-evidencemesh-signature"] || "");
+    const verified = sig.length === want.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want));
+    let kind = "";
+    try { kind = JSON.parse(body.toString("utf8")).kind || ""; } catch {}
+    got.push({path: req.url, verified, kind, alertId: req.headers["x-evidencemesh-alert-id"] || ""});
+    res.writeHead(verified ? 204 : 401); res.end();
+  });
+}).listen(0, "127.0.0.1", function () { console.log("receiver listening on port " + this.address().port); });
+' >"$ADMIN/receiver.log" 2>&1 &
+PIDS+=($!)
+RECEIVER_PORT=$(wait_for_line "$ADMIN/receiver.log" 'port [0-9]+' | cut -d' ' -f2)
+"$WORK/bin/emserver" --store "$ADMIN/store" --api-tokens "$ADMIN/tokens.jsonl" --alert-routes "$ADMIN/alert-routes.yaml" \
+  --alert-allow-loopback-webhooks --audit-log "$ADMIN/audit.jsonl" --addr 127.0.0.1:0 >"$WORK/emserver-admin.log" 2>&1 &
+PIDS+=($!)
+ADMIN_URL=$(wait_for_line "$WORK/emserver-admin.log" 'addr=http://127\.0\.0\.1:[0-9]+' | cut -d= -f2)
+echo "admin emserver at $ADMIN_URL (receiver on port $RECEIVER_PORT)"
+
 echo "== Playwright tests"
 (
   cd web
@@ -246,6 +289,9 @@ echo "== Playwright tests"
     EM_E2E_AUDITOR_URL=$AUDITOR_URL EM_E2E_AUDITOR_TOKEN=$AUDITOR_TOKEN EM_E2E_AUDITOR_RUN=${E2E_RUNS[0]} \
     EM_E2E_AUDITOR_OTHER_RUN=${E2E_RUNS[1]} EM_E2E_AUDIT_TOKEN=$AUDIT_TOKEN EM_E2E_ORGS_URL=$ORGS_URL EM_E2E_ALPHA_TOKEN=$ALPHA_TOKEN \
     EM_E2E_BETA_TOKEN=$BETA_TOKEN EM_E2E_BETA_STORE=$BETA EM_E2E_GEN_URL=$GEN_URL EM_E2E_GEN_TOKEN=$GEN_TOKEN \
-    EM_E2E_SAML_URL=$SAML_URL EM_E2E_SAML_IDP_URL=$SAML_IDP_URL npx playwright test --trace off "${PW_ARGS[@]}"
+    EM_E2E_SAML_URL=$SAML_URL EM_E2E_SAML_IDP_URL=$SAML_IDP_URL \
+    EM_E2E_ADMIN_URL=$ADMIN_URL EM_E2E_ADMIN_TOKEN=$ADMIN_TOKEN \
+    EM_E2E_RECEIVER_URL=http://127.0.0.1:$RECEIVER_PORT EM_E2E_ADMIN_AUDIT_LOG=$ADMIN/audit.jsonl \
+    npx playwright test --trace off "${PW_ARGS[@]}"
 )
 echo "E2E OK"

@@ -57,9 +57,11 @@ import (
 // kept; a result over MaxBytes fails the job (pack-too-large); results and records are deleted
 // Retention after the job finished.
 //
-// Idempotency. A create may carry an Idempotency-Key header (idempotency.go; to be unified with
-// ADR-0023's helper). The same key from the same caller with the same request returns the same
-// job (202 again); with a different request it is 422.
+// Idempotency. A create may carry an Idempotency-Key header, parsed and scoped to the caller by the
+// write API (write.go, ADR-0023 §3). The job record is the key's stored result (durableIdem): the
+// same key from the same caller with the same request returns the same job (202 again, with its
+// current state), for as long as the record is kept, across restarts; with a different request it
+// is 422.
 
 // Job kinds, states and steps.
 const (
@@ -534,13 +536,8 @@ const (
 	ProblemJobFinished = problemBase + "job-finished"
 	// ProblemTooManyJobs: the organisation has as many jobs queued, running or kept as allowed.
 	ProblemTooManyJobs = problemBase + "too-many-jobs"
-	// ProblemIdempotencyKeyReused: the Idempotency-Key was used before by this caller for another
-	// request (draft-ietf-httpapi-idempotency-key-header-09 §2.7: 422).
-	ProblemIdempotencyKeyReused = problemBase + "idempotency-key-reused"
-	// ProblemPreconditionFailed: If-Match does not match the current preview's entity tag.
-	ProblemPreconditionFailed = problemBase + "precondition-failed"
-	// ProblemUnsupportedMediaType: the request body is not application/json.
-	ProblemUnsupportedMediaType = problemBase + "unsupported-media-type"
+	// idempotency-key-reused (422), precondition-failed (412) and unsupported-media-type (415)
+	// are the write API's (write.go, ADR-0023).
 	// ProblemJobInterrupted: a job's error when the server stopped before it finished.
 	ProblemJobInterrupted = problemBase + "job-interrupted"
 	// ProblemJobsUnavailable: this process does not own the store's jobs directory (another
@@ -711,10 +708,6 @@ func (o *orgServer) handleCreatePackJob(w http.ResponseWriter, r *http.Request) 
 	if p != nil {
 		return p
 	}
-	key, p := idempotencyKey(r)
-	if p != nil {
-		return p
-	}
 	fp, err := requestFingerprint(req)
 	if err != nil {
 		return internalError()
@@ -725,10 +718,10 @@ func (o *orgServer) handleCreatePackJob(w http.ResponseWriter, r *http.Request) 
 		actor = PackJobActor{AuthMethod: id.method, Subject: id.subject}
 	}
 	keyHash := ""
-	if key != "" {
-		// The key is scoped to the caller: another caller's key with the same text is another key.
-		sum := sha256.Sum256([]byte(actor.AuthMethod + "\x00" + actor.Subject + "\x00" + key))
-		keyHash = hex.EncodeToString(sum[:])
+	if wc := writeCtxFrom(r); wc != nil {
+		// The key scoped to the caller (idemScope): another caller's key with the same text is
+		// another key. Only this hash is stored, never the key.
+		keyHash = wc.idemKey
 	}
 
 	o.jobs.mu.Lock()
@@ -752,10 +745,10 @@ func (o *orgServer) handleCreatePackJob(w http.ResponseWriter, r *http.Request) 
 				continue
 			}
 			if recs[i].Extra.RequestSHA256 != fp {
-				return newProblem(http.StatusUnprocessableEntity, ProblemIdempotencyKeyReused,
-					"this Idempotency-Key was already used for a different request; use a new key for a new request")
+				return errIdemReused()
 			}
 			o.log.Info("pack job create replayed (same Idempotency-Key and request)", "job", recs[i].Job.JobID)
+			w.Header().Set(headerIdempotentReplayed, "true")
 			return o.writeJobAccepted(w, r, &recs[i])
 		}
 	}
@@ -784,8 +777,15 @@ func (o *orgServer) handleCreatePackJob(w http.ResponseWriter, r *http.Request) 
 		if len(sel.Runs) == 0 {
 			return newProblem(http.StatusConflict, ProblemPackNotVerified, "there are no runs in the selected period and streams: there is nothing to pack")
 		}
-		if p := o.checkIfMatch(r, snap, sel, req.Streams != nil); p != nil {
-			return p
+		if len(r.Header.Values("If-Match")) > 0 {
+			etag, err := o.previewETag(snap, sel, req.Streams != nil)
+			if err != nil {
+				return internalError()
+			}
+			if !ifMatchHolds(r, etag) {
+				return newProblem(http.StatusPreconditionFailed, ProblemPreconditionFailed,
+					"the preview has changed since the ETag in If-Match was issued (the ledger moved); look at the preview again and generate from it")
+			}
 		}
 		if _, p := o.packSigning(opts); p != nil {
 			return p
@@ -853,33 +853,20 @@ func (o *orgServer) writeJobAccepted(w http.ResponseWriter, r *http.Request, rec
 	return nil
 }
 
-// checkIfMatch compares an If-Match header with the entity tag the preview of the same selection
-// has now (RFC 9110 §13.1.1: strong comparison; "*" matches any current representation). A
-// mismatch is 412: the ledger moved since the person looked at the preview they approved.
-func (o *orgServer) checkIfMatch(r *http.Request, snap *snapshot, sel *bundle.Selection, requested bool) *Problem {
-	vals := r.Header.Values("If-Match")
-	if len(vals) == 0 {
-		return nil
-	}
+// previewETag is the entity tag the preview of the same selection has now: what an If-Match on a
+// period-pack create is compared with (ifMatchHolds; RFC 9110 §13.1.1). A mismatch is 412: the
+// ledger moved since the person looked at the preview they approved. If-Match is optional here
+// (a create, not an edit); the web app always sends it.
+func (o *orgServer) previewETag(snap *snapshot, sel *bundle.Selection, requested bool) (string, error) {
 	all, err := bundle.Select(snap.ledger, sel.From, sel.To, nil)
 	if err != nil {
-		return internalError()
+		return "", err
 	}
 	b, err := json.Marshal(o.packPreview(snap, sel, all.Streams, requested))
 	if err != nil {
-		return internalError()
+		return "", err
 	}
-	etag := etagOf(append(b, '\n'))
-	for _, line := range vals {
-		for _, t := range strings.Split(line, ",") {
-			t = strings.TrimSpace(t)
-			if t == "*" || t == etag { // weak tags never match (strong comparison)
-				return nil
-			}
-		}
-	}
-	return newProblem(http.StatusPreconditionFailed, ProblemPreconditionFailed,
-		"the preview has changed since the ETag in If-Match was issued (the ledger moved); look at the preview again and generate from it")
+	return etagOf(append(b, '\n')), nil
 }
 
 // jobFromPath loads the job the path names, or a problem.

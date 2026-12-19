@@ -42,6 +42,8 @@ type OrgOptions struct {
 	APITokensFile     string
 	RolesFile         string
 	AuditorGrantsFile string
+	// AlertRoutesFile is the organisation's alert routes file (ADR-0023), edited through the API.
+	AlertRoutesFile string
 	// AuditLog is the organisation's audit log (ADR-0021); its organisation must be ID. Nil: an
 	// in-memory log.
 	AuditLog *auditlog.Log
@@ -57,7 +59,7 @@ type OrgOptions struct {
 // file that names the person.
 func NewMulti(list []OrgOptions, opts Options) (*Server, error) {
 	if len(opts.TrustedKeysPEM) > 0 || len(opts.TSARootsPEM) > 0 || opts.KeyHistory != nil || opts.WatchDir != "" ||
-		opts.APITokensFile != "" || opts.RolesFile != "" || opts.AuditorGrantsFile != "" {
+		opts.APITokensFile != "" || opts.RolesFile != "" || opts.AuditorGrantsFile != "" || opts.AlertRoutesFile != "" {
 		return nil, errors.New("api: with several organisations, trust material, the watch directory and credential files are set per organisation (OrgOptions), not in Options")
 	}
 	if opts.VendorFeed {
@@ -82,9 +84,11 @@ type orgServer struct {
 	verify   chan struct{} // semaphore for pack verification, shared by every organisation
 	creds    orgCreds
 	mux      *http.ServeMux
-	audit    *auditlog.Log // this organisation's audit log, and no other's (ADR-0021)
-	jobs     *orgJobs      // this organisation's pack jobs, in its own store (ADR-0024)
-	runner   *jobRunner    // the server's worker pool
+	audit    *auditlog.Log   // this organisation's audit log, and no other's (ADR-0021)
+	idem     *idemStore      // this organisation's idempotency keys (ADR-0023 §3)
+	origins  map[string]bool // the server's own origins, for the CSRF check (nil: no sign-in)
+	jobs     *orgJobs        // this organisation's pack jobs, in its own store (ADR-0024)
+	runner   *jobRunner      // the server's worker pool
 
 	mu    sync.Mutex
 	cache *snapshot // last verified ledger, keyed by the SHA-256 of the file bytes
@@ -114,8 +118,9 @@ func newOrgServer(oo OrgOptions, opts Options, multi, authOn bool, verify chan s
 	}
 	opts.TrustedKeysPEM, opts.TSARootsPEM, opts.KeyHistory, opts.WatchDir = oo.TrustedKeysPEM, oo.TSARootsPEM, oo.KeyHistory, oo.WatchDir
 	opts.APITokensFile, opts.RolesFile, opts.AuditorGrantsFile = oo.APITokensFile, oo.RolesFile, oo.AuditorGrantsFile
+	opts.AlertRoutesFile = oo.AlertRoutesFile
 	o := &orgServer{id: oo.ID, name: oo.Name, multi: multi, authOn: authOn, store: bundle.Store{Root: filepath.Clean(oo.Store)},
-		opts: opts, log: opts.Logger, verify: verify, audit: oo.AuditLog,
+		opts: opts, log: opts.Logger, verify: verify, audit: oo.AuditLog, idem: newIdemStore(),
 		jobs: &orgJobs{dir: filepath.Join(filepath.Clean(oo.Store), DirStoreJobs)}}
 	if o.audit == nil {
 		o.audit = memoryAuditLog(oo.ID)
@@ -182,7 +187,8 @@ func checkOrgs(list []OrgOptions, opts Options) error {
 		ids[o.ID], names[o.Name] = true, o.Name != ""
 		credentials = credentials || o.APITokensFile != "" || o.AuditorGrantsFile != "" || (o.RolesFile != "" && (opts.OIDC != nil || opts.SAML != nil))
 		paths = append(paths, orgs.Organisation{ID: o.ID, Store: filepath.Clean(o.Store), WatchDir: cleanOrEmpty(o.WatchDir),
-			APITokens: cleanOrEmpty(o.APITokensFile), Roles: cleanOrEmpty(o.RolesFile), AuditorGrants: cleanOrEmpty(o.AuditorGrantsFile)})
+			APITokens: cleanOrEmpty(o.APITokensFile), Roles: cleanOrEmpty(o.RolesFile), AuditorGrants: cleanOrEmpty(o.AuditorGrantsFile),
+			AlertRoutes: cleanOrEmpty(o.AlertRoutesFile)})
 	}
 	if !credentials {
 		return errors.New("api: several organisations need authentication (OIDC or SAML with roles files, API tokens or auditor grants): the organisation is taken from the credential")
@@ -190,7 +196,7 @@ func checkOrgs(list []OrgOptions, opts Options) error {
 	// The same lexical and on-disk distinctness the organisations file gets (orgs.Parse, orgs.Check).
 	owner := map[string]string{}
 	for _, o := range paths {
-		for _, p := range []string{o.Store, o.WatchDir, o.APITokens, o.Roles, o.AuditorGrants} {
+		for _, p := range []string{o.Store, o.WatchDir, o.APITokens, o.Roles, o.AuditorGrants, o.AlertRoutes} {
 			if p == "" {
 				continue
 			}

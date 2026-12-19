@@ -1,8 +1,9 @@
 // Typed client for the EvidenceMesh API v1 (internal/api/openapi.yaml).
 // Same-origin, relative URLs only. No credentials, no caching of responses beyond TanStack Query's
 // in-memory cache. Errors are RFC 9457 problem documents and are surfaced as ApiError. The only
-// writes are the pack jobs (ADR-0024): POST to create, DELETE to cancel; the browser sends the
-// session cookie and its Origin with them.
+// writes are the pack jobs (ADR-0024: POST to create, DELETE to cancel) and the administration
+// settings (ADR-0023); every write sends the session's CSRF token (from GET /api/v1/me), and the
+// browser sends the session cookie and its Origin with it.
 import type { components, operations } from "./schema";
 
 export type Schemas = components["schemas"];
@@ -61,6 +62,17 @@ export type RawRequest = Schemas["RawRequest"];
 export type RunDrift = Schemas["RunDrift"];
 /** The publisher key history and the server's check of it (GET /api/v1/keys/history). */
 export type KeyHistory = Schemas["KeyHistory"];
+/** Administration (ADR-0023). Secrets are write-only: a route shows a webhook URL's fingerprint only. */
+export type AlertRoute = Schemas["AlertRoute"];
+export type AlertRouteList = Schemas["AlertRouteList"];
+export type AlertRouteInput = Schemas["AlertRouteInput"];
+export type AlertRouteMatch = Schemas["AlertRouteMatch"];
+export type AlertTestResult = Schemas["AlertTestResult"];
+export type AuditorGrant = Schemas["AuditorGrant"];
+export type AuditorGrantList = Schemas["AuditorGrantList"];
+export type AuditorGrantInput = Schemas["AuditorGrantInput"];
+export type AuditorGrantCreated = Schemas["AuditorGrantCreated"];
+export type RolesView = Schemas["RolesView"];
 /** A server-side pack generation job (ADR-0024) and what creates one. */
 export type PackJob = Schemas["PackJob"];
 export type PackJobRequest = Schemas["PackJobRequest"];
@@ -122,7 +134,7 @@ export class ApiError extends Error {
   readonly path: string;
   /** The server's request ID (X-Request-Id response header), when it sent one: quote it to the operator. */
   readonly requestId: string | null;
-  /** The request method. */
+  /** The request method (GET for every read). */
   readonly method: string;
 
   constructor(
@@ -181,11 +193,46 @@ function requestIdOf(res: Response): string | null {
   return printableId(res.headers.get("X-Request-Id"));
 }
 
+/** Reads a failed response's problem document (if any) and returns the ApiError to throw. */
+async function errorOf(res: Response, url: string, method: string): Promise<ApiError> {
+  const contentType = res.headers.get("Content-Type") ?? "";
+  let problem: ProblemDetails | null = null;
+  if (contentType.includes("application/problem+json") || contentType.includes("application/json")) {
+    try {
+      const body: unknown = await res.json();
+      if (isProblem(body)) problem = body;
+    } catch {
+      // not a problem document; reported with the status only
+    }
+  }
+  // The header first; a problem document repeats it as requestId (kept when a proxy drops headers).
+  const id = requestIdOf(res) ?? printableId(problem?.requestId);
+  return new ApiError(problem?.detail ?? `HTTP ${res.status}`, res.status, problem, url, id, method);
+}
+
 /** What request() sends besides the method and URL. */
 interface RequestOptions {
   body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal | undefined;
+}
+
+// --- Writes (ADR-0023) ---------------------------------------------------------------------------
+
+/**
+ * The session's CSRF token, from the last GET /api/v1/me (only a signed-in person has one; API
+ * tokens and servers without authentication need none). Kept in memory only.
+ */
+let csrfToken: string | null = null;
+
+/** Remembers the CSRF token of the /me answer (called by api.me). */
+export function rememberCsrf(me: Me): void {
+  csrfToken = me.method === "session" ? (me.csrfToken ?? null) : null;
+}
+
+/** The headers every write carries besides its own: the session's CSRF token, when there is one. */
+function writeHeaders(): Record<string, string> {
+  return csrfToken ? { "X-CSRF-Token": csrfToken } : {};
 }
 
 /** A JSON answer with its entity tag (the ETag header), when the server sent one. */
@@ -200,7 +247,11 @@ export interface Tagged<T> {
  */
 async function request<T>(method: "GET" | "POST" | "DELETE", url: string, opts: RequestOptions = {}): Promise<Tagged<T>> {
   let res: Response;
-  const headers: Record<string, string> = { Accept: "application/json, application/problem+json", ...opts.headers };
+  const headers: Record<string, string> = {
+    Accept: "application/json, application/problem+json",
+    ...(method === "GET" ? {} : writeHeaders()),
+    ...opts.headers,
+  };
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
   try {
     res = await fetch(url, {
@@ -218,20 +269,7 @@ async function request<T>(method: "GET" | "POST" | "DELETE", url: string, opts: 
   }
   const contentType = res.headers.get("Content-Type") ?? "";
   const requestId = requestIdOf(res);
-  if (!res.ok) {
-    let problem: ProblemDetails | null = null;
-    if (contentType.includes("application/problem+json") || contentType.includes("application/json")) {
-      try {
-        const body: unknown = await res.json();
-        if (isProblem(body)) problem = body;
-      } catch {
-        // not a problem document; reported with the status only
-      }
-    }
-    // The header first; a problem document repeats it as requestId (kept when a proxy drops headers).
-    const id = requestId ?? printableId(problem?.requestId);
-    throw new ApiError(problem?.detail ?? `HTTP ${res.status}`, res.status, problem, url, id, method);
-  }
+  if (!res.ok) throw await errorOf(res, url, method);
   if (!contentType.includes("application/json")) {
     throw new ApiError(`Unexpected response type "${contentType}".`, res.status, null, url, requestId, method);
   }
@@ -255,7 +293,11 @@ export interface CreatePackJobOptions {
   ifMatch?: string | null;
 }
 
-/** A key for Idempotency-Key: printable ASCII without quotes or backslashes, so no escaping is needed. */
+/**
+ * A new Idempotency-Key: printable ASCII without quotes or backslashes, so no escaping is needed.
+ * Each write gets its own; a network-level resend of the same request carries the same key, and
+ * the pages disable a button while its write runs.
+ */
 export function newIdempotencyKey(): string {
   const c = typeof crypto !== "undefined" ? crypto : undefined;
   if (c?.randomUUID) return c.randomUUID();
@@ -264,9 +306,82 @@ export function newIdempotencyKey(): string {
   return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 }
 
+export interface WriteResult<T> {
+  status: number;
+  /** The response body; undefined for 204 No Content. */
+  data: T | undefined;
+  /** The ETag header (a resource version for If-Match), when sent. */
+  etag: string | null;
+}
+
+/**
+ * Sends one write. JSON body, the session's CSRF token, an Idempotency-Key (quoted, an RFC 9651
+ * String) and If-Match when given. Throws ApiError for anything but a 2xx answer.
+ */
+export async function sendJSON<T>(
+  method: "POST" | "PUT" | "DELETE",
+  url: string,
+  body?: unknown,
+  opts: { ifMatch?: string; idempotencyKey?: string } = {},
+): Promise<WriteResult<T>> {
+  const headers: Record<string, string> = {
+    Accept: "application/json, application/problem+json",
+    "Idempotency-Key": `"${opts.idempotencyKey ?? newIdempotencyKey()}"`,
+    ...writeHeaders(),
+  };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (opts.ifMatch) headers["If-Match"] = opts.ifMatch;
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method,
+      headers,
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+  } catch {
+    throw new ApiError("The API could not be reached.", 0, null, url, null, method);
+  }
+  if (!res.ok) throw await errorOf(res, url, method);
+  const etag = res.headers.get("ETag");
+  if (res.status === 204) return { status: 204, data: undefined, etag };
+  const contentType = res.headers.get("Content-Type") ?? "";
+  if (!contentType.includes("application/json")) {
+    throw new ApiError(`Unexpected response type "${contentType}".`, res.status, null, url, requestIdOf(res), method);
+  }
+  try {
+    return { status: res.status, data: (await res.json()) as T, etag };
+  } catch {
+    throw new ApiError("The response is not valid JSON.", res.status, null, url, requestIdOf(res), method);
+  }
+}
+
+const seg = (s: string) => encodeURIComponent(s);
+
+/** The administration writes and reads (ADR-0023). */
+export const admin = {
+  alertRoutes: (signal?: AbortSignal) => getJSON<AlertRouteList>(apiUrl("/alerts/routes"), signal),
+  createAlertRoute: (input: AlertRouteInput) => sendJSON<AlertRoute>("POST", apiUrl("/alerts/routes"), input),
+  updateAlertRoute: (name: string, input: AlertRouteInput, etag: string) =>
+    sendJSON<AlertRoute>("PUT", apiUrl(`/alerts/routes/${seg(name)}`), input, { ifMatch: etag }),
+  deleteAlertRoute: (name: string, etag: string) =>
+    sendJSON<never>("DELETE", apiUrl(`/alerts/routes/${seg(name)}`), undefined, { ifMatch: etag }),
+  testAlertRoute: (name: string) => sendJSON<AlertTestResult>("POST", apiUrl(`/alerts/routes/${seg(name)}/test`)),
+  grants: (signal?: AbortSignal) => getJSON<AuditorGrantList>(apiUrl("/grants"), signal),
+  createGrant: (input: AuditorGrantInput) => sendJSON<AuditorGrantCreated>("POST", apiUrl("/grants"), input),
+  revokeGrant: (name: string) => sendJSON<AuditorGrant>("POST", apiUrl(`/grants/${seg(name)}/revoke`)),
+  roles: (signal?: AbortSignal) => getJSON<RolesView>(apiUrl("/admin/roles"), signal),
+};
+
 export const api = {
   health: (signal?: AbortSignal) => getJSON<Health>(apiUrl("/health"), signal),
-  me: (signal?: AbortSignal) => getJSON<Me>(apiUrl("/me"), signal),
+  me: async (signal?: AbortSignal) => {
+    const me = await getJSON<Me>(apiUrl("/me"), signal);
+    rememberCsrf(me);
+    return me;
+  },
   authMethods: (signal?: AbortSignal) => getJSON<AuthMethods>(apiUrl("/auth/methods"), signal),
   streams: (signal?: AbortSignal) => getJSON<StreamList>(apiUrl("/streams"), signal),
   runs: (q: RunsQuery, signal?: AbortSignal) => getJSON<RunList>(apiUrl("/runs", q), signal),

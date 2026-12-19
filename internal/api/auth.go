@@ -77,6 +77,8 @@ type identity struct {
 	name          string
 	tokenName     string
 	expiresAt     time.Time
+	// csrf is a session's CSRF token (ADR-0023 §1), shown by /me and required on every write.
+	csrf string
 	// Authorisation (ADR-0013), filled in by resolvePermissions.
 	scopes  []authz.Permission // token: its scopes
 	role    authz.Role         // session: the role from the roles file ("" when none)
@@ -100,6 +102,10 @@ type session struct {
 	subject, email, name string
 	emailVerified        bool // for email entries of the roles file
 	created, lastSeen    time.Time
+	// csrf is the session's CSRF token (synchronizer token pattern, ADR-0023 §1): random, made by
+	// startSession for every sign-in method, given to the web app by GET /api/v1/me and required
+	// in X-CSRF-Token on every write.
+	csrf string
 	// notAfter, when set, ends the session earlier than the absolute timeout: a SAML
 	// AuthnStatement's SessionNotOnOrAfter (SAML profiles §4.1.4.3).
 	notAfter time.Time
@@ -407,7 +413,15 @@ func (s *Server) lookupSession(cookieValue string) *identity {
 		return nil
 	}
 	ss.lastSeen = now
-	return &identity{org: ss.org, method: "session", subject: ss.subject, email: ss.email, emailVerified: ss.emailVerified, name: ss.name, expiresAt: ss.expiry()}
+	if ss.csrf == "" {
+		// A session stored by a path other than startSession still gets a CSRF token, so that no
+		// sign-in method can leave the web app unable to write (or writing without one).
+		if t, err := newCSRFToken(); err == nil {
+			ss.csrf = t
+		}
+	}
+	return &identity{org: ss.org, method: "session", subject: ss.subject, email: ss.email, emailVerified: ss.emailVerified, name: ss.name,
+		expiresAt: ss.expiry(), csrf: ss.csrf}
 }
 
 func setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) {
@@ -624,11 +638,16 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) *Problem
 }
 
 // startSession stores ss as a new session with a fresh random ID and sets the session cookie.
-// A session cookie this browser already holds is ended first (one browser, one session, and no
-// session fixation). The caller writes the redirect.
+// It also makes the session's CSRF token (ADR-0023 §1), so every sign-in method (OIDC, SAML)
+// gives the web app a token for its writes. A session cookie this browser already holds is ended
+// first (one browser, one session, and no session fixation). The caller writes the redirect.
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, ss *session) *Problem {
 	id, err := oidc.RandomString(32)
 	if err != nil {
+		s.log.Error("sign-in: random", "err", err)
+		return internalError()
+	}
+	if ss.csrf, err = newCSRFToken(); err != nil {
 		s.log.Error("sign-in: random", "err", err)
 		return internalError()
 	}
@@ -659,6 +678,9 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, ss *sessio
 	setCookie(w, SessionCookie, id, SessionAbsoluteTimeout)
 	return nil
 }
+
+// newCSRFToken is a session's CSRF token: 32 random bytes, base64url without padding.
+func newCSRFToken() (string, error) { return oidc.RandomString(32) }
 
 // handleLogout ends the session. Cross-site request forgery defence: the Origin header must be
 // one of the server's own origins (SameSite=Lax alone does not stop a same-site sibling).
@@ -701,6 +723,9 @@ func (s *orgServer) handleMe(w http.ResponseWriter, r *http.Request) *Problem {
 		Role: string(id.role), Permissions: authz.Sorted(id.perms)}
 	if id.method == "token" {
 		out.Scopes = authz.Sorted(id.scopes)
+	}
+	if id.method == "session" {
+		out.CSRFToken = id.csrf
 	}
 	if id.method == "grant" || (id.role == authz.ExternalAuditor && s.creds.grants != nil) {
 		// Only the caller's own active grants: what it may read, and until when.

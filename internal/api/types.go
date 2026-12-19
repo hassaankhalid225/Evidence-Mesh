@@ -26,6 +26,10 @@ type MeResponse struct {
 	Role string `json:"role,omitempty"`
 	// Scopes are an API token's scopes (ADR-0013).
 	Scopes []string `json:"scopes,omitempty"`
+	// CSRFToken is a signed-in person's CSRF token (ADR-0023 §1): the web app sends it in
+	// X-CSRF-Token on every write. Only for method "session"; it is not a credential by itself
+	// (the session cookie is), and it is never recorded in the audit log.
+	CSRFToken string `json:"csrfToken,omitempty"`
 	// Permissions are what the caller may do, in canonical order; empty means nothing but /me.
 	// With no authentication configured, ["read"].
 	Permissions []string `json:"permissions"`

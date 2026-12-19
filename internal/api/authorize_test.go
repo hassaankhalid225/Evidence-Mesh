@@ -66,9 +66,21 @@ func TestRoutesDeclarePermissions(t *testing.T) {
 			// what a reader already sees and signs, stores and records nothing; a loopback
 			// caller (read only) can export.
 			want = authz.Read
-		case "/api/v1/alerts/deliveries":
-			// The alert delivery history: subscription management (ADR-0013 §1).
+		case "/api/v1/alerts/deliveries", "/api/v1/alerts/routes", "/api/v1/alerts/routes/{name}", "/api/v1/alerts/routes/{name}/test":
+			// The alert delivery history and the alert routes: subscription management (ADR-0013
+			// §1, ADR-0023 §7).
 			want = authz.AlertsAdmin
+		case "/api/v1/grants", "/api/v1/grants/{name}/revoke":
+			// "Grant External Auditor access" (ADR-0023 §7).
+			want = authz.AuditorsGrant
+		case "/api/v1/admin/roles":
+			// "Manage users, SSO, API keys": the read-only roles view (ADR-0023 §7).
+			want = authz.UsersAdmin
+		case "/api/v1/fixtures":
+			// Listing is read; registering is "Request custom scenarios" (ADR-0013 §7b, ADR-0023 §7).
+			if r.Method == http.MethodPost {
+				want = authz.ScenariosRequest
+			}
 		case "/api/v1/audit", "/api/v1/audit/export":
 			// "View/export audit log" (PRD §9.11, ADR-0021).
 			want = authz.AuditRead
@@ -87,7 +99,7 @@ func TestRoutesDeclarePermissions(t *testing.T) {
 			t.Errorf("%s %s: permission %q, want %q", r.Method, r.Pattern, r.Perm, want)
 		}
 	}
-	if len(s.routes) != 36 {
+	if len(s.routes) != 48 {
 		t.Errorf("%d routes; update this test and the route → permission table in ADR-0013 and API.md", len(s.routes))
 	}
 	h := func(http.ResponseWriter, *http.Request) *Problem { return nil }

@@ -5,6 +5,48 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Write API and administration endpoints** (ADR-0023; PRD FR-API-03, F-WEB-05, F-WEB-06,
+  F-ADM-08, FR-FIX-04). The API's first writes, each audited fail-closed in the ADR-0021 log
+  (provisional, OPEN_QUESTIONS 31) with a new optional `change` field: target and SHA-256 of
+  its secret-free state before and after, never a body, URL or secret.
+  - **Protections:** CSRF synchronizer token for session writes (`csrfToken` in `GET /api/v1/me`,
+    sent as `X-CSRF-Token`) plus an own-origin `Origin`/`Sec-Fetch-Site` check (`403
+    csrf-refused`); bearer tokens exempt. Optional `Idempotency-Key`
+    (draft-ietf-httpapi-idempotency-key-header-09): replay, `422` for another body, `409` in
+    flight; 24 h, in memory. JSON bodies only (415), 64 KiB (413), strict decoding.
+  - **Alert routes** (`alerts:admin`): `GET`/`POST /api/v1/alerts/routes`,
+    `GET`/`PUT`/`DELETE /api/v1/alerts/routes/{name}` (`If-Match` required: 428/412),
+    `POST …/{name}/test` (a clearly marked, signed delivery-test alert). Webhook URLs are
+    write-only (fingerprint and last four characters); routes may name only
+    `EVIDENCEMESH_ALERT_*` environment variables. Stored in the existing YAML routes file,
+    written atomically under a file lock (`emserver --alert-routes FILE`, `alertRoutes` per
+    organisation, `--alert-allow-loopback-webhooks` for tests).
+  - **Auditor grants** (`auditors:grant`): `GET`/`POST /api/v1/grants`,
+    `POST /api/v1/grants/{name}/revoke`; a new grant token is shown once (not in a replay).
+    `grant.Add`/`Revoke` now take a file lock, so `emctl grants` and the app can write together.
+  - **Fixture registry:** `POST /api/v1/fixtures` (`scenarios:request`; 201 new, 200 unchanged,
+    `409 immutable`) and `GET /api/v1/fixtures/{name}/{version}`.
+  - **Roles view:** `GET /api/v1/admin/roles` (`users:admin`, read only).
+  - **Web app:** Settings → Administration (`/admin`, F-WEB-06) with a section per area, each
+    shown only with its permission (grants, alert routes, signing keys link, audit log and export
+    link, read-only roles view); `/admin/alert-routes` (create, edit with `If-Match`, delete and
+    test-send after a confirmation dialog, labelled fields with hints) and `/admin/grants` (new
+    grant token shown once with a Copy button, revoke after confirmation). Every write sends the
+    session's CSRF token and its own `Idempotency-Key`. Vitest tests per page; a Playwright spec
+    (`web/e2e/admin.spec.ts`) drives the alert routes page against a real `emserver` and a local
+    receiver that checks the test alert's HMAC, then reads the audit log.
+  - No new permission: each route uses the PRD matrix row that already describes it.
+  - **One write rule** with the pack jobs of ADR-0024: one `Idempotency-Key` parser (an RFC 9651
+    String only; an unquoted key is now `400`) and caller-scoped key, one CSRF rule (the pack job
+    create and cancel now also need the session's CSRF token; `403 csrf-refused` replaces their
+    `origin-not-allowed`), one `If-Match` comparison. A pack job's record still keeps its key for
+    the job's retention, across restarts; a replayed create now carries `Idempotent-Replayed`.
+    A pack job body over 64 KiB is now `413`.
+  - Routes: 36 → 48 (with the four pack job routes of ADR-0024 and ADR-0025's
+    `/api/v1/auth/methods`). OpenAPI, API.md, ADR-0013 tables, THREAT_MODEL §3.8f updated. The contract test now sends writes with bodies; a write
+    may declare 201/202/204 instead of 200.
+  - **Compatibility:** audit entries with `change` need this `emverify`; an older `emverify`
+    rejects them as an unknown field. Older logs and exports still verify.
 - **Rule set `rs-1.7.0`: the run record** (PRD FR-EVD-01 #7, #8, #10, #17; FR-REC-01, FR-REC-03;
   FR-ENG-05). New packs record, in the signed plan and manifest: the known-limitations registry
   they used (`plan.limitationsRegistry` `{version, hash}`, `versions.limitationsRegistry`, new
@@ -56,8 +98,8 @@ versioning: [SemVer](https://semver.org/).
     `--pack-tsa-url` names the RFC 3161 TSA.
   - **Safety:** `Idempotency-Key` (draft-ietf-httpapi-idempotency-key-header-09; `422` on reuse
     with another request), `If-Match` with the preview's ETag (`412` when the ledger moved),
-    `Origin` check for sessions, fail-closed audit entries for create and cancel, audit entries for
-    reads and downloads.
+    the write API's CSRF rule for sessions (ADR-0023), fail-closed audit entries for create and
+    cancel, audit entries for reads and downloads.
   - **Limits:** `--pack-workers`, `--pack-max-jobs` (`429 too-many-jobs`), `--pack-max-bytes`
     (`pack-too-large`), `--pack-retention` (7 days). Jobs persist in `<store>/jobs/`; one process
     per store runs them; a restart marks unfinished jobs `failed` (`job-interrupted`).
@@ -1124,6 +1166,9 @@ versioning: [SemVer](https://semver.org/).
     server's request ID when it sends one), clearer empty states, print styles for report pages.
 
 ### Changed
+- `make test` / `make check` and the CI `go` job's test step run `go test` with
+  `-timeout 30m` (Go's default is 10 minutes per test binary; `internal/api` under `-race` on a
+  loaded machine needed about 7 minutes alone).
 - The alert delivery history API and web page know the alert kind `watch-source`.
 - `GET /api/v1/me` now lists `feed:read` among the permissions of every caller that has `read`.
 - Report PDFs: header `%PDF-1.7`, Producer `EvidenceMesh internal/report/pdf v2`; text widths
@@ -1179,6 +1224,19 @@ versioning: [SemVer](https://semver.org/).
   `capture.FS`); `evidence.Verify(dir)` and `bundle.Verify(dir)` are unchanged wrappers.
 
 ### Security
+- **Alert webhooks reach public addresses only** (ADR-0023 §5a; closes THREAT_MODEL R26, SSRF).
+  The test-send (`POST /api/v1/alerts/routes/{name}/test`) and every `emctl` delivery to a route
+  of a routes file connect only to globally reachable addresses: loopback, RFC 1918, link-local
+  (the cloud metadata address included), CGNAT, unique-local, NAT64/6to4/Teredo, documentation,
+  reserved and multicast addresses are refused (IANA special-purpose registries). The check is
+  made by the dialer on the address it resolves and connects to, and again in
+  `net.Dialer.Control`, so DNS rebinding cannot pass; these deliveries use no proxy and follow no
+  redirect. A refused delivery is the new error class `destination-refused` (not retried), naming
+  the kind of address only. The API also refuses a route whose host is written as a non-public
+  address or `localhost` (`400`). `emserver --alert-allow-loopback-webhooks` (tests) is the one
+  exception: loopback, for a URL written as loopback. **Breaking:** a routes-file webhook to an
+  internal SIEM is now refused; give it with `--webhook` / `--alert-webhook` (the operator's own,
+  not restricted). Routes-file deliveries no longer use `HTTPS_PROXY`.
 - **Sign-in start limits** (security review of the SAML change, ADR-0025 §9; ADR-0010 note).
   `GET /auth/login` and `GET /auth/saml/login` could be called without credentials until the
   1000 pending sign-ins were taken, locking everyone out for 10 minutes. Both now share a

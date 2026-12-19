@@ -1,13 +1,15 @@
 # EvidenceMesh HTTP API (first slice)
 
-_Status: built, optional authentication (ADR-0010) and authorisation (ADR-0013). 2026-12-16.
-Read-only except pack generation jobs (ADR-0024, 2026-12-18; see "Pack generation jobs")._
+_Status: built; optional authentication (ADR-0010) and authorisation (ADR-0013); writes: pack
+generation jobs (ADR-0024) and administration settings (ADR-0023). 2026-12-18._
 
 The API is the foundation the web app (ADR-0005) will use. This first slice serves **one run
-store** read-only: test results, drift history, gaps, and the offline verifier's checks for each
-run. It does not run tests or change recorded evidence; the only thing it writes is pack
-generation jobs (`<store>/jobs/`), and it signs only a period pack a `pack:generate` caller asks
-for, with a key the operator named (ADR-0024). With `--orgs` one server serves
+store**: test results, drift history, gaps, and the offline verifier's checks for each
+run. It does not run tests or change recorded evidence. Its writes all follow ADR-0023 ("Write
+endpoints" below): pack generation jobs (`<store>/jobs/`; it signs only a period pack a
+`pack:generate` caller asks for, with a key the operator named, ADR-0024, "Pack generation
+jobs") and administration settings: alert routes, External Auditor grants and the fixture
+registry. With `--orgs` one server serves
 several organisations, each from its own run store (see "Organisations" below, ADR-0018).
 
 - Contract: [`internal/api/openapi.yaml`](../../internal/api/openapi.yaml) (OpenAPI 3.1,
@@ -102,6 +104,10 @@ after authentication and before the handler. `api.New` refuses a route without a
 | `GET /api/v1/health`, `GET /api/v1/openapi.yaml`, `GET /api/v1/auth/methods`, `/auth/*`, web app files | public |
 | `GET /api/v1/me` | any authenticated caller |
 | `GET /api/v1/alerts/deliveries` | `alerts:admin` |
+| `GET`/`POST /api/v1/alerts/routes`, `GET`/`PUT`/`DELETE /api/v1/alerts/routes/{name}`, `POST /api/v1/alerts/routes/{name}/test` | `alerts:admin` (ADR-0023 §7) |
+| `GET`/`POST /api/v1/grants`, `POST /api/v1/grants/{name}/revoke` | `auditors:grant` |
+| `POST /api/v1/fixtures` | `scenarios:request` (ADR-0013 §7b) |
+| `GET /api/v1/admin/roles` | `users:admin` |
 | `GET /api/v1/audit`, `GET /api/v1/audit/export` | `audit:read` |
 | `GET /api/v1/feed.atom`, `/feed.json`, `/feed.rss` | `feed:read` (implied by `read`) |
 | `GET /api/v1/vendor-feed.json` | `feed:vendor` (and `emserver --vendor-feed`) |
@@ -124,9 +130,9 @@ without authentication (callers have `read` only) answers it with 403; use
 `emctl alerts history` there.
 
 The permissions are fixed, one per row of the PRD's RBAC matrix (§9.11):
-- `read`, `alerts:admin`, `audit:read`, `feed:read` and `feed:vendor` are in use;
-- `pack:generate`, `scenarios:request`, `auditors:grant`, `users:admin` and `billing:admin` are
-  reserved for the write endpoints to come.
+- `read`, `alerts:admin`, `audit:read`, `feed:read`, `feed:vendor`, `scenarios:request`,
+  `auditors:grant` and `users:admin` are in use;
+- `pack:generate` and `billing:admin` are reserved for the write endpoints to come.
 
 Who has what:
 - **API token:** its scopes, a subset of `read`, `pack:generate`, `alerts:admin`, `feed:read` and
@@ -339,7 +345,17 @@ Auditor grant made with `--audit-log`. API tokens cannot have it.
 | `GET /api/v1/heads` | Published ledger heads (ADR-0009) from `<store>/heads.jsonl`, each verified (signature, RFC 3161 time, key valid at that time). Trust is the operator's keys and TSA roots, else the store's `keys/` files; without both, 503 `trust-unavailable`. For each head, `inLedger` says whether the served ledger contains it. `consistent: false` means the ledger was rebuilt or truncated after a head was published. |
 | `GET /api/v1/keys/history` | The publisher key history this server verifies packs with (PRD F-EVD-10, ADR-0007), checked on this request with the verifier's own code: keys (status as of the last event), every add / retire / revoke event with its signer, RFC 3161 time and payload hash, and `state` `verified`, `integrity-only`, `unverified` or `not-configured`. See "Publisher key history" below. |
 | `GET /api/v1/keys/history.jsonl` | The same history file's exact bytes (attachment `history.jsonl`, `application/octet-stream`, `ETag`, `Repr-Digest`) for offline checking with `emverify --key-history`. 404 without a history; 503 `trust-unavailable` when it does not verify. |
-| `GET /api/v1/fixtures` | The store's fixture registry (`<store>/fixtures.jsonl`, PRD FR-FIX-04; `docs/architecture/FIXTURE_LANGUAGE.md` §7): every registered fixture set version with its `sourceHash` (canonical content) and `expectedHash` (expanded expected state), sorted by name and then numeric version; an empty list when no set was registered. Does not use the ledger. A registry file that does not read as valid, unique entries gives 503 `fixture-registry-unverified`. Read only: sets are registered by `emctl` (`fixtures register`, and every `demo --store` and `schedule` run). |
+| `GET /api/v1/fixtures` | The store's fixture registry (`<store>/fixtures.jsonl`, PRD FR-FIX-04; `docs/architecture/FIXTURE_LANGUAGE.md` §7): every registered fixture set version with its `sourceHash` (canonical content) and `expectedHash` (expanded expected state), sorted by name and then numeric version; an empty list when no set was registered. Does not use the ledger. A registry file that does not read as valid, unique entries gives 503 `fixture-registry-unverified`. Sets are registered by `emctl` (`fixtures register`, and every `demo --store` and `schedule` run) or with `POST /api/v1/fixtures`. |
+| `GET /api/v1/fixtures/{name}/{version}` | One registered version (404 when not registered). `ETag`. |
+| `POST /api/v1/fixtures` | Register a version with its two hashes (body: a fixture entry). 201 new, 200 already registered with the same hashes, `409 immutable` with other hashes (FR-FIX-04). Needs `scenarios:request`. |
+| `GET /api/v1/alerts/routes` | The alert routes (`--alert-routes FILE`) without secrets: filter, destination kind, webhook `urlFingerprint` and `urlLast4`, environment variable names, and each route's `etag`. 404 `not-configured` without a routes file. Needs `alerts:admin`. |
+| `POST /api/v1/alerts/routes` | Create a route (201, `Location`, `ETag`; 409 when the name is taken). Needs `alerts:admin`. |
+| `GET`/`PUT`/`DELETE /api/v1/alerts/routes/{name}` | Read, replace or delete one route. `PUT`/`DELETE` need `If-Match` (428 without, 412 when stale); a `PUT` that leaves out the webhook URL keeps it. Needs `alerts:admin`. |
+| `POST /api/v1/alerts/routes/{name}/test` | Send one clearly marked delivery-test alert (kind `test`, "It carries no test result") to the route's destination, signed, once; recorded in the delivery history; `outcome` `delivered` or `failed` with a redacted reason. Needs `alerts:admin`. |
+| `GET /api/v1/grants` | External Auditor grants (`--auditor-grants FILE`) with status, never tokens (a 16-hex fingerprint of the stored hash). Needs `auditors:grant`. |
+| `POST /api/v1/grants` | Create a grant for a subject, an email or a new grant token; the token is in this `201` only. Needs `auditors:grant`. |
+| `POST /api/v1/grants/{name}/revoke` | Revoke a grant now (404 unknown, 409 already revoked). Needs `auditors:grant`. |
+| `GET /api/v1/admin/roles` | Read-only roles view: who has which role in the roles file, and each role's permissions. Needs `users:admin`. |
 | `GET /api/v1/changes?source=&candidates=&limit=&before=` | The change watcher's log (`emserver --watch-dir`; `docs/architecture/CHANGE_WATCHER.md`), newest first. `candidates=true` lists drift candidates only. `limit` 1–200, default 50; `nextBefore` pages to older entries. The hash chain is verified on every request. Without `--watch-dir` the answer is 404. |
 | `GET /api/v1/weekly?week=` | The Weekly Drift Report (`docs/architecture/WEEKLY_REPORT.md`) for an ISO week such as `2026-W50` (default: the last complete week, UTC), computed on this request from the verified ledger and, with `--watch-dir`, the verified change log. Same content as `emctl weekly`. |
 | `GET /api/v1/weekly/report?week=` | The same report as print-ready HTML (no scripts; the report CSP). |
@@ -370,6 +386,56 @@ SHA-256 of the file, drift policy), so a client can tell which ledger state it i
 
 `/api/v1/gaps` was added beyond the original brief because the ledger now records gaps
 (commit 4ed0ab9); without it a client could not see missing slots.
+
+## Write endpoints (ADR-0023)
+
+Every route other than `GET`/`HEAD` (the table above) is a write: the administration routes and
+the pack jobs (`POST`/`DELETE /api/v1/packs/jobs…`, "Pack generation jobs"). All of them:
+- **are audited fail-closed** (ADR-0021, provisional pending the patent-attorney review,
+  OPEN_QUESTIONS 31). A `started` entry is written before the handler runs (503
+  `audit-unavailable` if it cannot be), and the final entry carries `change`: the target
+  (`alert-route:ops`, `grant:acme-q4`, `fixture:name@version`) and the SHA-256 of its
+  secret-free state before and after (a pack job's entries name its `jobId` instead). Never a
+  body, URL or secret.
+- **need a CSRF token with a session cookie.** The session's `csrfToken` (from `GET /api/v1/me`)
+  goes in `X-CSRF-Token`, and `Origin` must be one of the server's own origins (or, without
+  `Origin`, `Sec-Fetch-Site: same-origin`). Otherwise `403 csrf-refused`. API tokens need
+  neither.
+- **accept `Idempotency-Key`** (FR-API-03, draft-ietf-httpapi-idempotency-key-header-09):
+  - one RFC 9651 String in double quotes, 1–255 printable ASCII characters; anything else
+    (unquoted, empty, repeated) is `400`;
+  - keys are per caller (a hash of the authentication method, subject and key);
+  - the same key and the same method, path and body replays the stored response
+    (`Idempotent-Replayed: true`);
+  - another body gives `422 idempotency-key-reused`;
+  - a request still in flight gives `409 idempotency-in-progress`;
+  - kept 24 h in memory and lost on restart, except for a pack job create: its record keeps the
+    key's hash for the job's retention, across restarts, and a retry gets the job's current
+    state.
+- **take `application/json` bodies**: at most 64 KiB (413), decoded strictly (an unknown field
+  is 400); any other media type is 415.
+- **keep secrets write-only.** Webhook URLs are never returned. Grant tokens are returned once.
+  Through the API, a route may name only `EVIDENCEMESH_ALERT_*` environment variables.
+
+Webhook routes reach **public addresses only** (ADR-0023 §5a): a URL whose host is written as a
+non-public address or `localhost` is `400`; a test-send (and `emctl`'s deliveries of the routes
+file) connects only to globally reachable addresses, checked on the address it resolves and
+connects to, without a proxy and without following redirects. A refused test-send answers
+`outcome: failed`, `errorClass: destination-refused`, naming the kind of address only.
+`--alert-allow-loopback-webhooks` (tests) is the one exception: loopback, for a URL written as
+loopback.
+
+Alert routes stay in the YAML file `emctl alerts --routes` and `emctl schedule --alert-routes` read,
+written atomically under `<file>.lock` (`emserver --alert-routes FILE`, or `alertRoutes` per
+organisation; `--alert-allow-loopback-webhooks` allows plain-http webhooks to loopback, for
+tests). Those commands read the file when they start: restart a running `emctl schedule` to
+pick up a change made in the web app.
+
+FR-API-04 ("audit entry exists"): every request made with an API token is already audited as
+`authMethod: token`, `subject: token:<name>`, and a revoked token's request as
+`unauthenticated`. Creating and revoking tokens is still `emctl tokens` on the server host.
+FR-WAT-04: no link endpoint yet; `emctl watch link` records the linker in the watcher's link
+log, and a future endpoint is audited with the authenticated subject (ADR-0023 §9).
 
 ## Pagination of drift events, drift issues and gaps
 
@@ -812,13 +878,15 @@ emverify --key "$EM_PUBLISHER_KEY" --tsa-root "$EM_TSA_ROOT" bundle_….zip
 - **Request:** `application/json` (`415` otherwise), no unknown field (there is still no way to
   exclude a run), the same period and stream rules as the preview. Checked against the verified
   ledger before `202`: unknown stream `400`, nothing to pack `409`, unknown run `404`.
-- **`Idempotency-Key`** (draft-ietf-httpapi-idempotency-key-header-09): an RFC 9651 String; the
-  same key and request from the same caller returns the same job; a different request is
-  `422 idempotency-key-reused`; a malformed key `400`.
-- **`If-Match`** with the preview's `ETag` (period packs): `412 precondition-failed` when the
-  ledger moved since the preview.
-- **Sessions** must send an `Origin` naming this server on `POST` and `DELETE`
-  (`403 origin-not-allowed`); Bearer tokens need none.
+- **`Idempotency-Key`**, **CSRF** and the body limit are the write API's ("Write endpoints"
+  above): the same key and request from the same caller returns the same job, with its current
+  state (the same period and streams however spelled; kept in the job record for the job's
+  retention); a different request is `422 idempotency-key-reused`; a malformed key `400`.
+  Sessions send the CSRF token and come from this server's origin on `POST` and `DELETE`
+  (`403 csrf-refused`); Bearer tokens need neither.
+- **`If-Match`** with the preview's `ETag` (period packs; optional, the web app always sends
+  it): `412 precondition-failed` when the ledger moved since the preview. The same comparison as
+  the alert routes' `If-Match` (strong; `*` matches).
 - **Limits:** `--pack-workers` (2), `--pack-max-jobs` per organisation (4; `429 too-many-jobs`
   beyond it, also beyond 200 kept jobs), `--pack-max-bytes` (512 MiB; the job fails
   `pack-too-large`), `--pack-retention` (7 days; then `404`).
@@ -888,10 +956,12 @@ emverify --key "$EM_PUBLISHER_KEY" --tsa-root "$EM_TSA_ROOT" bundle_….zip
 - **DNS-rebinding protection.** For a loopback address, only `localhost`, `127.0.0.1` and
   `[::1]` with the bound port are accepted as Host. Other Hosts get 403. Checked before
   authentication.
-- **Read-only except pack jobs.** The only write routes are `POST` and `DELETE` on
-  `/api/v1/packs/jobs` (ADR-0024: `pack:generate`, fail-closed audit, `Origin` check for
-  sessions) and `POST /auth/logout`, which checks `Origin`. Other methods get 405 (401 first
-  when authentication is configured and the request has none). No CORS headers are sent.
+- **Writes (ADR-0023).** Only the pack job routes (`POST`/`DELETE /api/v1/packs/jobs…`,
+  ADR-0024) and the administration routes above change state, all under one rule: CSRF token and
+  own `Origin` for sessions, permission per route, fail-closed audit entries (with before/after
+  hashes for the administration writes), idempotency keys, `If-Match` on route edits and on
+  period-pack creates. Other methods get 405 (401 first when authentication is configured and the
+  request has none). No CORS headers are sent. `POST /auth/logout` checks `Origin`.
 - **Headers on every response:** `Content-Security-Policy` (JSON: `default-src 'none';
   frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox`), `X-Content-Type-Options:
   nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`,
@@ -917,6 +987,13 @@ emverify --key "$EM_PUBLISHER_KEY" --tsa-root "$EM_TSA_ROOT" bundle_….zip
   (`Options.Now`). Authentication never changes what an authenticated caller sees.
 
 ## Tests
+
+- **Writes** (`write_test.go`, ADR-0023): permission denied per PRD role and token scope, CSRF
+  refused (no token, wrong token, another session's token, foreign or missing Origin, cross-site
+  fetch), idempotent replay / 422 / grant token not replayed, If-Match 428 / 412 / `*`, 409
+  conflict and `409 immutable`, a signed test alert verified by a receiver, audit entries with
+  before/after hashes, no secret in any response, log line or audit entry, writes isolated per
+  organisation. The contract test sends every write with a body and validates each status.
 
 - **Request IDs** (`requestid_test.go`, `contract_test.go`): `X-Request-Id` on a 200, a 304, a
   400, a 404, a 405, the Host check's 403 and the web app's files, 32 hex digits and never
@@ -1056,7 +1133,7 @@ emverify --key "$EM_PUBLISHER_KEY" --tsa-root "$EM_TSA_ROOT" bundle_….zip
 - **Pack generation jobs** (`packjobs_test.go`, `cmd/emserver/pack_test.go`,
   `cmd/emverify/generate_test.go`, `web/e2e/generate.spec.ts`; ADR-0024 "Tests"): lifecycle and
   progress, the generated period pack and run-pack ZIP verify with `emverify`, request errors,
-  signing unavailable (no key, key outside the history, no TSA), permissions, `Origin`,
+  signing unavailable (no key, key outside the history, no TSA), permissions, CSRF token and `Origin`,
   fail-closed audit, idempotent replay and `422`, `If-Match` `412`, cancel, limits and size cap,
   retention, restart recovery, a second process over the same store, determinism apart from the
   RFC 3161 token, organisation isolation; `--pack-key` and `--kms-key` (against `kmsfake`).
@@ -1072,10 +1149,10 @@ emverify --key "$EM_PUBLISHER_KEY" --tsa-root "$EM_TSA_ROOT" bundle_….zip
 
 1. **Beyond roles and scopes** (authentication, ADR-0010, and authorisation, ADR-0013, are
    built):
-   - granting from the app, and grants of server-side period packs (grants and an audit entry
-     for every External Auditor view are built, ADR-0013 §4, ADR-0021);
+   - grants of server-side period packs (grants, granting from the app and an audit entry for
+     every External Auditor view are built, ADR-0013 §4, ADR-0021, ADR-0023);
    - identity-provider group claims (ADR-0013 §5, `UNVERIFIED`);
-   - managing roles and tokens from the web app (UJ-6);
+   - managing roles and tokens from the web app (UJ-6; a read-only roles view is built);
    - sessions in Postgres, so a restart does not sign everyone out and several instances can
      run;
    - retention and erasure rules for the audit log, and RFC 3161 time stamps on its tree heads
@@ -1084,13 +1161,10 @@ emverify --key "$EM_PUBLISHER_KEY" --tsa-root "$EM_TSA_ROOT" bundle_….zip
      on one server, each with its own store, are built: ADR-0018);
    - per-organisation OIDC issuers and allow-lists, and organisation administration over HTTP
      (ADR-0018).
-2. **Write endpoints**: trigger a run, acknowledge an issue (building a period pack is built:
-   ADR-0024, "Pack generation jobs"), register a fixture set version (`POST /api/v1/fixtures`,
-   answering `409 immutable` for a registered version with other content, PRD FR-FIX-04; the
-   registry logic it would call is built and tested, ADR-0013 §7b). Each declares its permission
-   (`pack:generate`, `alerts:admin`, `scenarios:request`, …; ADR-0013) and still needs CSRF
-   protection for browser sessions first (the audit log they need is built, ADR-0021, and
-   records them fail-closed).
+2. **More write endpoints**: trigger a run, acknowledge an issue, link a provider change to a
+   drift event (FR-WAT-04), manage API tokens. They reuse ADR-0023's CSRF, idempotency and audit
+   machinery. (Pack generation jobs, ADR-0024; alert routes, auditor grants, fixture
+   registration and the roles view, ADR-0023: built.)
 3. The period report over the API (`report.BuildPeriod`; the preview and generated period-pack
    ZIPs are built: `GET /api/v1/packs/preview`, ADR-0024 jobs). (Published ledger heads: built, `GET /api/v1/heads`;
    the key history: built, `GET /api/v1/keys/history`.)

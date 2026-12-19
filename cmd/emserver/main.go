@@ -1,6 +1,7 @@
 // Command emserver serves the EvidenceMesh HTTP API over one run store, or over several
-// organisations' run stores (--orgs, ADR-0018). It reads the stores; its only writes are pack
-// generation jobs (ADR-0024) under <store>/jobs and the audit log.
+// organisations' run stores (--orgs, ADR-0018). It reads the stores; its writes are pack
+// generation jobs (ADR-0024) under <store>/jobs, the administration files of ADR-0023 (alert
+// routes, auditor grants, the fixture registry) and the audit log.
 //
 //	emserver (--store DIR | --orgs FILE) [--addr 127.0.0.1:8080] [--key root.pub.pem]... [--tsa-root root.pem]...
 //	         [--key-history history.jsonl] [--allowed-host host:port]... [--trusted-proxy ADDR|CIDR]... [--watch-dir DIR] [--public-url URL]
@@ -10,7 +11,8 @@
 //	          [--saml-entity-id ID] [--saml-email-attribute NAME] [--saml-name-attribute NAME]]
 //	         [--api-tokens FILE] [--roles FILE] [--auditor-grants FILE] [--no-auth-behind-proxy] [--no-web-app]
 //	         [--audit-log FILE | --audit-dsn-env NAME] [--audit-key KEY.pem | --audit-kms-key KEY]
-//	         [--vendor-feed] [--pack-key KEY.pem | --kms-key KEY] [--pack-tsa-url URL]
+//	         [--vendor-feed] [--alert-routes FILE] [--alert-allow-loopback-webhooks]
+//	         [--pack-key KEY.pem | --kms-key KEY] [--pack-tsa-url URL]
 //	         [--pack-workers N] [--pack-max-jobs N] [--pack-max-bytes N] [--pack-retention DURATION]
 //
 // Authentication (ADR-0010) is optional: OpenID Connect sign-in for people (server-side session,
@@ -42,6 +44,10 @@
 // --orgs: the server's own log; each organisation's is its "auditLog" file), in PostgreSQL with
 // --audit-dsn-env NAME, or else in memory (a warning at start). --audit-key or --audit-kms-key
 // signs tree heads on demand for GET /api/v1/audit/export, which `emverify audit` checks offline.
+//
+// Write endpoints (ADR-0023): alert routes (--alert-routes FILE, or each organisation's
+// "alertRoutes"), auditor grants (the --auditor-grants file) and the fixture registry (the store's
+// fixtures.jsonl), each for callers with the matching permission; every write is in the audit log.
 //
 // Pack generation (ADR-0024): POST /api/v1/packs/jobs builds period Validation Evidence Packs and
 // run-pack exports in a bounded worker pool, for callers with pack:generate. Period packs are
@@ -184,6 +190,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	tokensFile := fs.String("api-tokens", "", "API token file (JSON Lines of SHA-256 hashes, written by emctl tokens); enables Bearer tokens")
 	rolesFile := fs.String("roles", "", "roles file (JSON: which signed-in person has which role, ADR-0013); needs --oidc-issuer or --saml-idp-metadata. Without it every OIDC-allowed person can read")
 	grantsFile := fs.String("auditor-grants", "", "External Auditor grants file (JSON Lines, written by emctl grants, ADR-0013 §4): named runs, read-only, until an expiry; enables Bearer ema_ grant tokens")
+	alertRoutes := fs.String("alert-routes", "", "alert routes file (YAML, the one emctl alerts --routes reads) managed through /api/v1/alerts/routes (ADR-0023); created on the first change")
+	alertLoopback := fs.Bool("alert-allow-loopback-webhooks", false, "let webhooks written through the API name a loopback address or localhost (http or https), and their test alerts reach it (tests and local demos only; every other non-public address stays refused)")
 	var audit auditConfig
 	fs.StringVar(&audit.logFile, "audit-log", "", "audit log file (JSON Lines, append-only, ADR-0021); with --orgs the server's own log (each organisation's is its auditLog file). Default: in memory")
 	fs.StringVar(&audit.dsnEnv, "audit-dsn-env", "", "keep every audit log in PostgreSQL instead: name of the environment variable holding the connection string (never a flag, never printed)")
@@ -206,6 +214,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		fmt.Fprintln(stderr, "                [--saml-idp-metadata FILE|URL --saml-acs-url URL --saml-sp-key KEY.pem --saml-sp-cert CERT.pem [--saml-entity-id ID] [--saml-email-attribute NAME] [--saml-name-attribute NAME]]")
 		fmt.Fprintln(stderr, "                [--api-tokens FILE] [--roles FILE] [--auditor-grants FILE] [--no-auth-behind-proxy] [--no-web-app] [--vendor-feed]")
 		fmt.Fprintln(stderr, "                [--audit-log FILE | --audit-dsn-env NAME] [--audit-key KEY.pem | --audit-kms-key KEY]")
+		fmt.Fprintln(stderr, "                [--alert-routes FILE] [--alert-allow-loopback-webhooks]")
 		fmt.Fprintln(stderr, "                [--pack-key KEY.pem | --kms-key KEY] [--pack-tsa-url URL] [--pack-workers N] [--pack-max-jobs N]")
 		fmt.Fprintln(stderr, "                [--pack-max-bytes N] [--pack-retention DURATION]")
 		fs.PrintDefaults()
@@ -226,7 +235,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 		var stray []string
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "key", "tsa-root", "key-history", "watch-dir", "api-tokens", "roles", "auditor-grants", "no-auth-behind-proxy", "vendor-feed":
+			case "key", "tsa-root", "key-history", "watch-dir", "api-tokens", "roles", "auditor-grants", "no-auth-behind-proxy", "vendor-feed", "alert-routes":
 				stray = append(stray, "--"+f.Name)
 			}
 		})
@@ -242,7 +251,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
 	opts := api.Options{Logger: logger, AllowedHosts: hosts, WatchDir: *watchDir, APITokensFile: *tokensFile, RolesFile: *rolesFile,
-		AuditorGrantsFile: *grantsFile, PublicURL: *publicURL, VendorFeed: *vendorFeed}
+		AuditorGrantsFile: *grantsFile, PublicURL: *publicURL, VendorFeed: *vendorFeed, AlertRoutesFile: *alertRoutes,
+		AlertAllowLoopback: *alertLoopback}
 	if !*noWebApp {
 		opts.SPA = webui.FS // nil unless built with -tags webui (make build-full)
 	}
@@ -421,7 +431,7 @@ func newMulti(list []orgs.Organisation, opts api.Options, readAll func([]string)
 	out := make([]api.OrgOptions, 0, len(list))
 	for _, o := range list {
 		oo := api.OrgOptions{ID: o.ID, Name: o.Name, Store: o.Store, WatchDir: o.WatchDir, APITokensFile: o.APITokens,
-			RolesFile: o.Roles, AuditorGrantsFile: o.AuditorGrants, AuditLog: auditLogs[o.ID]}
+			RolesFile: o.Roles, AuditorGrantsFile: o.AuditorGrants, AlertRoutesFile: o.AlertRoutes, AuditLog: auditLogs[o.ID]}
 		var err error
 		if oo.TrustedKeysPEM, err = readAll(o.Keys); err != nil {
 			return nil, fmt.Errorf("organisation %q: %w", o.ID, err)

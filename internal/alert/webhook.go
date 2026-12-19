@@ -45,8 +45,9 @@ type Webhook struct {
 
 // NewWebhook validates the endpoint and secret. The URL must use https, except plain http to a
 // loopback host (for local receivers and tests). Redirects are not followed: a signed alert is
-// sent only to the configured endpoint. client may be nil (a 10-second timeout is used); now may
-// be nil (time.Now).
+// sent only to the configured endpoint. client may be nil: Destinations{}.Client(), which reaches
+// public addresses only (use Destinations{AllowLoopback: true}.Client() for a local receiver);
+// now may be nil (time.Now).
 func NewWebhook(endpoint string, secret []byte, client *http.Client, now func() time.Time) (*Webhook, error) {
 	u, err := checkEndpoint(endpoint, "webhook")
 	if err != nil {
@@ -78,14 +79,16 @@ func checkEndpoint(endpoint, what string) (*url.URL, error) {
 	return u, nil
 }
 
-// noRedirectClient copies client (nil: a 10-second timeout) and stops it following redirects: an
-// alert is sent only to the configured endpoint.
+// noRedirectClient copies client and stops it following redirects: an alert is sent only to the
+// configured endpoint, and a redirect (to a private address or anywhere else) is the delivery's
+// answer, never followed. A nil client is Destinations{}.Client(): public addresses only, checked
+// at dial time, a 10-second timeout (destination.go).
 func noRedirectClient(client *http.Client) *http.Client {
-	c := &http.Client{Timeout: 10 * time.Second}
-	if client != nil {
-		cc := *client
-		c = &cc
+	if client == nil {
+		return Destinations{}.Client()
 	}
+	cc := *client
+	c := &cc
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return c
 }
@@ -164,6 +167,11 @@ func postJSON(ctx context.Context, client *http.Client, endpoint string, body []
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		var de *DestinationError
+		if errors.As(err, &de) {
+			// Only the kind of address: not the resolved IP, which would map the server's network.
+			return fmt.Errorf("delivery failed: %w", &DestinationError{Kind: de.Kind})
+		}
 		var ue *url.Error
 		if errors.As(err, &ue) {
 			err = ue.Err // the URL may carry a token in its path or query: do not repeat it

@@ -150,8 +150,14 @@ func TestSAMLSignIn(t *testing.T) {
 	if cl := cookieOf(t, rec, samlCookie); cl == nil || cl.MaxAge >= 0 {
 		t.Fatalf("SAML cookie not cleared: %+v", cl)
 	}
+	// startSession made the session's CSRF token (ADR-0023 §1) at sign-in, not on first use.
+	key, _ := sessionKey(sc.Value)
+	if ss := s.auth.sessions[key]; ss == nil || len(ss.csrf) != 43 {
+		t.Fatal("the SAML session has no CSRF token from startSession")
+	}
 	me := decode[MeResponse](t, withCookie(t, s, "/api/v1/me", sc.Value))
-	if me.Method != "session" || me.Subject != "saml:alice@example.com" || me.Email != "alice@example.com" || me.Name != "Test Person" || me.Role != "Owner" {
+	if me.Method != "session" || me.Subject != "saml:alice@example.com" || me.Email != "alice@example.com" || me.Name != "Test Person" || me.Role != "Owner" ||
+		me.CSRFToken != s.auth.sessions[key].csrf {
 		t.Fatalf("me %+v", me)
 	}
 	if r := withCookie(t, s, "/api/v1/streams", sc.Value); r.Code != http.StatusOK {

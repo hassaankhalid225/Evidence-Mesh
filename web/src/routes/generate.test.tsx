@@ -16,6 +16,8 @@ const KEY = "ef".repeat(32);
 const CHAT = "sim/chat/sim-chat-core/sim-list-all";
 const MAIL = "sim/mail/sim-mail-core/sim-list-all";
 
+const CSRF = "c".repeat(43);
+
 const reviewer = {
   method: "session",
   subject: "qr",
@@ -23,6 +25,7 @@ const reviewer = {
   expiresAt: "2026-12-16T10:00:00Z",
   role: "Quality Reviewer",
   permissions: ["read", "pack:generate", "alerts:admin"],
+  csrfToken: CSRF,
 };
 const viewer = { ...reviewer, subject: "v", role: "Viewer", permissions: ["read"] };
 
@@ -147,6 +150,8 @@ describe("Generate pack", () => {
     expect(headers["If-Match"]).toBe(ETAG);
     expect(headers["Idempotency-Key"]).toMatch(/^"[0-9a-f-]{16,64}"$/);
     expect(headers["Content-Type"]).toBe("application/json");
+    // The write API's CSRF rule (ADR-0023 §1): the session's token from /api/v1/me.
+    expect(headers["X-CSRF-Token"]).toBe(CSRF);
     expect(init.credentials).toBe("same-origin");
     // Progress first (the job is running), then the result.
     expect(await screen.findByText(/Step 2 of 5: Building and signing the pack/)).toBeInTheDocument();
@@ -191,7 +196,9 @@ describe("Generate pack", () => {
     await act(async () => {
       fireEvent.click(cancel);
     });
-    expect(calls(fetchMock, `/api/v1/packs/jobs/${JOB}`, "DELETE")).toHaveLength(1);
+    const del = calls(fetchMock, `/api/v1/packs/jobs/${JOB}`, "DELETE");
+    expect(del).toHaveLength(1);
+    expect((del[0]?.[1]?.headers as Record<string, string>)["X-CSRF-Token"]).toBe(CSRF);
     expect(await screen.findByText(/job was cancelled; nothing was offered/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^Download/ })).toBeNull();
   });

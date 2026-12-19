@@ -134,6 +134,9 @@ const AlertDeliveriesPage = lazyRouteComponent(() => import("./routes/AlertDeliv
 const AlertDeliveryPage = lazyRouteComponent(() => import("./routes/AlertDeliveries"), "AlertDeliveryPage");
 const AuditLogPage = lazyRouteComponent(() => import("./routes/AuditLog"), "AuditLogPage");
 const SettingsPage = lazyRouteComponent(() => import("./routes/Settings"), "SettingsPage");
+const AdministrationPage = lazyRouteComponent(() => import("./routes/Admin"), "AdministrationPage");
+const AlertRoutesPage = lazyRouteComponent(() => import("./routes/Admin"), "AlertRoutesPage");
+const GrantsPage = lazyRouteComponent(() => import("./routes/Admin"), "GrantsPage");
 const HelpPage = lazyRouteComponent(() => import("./routes/Help"), "HelpPage");
 const SignInPage = lazyRouteComponent(() => import("./routes/SignIn"), "SignInPage");
 
@@ -289,6 +292,15 @@ const helpRoute = createRoute({ getParentRoute: () => rootRoute, path: "/help", 
 
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/settings", component: SettingsPage });
 
+// Administration (ADR-0023): every section and page checks its permission on the server too.
+const adminRoute = createRoute({ getParentRoute: () => rootRoute, path: "/admin", component: AdministrationPage });
+const alertRoutesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/alert-routes",
+  component: AlertRoutesPage,
+});
+const grantsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/admin/grants", component: GrantsPage });
+
 /** The sign-in page (ADR-0025): the page to return to and, with several organisations, the organisation. */
 export interface SignInSearch {
   next?: string | undefined;
@@ -317,6 +329,9 @@ const routeTree = rootRoute.addChildren([
   alertDeliveryRoute,
   helpRoute,
   auditRoute,
+  adminRoute,
+  alertRoutesRoute,
+  grantsRoute,
   settingsRoute,
   signInRoute,
 ]);

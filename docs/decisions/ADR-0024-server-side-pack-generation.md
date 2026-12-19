@@ -214,12 +214,24 @@ proxy, and a browser that reloads must not start a second pack.
 - **CSRF.** A signed-in person's write (`POST`, `DELETE`) must carry an `Origin` that names this
   server (as `POST /auth/logout` already does; the session cookie is `SameSite=Lax`); otherwise
   `403 origin-not-allowed`. Bearer tokens are not sent by a browser on its own, so they need no
-  `Origin`.
-- **Unify with ADR-0023.** ADR-0023 (written in parallel) generalises CSRF protection,
-  `Idempotency-Key` and `If-Match` for every write route. These helpers are deliberately small and
-  local (`internal/api/idempotency.go`, `checkIfMatch` in `packjobs.go`), follow the same sources,
-  and **should be replaced by ADR-0023's shared helpers** when both are merged; behaviour that
-  differs between the two must be reconciled then, not left as two rules.
+  `Origin`. *Superseded 2026-12-18 by ADR-0023 §1 (token and origin, `csrf-refused`); see
+  "Unified with ADR-0023" below.*
+- **Unified with ADR-0023 (amended 2026-12-18).** The local helpers (`internal/api/idempotency.go`,
+  `checkWriteOrigin`, `checkIfMatch` in `packjobs.go`) are gone; the pack job routes use the write
+  API's shared ones (`internal/api/write.go`). Where the two differed, the stricter behaviour was
+  kept:
+  - **CSRF:** a signed-in person's create or cancel now needs the session's CSRF token
+    (`X-CSRF-Token`, from `GET /api/v1/me`) **and** this server's origin (`Origin`, or
+    `Sec-Fetch-Site: same-origin`); otherwise `403 csrf-refused` (it was `403
+    origin-not-allowed` with an `Origin` check only). The web app sends the token.
+  - **Idempotency-Key:** the parser above (strict sf-string) and the caller-scoped hash are now
+    the write API's, for every write. Durability is kept: the job record stays the key's stored
+    result for the job's retention, across restarts (ADR-0023 §3 "Pack jobs"). A replay now also
+    carries `Idempotent-Replayed: true`.
+  - **If-Match:** the comparison is the write API's `ifMatchHolds`; it stays optional on a
+    period-pack create and `400` on a run-pack create.
+  - **Body size:** a create body over 64 KiB is now refused by the write API with `413` before
+    the job code reads it (it was `400`).
 
 ### 7. Errors
 

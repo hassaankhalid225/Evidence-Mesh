@@ -116,6 +116,17 @@ func send(t *testing.T, s *Server, method, target, body string, hdr ...string) *
 	return rec
 }
 
+// csrfOf is the CSRF token GET /api/v1/me gives the session whose cookie hdr carries.
+func csrfOf(t *testing.T, s *Server, hdr []string) string {
+	t.Helper()
+	rec := do(t, s, http.MethodGet, "/api/v1/me", hdr...)
+	var me MeResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &me); err != nil || me.CSRFToken == "" {
+		t.Fatalf("no CSRF token from /me: %d %s", rec.Code, rec.Body.String())
+	}
+	return me.CSRFToken
+}
+
 const testPeriodBody = `{"kind":"period-pack","from":"2026-12-01T00:00:00Z","to":"2026-12-02T00:00:00Z"}`
 
 // createJob posts a job and returns it (202 required).
@@ -294,7 +305,7 @@ func TestPackJobRequests(t *testing.T) {
 		"bad run":         {`{"kind":"run-pack","runId":"../x"}`, "", 400, ProblemBadRequest, "runId"},
 		"not json":        {`kind=period-pack`, "application/x-www-form-urlencoded", 415, ProblemUnsupportedMediaType, "application/json"},
 		"two objects":     {testPeriodBody + testPeriodBody, "", 400, ProblemBadRequest, "one JSON object"},
-		"too large":       {`{"kind":"period-pack","streams":["` + strings.Repeat("a", maxJobRequestBytes) + `"]}`, "", 400, ProblemBadRequest, "larger than"},
+		"too large":       {`{"kind":"period-pack","streams":["` + strings.Repeat("a", maxJobRequestBytes) + `"]}`, "", 413, ProblemBadRequest, "larger than"},
 		"key in the body": {`{"kind":"period-pack","from":"2026-12-01T00:00:00Z","to":"2026-12-02T00:00:00Z","signingKey":"-----BEGIN PRIVATE KEY-----"}`, "", 400, ProblemBadRequest, "unknown field"},
 	} {
 		hdr := append([]string(nil), f.gen...)
@@ -389,8 +400,8 @@ func TestPackJobPermissions(t *testing.T) {
 	t.Cleanup(func() { _ = open.Close(context.Background()) })
 	problem(t, send(t, open, http.MethodPost, "/api/v1/packs/jobs", testPeriodBody), 403, ProblemForbidden)
 
-	// Sessions: a Quality Reviewer generates with an Origin naming the server, not without one or
-	// with another; a Viewer cannot.
+	// Sessions: a Quality Reviewer generates with the session's CSRF token and an Origin naming the
+	// server (ADR-0023 §1), not without either or with another Origin; a Viewer cannot.
 	store := copyStore(t, f.ts.root)
 	withRoles, _, _ := oidcServer(t, store, func(o *Options) {
 		o.RolesFile = writeRoles(t, `{"version":1,"people":[{"subject":"qr","role":"Quality Reviewer"},{"subject":"v","role":"Viewer"}]}`)
@@ -398,17 +409,21 @@ func TestPackJobPermissions(t *testing.T) {
 	})
 	t.Cleanup(func() { _ = withRoles.Close(context.Background()) })
 	qr := []string{"Cookie", SessionCookie + "=" + addSession(t, withRoles, "qr", "", "")}
+	qrCSRF := []string{headerCSRF, csrfOf(t, withRoles, qr)}
 	viewer := []string{"Cookie", SessionCookie + "=" + addSession(t, withRoles, "v", "", "")}
-	problem(t, send(t, withRoles, http.MethodPost, "/api/v1/packs/jobs", testPeriodBody, qr...), 403, ProblemOriginNotAllowed)
-	problem(t, send(t, withRoles, http.MethodPost, "/api/v1/packs/jobs", testPeriodBody, append([]string{"Origin", "https://evil.example"}, qr...)...), 403, ProblemOriginNotAllowed)
+	viewer = append(viewer, headerCSRF, csrfOf(t, withRoles, viewer))
+	problem(t, send(t, withRoles, http.MethodPost, "/api/v1/packs/jobs", testPeriodBody, append(qrCSRF, qr...)...), 403, ProblemCSRF)
+	problem(t, send(t, withRoles, http.MethodPost, "/api/v1/packs/jobs", testPeriodBody, append([]string{"Origin", "https://evil.example"}, append(qrCSRF, qr...)...)...), 403, ProblemCSRF)
+	problem(t, send(t, withRoles, http.MethodPost, "/api/v1/packs/jobs", testPeriodBody, append([]string{"Origin", "https://em.example"}, qr...)...), 403, ProblemCSRF)
 	problem(t, send(t, withRoles, http.MethodPost, "/api/v1/packs/jobs", testPeriodBody, append([]string{"Origin", "https://em.example"}, viewer...)...), 403, ProblemForbidden)
-	sj := createJob(t, withRoles, testPeriodBody, append([]string{"Origin", "https://em.example"}, qr...)...)
+	sj := createJob(t, withRoles, testPeriodBody, append([]string{"Origin", "https://em.example"}, append(qrCSRF, qr...)...)...)
 	if sj.CreatedBy != (PackJobActor{AuthMethod: "session", Subject: "qr"}) {
 		t.Errorf("created by %+v", sj.CreatedBy)
 	}
 	waitJob(t, withRoles, sj.JobID, qr...)
-	// A cancel is a write too: Origin needed.
-	problem(t, send(t, withRoles, http.MethodDelete, "/api/v1/packs/jobs/"+sj.JobID, "", qr...), 403, ProblemOriginNotAllowed)
+	// A cancel is a write too: the CSRF token and the Origin are needed.
+	problem(t, send(t, withRoles, http.MethodDelete, "/api/v1/packs/jobs/"+sj.JobID, "", append(qrCSRF, qr...)...), 403, ProblemCSRF)
+	problem(t, send(t, withRoles, http.MethodDelete, "/api/v1/packs/jobs/"+sj.JobID, "", append([]string{"Origin", "https://em.example"}, qr...)...), 403, ProblemCSRF)
 
 	// Fail closed: the audit log cannot record the create, so nothing is created.
 	ff := newJobFixture(t, func(o *Options) { o.AuditLog = auditlog.New(failingStore{org: "default"}) })
@@ -734,7 +749,9 @@ func TestOrgPackJobIsolation(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
 	origin := []string{"Origin", "https://em.example"}
 	aOwner := append([]string{"Cookie", SessionCookie + "=" + addOrgSession(t, s, "a", a.owner)}, origin...)
+	aOwner = append(aOwner, headerCSRF, csrfOf(t, s, aOwner))
 	bOwner := append([]string{"Cookie", SessionCookie + "=" + addOrgSession(t, s, "b", b.owner)}, origin...)
+	bOwner = append(bOwner, headerCSRF, csrfOf(t, s, bOwner))
 	j := createJob(t, s, `{"kind":"run-pack","runId":"`+b.ts.chat[1]+`"}`, bOwner...)
 	if waitJob(t, s, j.JobID, bOwner...).State != JobSucceeded {
 		t.Fatal("B's job did not succeed")
