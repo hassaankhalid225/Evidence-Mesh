@@ -285,9 +285,10 @@ component needs one.
   member; see `docs/architecture/API.md`, "Raw provider JSON"); an item collected by a request
   whose page was not captured, or a page over 16 MiB or an item over 1 MiB, is stated, not shown.
   Page tokens are shown only as SHA-256 (see `docs/architecture/API.md`, "Raw provider JSON").
-- No period-pack generation or download (UJ-4 steps 4–7): the Packs page is a read-only preview, and
-  the pack is built with the `emctl bundle` command it shows, on a machine that holds the signing
-  key (ADR-0012). Run packs download as ZIP; `emverify` verifies the ZIP directly or the unzipped directory.
+- Period packs are generated on the server from the Packs page ("Generate pack", ADR-0024) only
+  when `emserver` has a pack key (`--pack-key` or `--kms-key`) and the user holds `pack:generate`;
+  otherwise the page shows the `emctl bundle` commands to run on a machine that holds the signing
+  key. Run packs download as ZIP; `emverify` verifies the ZIP directly or the unzipped directory.
 - The pack preview does not show the clause map or the customer requirement profile (UJ-4 steps 2–3):
   the API has neither yet.
 - `Change.link` from external feeds is not validated server-side; the app only renders http(s) links.

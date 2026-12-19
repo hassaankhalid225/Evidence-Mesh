@@ -1,9 +1,9 @@
 # EvidenceMesh — STATUS
 
-_Last updated: 2026-12-18 (session 1, Wave 1: audit log, archive, recipes, CLI steps, feeds)_
+_Last updated: 2026-12-19 (session 1, Wave 2: write API and admin pages, server-side packs, SAML SSO, plan before seed)_
 
 ## Current phase
-**M1–M4 and M6 done offline; M7 web app built read-only (pack preview included).** Done so far:
+**M1–M4 and M6 done offline; M7 web app built, with Administration pages, server-side pack generation and SAML SSO.** Done so far:
 - the offline engine: fixture language, simulated provider, reconciliation, defect suite;
 - signed evidence packs, the offline verifier and the HTML reports (one run, or a whole period);
 - drift tracking across runs in a tamper-evident ledger, with configuration fingerprints that
@@ -30,10 +30,10 @@ _Last updated: 2026-12-18 (session 1, Wave 1: audit log, archive, recipes, CLI s
 2026-12-16 with `scripts/vercel-demo.sh --deploy` (ADR-0015).
 
 Live Microsoft 365 runs are **blocked until the founder creates a test tenant** (see below).
-Next (Wave 2, in progress): write endpoints with idempotency keys and the admin pages
-(ADR-0023), generating period packs on the server with a file or KMS key (ADR-0024), SAML SSO
-(ADR-0025), and signing the test plan before seeding with plan versioning (ADR-0026). Live
-connector runs need the founder's tenants; a live KMS run needs an AWS account.
+Wave 2 is built: write endpoints and the Administration pages (ADR-0023), period packs
+generated on the server with a file or KMS key (ADR-0024), SAML SSO (ADR-0025), and the test
+plan signed before seeding, with plan versions (ADR-0026, rule set `rs-1.8.0`). What remains
+mostly needs the founder: live connector runs need tenants, a live KMS run needs an AWS account.
 
 The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 `docs/decisions/GATE-LOG.md`.
@@ -483,6 +483,27 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 - **Feeds and alerts**: alert deep links into the web app; vendor feed preview (`feed:vendor`).
 - **Web evidence views**: raw provider JSON (before/after, request details, download) on drift
   issues; drift list on run detail; signing key history page; virtualised gap tables (10,000 rows).
+- **Write API and Administration pages** (ADR-0023): alert routes (create, edit, delete,
+  test-send), auditor grants, fixture sets (`409 immutable` once used) and a read-only roles
+  view. Every write needs a CSRF token and an Origin or `Sec-Fetch-Site` check, takes an
+  `Idempotency-Key` (RFC 9651 string; a reused key with another body is 422, one still running
+  409) and `If-Match`, and is written to the audit log with before/after state hashes.
+  Webhook routes reach **public addresses only**, checked when the connection is made (SSRF;
+  THREAT_MODEL R26). Behaviour change: routes-file webhooks to internal addresses are refused
+  too; an internal SIEM stays reachable through `emctl alerts --webhook`, and
+  `--alert-allow-loopback-webhooks` exists for local tests only (ADR-0023 §5a).
+- **Server-side pack generation** (ADR-0024, ADR-0012 slice 2): `POST` a period, the server
+  builds and signs the pack as a job (`emserver --pack-key FILE` or `--kms-key KEY`), the web
+  app's "Generate pack" downloads it, and `emverify` verifies it. Also `emctl schedule --kms-key`
+  and `emctl keys retire-file-key` (a KMS-signed retire event). KMS is tested against the
+  contract fake only (no AWS account).
+- **SAML 2.0 SSO** (ADR-0025): own service provider in `internal/samlsp` (goxmldsig, etree;
+  crewjam/saml rejected for GO-2026-6909), signed assertions only, replay and audience checks,
+  per-client limits on sign-in starts (R25), operator guide for Entra ID, Okta and Google.
+  Tested against a test IdP; no real IdP run yet.
+- **Plan before seed** (ADR-0026, rule set **`rs-1.8.0`**): the test plan is hashed and
+  timestamped before seeding, so expectations cannot be edited after the data is seen (check
+  V23); plan versions are compared across runs and shown on the run page.
 - **CLIs**: `emctl` (bundle, demo [--ledger | --store], defects, drift, fixtures, keygen, keys,
   profiles, report [--pack | --period], rules, schedule) and `emverify` (single-run and period
   packs, `--key-history`).
@@ -495,22 +516,23 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
    pages as evidence. It deliberately still uses the requested size for page-boundary analysis,
    because a service cap of P−1 cannot be told apart from one item lost per page (see
    `docs/providers/m365-mail.md` §6). Revisit once a live tenant shows Graph's paging behaviour.
-2. KMS signer (M8, ADR-0020): built and tested against a fake. Next: a live run against a real
-   AWS key (needs an AWS account), `emserver` signing (ADR-0012 slice 2), `emctl schedule` with
-   `--kms-key`, and a command to retire the file key with a KMS-signed retire event.
+2. KMS signer (M8, ADR-0020): built, with `emserver`, `emctl schedule --kms-key` and
+   `emctl keys retire-file-key`, all tested against the contract fake. Next: a live run against
+   a real AWS key (needs an AWS account).
 3. M365 streams in `emctl schedule` once a tenant exists. Several scheduler processes per store
    are done (ADR-0014); deferred there: checkpointed campaign steps (revisit with live tenants),
    and scheduler failover (Windows file locks are done, ADR-0014 addendum).
    Incremental ledger verification is done (a locked append on 5,000 entries: about 5.5 ms,
    was about 470 ms).
 4. First live M365 run once the founder has the tenant, the app registrations and the certificate.
-5. Pack builder slice 2 (ADR-0012): token scopes, roles and the audit log (ADR-0021,
-   provisional) are done; the async generation endpoint with server-side signing is in progress
-   (ADR-0024).
+5. Pack builder slice 2 (ADR-0012) is done (ADR-0024). Next: the clause map and the
+   customer requirement profile in the pack preview (UJ-4 steps 2–3), and a SAML run against a
+   real IdP tenant (Entra ID, Okta or Google) once the founder has one.
 6. Seed verification for the real connectors is built against fakes (`rs-1.6.0`); next a live run
    per connector to measure the real settle time and replace the UNVERIFIED 30 s choice.
-7. Alerts: routes managed in the web app (write endpoints in progress, ADR-0023) and a
-   first live Slack, Teams or email delivery. Change watcher: an OpenAPI YAML differ if ever needed.
+7. Alerts: routes are managed in the web app (ADR-0023). Next: a first live Slack, Teams or
+   email delivery, and a founder decision on whether an internal SIEM webhook needs an opt-in
+   (internal addresses are refused now). Change watcher: an OpenAPI YAML differ if ever needed.
 
 ## Founder actions (things only you can do)
 1. **Buy test tenants** (about US$82.50/month in total; see `docs/research/00-SYNTHESIS.md`). Start
@@ -555,6 +577,9 @@ The founder delegated GATE decisions (ADR-0000). GATEs 0, 1 and 2 are logged in
 9. Choose where to publish the daily ledger heads (`heads.jsonl`, ADR-0009), for example a public
    Git repository plus Internet Archive snapshots. Until they are public, P11 only protects
    customers you send the file to directly.
+10. Answer the new legal questions in `docs/legal/OPEN_QUESTIONS.md`: 28–31 (audit log),
+   34–35 (server-side pack generation) and 38–39 (plan pre-registration).
+11. Delete the unused Vercel project "web" (the demo is the "evidencemesh-demo" project).
 
 ## Metrics
 | Metric | Value | Target |
