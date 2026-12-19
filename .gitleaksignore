@@ -68,3 +68,10 @@ e580e0f8e5fc7a274a1d1cda3042e8eddd5e4f55:internal/evidence/testdata/rulesets/rs-
 589360f29467d9c175121c1b8211254ca07aa3ef:internal/evidence/testdata/rulesets/rs-1.8.0/plan-change/pack/preregistration.dsse.json:generic-api-key:6
 # A placeholder EC key header with the body "AAAA" (not a key) in a SAML flag-error test.
 fd1c98aacfec797e282fba4f62373c926c2a7428:cmd/emserver/saml_test.go:private-key:54
+# Example Idempotency-Key UUIDs and placeholder route secrets in the write API code and tests (not secrets).
+95e3083b6fbe605f3d2a01eac74313e2945c2da6:internal/api/write.go:generic-api-key:272
+95e3083b6fbe605f3d2a01eac74313e2945c2da6:internal/api/write_test.go:generic-api-key:248
+95e3083b6fbe605f3d2a01eac74313e2945c2da6:internal/api/write_test.go:generic-api-key:271
+95e3083b6fbe605f3d2a01eac74313e2945c2da6:internal/api/write_test.go:generic-api-key:611
+# A made-up token fingerprint in an admin page test fixture (not a secret).
+2233ca31b729255de7f0dcffbdab09730f913715:web/src/routes/admin.test.tsx:generic-api-key:51
